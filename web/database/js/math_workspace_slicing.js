@@ -80,7 +80,7 @@
         const id=String(g.id||'ray-'+(i+1)); if(ids.has(id)) throw new Error('Ray IDs must be unique.'); ids.add(id);
         vector(g.coordinates,n,'Ray');
         return {id,label:String(g.label||'u_'+(i+1)),coordinates:g.coordinates.map(String)};
-      })};
+      }),...(source.characterLattice?{characterLattice:String(source.characterLattice)}:{})};
     }
     if(kind==='fan') {
       const constructionMode=choice(source.constructionMode,['preset','cone-list'],'preset','fan construction');
@@ -93,13 +93,15 @@
   function resize(asset, next) {
     const n=dimension(next),old=asset.data.ambientDimension,d=clone(asset.data);
     if(n>8) throw new Error('The current input editor supports dimensions 2–8.');
-    const resizeVector=(v,label)=>{ if(n<old&&v.slice(n).some(x=>Math.abs(number(x))>1e-12)) throw new Error(label+' has nonzero coordinates outside the new space. Supply replacement data explicitly.'); return Array.from({length:n},(_,i)=>v[i]??0); };
+    const resizeVector=(v,label,nonzero=x=>Math.abs(number(x))>1e-12)=>{ if(n<old&&v.slice(n).some(nonzero)) throw new Error(label+' has nonzero coordinates outside the new space. Supply replacement data explicitly.'); return Array.from({length:n},(_,i)=>v[i]??0); };
     if(d.position) d.position=resizeVector(d.position,'Point'); if(d.center) d.center=resizeVector(d.center,'Center'); if(d.vector) d.vector=resizeVector(d.vector,'Vector'); if(d.latticePoint) d.latticePoint=resizeVector(d.latticePoint,'Lattice point');
     for(const field of ['basis','basisRows']) if(d[field]) {
       if(n<old&&d[field].some((row,r)=>row.some((x,c)=>(r>=n||c>=n)&&Math.abs(number(x)-(r===c?1:0))>1e-12))) throw new Error('The basis uses discarded coordinates. Supply a replacement basis explicitly.');
       d[field]=Array.from({length:n},(_,r)=>Array.from({length:n},(_,c)=>d[field][r]?.[c]??(r===c?1:0)));
     }
-    if(d.generators) d.generators=d.generators.map(g=>({...g,coordinates:resizeVector(g.coordinates,'Ray')}));
+    // Rays are rational. Check the numerator's significand without rounding to a float.
+    const nonzeroRay=x=>/[1-9]/.test(String(x).split('/')[0].split(/[eE]/)[0]);
+    if(d.generators) d.generators=d.generators.map(g=>({...g,coordinates:resizeVector(g.coordinates,'Ray',nonzeroRay)}));
     d.ambientDimension=n; return normalize(asset.kind,asset.type,d);
   }
   const inputType=a=>a?.kind==='variety'&&a.type==='toric'?'toric-variety-input':a?.kind+'-input';
@@ -122,12 +124,43 @@
     if(asset.kind==='matrix') add('field','field','Coefficient ring',true);
     if(asset.kind==='lattice'&&d.basisMode==='matrix-object') add('matrix','matrix','Basis matrix');
     if(asset.kind==='voronoi') {add('lattice','lattice','Lattice');add('point','point','Cell center');}
-    if(asset.kind==='fan') { if(d.constructionMode==='cone-list') add('cones','cone','Maximal cones',false,true); add('characterLattice','lattice','Character lattice',true); }
+    if(asset.kind==='fan'&&d.constructionMode==='cone-list') add('cones','cone','Maximal cones',false,true);
+    if(['fan','cone'].includes(asset.kind)) add('characterLattice','lattice','Character lattice',true);
     if(asset.kind==='variety'&&asset.type==='toric') { add('fan','fan','Fan',!!d.cone); add('cone','cone','Affine cone',!!d.fan); }
     return result;
   }
   const readRef=(data,path)=>path.split('.').reduce((x,k)=>x?.[k],data);
   function refKeys(asset) { return references(asset).flatMap(spec=>spec.many?readRef(asset.data,spec.field)||[]:[readRef(asset.data,spec.field)]).filter(Boolean); }
+  const referencedAsset = (assets,key,kind) => key ? assets.find(a=>a.kind===kind&&keyOf(a)===key) : undefined;
+  function derivedDimension(asset,assets) {
+    const {kind,data}=asset;
+    const from = (key,kind,field) => {
+      const source=referencedAsset(assets,key,kind);
+      return source ? {n:source.data[field],source:kind,sourceKey:key} : null;
+    };
+    if(['roots','weyl'].includes(kind)||kind==='lattice'&&data.basisMode==='dynkin') return from(data.lie,'lie','rank');
+    if(kind==='lattice'&&data.basisMode==='matrix-object') {
+      const matrix=referencedAsset(assets,data.matrix,'matrix');
+      if(!matrix) return null;
+      const {construction,rows,cols}=matrix.data;
+      // A Lie basis matrix materializes as rank × rank without using its stored entries.
+      const n=construction ? referencedAsset(assets,construction.lie,'lie')?.data.rank : rows===cols ? rows : null;
+      return n==null ? null : {n,source:'matrix',sourceKey:data.matrix};
+    }
+    if(kind==='voronoi') return from(data.lattice,'lattice','ambientDimension');
+    if(['fan','cone'].includes(kind)) {
+      const lattice=from(data.characterLattice,'lattice','ambientDimension');
+      if(lattice) return lattice;
+    }
+    if(kind==='fan'&&data.constructionMode==='cone-list'&&data.cones.length) {
+      const cones=data.cones.map(key=>referencedAsset(assets,key,'cone'));
+      if(cones.some(cone=>!cone)) return null;
+      const n=cones[0].data.ambientDimension;
+      // A mixed list still controls the dimension row, but has no common n.
+      return {n:cones.every(cone=>cone.data.ambientDimension===n)?n:null,source:'cones',sourceKey:data.cones.join(',')};
+    }
+    return null;
+  }
   function closure(selected,assets) {
     const found=new Map(),missing=[],visiting=new Set(),get=k=>assets.find(a=>keyOf(a)===k);
     function visit(key) {
@@ -155,7 +188,7 @@
       let d=a.data;
       if(a.kind==='matrix') { try { d=materialize(a,assets).data; } catch(error) { missing.push(error.message); } }
       const n=a.kind==='matrix'?d.rows:d.ambientDimension;
-      if(native&&n!=null&&(n<2||n>8)) missing.push((a.plainName||a.kind)+': this slicing calculator supports dimensions 2–8; the asset is unchanged.');
+      if(native&&[n,derivedDimension(a,assets)?.n].some(value=>value!=null&&(value<2||value>8))) missing.push((a.plainName||a.kind)+': this slicing calculator supports dimensions 2–8; the asset is unchanged.');
       if(a.kind==='matrix'&&native) {
         if(d.rows!==d.cols) missing.push('The slicing matrix source requires a square matrix.');
         if(!['real','rational','integer','complex'].includes(d.dataType)) missing.push('The slicing renderer requires real numeric matrix entries.');
@@ -179,7 +212,7 @@
   function inputIssues(asset,assets) { return issues(asset,assets).filter(message=>!(asset.kind==='lattice'&&asset.data.basisMode==='lmfdb-field'&&message==='Choose number-field data for this lattice.')&&!(asset.kind==='fan'&&message==='Maximal cones is required.')); }
   function materialize(asset,assets) {
     if(asset.kind==='matrix'&&asset.data.construction) {
-      const lie=assets.find(a=>keyOf(a)===asset.data.construction.lie&&a.kind==='lie');
+      const lie=referencedAsset(assets,asset.data.construction.lie,'lie');
       if(!lie) throw new Error('Choose a Lie type for this matrix.');
       const n=lie.data.rank;
       if(n<2||n>8) throw new Error('Lie basis matrices currently support rank 2–8.');
@@ -266,9 +299,11 @@
       if(['roots','weyl'].includes(kind)||kind==='lattice'&&d.basisMode==='dynkin') data.lie=lieFor(d);
       if(kind==='lattice'&&d.basisMode==='matrix-object') {data.matrix=ids.get(d.matrixSourceId);if(!data.matrix)throw new Error('Missing matrix source in the experiment.');}
       if(kind==='voronoi') {data.lattice=ids.get(d.latticeSourceId);if(!data.lattice)throw new Error('Missing lattice source in the experiment.');data.point=add('point','point',{ambientDimension:n,position:d.latticePoint||d.center||Array(n).fill(0)},object.name+'_center');}
+      if(['fan','cone'].includes(kind)&&d.characterLatticeSourceId) {
+        data.characterLattice=ids.get(d.characterLatticeSourceId);
+        if(!data.characterLattice) throw new Error('Missing character lattice in the experiment.');
+      }
       if(kind==='fan') {
-        data.characterLattice=d.characterLatticeSourceId?ids.get(d.characterLatticeSourceId):'';
-        if(d.characterLatticeSourceId&&!data.characterLattice) throw new Error('Missing character lattice in the experiment.');
         if(d.constructionMode==='cone-list') {
           data.cones=(d.coneSourceIds||[]).map(id=>{const key=ids.get(id);if(!key)throw new Error('Missing fan cone in the experiment.');return key;});
           for(const c of d.cones||[]) {
@@ -298,6 +333,6 @@
     {id:'slicing-display',label:'Slice Viewport / Layers',engine:'slice',slicing:true,display:true,viewTypes:['slicing-scene','geometry-view'],marker:'screen-zoom',slots:[],light:true},
     {id:'slicing-debug',label:'Slice Diagnostics',engine:'slice',slicing:true,display:true,viewTypes:['slicing-scene','geometry-view'],marker:'debug-warnings',slots:[],light:true}
   ];
-  const api={kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,fitsFrame,references,readRef,refKeys,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
+  const api={kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,fitsFrame,references,readRef,refKeys,derivedDimension,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
   if(typeof module!=='undefined'&&module.exports) module.exports=api; else root.MathWorkspaceSlicing=api;
 }(typeof window!=='undefined'?window:globalThis));

@@ -186,6 +186,58 @@ html { scrollbar-gutter: stable; }
 }
 .workspace-control { box-sizing: border-box; width: 100%; min-width: 0; min-height: 29px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); color: var(--text); font-family: var(--ws-font-ui); font-size: var(--ws-text-md); }
 .workspace-code-control { font-family: var(--ws-font-code); font-size: var(--ws-text-sm); }
+[data-form-grammar='slicing'] .workspace-field {
+  grid-template-columns: var(--ws-inline-columns);
+}
+[data-form-grammar='slicing'] .input-label {
+  color: var(--muted);
+  font: 600 var(--ws-text-sm) var(--ws-font-ui);
+  letter-spacing: normal;
+  text-transform: none;
+}
+[data-form-grammar='slicing'] .workspace-object-reference {
+  display: grid;
+  grid-template-columns: var(--ws-inline-columns);
+  column-gap: var(--ws-inline-gap);
+}
+[data-form-grammar='slicing'] .workspace-object-reference:has(> :is(.btn, .workspace-dimension-hint):not([hidden])) {
+  grid-template-columns: var(--ws-inline-columns) auto;
+}
+[data-form-grammar='slicing'] .workspace-object-reference:has(> .btn ~ .btn) {
+  grid-template-columns: var(--ws-inline-columns) auto auto;
+}
+[data-form-grammar='slicing'] .workspace-object-reference > label {
+  grid-column: 1 / span 2;
+  grid-row: 1;
+  grid-template-columns: subgrid;
+  grid-template-rows: auto;
+}
+[data-form-grammar='slicing'] .workspace-object-reference > :is(.btn, .workspace-dimension-hint) { grid-row: 1; }
+[data-form-grammar='slicing'] .workspace-dimension-hint {
+  max-width: 16ch;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--ws-text-sm);
+}
+[data-form-grammar='slicing'] .workspace-object-native-inspector {
+  --ws-slice-label-col: var(--ws-label-col);
+  --ws-slice-stack-columns: var(--ws-inline-columns);
+  --ws-slice-stack-column: 2;
+  --ws-slice-column-gap: var(--ws-inline-gap);
+  --ws-slice-label-size: var(--ws-text-sm);
+  --ws-label-weight: 600;
+  --ws-label-transform: none;
+  --ws-label-tracking: normal;
+  --ws-slice-label-wrap: normal;
+}
+@media (max-width: 560px) {
+  [data-form-grammar='slicing'] .workspace-field { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+  [data-form-grammar='slicing'] .workspace-object-reference { --ws-inline-columns: minmax(0, 1fr); }
+  [data-form-grammar='slicing'] .workspace-object-reference > label { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); }
+  [data-form-grammar='slicing'] .workspace-object-reference > :is(.btn, .workspace-dimension-hint) { grid-row: 2; grid-column: -2; }
+  [data-form-grammar='slicing'] .workspace-object-reference > .btn:has(~ .btn) { grid-column: -3; }
+  [data-form-grammar='slicing'] .workspace-object-native-inspector { --ws-slice-stack-columns: 1fr; --ws-slice-stack-column: auto; }
+}
 .workspace-control:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .workspace-control:disabled { cursor: not-allowed; color: var(--muted); background: color-mix(in srgb, var(--bg) 75%, var(--surface)); }
 .workspace-reference-control { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--border); text-align: left; cursor: pointer; }

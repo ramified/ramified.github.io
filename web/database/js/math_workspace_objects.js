@@ -660,6 +660,7 @@
     }
     function inputFields(panel) {
       const definition = panel.definition, name = element('input', 'workspace-control workspace-code-control'); name.type = 'text'; name.setAttribute('aria-label', 'Asset name');
+      if (definition.slicing) name.classList.remove('workspace-code-control');
       panel.name = name; panel.controls.append(field('Name', name));
       listen(name, () => {
         const asset = get(panel.assetKey); if (!asset) return;
@@ -801,7 +802,24 @@
       const commit=patch=>{ const asset=get(panel.assetKey); if(asset) api.update(refOf(asset),{data:normalize(asset.kind,asset.type,{...asset.data,...patch})}); };
       if(kind!=='variety') {
         const n=element('input','workspace-control'); n.type='number'; n.min='2'; n.max='8'; n.step='1'; n.setAttribute('aria-label','Ambient dimension'); panel.dimension=n;
-        const row=element('div','workspace-object-reference'); row.append(field('Dimension',n),button('apply',()=>{const asset=get(panel.assetKey); if(asset) api.update(refOf(asset),{data:slicing.resize(asset,n.value)});},'Apply dimension to this asset')); panel.controls.append(row);
+        // Apply is the commit boundary, so keep the raw draft through blur and refresh.
+        const draft=panel.dimensionDraft={dirty:false,composing:false,assetKey:''};
+        n.addEventListener('input',()=>{draft.dirty=true;});
+        n.addEventListener('compositionstart',()=>{draft.composing=true;});
+        n.addEventListener('compositionend',()=>{draft.composing=false;draft.dirty=true;});
+        const apply=button('apply',()=>{
+          const asset=get(panel.assetKey);
+          if(!asset||n.readOnly||draft.composing) return;
+          const data=slicing.resize(asset,n.value);
+          draft.dirty=false;
+          api.update(refOf(asset),{data});
+          sync(n,data.ambientDimension);
+        },'Apply dimension to this asset');
+        const hint=element('span','workspace-dimension-hint');
+        hint.id=panel.id+'-dimension-source'; hint.hidden=true;
+        n.setAttribute('aria-describedby',hint.id);
+        panel.dimensionApply=apply; panel.dimensionHint=hint;
+        const row=element('div','workspace-object-reference'); row.append(field('Dimension',n),apply,hint); panel.controls.append(row);
       }
       if(kind==='polytope') {
         const type=element('select','workspace-control'); type.append(...slicing.subtypes.polytope.map(([v,t])=>new Option(t,v))); panel.slicingType=type;
@@ -811,7 +829,7 @@
         const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['dynkin','Lie root / weight lattice'],['lmfdb-field','Number field']].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
         mode.addEventListener('change',()=>commit({basisMode:mode.value})); panel.controls.append(field('Construction',mode));
       }
-      const specs=kind==='variety'?[slot('fan','Fan','fan',{optional:true}),slot('cone','Affine cone','cone',{optional:true})]:['roots','weyl','lattice'].includes(kind)?[lie(),...(kind==='lattice'?[slot('matrix','Basis matrix','matrix')]:[])]:kind==='voronoi'?[slot('lattice','Lattice','lattice'),slot('point','Cell center','point')]:kind==='fan'?[slot('characterLattice','Character lattice','lattice',{optional:true})]:[];
+      const specs=kind==='variety'?[slot('fan','Fan','fan',{optional:true}),slot('cone','Affine cone','cone',{optional:true})]:['roots','weyl','lattice'].includes(kind)?[lie(),...(kind==='lattice'?[slot('matrix','Basis matrix','matrix')]:[])]:kind==='voronoi'?[slot('lattice','Lattice','lattice'),slot('point','Cell center','point')]:['fan','cone'].includes(kind)?[slot('characterLattice','Character lattice','lattice',{optional:true,emptyLabel:'None'})]:[];
       specs.forEach(spec=>referenceControl(panel,spec,definition,()=>get(panel.assetKey)?.data[spec.id]||'',value=>commit({[spec.id]:value,...(kind==='variety'?{[spec.id==='fan'?'cone':'fan']:''}:{}),...(kind==='lattice'&&spec.id==='matrix'?{basisMode:'matrix-object'}:{})}),kind==='lattice'&&spec.id==='matrix'?{
         edit:()=>editMatrixAsset(latticeBasisMatrix(panel)),
         create:()=>{const asset=get(panel.assetKey);if(!asset)return;if(asset.data.basisMode==='matrix-input')latticeBasisMatrix(panel);else{const n=asset.data.ambientDimension,matrix=api.create('matrix',{data:normalize('matrix','matrix',{rows:n,cols:n,dataType:'real'})});commit({basisMode:'matrix-object',matrix:keyOf(matrix)});}}
@@ -823,9 +841,25 @@
       }
       if(kind==='cone'||kind==='fan') panel.controls.append(button('Create toric variety',()=>{const asset=get(panel.assetKey); if(!asset) return; const v=api.create('variety',{type:'toric',data:{[kind]:keyOf(asset),dimension:asset.data.ambientDimension}}); open('toric-variety-input',keyOf(v),'side');}));
     }
+    function dimensionHint(derived) {
+      if(derived.source==='cones') return derived.n==null?'Cone dimensions differ':'from cones';
+      const source=get(derived.sourceKey), name=source.plainName||source.name;
+      return derived.source==='lie'?`from ${name} (rank ${derived.n})`:`from ${name}`;
+    }
     function refreshSlicingInput(panel,asset) {
       panel.inputIssues=slicing.inputIssues(asset,snapshot.assets);
-      if(panel.dimension) sync(panel.dimension,asset.data.ambientDimension);
+      if(panel.dimension) {
+        const derived=slicing.derivedDimension(asset,snapshot.assets),draft=panel.dimensionDraft;
+        if(derived||panel.dimension.readOnly||draft.assetKey!==panel.assetKey) {
+          draft.assetKey=panel.assetKey;
+          draft.dirty=draft.composing=false;
+        }
+        panel.dimension.readOnly=!!derived;
+        panel.dimensionApply.hidden=!!derived;
+        panel.dimensionHint.hidden=!derived;
+        panel.dimensionHint.textContent=derived?dimensionHint(derived):'';
+        if(!draft.dirty&&!draft.composing) sync(panel.dimension,derived?.n??asset.data.ambientDimension);
+      }
       if(panel.slicingType) panel.slicingType.value=asset.type;
       if(panel.latticeMode) panel.latticeMode.value=asset.data.basisMode;
       if(panel.fanMode) panel.fanMode.value=asset.data.constructionMode;
@@ -1330,6 +1364,7 @@
       nextId = Math.max(nextId, Number(id.match(/\d+$/)[0]));
       const node = element('section', 'card workspace-object-panel workspace-assets-inspector-card'), head = element('div', 'card-head'), title = element('span', 'card-head-label', definition.label);
       node.dataset.objectPanel = id; node.dataset.panelType = type;
+      if (definition.input && definition.slicing) node.dataset.formGrammar = 'slicing';
       head.setAttribute('role', 'button'); head.tabIndex = 0; head.setAttribute('aria-expanded', 'true');
       const body = element('div', 'card-body workspace-card-form'), references = element('div', 'workspace-object-references'), controls = element('div', 'workspace-form-fields'), message = element('p', 'workspace-status'), renderArea = element('div', 'workspace-object-render-area'); message.setAttribute('role', 'status');
       if (type==='category-diagram') references.hidden=true;

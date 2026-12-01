@@ -1,0 +1,10 @@
+{
+  "name": "math-workspace-native-build",
+  "private": true,
+  "devDependencies": {
+    "acorn": "8.15.0",
+    "acorn-walk": "8.3.4",
+    "esbuild": "0.25.12",
+    "parse5": "7.3.0"
+  }
+}

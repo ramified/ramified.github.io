@@ -1635,6 +1635,48 @@
       const record=assetByKey(assetKey(instance.targetRef));if(record)instance.baseDefinition=assetInputDefinition(record);
     }
   }
+  function updateSlicingDimensions(record, next) {
+    const key = assetKey(record), affected = new Set([key]);
+    if (!['lie','matrix','roots','weyl','lattice','voronoi','cone','fan'].includes(next.kind)) return affected;
+    const oldData=record.data, data=next.data;
+    if (['rank','rows','cols','ambientDimension'].every(field=>oldData[field]===data[field])
+      && JSON.stringify(slicing.refKeys(record))===JSON.stringify(slicing.refKeys(next))) return affected;
+
+    const before = assetState.snapshot.assets;
+    const projected = before.map(asset => asset === record ? next : asset);
+    const index = new Map(projected.map((asset, i) => [assetKey(asset), i]));
+    const visited = new Set();
+    function reconcile(i) {
+      if (visited.has(i)) return;
+      visited.add(i);
+      const asset = projected[i];
+      if (!slicing.isAsset(asset) && asset.kind !== 'matrix') return;
+      // Resolve upstream dimensions first, including Lie-derived basis matrices.
+      for (const ref of slicing.refKeys(asset)) if (index.has(ref)) reconcile(index.get(ref));
+      const derived = slicing.derivedDimension(asset, projected);
+      if (derived?.n == null || derived.n === asset.data.ambientDimension) return;
+      const previous = slicing.derivedDimension(before[i], before);
+      if (derived.n === previous?.n && derived.sourceKey === previous.sourceKey) return;
+      try { projected[i] = { ...asset, data: slicing.resize(asset, derived.n) }; }
+      catch (_) { /* Keep the reference and coordinates. Slicing issues report the mismatch. */ }
+    }
+    projected.forEach((_, i) => reconcile(i));
+    next.data = projected[index.get(key)].data;
+    projected.forEach((asset, i) => {
+      const saved = before[i], assetId = assetKey(asset);
+      if (asset === saved || assetId === key) return;
+      const { name, type, data, dependencies } = asset;
+      Object.assign(saved, {
+        data, definition: assetDefinitionFor(asset.kind, type, data),
+        properties: invalidateDerivedAssetProperties(saved, asset),
+        fingerprint: JSON.stringify({ name, type, data, dependencies })
+      });
+      affected.add(assetId);
+      const input = assetInputInstanceForRef(assetRef(saved));
+      if (input && !input.dirty) input.draft = inputDraftFromRecord(saved);
+    });
+    return affected;
+  }
   function commitAssetInputCommand(command, options = {}) {
     const coordinator = options.coordinator || assetsCardState, refresh = options.refresh || ((snapshot, targetRef, affectedAssetKeys) => applyAssetSnapshot(snapshot, targetRef, { affectedAssetKeys }));
     if (!inputTaskMatches(command, coordinator)) return { committed: false, stale: true };
@@ -1647,11 +1689,13 @@
     }
     const next = { ...record, ...command.normalized };
     next.data=window.MathWorkspaceSheafModel.editedData(record,next.type,next.data);
+    const constructionChanged = next.data !== command.normalized.data;
     next.dependencies=assetDependencies(next.kind,next.type,next.data);
     if (inputSemanticValue(record) === inputSemanticValue(next)) {
       instance.dirty = false; instance.autosaveStatus = 'Saved'; instance.conflictState = null; instance.baseRevision = assetState.snapshot.revision;instance.baseDefinition=assetInputDefinition(record);
       return { committed: false, unchanged: true };
     }
+    const affectedAssetKeys = updateSlicingDimensions(record, next);
     const staged = {
       ...record, name: next.name, autoName: next.autoName, plainName: plainAssetName(next.name), kind: next.kind, type: next.type,
       typeLabel: ASSET_SUBTYPES[next.kind].find(([value]) => value === next.type)?.[1] || next.kind,
@@ -1660,7 +1704,7 @@
     };
     staged.fingerprint = JSON.stringify({ name: staged.name, type: staged.type, data: staged.data, dependencies: staged.dependencies, properties: staged.properties });
     Object.assign(record, staged);
-    if (next.data !== command.normalized.data) {
+    if (constructionChanged) {
       // Invalidation must also reach the draft: another Save or autosave must
       // not republish its old construction after the factors have committed.
       // Keep all editable raw values and their focused controls untouched.
@@ -1672,7 +1716,7 @@
     instance.dirty = false; instance.autosaveStatus = 'Saved'; instance.conflictState = null; instance.baseRevision = assetState.snapshot.revision;instance.baseDefinition=assetInputDefinition(record);
     rebaseCleanAssetInputInstances(assetState.snapshot.revision, coordinator);
     if (coordinator === assetsCardState && assetsCardState.slots.get('input').activeInstanceKey === instance.key) updateAssetsInputCardTitle(instance, staged.kind);
-    refresh(localAssetSnapshot(), command.targetRef, new Set([assetKey(command.targetRef)]));
+    refresh(localAssetSnapshot(), command.targetRef, affectedAssetKeys);
     return { committed: true, revision: assetState.snapshot.revision };
   }
   function resolveAssetInputConflict(instance,choice,options={}) {
@@ -2532,7 +2576,12 @@
   async function modifyAsset(asset) {
     if (!asset) return;
     const modifyType=window.MathWorkspaceObjects.capabilityFor(asset)?.modify;
-    if (modifyType) { const existing=objectWorkspace?.find(modifyType,assetKey(asset));if(existing)return objectWorkspace.reveal(existing);focusPaneBesideAssets(); return objectWorkspace?.open(modifyType, assetKey(asset), 'main'); }
+    if (modifyType) {
+      const existing = objectWorkspace?.find(modifyType, assetKey(asset));
+      const location = existing?.closed ? existing.lastLocation : existing?.location;
+      if (!existing || location === 'main') focusPaneBesideAssets();
+      return existing ? objectWorkspace.reveal(existing) : objectWorkspace?.open(modifyType, assetKey(asset), 'main');
+    }
     revealAssetsEditor();
     try {
       await assetRequest('select-for-modify', { ref: assetRef(asset) });
@@ -2676,15 +2725,16 @@
     const view=patch.view||presentation.split(record.kind,patch.data||{}).view;if(Object.keys(view).length)viewDefaults.set(assetKey(record),JSON.parse(JSON.stringify(view)));
     const next = { ...record, name, type, data, dependencies: assetDependencies(record.kind, type, data) };
     if (inputSemanticValue(next) === inputSemanticValue(record)) return record;
+    const affectedAssetKeys = updateSlicingDimensions(record, next);
     Object.assign(record, next, {
       plainName: plainAssetName(name), typeLabel: ASSET_SUBTYPES[record.kind].find(entry => entry[0] === type)?.[1] || type,
-      definition: assetDefinitionFor(record.kind, type, data), properties: invalidateDerivedAssetProperties(record, next)
+      definition: assetDefinitionFor(record.kind, type, next.data), properties: invalidateDerivedAssetProperties(record, next)
     });
-    record.fingerprint = JSON.stringify({ name, type, data, dependencies: record.dependencies });
+    record.fingerprint = JSON.stringify({ name, type, data: next.data, dependencies: record.dependencies });
     assetState.snapshot.revision += 1;
     const input = assetInputInstanceForRef(ref);
     if (input && !input.dirty) input.draft = inputDraftFromRecord(record);
-    applyAssetSnapshot(localAssetSnapshot(), ref, { affectedAssetKeys: new Set([assetKey(ref)]) });
+    applyAssetSnapshot(localAssetSnapshot(), ref, { affectedAssetKeys });
     return assetByKey(assetKey(ref));
   }
   function createObjectAsset(kind, options = {}) {

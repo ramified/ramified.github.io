@@ -13,6 +13,33 @@ assert(slicing.issues(voronoi,[voronoi,lattice]).some(s=>s.includes('Cell center
 assert.deepEqual(objects.contextFor({type:'slicing-scene',refs:{frame:'frame:f',nodes:['sphere:s','voronoi:v']}},[f,sphere,point,lattice,voronoi]).missing,[]);
 point.data.ambientDimension=2;assert(slicing.issues(voronoi,[voronoi,lattice,point]).some(s=>s.includes('same ambient dimension')));point.data.ambientDimension=3;
 const lie=asset('lie','g',{family:'A',rank:3},'simple'),matrix=asset('matrix','m',{rows:2,cols:2,construction:{lie:'lie:g',basis:'simple-roots'}});
+const lieSource={n:3,source:'lie',sourceKey:'lie:g'};
+for(const kind of ['roots','weyl','lattice']) {
+  const linked=asset(kind,'linked',{ambientDimension:4,lie:'lie:g',basisMode:'dynkin'});
+  assert.deepEqual(slicing.derivedDimension(linked,[lie]),lieSource);
+  assert.equal(slicing.derivedDimension(linked,[]),null);
+}
+assert.equal(slicing.derivedDimension(asset('roots','large',{lie:'lie:large'}),[asset('lie','large',{rank:9},'simple')]).n,9);
+const matrixLattice=asset('lattice','m',{basisMode:'matrix-object',matrix:'matrix:m'});
+assert.deepEqual(slicing.derivedDimension(matrixLattice,[matrix,lie]),{n:3,source:'matrix',sourceKey:'matrix:m'});
+assert.equal(slicing.derivedDimension(matrixLattice,[matrix]),null);
+assert.equal(slicing.derivedDimension(matrixLattice,[asset('matrix','m',{rows:2,cols:3})]),null);
+assert.equal(slicing.derivedDimension(matrixLattice,[asset('matrix','m',{rows:1,cols:1})]).n,1);
+assert.deepEqual(slicing.derivedDimension(voronoi,[lattice,point]),{n:3,source:'lattice',sourceKey:'lattice:l'});
+const cone=asset('cone','c',{ambientDimension:2}),cone2=asset('cone','d',{ambientDimension:2}),linkedCone=asset('cone','l',{ambientDimension:2,characterLattice:'lattice:l'});
+const tinyRay=asset('cone','tiny',{ambientDimension:3,generators:[{coordinates:['1','0','1/10000000000000']}]});
+assert.throws(()=>slicing.resize(tinyRay,2),/nonzero coordinates/,'resizing preserves even tiny rational ray coordinates');
+const fan=asset('fan','f',{constructionMode:'cone-list',cones:['cone:c','cone:d']});
+assert.deepEqual(slicing.derivedDimension(fan,[cone,cone2]),{n:2,source:'cones',sourceKey:'cone:c,cone:d'});
+assert.equal(slicing.derivedDimension(fan,[cone]),null);
+assert.equal(slicing.derivedDimension(fan,[cone,asset('cone','d',{ambientDimension:3})]).n,null);
+for(const linked of [linkedCone,asset('fan','l',{characterLattice:'lattice:l'}),{...fan,data:{...fan.data,characterLattice:'lattice:l'}}]) {
+  assert.deepEqual(slicing.derivedDimension(linked,[lattice,cone,cone2]),{n:3,source:'lattice',sourceKey:'lattice:l'});
+  assert(slicing.refKeys(linked).includes('lattice:l'));
+}
+for(const free of [f,sphere,point,lattice,cone,asset('fan','preset',{}),asset('fan','empty',{constructionMode:'cone-list'}),asset('lattice','number',{basisMode:'lmfdb-field'}),asset('formula','free',{}),asset('tropical','free',{})]) {
+  assert.equal(slicing.derivedDimension(free,[lie,lattice,cone]),null,free.kind);
+}
 slicing.setKernel((action,{lie})=>{assert.equal(action,'lie-matrix');return slicing.identity(lie.rank);});
 assert.equal(slicing.materialize(matrix,[matrix,lie]).data.rows,3);
 assert.deepEqual(slicing.issues(matrix,[matrix,lie]),[],'generated matrix dimensions follow the Lie type');
@@ -46,4 +73,4 @@ assert.throws(()=>slicing.prepareImport({...graph,objects:[...graph.objects,grap
 assert.throws(()=>slicing.prepareImport({...graph,objects:[{id:'r',data:{objectType:'root-set',dynkinSourceId:'missing'}}]},objects.normalize),/Missing Lie/);
 assert.equal(slicing.normalize('frame','frame',{ambientDimension:9,position:Array(9).fill(0),basis:slicing.identity(9)}).basis.length,9);
 assert(slicing.issues(asset('frame','large',{ambientDimension:9}),[asset('frame','large',{ambientDimension:9})]).some(s=>s.includes('2–8')));
-console.log('math_workspace_slicing_test: complete frames, strict dimensions, derived matrices and linked legacy graph migration passed');
+console.log('math_workspace_slicing_test: complete frames, strict and derived dimensions, and linked legacy graph migration passed');

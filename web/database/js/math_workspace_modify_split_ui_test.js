@@ -32,7 +32,7 @@ async function run(){
     await read(()=>{window.property=panels.open('weight','','side',{refs:{lambda:key(y),lie:key(g)}});property.node.querySelector('[aria-label="Edit Lie type"]').click();});
     assert.equal(await read(()=>assetsPane()),await read(()=>swappedPane));
     assert(await read(()=>[...panels.panels.values()].some(p=>p.definition.id==='lie-input'&&p.node.getClientRects().length&&p.node.closest('[data-pane]')?.dataset.pane!==assetsPane())));
-    await read(()=>{const backup=panels.exportText('workspace');panels.importText('workspace',backup);});
+    await read(()=>panels.importText('workspace',panels.exportText('workspace')));
     assert.equal(await read(()=>assetsPane()),await read(()=>swappedPane));
     assert.equal(await read(()=>document.getElementById('workspace-canvas-panes').dataset.split),'true');
     // Assets in the sidebar is already visible beside the editor.
