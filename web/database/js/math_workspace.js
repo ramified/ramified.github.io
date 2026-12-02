@@ -906,7 +906,55 @@
   const texPlainName = (value) => String(value || '').replace(/\\(?:mathcal|mathfrak|mathbf|mathrm|operatorname)\s*\{([^}]*)\}/g, '$1').replace(/[{}$\\]/g, '').replace(/[_^]/g, ' ').replace(/\s+/g, ' ').trim();
   // Display text for titles and menus: TeX Greek letters become the glyphs MathJax shows in Assets ("\Delta" → "Δ").
   const TEX_GREEK = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ', varrho: 'ϱ', sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'ϕ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω', ell: 'ℓ' };
-  const plainAssetName = (value) => texPlainName(String(value || '').replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, command) => TEX_GREEK[command] || match));
+  const FRAKTUR_EXCEPTIONS = { C: 'ℭ', H: 'ℌ', I: 'ℑ', R: 'ℜ', Z: 'ℨ' };
+  const SUBSCRIPT_NAME_CHARACTERS = {
+    '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
+    a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ',
+    o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ', ə: 'ₔ',
+    β: 'ᵦ', γ: 'ᵧ', ρ: 'ᵨ', φ: 'ᵩ', ϕ: 'ᵩ', χ: 'ᵪ'
+  };
+  const SUBSCRIPT_NAME_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+  const SUPERSCRIPT_NAME_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+
+  function displayAssetNameScripts(text) {
+    const scripts = /(?<!\\)([_^])\s*(\{|[\p{L}\p{N}+=()-]+)/gu;
+    let result = '', start = 0;
+    for (let match; (match = scripts.exec(text));) {
+      const [, marker, token] = match;
+      let group = token;
+      if (token === '{') {
+        const contentStart = scripts.lastIndex;
+        let depth = 1, end = contentStart;
+        for (; end < text.length && depth; end += 1) {
+          if (text[end] === '\\') end += 1;
+          else if (text[end] === '{') depth += 1;
+          else if (text[end] === '}') depth -= 1;
+        }
+        if (depth) break;
+        group = text.slice(contentStart, end - 1);
+        scripts.lastIndex = end;
+      }
+      const digits = marker === '_' ? SUBSCRIPT_NAME_DIGITS : SUPERSCRIPT_NAME_DIGITS;
+      const glyphs = Array.from(group, char => /[0-9]/.test(char) ? digits[Number(char)]
+        : marker === '_' ? SUBSCRIPT_NAME_CHARACTERS[char] : undefined);
+      result += text.slice(start, match.index);
+      result += glyphs.length && glyphs.every(Boolean) ? glyphs.join('') : text.slice(match.index, scripts.lastIndex);
+      start = scripts.lastIndex;
+    }
+    return result + text.slice(start);
+  }
+
+  function plainAssetName(value, { fraktur = true, scripts = fraktur } = {}) {
+    let text = String(value || '').replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, command) => TEX_GREEK[command] || match);
+    if (fraktur) {
+      text = text.replace(/\\mathfrak\s*\{([^{}]*)\}/g, (_, letters) => letters.replace(/[A-Za-z]/g, letter => {
+        const code = letter.charCodeAt(0);
+        return FRAKTUR_EXCEPTIONS[letter] || String.fromCodePoint(code < 97 ? 0x1d504 + code - 65 : 0x1d51e + code - 97);
+      }));
+    }
+    if (scripts) text = displayAssetNameScripts(text);
+    return texPlainName(text);
+  }
   // Uniqueness keeps comparing the TeX spelling, so existing names do not start colliding or splitting.
   const canonicalAssetName = (value) => texPlainName(value).toLocaleLowerCase().replace(/\s+/g, '');
   const cloneAssetProperties = (properties) => properties ? JSON.parse(JSON.stringify(properties)) : {};
@@ -1961,16 +2009,20 @@
     control.addEventListener('dragleave', () => markReferenceDrop(control, ''));
     control.addEventListener('drop', (event) => { const { spec, key, result } = dragResult(event); if (!result.allowed) { markReferenceDrop(control, 'invalid'); return; } event.preventDefault(); markReferenceDrop(control, ''); chooseAssetReference(control, spec, key); });
   }
-  function assetDefinitionFor(kind, type, data) {
+  function assetDefinitionFor(kind, type, data, { scripts = false } = {}) {
+    const referenceName = key => {
+      const asset = assetByKey(key);
+      return asset && (scripts ? asset.plainName : plainAssetName(asset.name, { scripts: false }));
+    };
     if(kind==='filtration')return 'Filtration · '+data.objects.length+' terms · '+data.direction+' from '+data.startDegree;
     if(kind==='complex')return 'Complex · '+data.objects.length+' terms · '+data.direction+' from '+data.startDegree;
-    if(kind==='field-extension')return (assetByKey(data.target)?.plainName||data.generator)+' / '+(assetByKey(data.base)?.plainName||'Choose base field')+' · '+data.polynomial;
+    if(kind==='field-extension')return (referenceName(data.target)||data.generator)+' / '+(referenceName(data.base)||'Choose base field')+' · '+data.polynomial;
     if(kind==='mosaic-space')return data.rows+' × '+data.cols+' · '+data.lattice+' · '+data.boundary;
     // Show referenced assets by their display names, never by internal keys such as "mosaic-space:M8".
-    if(kind==='mosaic-diagram')return (data.diagramType==='dual'?'Dual graph':'Knot / link')+' on '+(assetByKey(data.space)?.plainName||'Choose mosaic space');
-    if(kind==='knot')return data.pd.length+' crossings · '+data.circles+' crossing-free circles'+(data.source?' · follows '+(assetByKey(data.source)?.plainName||'a removed source'):' · independent');
-    if(kind==='dual-graph')return data.genera.length+' vertices · '+data.edges.length+' edges'+(data.source?' · follows '+(assetByKey(data.source)?.plainName||'a removed source'):' · independent');
-    if (kind === 'number') return (data.hasValue?data.value:'Symbolic number')+' · '+(assetByKey(data.field)?.plainName||'Ring');
+    if(kind==='mosaic-diagram')return (data.diagramType==='dual'?'Dual graph':'Knot / link')+' on '+(referenceName(data.space)||'Choose mosaic space');
+    if(kind==='knot')return data.pd.length+' crossings · '+data.circles+' crossing-free circles'+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):' · independent');
+    if(kind==='dual-graph')return data.genera.length+' vertices · '+data.edges.length+' edges'+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):' · independent');
+    if (kind === 'number') return (data.hasValue?data.value:'Symbolic number')+' · '+(referenceName(data.field)||'Ring');
     if (kind === 'field') return window.MathWorkspaceObjects.fieldLabel(data);
     if (slicing?.isAsset({kind,type})) return kind === 'frame' ? 'Point and full basis in R^'+data.ambientDimension : kind === 'variety' ? 'Toric variety · '+(data.fan?'fan':'affine cone') : (slicing.labels[kind]||kind)+' in R^'+data.ambientDimension;
     if (kind === 'dynkin') return (data.lie || 'Choose Lie type') + ' · vertices ' + data.vertices.join(', ') + (data.quiver ? ' · quiver' : '');
@@ -1984,11 +2036,19 @@
       if (type === 'projective') return `Projective space of dimension ${data.dimension || 0}`;
       if (type === 'grassmannian') return `Gr(${data.r || '?'}, ${data.n || '?'})`;
       if (type === 'complete-intersection') return `Complete intersection of degrees ${data.degrees || '—'} in ℙ^${data.ambientDimension || '?'}`;
-      if (type === 'curve') { const parameter = window.MathWorkspaceNumbers.input(data, window.MathWorkspaceNumbers.references(kind,type)[0]); return `Curve of genus ${parameter.kind === 'literal' ? parameter.value : assetByKey(parameter.ref)?.plainName || '?'}`; }
+      if (type === 'curve') { const parameter = window.MathWorkspaceNumbers.input(data, window.MathWorkspaceNumbers.references(kind,type)[0]); return `Curve of genus ${parameter.kind === 'literal' ? parameter.value : referenceName(parameter.ref) || '?'}`; }
       return `${ASSET_SUBTYPES.variety.find(([value]) => value === type)?.[1] || 'Variety'} · dimension ${type === 'point' ? 0 : data.dimension || '?'}`;
     }
     if (kind === 'sheaf') return `${ASSET_SUBTYPES.sheaf.find(([value]) => value === type)?.[1] || 'Sheaf'} on ${data.base ? data.base.split(':')[1] : 'a variety'}`;
     return `${ASSET_SUBTYPES.map.find(([value]) => value === type)?.[1] || 'Map'}: ${data.domain ? data.domain.split(':')[1] : '?'} → ${data.codomain ? data.codomain.split(':')[1] : '?'}`;
+  }
+  function assetDisplayDefinition(asset) {
+    const { kind, type, data, definition, typeLabel } = asset;
+    // Workspace backups include the stored definition, which uses the legacy spelling.
+    if (NAMED_REFERENCE_DEFINITION_KINDS.has(kind) || kind === 'variety' && type === 'curve') {
+      return assetDefinitionFor(kind, type, data, { scripts: true });
+    }
+    return definition || typeLabel;
   }
   function saveAssetsEditor(event) {
     event.preventDefault(); const form = editorForm();
@@ -2414,7 +2474,7 @@
     entries.sort((left, right) => {
       const lm = assetState.metadata.get(assetKey(left)) || {}, rm = assetState.metadata.get(assetKey(right)) || {};
       let compared = 0;
-      if (assetState.sort === 'name') compared = collator.compare(left.plainName || left.name, right.plainName || right.name);
+      if (assetState.sort === 'name') compared = collator.compare(plainAssetName(left.name, { fraktur: false }) || left.name, plainAssetName(right.name, { fraktur: false }) || right.name);
       else if (assetState.sort === 'type') compared = collator.compare(left.typeLabel, right.typeLabel);
       else if (assetState.sort === 'modified') compared = (lm.modifiedAt || 0) - (rm.modifiedAt || 0);
       else compared = (lm.order || 0) - (rm.order || 0);
@@ -2446,7 +2506,7 @@
     const icon = window.MathWorkspaceAssetIcons.render(asset, assetByKey);
     const name = Object.assign(document.createElement('span'), { className: 'workspace-asset-name', title: asset.name, textContent: `\\(${asset.name}\\)` });
     const type = Object.assign(document.createElement('span'), { className: 'workspace-asset-type', textContent: asset.typeLabel + (asset.isDefault ? ' · Default' : '') });
-    const definition = Object.assign(document.createElement('span'), { className: 'workspace-asset-definition', textContent: asset.definition || asset.typeLabel });
+    const definition = Object.assign(document.createElement('span'), { className: 'workspace-asset-definition', textContent: assetDisplayDefinition(asset) });
     const modified = Object.assign(document.createElement('time'), { className: 'workspace-asset-modified', textContent: formatAssetTime(meta.modifiedAt) });
     if (assetState.renameKey === key) {
       const input = Object.assign(document.createElement('input'), { className: 'workspace-asset-rename', value: asset.name }); input.setAttribute('aria-label', `Rename ${asset.plainName || asset.name}`);
@@ -2459,7 +2519,7 @@
     item.addEventListener('dragstart', (event) => {
       assetState.draggedAssetKey = key;
       event.dataTransfer?.setData(ASSET_DRAG_TYPE, JSON.stringify(assetRef(asset)));
-      event.dataTransfer?.setData('text/plain', asset.plainName || asset.name);
+      event.dataTransfer?.setData('text/plain', plainAssetName(asset.name, { fraktur: false }) || asset.name);
       if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy';
     });
     item.addEventListener('dragend', () => { assetState.draggedAssetKey = ''; document.querySelectorAll('[data-drop-state]').forEach((target) => { delete target.dataset.dropState; }); });
@@ -2915,7 +2975,7 @@
   function initialiseObjectPanels() {
     if (!window.MathWorkspaceObjects) return;
     objectWorkspace = window.MathWorkspaceObjects.mount({
-      snapshot: localAssetSnapshot, viewDefaults: viewDefaultsFor, create: createObjectAsset, update: updateObjectAsset, commitSheafGraph, ensureDefault: ensureDefaultDependency, publishDefaults: () => applyAssetSnapshot(localAssetSnapshot()), importCategoryGraph, importRootObject, importSlicing, importNumberAsset, captureWorkspace, restoreWorkspace, importAsset: (ref, value) => {
+      snapshot: localAssetSnapshot, displayDefinition: assetDisplayDefinition, viewDefaults: viewDefaultsFor, create: createObjectAsset, update: updateObjectAsset, commitSheafGraph, ensureDefault: ensureDefaultDependency, publishDefaults: () => applyAssetSnapshot(localAssetSnapshot()), importCategoryGraph, importRootObject, importSlicing, importNumberAsset, captureWorkspace, restoreWorkspace, importAsset: (ref, value) => {
         if (!ASSET_SUBTYPES[ref.kind]?.some(([type]) => type === value.type)) throw new Error('Unsupported object subtype.');
         return updateObjectAsset(ref, { type: value.type, data: value.data });
       }, status, closePicker: closeCardPicker, ioChanged: updateImportExport,
@@ -3167,7 +3227,8 @@
     const savedSplit = splitView && !!panes.primary && !!panes.secondary && panes.primary !== panes.secondary;
     if (!savedSplit) { panes.primary = panes.primary || panes.secondary || tabs[0] || ''; panes.secondary = ''; }
     return window.MathWorkspaceIO.clone({
-      schema: window.MathWorkspaceIO.schema, version: 1, assets: localAssetSnapshot().assets,
+      schema: window.MathWorkspaceIO.schema, version: 1,
+      assets: localAssetSnapshot().assets.map(asset => ({ ...asset, plainName: plainAssetName(asset.name, { fraktur: false }) })),
       panels: objectWorkspace.capturePanels(),
       calculators: legacyCalculatorSnapshots,
       assetCards: { slots, instances, activeInputInstanceKey: assetState.activeInputInstanceKey, editorMode: assetState.editorMode,

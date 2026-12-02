@@ -858,6 +858,167 @@
       font-size: var(--ws-text-xs, 0.7rem);
     }
 
+    .workspace-native-content > .workspace-slicing-modify {
+      padding-block: 0;
+    }
+
+    .workspace-slicing-modify .slice-row:has(> #object-params:empty),
+    .workspace-slicing-modify .slice-direct-vector > .slice-tuple-punctuation,
+    .workspace-slicing-modify .slice-direct-vector > :first-child > .slice-tuple-punctuation {
+      display: none;
+    }
+
+    .workspace-slicing-modify .slice-row {
+      align-items: first baseline;
+    }
+
+    .workspace-slicing-modify .slice-row:has(> .slice-control-line > .slice-inline-check:first-child) {
+      align-items: center;
+    }
+
+    .workspace-slicing-modify .slice-param-pack:has(.slice-param-pack > input[type="range"]) {
+      display: grid;
+      width: 100%;
+      justify-items: start;
+    }
+
+    .workspace-slicing-modify .slice-param-pack:has(> input[type="range"]):has(> .slice-param-number),
+    .workspace-slicing-modify .slice-motion-pack {
+      display: grid;
+      align-items: center;
+      width: 100%;
+      grid-template-columns: max-content minmax(0, 1fr) auto;
+    }
+
+    .workspace-slicing-modify .slice-param-pack:has(> input[type="range"]) > select {
+      grid-column: 1 / -1;
+      justify-self: start;
+    }
+
+    .workspace-slicing-modify :is(.slice-param-pack, .slice-motion-pack) > input[type="range"] {
+      width: 100%;
+      min-width: 0;
+    }
+
+    .workspace-slicing-modify .slice-param-pack > span:not(.slice-param-pack) {
+      font-family: var(--ws-font-ui, inherit);
+    }
+
+    .workspace-slicing-modify .slice-motion-pack {
+      grid-template-columns: 5ch minmax(0, 1fr) 5ch;
+    }
+
+    .workspace-slicing-modify .slice-motion-value {
+      min-width: 0;
+      text-align: left;
+    }
+
+    .workspace-slicing-modify .slice-toric-ray-head > *,
+    .workspace-slicing-modify .slice-toric-coordinate {
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .workspace-slicing-modify #direction-controls,
+    .workspace-slicing-modify .slice-direction-family {
+      display: grid;
+      gap: 4px;
+    }
+
+    .workspace-slicing-modify .slice-direction-family {
+      grid-template-columns: repeat(auto-fit, minmax(28px, 1fr));
+    }
+
+    .workspace-slicing-modify .slice-direction-family > button {
+      min-width: 28px;
+      padding-inline: 3px;
+    }
+
+    .workspace-slicing-modify :is(#toric-cone-validation, #toric-fan-validation) .slice-info-row {
+      grid-template-columns: var(--ws-slice-stack-columns);
+      column-gap: var(--ws-slice-column-gap);
+    }
+
+    .workspace-slicing-modify :is(#toric-cone-validation, #toric-fan-validation) .slice-info-label {
+      font-size: var(--ws-slice-label-size);
+      font-weight: var(--ws-label-weight);
+      white-space: var(--ws-slice-label-wrap);
+    }
+
+    .workspace-slicing-modify .slice-direct-panel {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .workspace-slicing-modify .slice-direct-vector {
+      display: grid;
+      container: slice-coordinates / inline-size;
+    }
+
+    .workspace-slicing-modify .slice-direct-position-list {
+      --slice-delimiter-width: 6px;
+      --slice-delimiter-clearance: 3px;
+      position: relative;
+      display: grid;
+      column-gap: 7px;
+      row-gap: 6px;
+      padding-inline: calc(var(--slice-delimiter-width) + var(--slice-delimiter-clearance));
+      grid-template-columns: repeat(min(var(--slice-tuple-columns), var(--slice-tuple-limit, 4)), minmax(0, 1fr));
+    }
+
+    .workspace-slicing-modify .slice-direct-position-list > label {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 0;
+      align-items: baseline;
+      gap: 0;
+      font: inherit;
+      color: inherit;
+    }
+
+    .workspace-slicing-modify .slice-direct-position-list > label > .slice-tuple-punctuation {
+      position: relative;
+      top: 6px;
+    }
+
+    .workspace-slicing-modify .slice-tuple-delimiter {
+      position: absolute;
+      inset-block: -3px;
+      width: var(--slice-delimiter-width);
+      height: calc(100% + 6px);
+      fill: none;
+      stroke: currentColor;
+      pointer-events: none;
+    }
+
+    .workspace-slicing-modify .slice-tuple-open {
+      inset-inline-start: 0;
+    }
+
+    .workspace-slicing-modify .slice-tuple-close {
+      inset-inline-end: 0;
+      transform: scaleX(-1);
+    }
+
+    .workspace-slicing-modify .slice-direct-position-list .slice-coordinate-input {
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+    }
+
+    /* Four 40px inputs, three 7px gaps and two 9px delimiter gutters. */
+    @container slice-coordinates (width < 199px) {
+      .workspace-slicing-modify .slice-direct-position-list:has(> label:nth-of-type(4)) {
+        --slice-tuple-limit: 2;
+      }
+    }
+
+    /* Three 40px inputs, two 7px gaps and two 9px delimiter gutters. */
+    @container slice-coordinates (width < 152px) {
+      .workspace-slicing-modify .slice-direct-position-list {
+        --slice-tuple-limit: 2;
+      }
+    }
+
     .slice-direct-frame-row {
       display: grid;
       grid-template-columns: minmax(0, 1fr) max-content;
@@ -896,6 +1057,47 @@
       min-height: 28px;
       padding: 3px 4px;
       text-align: center;
+    }
+
+    .workspace-slicing-modify #direct-frame-grid {
+      min-width: 0;
+      grid-template-columns: 24px repeat(var(--slice-frame-dimension), minmax(40px, 1fr));
+    }
+
+    .workspace-slicing-modify #direct-frame-grid > .slice-direct-matrix-cell {
+      box-sizing: border-box;
+      min-width: 0;
+      width: 100%;
+    }
+
+    .workspace-slicing-modify .slice-direct-panel:has([data-direct-frame-column="4"]) {
+      grid-column: 1 / -1;
+      grid-row: var(--ws-slice-stack-row, 2);
+      grid-template-columns: subgrid;
+    }
+
+    .workspace-slicing-modify .slice-row.stack:has([data-direct-frame-column="4"]) > .slice-row-label {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .workspace-slicing-modify .slice-direct-panel:has([data-direct-frame-column="4"]) > *,
+    .workspace-slicing-modify .slice-direct-panel:has([data-direct-frame-column="4"]) .slice-button-line {
+      grid-column: var(--ws-slice-stack-column, auto);
+    }
+
+    .workspace-slicing-modify .slice-direct-panel:has([data-direct-frame-column="4"]) > [data-direct-input-mode-panel="manual"]:not([hidden]) {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+    }
+
+    .workspace-slicing-modify #direct-frame-grid:has([data-direct-frame-column="4"]) {
+      grid-template-columns: 24px repeat(var(--slice-frame-dimension), minmax(32px, 1fr));
+    }
+
+    .workspace-slicing-modify .slice-direct-panel:has([data-direct-frame-column="4"]) .slice-direct-matrix-wrap {
+      grid-column: 1 / -1;
     }
 
     #direct-frame-import {
@@ -1409,9 +1611,9 @@
               </div>
 
               <div class="slice-direct-vector" aria-label="Direct position vector">
-                <span>p = (</span>
+                <span><span id="direct-position-label">p =</span><span class="slice-tuple-punctuation"> (</span></span>
                 <span id="direct-position-inputs" class="slice-direct-position-list"></span>
-                <span>)</span>
+                <span class="slice-tuple-punctuation">)</span>
               </div>
 
               <div class="slice-direct-mode-panel" data-direct-input-mode-panel="manual">

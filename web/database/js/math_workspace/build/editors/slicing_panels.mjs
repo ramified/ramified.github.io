@@ -255,6 +255,7 @@ function __sliceView(value) {
   return {viewport:{...state.viewport},layers:[...__sliceLayers.entries()],context:__sliceSnapshot,ref:__sliceRef,binding:__sliceBinding};
 }
 __editor.setAssetAdapter({
+  mathReady: queueMathTypeset,
   panel(config) {
     __panelConfig=config;state.autoSchmidt=false;
     __panelStyle('[data-import-export-trigger]{display:none!important}#toric-cone-tabs,#toric-fan-tabs{display:none!important}.workspace-object-content .slice-row:has(#source-mode-controls),.workspace-object-content .slice-row:has(#source-add-object),.workspace-object-content .slice-row:has(#object-name),.workspace-object-content .slice-row:has(#object-select){display:none!important}');
@@ -280,7 +281,19 @@ __editor.setAssetAdapter({
         const style=document.createElement('style');style.textContent='.workspace-object-content .slice-row:has(#object-select){display:flex!important}#object-delete,#object-export{display:none!important}';__editor.inspectorShadow.append(style);
       }
     }
-    if(card) {__showCard(card);if(config.mode==='input')__editor.mountObjectSurfaces({modify:[card.querySelector('.card-body')]});}
+    if(card) {
+      __showCard(card);
+      if(config.mode==='input') {
+        const body=card.querySelector('.card-body');
+        body.classList.add('workspace-slicing-modify');
+        if(config.assetKind==='frame') {
+          rebuildDirectionButtons();
+          rebuildDirectPositionInputs();
+          rebuildDirectFrameGrid();
+        }
+        __editor.mountObjectSurfaces({modify:[body]});
+      }
+    }
     if(config.mode==='scene') {
       const group=(title,key)=>{const node=document.createElement('div');node.className='workspace-scene-control-group';node.dataset.sceneControlGroup=key;node.setAttribute('role','group');node.setAttribute('aria-label',title);const heading=document.createElement('strong');heading.textContent=title;node.append(heading);return node;};
       const view=group('View','view');

@@ -1,0 +1,5 @@
+Implemented the slicing Modify layout task and verified it at 360 px. Coordinate tuples retain their punctuation, Frame direction buttons recover their subscripts when MathJax loads late, and the draft suite covers Gomoku and Go on the live page.
+
+- **Files changed** — Slicing source and adapter, shared editor runtime, generated bundles and cache queries, two UI tests, and divergence notes. [Full file list and raw test output](/C:/Users/bbh8149/xiaoxiang_zhou/structured/github/ramified.github.io/web/database/implement_plan/tasks/2026-12-02-slicing-modify-layout-leftovers.md.report.md)
+- **Tests** — All six requested suites, the builder’s `--check`, and `git diff --check` passed. The late-MathJax test used a controlled renderer. `git status --short -- archive/` returned no entries. No commit was made.
+- **Open issues** — One Edge test profile remains in Windows Temp after the default launch stalled. The execution policy blocked its cleanup.

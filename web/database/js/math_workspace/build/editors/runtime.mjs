@@ -133,7 +133,13 @@ export function createEditorContext(host,definition,{id,onChange=()=>{},onError=
     return target[key];
   }}):null;
   let mathApi=wrapMath(realWindow.MathJax);
-  const mathReady=()=>{if(disposed||mathApi)return;mathApi=wrapMath(realWindow.MathJax);mathApi?.typesetPromise([body,inspectorBody].filter(Boolean)).catch(error);};
+  const mathReady=()=>{
+    if(disposed||mathApi)return;
+    mathApi=wrapMath(realWindow.MathJax);
+    if(!mathApi)return;
+    if(assetAdapter?.mathReady)assetAdapter.mathReady();
+    else mathApi.typesetPromise([body,inspectorBody].filter(Boolean)).catch(error);
+  };
   realWindow.addEventListener('workspace-mathjax-ready',mathReady);
   disposal.push(()=>realWindow.removeEventListener('workspace-mathjax-ready',mathReady));
   const localStorageMap=new Map(Object.entries(snapshot?.storage||{}));

@@ -1722,8 +1722,32 @@
   }
 
   function appendRationalTupleInputs(container, values, options = {}) {
+    container.style.setProperty("--slice-tuple-columns", String(values.length));
+    function punctuation(symbol) {
+      const span = document.createElement("span");
+      span.className = "slice-tuple-punctuation";
+      span.setAttribute("aria-hidden", "true");
+      span.textContent = symbol;
+      return span;
+    }
+    function delimiter(side) {
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("class", `slice-tuple-delimiter slice-tuple-${side}`);
+      svg.setAttribute("viewBox", "0 0 6 36");
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("focusable", "false");
+      const path = document.createElementNS(svgNS, "path");
+      path.setAttribute("d", "M5 1 C-0.5 9 -0.5 27 5 35");
+      path.setAttribute("stroke-width", "1.5");
+      path.setAttribute("vector-effect", "non-scaling-stroke");
+      svg.append(path);
+      return svg;
+    }
+    if (options.compact) container.append(delimiter("open"));
     values.forEach((value, index) => {
-      if (index > 0) container.append(document.createTextNode(", "));
+      if (!options.compact && index > 0) container.append(punctuation(", "));
       const label = document.createElement("label");
       label.className = options.labelClassName || "slice-param-vector";
       const input = document.createElement("input");
@@ -1743,14 +1767,21 @@
         onInvalid: options.onInvalid,
       });
       label.append(input);
+      if (options.compact && index < values.length - 1) label.append(punctuation(","));
       container.append(label);
     });
+    if (options.compact) container.append(delimiter("close"));
   }
 
   function buildRationalMatrixGrid(grid, options = {}) {
     const n = options.dimension || state.ambientDim;
     grid.innerHTML = "";
-    grid.style.gridTemplateColumns = `${options.rowLabelWidth || 32}px repeat(${n}, ${options.cellWidth || 58}px)`;
+    if (options.fluid) {
+      grid.style.gridTemplateColumns = "";
+      grid.style.setProperty("--slice-frame-dimension", String(n));
+    } else {
+      grid.style.gridTemplateColumns = `${options.rowLabelWidth || 32}px repeat(${n}, ${options.cellWidth || 58}px)`;
+    }
     const corner = document.createElement("span");
     corner.className = options.labelClassName || "slice-direct-matrix-label";
     corner.textContent = "";
@@ -2781,6 +2812,7 @@
     if (!container) return;
     container.innerHTML = "";
     appendRationalTupleInputs(container, resizeVector(state.p, state.ambientDim), {
+      compact: !!container.closest(".workspace-slicing-modify"),
       labelClassName: "slice-param-vector",
       inputClassName: "slice-input slice-coordinate-input",
       datasetName: "directPositionIndex",
@@ -2802,6 +2834,7 @@
     if (!grid) return;
     buildRationalMatrixGrid(grid, {
       dimension: state.ambientDim,
+      fluid: !!grid.closest(".workspace-slicing-modify"),
       rowDataset: "directFrameRow",
       columnDataset: "directFrameColumn",
       rowLabel: (row) => ({ plain: `e${row + 1}`, tex: `e_{${row + 1}}` }),
@@ -5693,11 +5726,17 @@
     const tuple = document.createElement("div");
     tuple.className = "slice-direct-vector";
     const prefix = document.createElement("span");
-    setMathText(prefix, `${label} = (`, `${labelToTex(label)}=(`);
+    const equation = document.createElement("span");
+    setMathText(equation, `${label} =`, `${labelToTex(label)}=`);
+    const opening = document.createElement("span");
+    opening.className = "slice-tuple-punctuation";
+    opening.textContent = " (";
+    prefix.append(equation, opening);
     tuple.append(prefix);
     const tupleInputs = document.createElement("span");
     tupleInputs.className = "slice-direct-position-list";
     appendRationalTupleInputs(tupleInputs, data[fieldKey], {
+      compact: !!$("object-params")?.closest(".workspace-slicing-modify"),
       labelClassName: "slice-param-vector",
       inputClassName: "slice-input slice-coordinate-input",
       datasetName: `${fieldKey}Coordinate`,
@@ -5716,6 +5755,7 @@
     });
     tuple.append(tupleInputs);
     const suffix = document.createElement("span");
+    suffix.className = "slice-tuple-punctuation";
     setMathText(suffix, ")", ")");
     tuple.append(suffix);
     manualPane.append(tuple);
@@ -7575,22 +7615,30 @@
   function rebuildDirectionButtons() {
     const container = $("direction-controls");
     container.innerHTML = "";
+    const compact = !!container.closest(".workspace-slicing-modify");
     const makeButton = (basis, index) => {
-      const label = `${basis === "ambient" ? "e" : "v"}${index + 1}`;
+      const letter = basis === "ambient" ? "e" : "v";
+      const label = `${letter}${index + 1}`;
       const button = document.createElement("button");
       button.className = "slice-segment";
       button.type = "button";
-      setMathText(button, label, `${basis === "ambient" ? "e" : "v"}_{${index + 1}}`);
+      setMathText(button, compact ? letter + String.fromCodePoint(0x2081 + index) : label, `${letter}_{${index + 1}}`);
       button.title = basis === "ambient" ? `move along ambient ${label}` : `move along frame ${label}`;
       button.dataset.directionKey = `${basis}:${index}`;
       button.addEventListener("click", () => {
         state.activeDirection = { basis, index };
         renderAll();
       });
-      container.appendChild(button);
+      return button;
     };
-    for (let index = 0; index < state.ambientDim; index += 1) makeButton("ambient", index);
-    for (let index = 0; index < state.ambientDim; index += 1) makeButton("frame", index);
+    for (const basis of ["ambient", "frame"]) {
+      const group = compact ? document.createElement("div") : container;
+      if (compact) {
+        group.className = "slice-direction-family";
+        container.append(group);
+      }
+      for (let index = 0; index < state.ambientDim; index += 1) group.append(makeButton(basis, index));
+    }
   }
 
   function rebuildRotationSelects() {
@@ -10689,9 +10737,7 @@
   function syncStaticMathLabels() {
     const dimensionLabel = document.querySelector(".slice-toolbar-dimension span");
     if (dimensionLabel) setMathText(dimensionLabel, "n=", "n=");
-    const directVectorParts = document.querySelectorAll(".slice-direct-vector > span:not(#direct-position-inputs)");
-    if (directVectorParts[0]) setMathText(directVectorParts[0], "p = (", "p=(");
-    if (directVectorParts[1]) setMathText(directVectorParts[1], ")", ")");
+    setMathText($("direct-position-label"), "p =", "p=");
   }
 
   function syncCanvasLabelSize() {

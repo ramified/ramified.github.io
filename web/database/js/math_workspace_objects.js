@@ -604,19 +604,50 @@
       const signature = JSON.stringify(assets);
       if (renderer.signature === signature) return;
       renderer.applying = true;
-      try { renderer.editor.applyAssets({ assets }, refOf(asset), null, { mode: 'input', compact: renderer.role === 'compact' }); renderer.signature = signature; }
+      try {
+        renderer.editor.applyAssets({ assets }, refOf(asset), null, { mode: 'input', compact: renderer.role === 'compact' });
+        renderer.signature = signature;
+        if (panel.definition.slicing) {
+          const inspector = renderer.inspectorHost;
+          const content = inspector.shadowRoot?.querySelector('.workspace-slicing-modify');
+          const hasRows = content && Array.from(content.children).some(row => getComputedStyle(row).display !== 'none');
+          inspector.toggleAttribute('data-empty-modify', !hasRows);
+        }
+      }
       finally { renderer.applying = false; }
+    }
+    function shortSlicingReferenceDetail(asset) {
+      const { ambientDimension, rows, cols } = asset.data;
+      if (slicing.isAsset(asset) && Number.isInteger(ambientDimension)) {
+        return 'ℝ' + String(ambientDimension).replace(/\d/g, digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[digit]);
+      }
+      if (asset.kind === 'matrix' && rows != null && cols != null) return `${rows} × ${cols}`;
+      return api.displayDefinition(asset);
     }
     function updateSelector(select, spec, definition, value) {
       const candidates = snapshot.assets.filter(asset => compatible(asset, spec, definition));
-      const signature = JSON.stringify(candidates.map(asset => [keyOf(asset), asset.name, asset.definition]));
+      const compact = definition.slicing && definition.input;
+      const options = candidates.map(asset => {
+        const name = asset.plainName || asset.name;
+        const full = asset.kind === 'field' ? `${name} = ${ringNotation(asset.data)}` : `${name} · ${api.displayDefinition(asset)}`;
+        const text = compact && spec.kind === asset.kind ? `${name} · ${shortSlicingReferenceDetail(asset)}` : full;
+        return [asset, text, full];
+      });
+      const signature = JSON.stringify(options.map(([asset, text, full]) => [keyOf(asset), text, full]));
       if (select.dataset.signature !== signature || (value && ![...select.options].some(option => option.value === value))) {
         select.replaceChildren(new Option(spec.emptyLabel || (spec.optional ? 'None (when the rule uses one input)' : `Choose ${spec.label}…`), ''));
-        candidates.forEach(asset => select.append(new Option(asset.kind === 'field' ? `${asset.plainName || asset.name} = ${ringNotation(asset.data)}` : `${asset.plainName || asset.name} · ${asset.definition || asset.typeLabel}`, keyOf(asset))));
+        const counts = new Map();
+        if (compact) for (const [, text] of options) counts.set(text, (counts.get(text) || 0) + 1);
+        for (const [asset, text, full] of options) {
+          const option = new Option(counts.get(text) > 1 ? `${text} (${asset.id})` : text, keyOf(asset));
+          if (compact) option.title = full;
+          select.append(option);
+        }
         if (value && !candidates.some(asset => keyOf(asset) === value)) {const existing=get(value);select.append(new Option(existing?(existing.plainName||existing.name)+' · incompatible':'Missing asset', value));}
         select.dataset.signature = signature;
       }
       select.value = value || '';
+      if (compact) select.title = select.selectedOptions[0]?.title || '';
     }
     function referenceControl(panel, spec, definition, read, write, actions = {}) {
       const row = element('div', 'workspace-object-reference'), select = element('select', 'workspace-control'); select.dataset.objectReference = spec.id;
@@ -809,17 +840,18 @@
         n.addEventListener('compositionend',()=>{draft.composing=false;draft.dirty=true;});
         const apply=button('apply',()=>{
           const asset=get(panel.assetKey);
-          if(!asset||n.readOnly||draft.composing) return;
+          if(!asset||n.hidden||draft.composing) return;
           const data=slicing.resize(asset,n.value);
           draft.dirty=false;
           api.update(refOf(asset),{data});
           sync(n,data.ambientDimension);
         },'Apply dimension to this asset');
-        const hint=element('span','workspace-dimension-hint');
-        hint.id=panel.id+'-dimension-source'; hint.hidden=true;
-        n.setAttribute('aria-describedby',hint.id);
-        panel.dimensionApply=apply; panel.dimensionHint=hint;
-        const row=element('div','workspace-object-reference'); row.append(field('Dimension',n),apply,hint); panel.controls.append(row);
+        const derived=element('span','workspace-dimension-derived'); derived.hidden=true;
+        const value=element('span'), hint=element('span','workspace-dimension-hint');
+        derived.append(value,hint);
+        panel.dimensionApply=apply; panel.dimensionDerived=derived; panel.dimensionValue=value; panel.dimensionHint=hint;
+        const dimensionField=field('Dimension',n); dimensionField.append(derived);
+        const row=element('div','workspace-object-reference'); row.append(dimensionField,apply); panel.controls.append(row);
       }
       if(kind==='polytope') {
         const type=element('select','workspace-control'); type.append(...slicing.subtypes.polytope.map(([v,t])=>new Option(t,v))); panel.slicingType=type;
@@ -850,13 +882,13 @@
       panel.inputIssues=slicing.inputIssues(asset,snapshot.assets);
       if(panel.dimension) {
         const derived=slicing.derivedDimension(asset,snapshot.assets),draft=panel.dimensionDraft;
-        if(derived||panel.dimension.readOnly||draft.assetKey!==panel.assetKey) {
+        if(derived||panel.dimension.hidden||draft.assetKey!==panel.assetKey) {
           draft.assetKey=panel.assetKey;
           draft.dirty=draft.composing=false;
         }
-        panel.dimension.readOnly=!!derived;
-        panel.dimensionApply.hidden=!!derived;
-        panel.dimensionHint.hidden=!derived;
+        panel.dimension.hidden=panel.dimensionApply.hidden=!!derived;
+        panel.dimensionDerived.hidden=!derived;
+        panel.dimensionValue.textContent=derived?.n==null?'':derived.n+' · ';
         panel.dimensionHint.textContent=derived?dimensionHint(derived):'';
         if(!draft.dirty&&!draft.composing) sync(panel.dimension,derived?.n??asset.data.ambientDimension);
       }
@@ -1072,7 +1104,7 @@
       const signature=JSON.stringify([asset.name,asset.type,asset.data,asset.dependencies?.map(ref=>get(keyOf(ref))?.name)]);
       if(signature!==computation.signature) {
         computation.signature=signature;
-        const title=element('p','workspace-object-display-title',asset.definition||asset.typeLabel||asset.kind),details=element('dl','workspace-object-display-details');
+        const title=element('p','workspace-object-display-title',api.displayDefinition(asset)||asset.kind),details=element('dl','workspace-object-display-details');
         const valueNode=value=>{
           if(Array.isArray(value)) {
             if(!value.length)return element('span','','∅');

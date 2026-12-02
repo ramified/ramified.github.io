@@ -161,3 +161,35 @@ The copied `higher_dimensional_slice_calculator.html` reads workspace tokens for
 the `.slice-row` label column and gap, stacked rows, and label size, weight and
 wrapping. Their fallbacks preserve the standalone layout and typography. Only
 the slicing Modify inspector hosts supply these values.
+
+### 2026-12-02 · Slicing Modify coordinate tuples
+
+The copied `higher_dimensional_slice_calculator.html` and
+`js/higher_dimensional_slice_explorer.js` give workspace Modify tuple editors
+a responsive coordinate grid with fixed punctuation gutters. Point, Vector,
+Sphere center, and Frame direct position use the same grid. The workspace
+adapter marks the mounted Modify body so its spacing and grid rules are scoped
+to that surface. Coordinate inputs keep the source calculator's draft and
+commit handlers. The standalone calculator still uses its original files.
+
+### 2026-12-02 · Slicing Modify row alignment
+
+The copied `higher_dimensional_slice_calculator.html` uses the first control
+line to align Modify row labels, keeps slider and number pairs inline, and
+shares the workspace label and column styles with Cone and Fan validation
+rows. These rules apply inside `.workspace-slicing-modify`.
+
+### 2026-12-02 · Slicing Modify matrices and delimiters
+
+The copied slicing calculator styles and explorer align Cone ray headers with
+their coordinate columns, draw SVG delimiters around coordinate tuples, and
+group Frame direction buttons by basis in their original tab order. The
+Frame direct-input matrix uses the control column through 4D and the panel
+content width from 5D onward. These changes apply inside
+`.workspace-slicing-modify`.
+
+### 2026-12-02 · Slicing Modify commas and Frame mode buttons
+
+In `.workspace-slicing-modify`, tuple commas sit 6px lower than the digits'
+baseline. The Frame direct-input label shares its first row with the mode
+buttons in every dimension; narrow screens keep the label above them.

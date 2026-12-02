@@ -86,11 +86,20 @@ async function run() {
     assert.equal(await value('box-radius-number'), '1.5');
     console.log('PASS decimal numeric editing');
 
-    await navigate('archive/ramified_minigames/index.html');
-    await waitFor(() => read('!!window.RamifiedMinigames'));
-    await read(`(() => { const game = document.getElementById('game-mode-select'); game.value = 'gomoku'; game.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await delay(250);
-    await read(`(() => { const preset = document.getElementById('surface-preset-select'); preset.value = 'boundary-glue-board'; preset.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const showGameOptions = async mode => {
+      await navigate('ramified_minigames.html');
+      const click = async selector => {
+        const find = `document.querySelector(${JSON.stringify(selector)})`;
+        await waitFor(() => read(`(() => { const button = ${find}; return button?.getClientRects().length && !button.disabled; })()`), 15000, selector);
+        await read(`${find}.click()`);
+      };
+      await click('#player-new');
+      const game = `[data-game-mode="${mode}"]`;
+      if (await read(`document.querySelector(${JSON.stringify(game)}).hidden`)) await click('#player-games-next');
+      await click(game);
+      await click('#player-more');
+    };
+    await showGameOptions('gomoku');
     await waitFor(() => read(`!document.getElementById('gomoku-board-size').disabled && document.getElementById('gomoku-board-size').getClientRects().length`));
     await clear('gomoku-board-size'); await type('gomoku-board-size', '6'); await delay(150);
     await read(`document.getElementById('gomoku-board-size').blur()`);
@@ -104,11 +113,12 @@ async function run() {
     assert.equal(await type('gomoku-board-size', '5'), '15');
     await read(`document.getElementById('gomoku-board-size').blur()`);
 
-    await read(`(() => { const game = document.getElementById('game-mode-select'); game.value = 'go'; game.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await showGameOptions('go');
     await waitFor(() => read(`!document.getElementById('go-komi').disabled && document.getElementById('go-komi').getClientRects().length`));
     await clear('go-komi'); assert.equal(await type('go-komi', '-0.5'), '-0.5');
     await read(`document.getElementById('go-komi').blur()`);
     assert.equal(await value('go-komi'), '-0.5');
+    console.log('PASS live Gomoku board-size and Go komi drafts');
 
     await navigate('matrix_calculator.html');
     await read(`(() => { const type = document.getElementById('data-type-select'); type.value = 'finite-field'; type.dispatchEvent(new Event('change',{bubbles:true})); })()`);
@@ -124,7 +134,7 @@ async function run() {
     const pages = ['young_diagrams.html', 'double_young_diagram.html', 'higher_dimensional_slice_calculator.html',
       'dynkin_diagram_calculator.html', 'matrix_calculator.html', 'sheaf_calculator.html', 'sheaf_complex_calculator.html',
       'mosaic_calculator.html', 'category_calculator.html', 'theorem_graph_calculator.html', 'place_ramification_calculator.html',
-      'strand_diagram_calculator.html', 'ramified_minigames.html', 'archive/ramified_minigames/index.html'];
+      'strand_diagram_calculator.html', 'ramified_minigames.html'];
     let audited = 0;
     for (const page of pages) {
       await navigate(page);

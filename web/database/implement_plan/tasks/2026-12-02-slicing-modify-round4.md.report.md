@@ -1,0 +1,5 @@
+Implemented round 4. At 360 px, Cone ray headers align with their columns, tuple delimiters span all rows, and Frame direction buttons wrap by family. All four columns of the 4D Frame matrix are visible and editable. Plain asset names now display Unicode subscripts and superscripts.
+
+- **Files changed** — Slicing calculator sources and adapter, workspace name rendering, generated bundles and cache queries, the slicing UI test, and divergence notes. [Full file list and raw test output](/C:/Users/bbh8149/xiaoxiang_zhou/structured/github/ramified.github.io/web/database/implement_plan/tasks/2026-12-02-slicing-modify-round4.md.report.md)
+- **Tests** — All 11 requested suites, the live builder `--check`, and `git diff --check` passed. Git reported no archive or standalone calculator changes.
+- **Open issues** — No code issues. The Windows command policy blocked cleanup of Edge test profiles left by the stalled default launches.
