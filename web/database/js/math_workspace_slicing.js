@@ -1,13 +1,21 @@
 (function (root) {
   'use strict';
+  const places = root.MathWorkspacePlaces || (typeof require === 'function' ? require('./math_workspace_places.js') : null);
   const labels = { frame: 'Frame', polytope: 'Polytope', sphere: 'Sphere', point: 'Coordinate point', vector: 'Vector', roots: 'Roots', lattice: 'Lattice', voronoi: 'Voronoi cell', formula: 'Equations', tropical: 'Tropical polynomial', weyl: 'Weyl chambers', cone: 'Rational cone', fan: 'Fan' };
   const kinds = Object.keys(labels), keyOf = a => a ? a.kind + ':' + a.id : '';
   const clone = value => JSON.parse(JSON.stringify(value));
   const subtypes = Object.fromEntries(kinds.map(kind => [kind, [[kind, labels[kind]]]]));
   subtypes.polytope = [['regular-polytope','Regular polytope'],['simplex','Simplex']];
+  subtypes.place = [['place','Place']];
   const nativeTypes = { polytope: 'regular-polytope', sphere: 'sphere', point: 'point', vector: 'vector', roots: 'root-set', lattice: 'lattice', voronoi: 'voronoi-diagram', formula: 'formula-set', tropical: 'tropical-polynomial', weyl: 'weyl-chambers', cone: 'toric-cone', fan: 'toric-fan', matrix: 'matrix', lie: 'dynkin-type' };
   const regularFamilies = ['regular-simplex','hypercube','cross-polytope','dodecahedron','icosahedron','24-cell','120-cell','600-cell'];
   const fanPresets = ['affine-space','projective-space','weighted-projective-space'];
+  const numberFieldLabel = 'Number field';
+  const sUnitLabel = 'S-unit lattice';
+  const chooseNumberField = 'Choose a number field.';
+  const searchNumberField = 'Searching LMFDB…';
+  const numberFieldDegreeIssue = 'Number field degree must be 2–8.';
+  const numberFieldDimensionIssue = 'Number field degree must match the ambient dimension. Existing coordinates were preserved.';
   let kernel = null;
   function setKernel(value) { kernel = value; }
   function math(action, value) { if (!kernel) throw new Error('The slicing mathematics adapter is not ready.'); return kernel(action, value); }
@@ -46,6 +54,7 @@
   function normalize(kind,type,source={}) {
     if (kind==='variety' && type==='toric') return { dimension:String(source.dimension??4), fan:String(source.fan||''), cone:String(source.cone||'') };
     if(!subtypes[kind]?.some(([value])=>value===type)) throw new Error('Unsupported slicing asset subtype.');
+    if(kind==='place') return places.normalize(source);
     const n=dimension(source.ambientDimension??source.position?.length??source.basis?.length??4), base={ambientDimension:n};
     // A new blank editor has a bounded allocation. Larger supplied mathematical data is preserved.
     const defaults = () => { if(n>256) throw new Error('Supply explicit data for a space of dimension greater than 256.'); return identity(n); };
@@ -63,11 +72,16 @@
     if(kind==='vector') return {...base,vector:vector(source.vector??defaults()[0],n),label:String(source.label||'v')};
     if(kind==='roots'||kind==='weyl') return {...base,lie:String(source.lie||''),...(kind==='roots'?{rootSignMode:choice(source.rootSignMode,['all','positive'],'all','root sign mode')}:{})};
     if(kind==='lattice') {
-      const basisMode=choice(source.basisMode,['matrix-input','matrix-object','dynkin','lmfdb-field'],'matrix-input','lattice construction');
+      const basisMode=choice(source.basisMode,['matrix-input','matrix-object','dynkin','lmfdb-field','s-units'],'matrix-input','lattice construction');
       if(basisMode==='matrix-input') return {...base,basisMode,basisRows:rows(source.basisRows??defaults(),n,'Lattice basis',true)};
       if(basisMode==='matrix-object') return {...base,basisMode,matrix:String(source.matrix||'')};
       if(basisMode==='dynkin') return {...base,basisMode,lie:String(source.lie||''),dynkinLatticeKind:choice(source.dynkinLatticeKind,['root','weight'],'root','Dynkin lattice')};
-      return {...base,basisMode,lmfdbQuery:String(source.lmfdbQuery||'Qi'),lmfdbField:source.lmfdbField?clone(source.lmfdbField):null,embeddingCoordinateMode:choice(source.embeddingCoordinateMode,['raw','minkowski'],'raw','embedding coordinates')};
+      const field={...base,basisMode,numberField:String(source.numberField||''),lmfdbQuery:String(source.lmfdbQuery||''),lmfdbField:source.lmfdbField?clone(source.lmfdbField):null};
+      if(basisMode==='s-units') {
+        if(!Array.isArray(source.places??[])) throw new Error('Supply place references.');
+        return {...field,places:[...new Set((source.places??[]).map(String).filter(Boolean))],sUnitResult:source.sUnitResult?clone(source.sUnitResult):null};
+      }
+      return {...field,embeddingCoordinateMode:choice(source.embeddingCoordinateMode,['raw','minkowski'],'raw','embedding coordinates')};
     }
     if(kind==='voronoi') return {...base,lattice:String(source.lattice||''),point:String(source.point||'')};
     if(kind==='formula') { const formula=String(source.formula??'x1^2 + x2^2 <= 1').trim(); if(!formula) throw new Error('Enter a formula.'); return {...base,formula}; }
@@ -89,7 +103,7 @@
     }
     throw new Error('Unsupported slicing asset kind.');
   }
-  const isAsset=a=>!!a&&(kinds.includes(a.kind)||a.kind==='variety'&&a.type==='toric');
+  const isAsset=a=>!!a&&(kinds.includes(a.kind)||a.kind==='place'||a.kind==='variety'&&a.type==='toric');
   function resize(asset, next) {
     const n=dimension(next),old=asset.data.ambientDimension,d=clone(asset.data);
     if(n>8) throw new Error('The current input editor supports dimensions 2–8.');
@@ -105,7 +119,7 @@
     d.ambientDimension=n; return normalize(asset.kind,asset.type,d);
   }
   const inputType=a=>a?.kind==='variety'&&a.type==='toric'?'toric-variety-input':a?.kind+'-input';
-  const renderable=a=>isAsset(a)||a?.kind==='matrix';
+  const renderable=a=>a?.kind!=='place'&&(isAsset(a)||a?.kind==='matrix');
   // Collection uses the renderer's dependency and dimension rules, without
   // resizing source records or admitting an invalid object into the scene.
   function fitsFrame(asset,frame,assets) {
@@ -123,6 +137,9 @@
     if(asset.kind==='matrix'&&d.construction) result.push({field:'construction.lie',kind:'lie',label:'Lie type'});
     if(asset.kind==='matrix') add('field','field','Coefficient ring',true);
     if(asset.kind==='lattice'&&d.basisMode==='matrix-object') add('matrix','matrix','Basis matrix');
+    if(asset.kind==='lattice'&&['lmfdb-field','s-units'].includes(d.basisMode)) add('numberField','field',numberFieldLabel,true);
+    if(asset.kind==='lattice'&&d.basisMode==='s-units') add('places','place','Places',true,true);
+    if(asset.kind==='place') add('field','field',numberFieldLabel,true);
     if(asset.kind==='voronoi') {add('lattice','lattice','Lattice');add('point','point','Cell center');}
     if(asset.kind==='fan'&&d.constructionMode==='cone-list') add('cones','cone','Maximal cones',false,true);
     if(['fan','cone'].includes(asset.kind)) add('characterLattice','lattice','Character lattice',true);
@@ -132,6 +149,170 @@
   const readRef=(data,path)=>path.split('.').reduce((x,k)=>x?.[k],data);
   function refKeys(asset) { return references(asset).flatMap(spec=>spec.many?readRef(asset.data,spec.field)||[]:[readRef(asset.data,spec.field)]).filter(Boolean); }
   const referencedAsset = (assets,key,kind) => key ? assets.find(a=>a.kind===kind&&keyOf(a)===key) : undefined;
+  const {isNumberField}=places;
+  function parseNumberFieldPolynomial({numberFieldSymbol:symbol,numberFieldPolynomial:polynomial}) {
+    // Parse in the Ring's generator, then serialize the expanded polynomial in x for the proxy.
+    const invalid=()=>new Error('Cannot parse the number field polynomial in '+symbol+'.');
+    const token=/\s+|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_]*|[+*/^()\-]/uy;
+    const tokens=[];
+    while(token.lastIndex<polynomial.length) {
+      const match=token.exec(polynomial);
+      if(!match) throw invalid();
+      if(match[0].trim()) tokens.push(match[0]);
+    }
+    let i=0;
+    const peek=()=>tokens[i];
+    const take=value=>{
+      if(peek()!==value) return false;
+      i++;
+      return true;
+    };
+    const trim=coeffs=>{
+      while(coeffs.length>1&&coeffs.at(-1)===0) coeffs.pop();
+      if(!coeffs.every(Number.isFinite)) throw invalid();
+      return coeffs;
+    };
+    const multiply=(a,b)=>{
+      if(a.length+b.length>66) throw new Error(numberFieldDegreeIssue);
+      const result=Array(a.length+b.length-1).fill(0);
+      a.forEach((value,j)=>b.forEach((other,k)=>{result[j+k]+=value*other;}));
+      return trim(result);
+    };
+    const literal=value=>/^[\d.]/.test(value||'');
+    function primary() {
+      if(take('(')) {
+        const value=sum();
+        if(!take(')')) throw invalid();
+        return value;
+      }
+      if(take(symbol)) return [0,1];
+      if(literal(peek())) return trim([Number(tokens[i++])]);
+      throw invalid();
+    }
+    function signedPower() {
+      if(take('+')) return signedPower();
+      if(take('-')) return signedPower().map(value=>-value);
+      const base=primary();
+      if(!take('^')) return base;
+      const parenthesized=take('('), exponent=tokens[i++];
+      if(!/^\d+$/.test(exponent||'') || (parenthesized&&!take(')'))) throw invalid();
+      if(base.length===1) return trim([base[0]**Number(exponent)]);
+      if(Number(exponent)>64) throw new Error(numberFieldDegreeIssue);
+      let result=[1];
+      for(let power=0;power<Number(exponent);power++) result=multiply(result,base);
+      return result;
+    }
+    function product() {
+      let value=signedPower();
+      while(['*','/',symbol,'('].includes(peek())) {
+        if(take('/')) {
+          const divisor=signedPower();
+          if(divisor.length!==1||!divisor[0]) throw invalid();
+          value=trim(value.map(coefficient=>coefficient/divisor[0]));
+        } else {
+          take('*');
+          value=multiply(value,signedPower());
+        }
+      }
+      return value;
+    }
+    function sum() {
+      let value=product();
+      while(peek()==='+'||peek()==='-') {
+        const sign=tokens[i++]==='+'?1:-1, right=product();
+        value=trim(Array.from({length:Math.max(value.length,right.length)},(_,j)=>(value[j]??0)+sign*(right[j]??0)));
+      }
+      return value;
+    }
+    const coeffs=sum();
+    if(i!==tokens.length) throw invalid();
+    return {n:coeffs.length-1,coeffs,query:numberFieldPolynomialQuery(coeffs)};
+  }
+  function numberFieldPolynomialQuery(coeffs) {
+    return coeffs.map((coefficient,n)=>{
+      if(!coefficient) return '';
+      const magnitude=Math.abs(coefficient);
+      return (coefficient<0?'-':'+')+(n&&magnitude===1?'':magnitude)+(n?'x':'')+(n>1?'^'+n:'');
+    }).reverse().join('').replace(/^\+/,'')||'0';
+  }
+  function numberFieldLatticeSource(asset,assets) {
+    const d=asset.data;
+    const ring=referencedAsset(assets,d.numberField,'field');
+    if(!isNumberField(ring)) {
+      const cached=!d.numberField&&d.lmfdbField;
+      return cached ? {cached,issue:Number(cached.degree)===d.ambientDimension?'':numberFieldDimensionIssue} : {issue:chooseNumberField};
+    }
+    let polynomial;
+    try {
+      if(d.basisMode==='s-units') {
+        const coeffs=places.coefficients(ring.data);
+        polynomial={n:coeffs.length-1,coeffs,query:numberFieldPolynomialQuery(coeffs)};
+      } else polynomial=parseNumberFieldPolynomial(ring.data);
+    }
+    catch(error) { return {issue:error.message}; }
+    const {n,query}=polynomial;
+    const cached=query===d.lmfdbQuery&&d.lmfdbField?.degree===n ? d.lmfdbField : null;
+    const issue=n<2||n>8 ? numberFieldDegreeIssue : d.basisMode!=='s-units'&&n!==d.ambientDimension ? numberFieldDimensionIssue : '';
+    return {...polynomial,cached,issue,ring};
+  }
+  const embeddingCache=new Map();
+  function numberFieldEmbeddings(poly) {
+    if(!kernel) return null;
+    const key=poly.join(',');
+    if(!embeddingCache.has(key)) {
+      if(embeddingCache.size>=64) embeddingCache.delete(embeddingCache.keys().next().value);
+      const signature=math('number-field-embeddings',poly);
+      if(!signature) return null;
+      embeddingCache.set(key,signature);
+    }
+    return embeddingCache.get(key);
+  }
+  function placeSource(asset,assets) {
+    const ring=referencedAsset(assets,asset.data.field,'field');
+    let field;
+    if(isNumberField(ring)&&asset.data.placeType!=='finite') {
+      try { field=numberFieldEmbeddings(places.coefficients(ring.data)); }
+      catch(error) { return {data:asset.data,ring,issue:error.message}; }
+    }
+    return {...places.resolve(asset.data,ring,field),ring,embeddings:field?.embeddings?.[asset.data.placeType]};
+  }
+  function sUnitSource(asset,assets) {
+    const source=numberFieldLatticeSource(asset,assets);
+    if(source.issue||!source.ring) return {...source,issue:source.issue||chooseNumberField};
+    try {
+      const polynomial=source.coeffs;
+      const field=source.cached?.coeffs?.length===polynomial.length&&
+        source.cached.coeffs.every((value,i)=>value===polynomial[i])?source.cached:null;
+      const signature=field||numberFieldEmbeddings(polynomial);
+      const r1=signature?.r1??(polynomial.length===3?(BigInt(polynomial[1])**2n-4n*BigInt(polynomial[0])>0n?2:0):null);
+      const infinite=r1==null?null:(polynomial.length-1+r1)/2;
+      const selected=[], seen=new Set();
+      const rank=infinite==null?null:infinite-1+asset.data.places.length;
+      for(const key of asset.data.places) {
+        const place=referencedAsset(assets,key,'place');
+        if(place?.data.field!==asset.data.numberField||place.data.placeType!=='finite') {
+          return {...source,polynomial,rank,issue:'Choose finite Places of this number field.'};
+        }
+        const {data,issue}=placeSource(place,assets);
+        if(issue) return {...source,polynomial,rank,issue:(place.plainName||place.name||'Place')+' · '+issue};
+        const id=data.p+':'+data.factor.join(',');
+        if(seen.has(id)) return {...source,polynomial,rank,issue:'Choose distinct finite places.'};
+        seen.add(id); selected.push({p:data.p,factor:data.factor,e:data.e,f:data.f});
+      }
+      const issue=rank!=null&&(rank<2||rank>8)?`S-unit rank ${rank} is outside 2–8.`:'';
+      const inputs=field?{version:1,polynomial,places:selected,field}:null;
+      const result=inputs&&JSON.stringify(inputs)===JSON.stringify(asset.data.sUnitResult?.inputs)?asset.data.sUnitResult:null;
+      return {...source,cached:field,polynomial,selected,rank,infinite,inputs,result,issue};
+    } catch(error) { return {...source,issue:error.message}; }
+  }
+  function sUnitStatus(source) {
+    const {rank,infinite,selected,result,issue}=source;
+    if(issue) return issue;
+    if(!result) return places.searching;
+    const labels=[...Array.from({length:infinite},(_,i)=>'∞'+places.subscript(i+1)),
+      ...selected.map((_,i)=>'𝔭'+places.subscript(i+1))];
+    return `rank ${rank}, S = {${labels.join(', ')}}, ${result.certified?'certified':'not certified'}`;
+  }
   function derivedDimension(asset,assets) {
     const {kind,data}=asset;
     const from = (key,kind,field) => {
@@ -139,6 +320,14 @@
       return source ? {n:source.data[field],source:kind,sourceKey:key} : null;
     };
     if(['roots','weyl'].includes(kind)||kind==='lattice'&&data.basisMode==='dynkin') return from(data.lie,'lie','rank');
+    if(kind==='lattice'&&data.basisMode==='lmfdb-field') {
+      const {n}=numberFieldLatticeSource(asset,assets);
+      return n==null ? null : {n,source:'field',sourceKey:data.numberField};
+    }
+    if(kind==='lattice'&&data.basisMode==='s-units') {
+      const {rank}=sUnitSource(asset,assets);
+      return {n:rank,source:'s-units',sourceKey:data.numberField};
+    }
     if(kind==='lattice'&&data.basisMode==='matrix-object') {
       const matrix=referencedAsset(assets,data.matrix,'matrix');
       if(!matrix) return null;
@@ -173,6 +362,7 @@
         if(!keys.length&&!spec.optional) missing.push(spec.label+' is required.');
         for(const k of keys) {
           if(!k&&spec.optional) continue;
+          if(spec.field==='numberField'&&!isNumberField(get(k))) continue; // The lattice reports the actionable issue.
           if(!k||get(k)?.kind!==spec.kind) missing.push((asset.plainName||asset.name||asset.kind)+': choose '+spec.label+'.');
           else visit(k);
         }
@@ -187,8 +377,11 @@
     for(const a of result.assets) {
       let d=a.data;
       if(a.kind==='matrix') { try { d=materialize(a,assets).data; } catch(error) { missing.push(error.message); } }
-      const n=a.kind==='matrix'?d.rows:d.ambientDimension;
-      if(native&&[n,derivedDimension(a,assets)?.n].some(value=>value!=null&&(value<2||value>8))) missing.push((a.plainName||a.kind)+': this slicing calculator supports dimensions 2–8; the asset is unchanged.');
+      const numberField=a.kind==='lattice'&&d.basisMode==='lmfdb-field' ? numberFieldLatticeSource(a,assets) : null;
+      const sUnits=a.kind==='lattice'&&d.basisMode==='s-units' ? sUnitSource(a,assets) : null;
+      const n=a.kind==='matrix'?d.rows:d.ambientDimension, derived=numberField||sUnits?null:derivedDimension(a,assets);
+      if(a.kind==='place') { const {issue}=placeSource(a,assets); if(issue&&!(issue==='Computing embeddings…'&&!native)) missing.push(issue); }
+      if(native&&[n,derived?.n].some(value=>value!=null&&(value<2||value>8))) missing.push((a.plainName||a.kind)+': this slicing calculator supports dimensions 2–8; the asset is unchanged.');
       if(a.kind==='matrix'&&native) {
         if(d.rows!==d.cols) missing.push('The slicing matrix source requires a square matrix.');
         if(!['real','rational','integer','complex'].includes(d.dataType)) missing.push('The slicing renderer requires real numeric matrix entries.');
@@ -199,18 +392,35 @@
         if(parent.kind==='lie') {
           if(parent.data.rank!==n) missing.push('Lie rank must match the chosen coordinate realization dimension ('+n+').');
           if(!['A','B','C','D','E6','E7','E8','F4','G2'].includes(parent.data.family)||parent.data.family==='D'&&n<2) missing.push('This Lie type is unsupported by the slicing renderer.');
-        } else if(a.kind!=='variety'&&parent.kind!=='field') { let p=parent;try {p=materialize(parent,assets);}catch(_){} if((p.data.ambientDimension??p.data.rows)!==n) missing.push('Referenced assets must have the same ambient dimension. Their coordinates were preserved.'); }
+        } else if(a.kind!=='variety'&&!['field','place'].includes(parent.kind)) { let p=parent;try {p=materialize(parent,assets);}catch(_){} if((p.data.ambientDimension??p.data.rows)!==n) missing.push('Referenced assets must have the same ambient dimension. Their coordinates were preserved.'); }
       }
       if(a.kind==='lattice'&&d.basisMode==='matrix-object'&&get(d.matrix)) {
         try { const p=materialize(get(d.matrix),assets); rows(p.data.entries,n,'Lattice basis',true); } catch(e) { missing.push(e.message); }
       }
-      if(a.kind==='lattice'&&d.basisMode==='lmfdb-field'&&!d.lmfdbField) missing.push('Choose number-field data for this lattice.');
+      if(numberField) {
+        if(numberField.issue) missing.push(numberField.issue);
+        else if(native&&!numberField.cached) missing.push(searchNumberField);
+      }
+      if(sUnits) {
+        if(sUnits.issue) missing.push(sUnits.issue);
+        else if(native) {
+          if(!sUnits.result) missing.push(places.searching);
+          else if(sUnits.result.error) missing.push(sUnits.result.error);
+          else if(sUnits.result.basisRows.length!==sUnits.rank||!independent(sUnits.result.basisRows)) {
+            missing.push('Found '+sUnits.result.basisRows.length+' independent S-units within the search budget.');
+          }
+        }
+      }
       if(a.kind==='variety'&&a.type==='toric'&&d.fan&&d.cone) missing.push('Choose a fan or an affine cone for this toric variety.');
     }
     return [...new Set(missing)];
   }
-  function inputIssues(asset,assets) { return issues(asset,assets).filter(message=>!(asset.kind==='lattice'&&asset.data.basisMode==='lmfdb-field'&&message==='Choose number-field data for this lattice.')&&!(asset.kind==='fan'&&message==='Maximal cones is required.')); }
+  function inputIssues(asset,assets) { return issues(asset,assets).filter(message=>!(asset.kind==='lattice'&&asset.data.basisMode==='lmfdb-field'&&[chooseNumberField,searchNumberField].includes(message))&&!(asset.kind==='fan'&&message==='Maximal cones is required.')); }
   function materialize(asset,assets) {
+    if(asset.kind==='lattice'&&asset.data.basisMode==='s-units') {
+      const {result}=sUnitSource(asset,assets);
+      if(result?.basisRows) return {...asset,data:{...asset.data,basisRows:result.basisRows}};
+    }
     if(asset.kind==='matrix'&&asset.data.construction) {
       const lie=referencedAsset(assets,asset.data.construction.lie,'lie');
       if(!lie) throw new Error('Choose a Lie type for this matrix.');
@@ -333,6 +543,6 @@
     {id:'slicing-display',label:'Slice Viewport / Layers',engine:'slice',slicing:true,display:true,viewTypes:['slicing-scene','geometry-view'],marker:'screen-zoom',slots:[],light:true},
     {id:'slicing-debug',label:'Slice Diagnostics',engine:'slice',slicing:true,display:true,viewTypes:['slicing-scene','geometry-view'],marker:'debug-warnings',slots:[],light:true}
   ];
-  const api={kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,fitsFrame,references,readRef,refKeys,derivedDimension,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
+  const api={kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,fitsFrame,references,readRef,refKeys,derivedDimension,numberFieldLabel,isNumberField,numberFieldLatticeSource,numberFieldPolynomialQuery,searchNumberField,sUnitLabel,sUnitSource,sUnitStatus,placeSource,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
   if(typeof module!=='undefined'&&module.exports) module.exports=api; else root.MathWorkspaceSlicing=api;
 }(typeof window!=='undefined'?window:globalThis));

@@ -44,7 +44,7 @@ const clean=s=>s.split(/[?#]/)[0];
 const attr=(n,k)=>n.attrs?.find(a=>a.name===k)?.value;
 const nodes=n=>[n,...(n.childNodes||[]).flatMap(nodes)];
 const names=body=>body.flatMap(n=>n.type==='VariableDeclaration'?n.declarations.filter(d=>d.id.type==='Identifier').map(d=>d.id.name):['FunctionDeclaration','ClassDeclaration'].includes(n.type)?[n.id.name]:[]);
-const exclusions=new Set(['window','document','self','globalThis','location','localStorage','sessionStorage','Worker','ResizeObserver','MutationObserver','requestAnimationFrame','cancelAnimationFrame','setTimeout','clearTimeout','setInterval','clearInterval','fetch','MathWorkspaceRings','MathWorkspaceNumbers','MathWorkspaceObjects','MathWorkspaceSlicing','MathWorkspaceMosaic','MathWorkspaceStructures','MathWorkspacePresentation','MathWorkspaceSheafModel']);
+const exclusions=new Set(['window','document','self','globalThis','location','localStorage','sessionStorage','Worker','ResizeObserver','MutationObserver','requestAnimationFrame','cancelAnimationFrame','setTimeout','clearTimeout','setInterval','clearInterval','fetch','MathWorkspaceRings','MathWorkspaceNumbers','MathWorkspaceObjects','MathWorkspaceSlicing','MathWorkspacePlaces','MathWorkspaceMosaic','MathWorkspaceStructures','MathWorkspacePresentation','MathWorkspaceSheafModel']);
 const complexWorkspaceExtension=String.raw`
 const __workspaceOriginalSymbolToLatex=symbolToLatex;
 symbolToLatex=function(name){const number=__workspaceAssetsCurrent.find(asset=>asset.kind==='number'&&window.MathWorkspaceNumbers.symbol(asset)===name);return number?number.name:__workspaceOriginalSymbolToLatex(name);};

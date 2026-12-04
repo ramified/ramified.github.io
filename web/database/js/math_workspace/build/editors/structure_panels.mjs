@@ -54,7 +54,44 @@ export const extensionStructurePanel=String.raw`
 const __extensionLookup=lookupLmfdbSelector;
 lookupLmfdbSelector=function(role){if(options.workspaceObjectPanel&&role==='extension')return Promise.resolve(null);return __extensionLookup(role);};
 __editor.extendAssetAdapter(previous=>{
-  let enabled=false,signature='',compute=null,current=null,error='',epoch=0;
+  let enabled=false,signature='',compute=null,current=null,error='',epoch=0,placeRing=null,actions=null,placeSelect=null,operation='';
+  function appendPlaceActions(target,place) {
+    if(!placeRing||place?.status!=='resolved'||!/^Q:\d+$/.test(place.id)) return;
+    const p=Number(place.id.slice(2)), model=window.MathWorkspacePlaces;
+    for(const {factor,e,f} of place.components) {
+      if(!factor) continue;
+      const wrapper=document.createElement('span'), button=document.createElement('button');
+      const text=model.factorText(factor,p,placeRing.data.numberFieldSymbol);
+      wrapper.style.display='inline-flex';wrapper.style.alignItems='center';wrapper.style.gap='4px';wrapper.style.margin='2px 6px 2px 0';
+      button.type='button';button.className='btn btn-ghost';button.textContent='Make place asset';button.dataset.makePlace=String(p);
+      button.setAttribute('aria-label','Make place asset for ('+p+', '+text+')');
+      button.addEventListener('click',()=>options.onMakePlace?.({field:model.fieldKey(placeRing),placeType:'finite',p,factor,e,f}));
+      wrapper.append(document.createTextNode(text),button);target.append(wrapper);
+    }
+  }
+  const originalDecomposition=renderDecompositionTable, originalSelected=renderSelectedPlace;
+  renderDecompositionTable=function(){
+    originalDecomposition();
+    if(operation!=='field-extension-decomposition'||!placeRing) return;
+    for(const row of $('decomposition-table').querySelectorAll('[data-place-row]')){
+      appendPlaceActions(row.lastElementChild,state.generic.response?.places.find(place=>place.id===row.dataset.placeRow));
+    }
+  };
+  renderSelectedPlace=function(){
+    originalSelected();
+    if(actions) actions.replaceChildren();
+    if(placeSelect) {
+      placeSelect.replaceChildren(...state.places.map(place=>new Option(place.key==='Q:infinity'?'∞':place.label,place.key)));
+      placeSelect.value=state.selectedKey;
+      placeSelect.hidden=!placeRing||!state.generic.response;
+    }
+    const target=operation==='field-extension-selected'?$('selected-place-data'):actions;
+    if(target&&placeRing) {
+      const places=state.generic.response?.places;
+      appendPlaceActions(target,places?.find(place=>place.id===state.selectedKey)||places?.[0]);
+    }
+    if(actions) actions.hidden=!actions.childNodes.length;
+  };
   const originalCompute=computeGenericExtension;
   computeGenericExtension=async function(){
     if(!enabled)return originalCompute();
@@ -67,7 +104,9 @@ __editor.extendAssetAdapter(previous=>{
         if(!loaded)throw new Error(state.baseLmfdbStatus||'Could not load the selected base field.');
       }
       state.generic.status='Computing E/F in this browser...';render();
-      const response=await runLocalEngine(localEngineRequest());
+      const request=localEngineRequest();
+      if(placeRing) request.selection.kummerDedekind=true;
+      const response=await runLocalEngine(request);
       if(token!==epoch)return;
       state.source='generic';state.generic.response=response;
       state.generic.status=response.places.some(place=>place.status==='unresolved')?'Computed locally; unresolved places are explicitly marked.':'Computed locally with place certificates.';
@@ -78,7 +117,7 @@ __editor.extendAssetAdapter(previous=>{
   return {...previous,
     panel(config){
       if(!config.operation.startsWith('field-extension-'))return previous.panel?.(config);
-      enabled=true;
+      enabled=true;operation=config.operation;
       compute=document.createElement('button');compute.type='button';compute.className='btn';compute.textContent='Compute ramification';compute.dataset.extensionCompute='';
       compute.addEventListener('click',()=>computeGenericExtension());
       const controls=document.createElement('div');Object.assign(controls.style,{display:'flex',alignItems:'center',flexWrap:'wrap',gap:'8px'});controls.append(compute,$('show-infinite').closest('label'));
@@ -86,17 +125,36 @@ __editor.extendAssetAdapter(previous=>{
       $('extra-prime-input').setAttribute('aria-label','Additional prime or function-field place');
       const places=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Places';places.append(summary,$('extra-prime-input').parentElement,$('place-chip-list'));
       const outputs={'field-extension-invariants':$('field-invariants'),'field-extension-decomposition':$('decomposition-table'),'field-extension-selected':$('selected-place-data')};
+      if(operation==='field-extension-view') {actions=document.createElement('div');actions.hidden=true;}
+      if(['field-extension-view','field-extension-selected'].includes(operation)) {
+        placeSelect=document.createElement('select');placeSelect.className='ramification-select calculator-control';
+        placeSelect.setAttribute('aria-label','Base place');placeSelect.hidden=true;
+        placeSelect.addEventListener('change',()=>{state.selectedKey=placeSelect.value;render();});
+      }
       Object.assign(document.querySelector('.ramification-stage').style,{position:'relative',height:'100%',minHeight:'0',padding:'0',overflow:'hidden'});
-      const surface=__editor.mountObjectSurfaces({content:[outputs[config.operation]||document.querySelector('.ramification-stage')],toolbar:[document.querySelector('.canvas-toolbar'),controls,places,status]});
+      const surface=__editor.mountObjectSurfaces({content:[outputs[config.operation]||document.querySelector('.ramification-stage')],toolbar:[document.querySelector('.canvas-toolbar'),controls,places,placeSelect,actions,status]});
       if(outputs[config.operation])surface.content.style.overflow='auto';
     },
     apply(snapshot,ref,properties,binding){
       if(!enabled)return previous.apply?.(snapshot,ref,properties,binding);
       current=snapshot.assets.find(a=>a.kind===ref?.kind&&a.id===ref?.id);if(!current)return false;
       const next=JSON.stringify(snapshot.assets);if(next===signature)return true;
-      epoch++;cancelLocalComputation('Extension definition changed.');state.generic.loading=false;state.generic.response=null;state.source='generic';state.extensionKind='polynomial';error='';
+      epoch++;cancelLocalComputation('Extension definition changed.');state.generic.loading=false;state.generic.response=null;state.source='generic';state.extensionKind='polynomial';error='';placeRing=null;
       try{
         const input=window.MathWorkspaceStructures.extensionInput(current,snapshot.assets);
+        const model=window.MathWorkspacePlaces, target=snapshot.assets.find(asset=>model.fieldKey(asset)===current.data.target);
+        if(input.baseKind==='Q'&&model.isNumberField(target)) {
+          try {
+            const coefficients=model.coefficients(target.data);
+            const presentation=symbol=>model.coefficients({numberFieldSymbol:symbol,numberFieldPolynomial:input.polynomial});
+            let actual;
+            try { actual=presentation('x'); } catch(_) { actual=presentation(input.generator); }
+            if(actual.join(',')===coefficients.join(',')) {
+              placeRing=target;
+              input.polynomial=window.MathWorkspaceSlicing.numberFieldPolynomialQuery(coefficients);
+            }
+          } catch(_) { /* An unrelated presentation has no certified generator correspondence. */ }
+        }
         state.baseKind=input.baseKind;state.generic.baseKind=input.baseKind;state.generic.generator=input.generator;state.generic.polynomial=input.polynomial;state.generic.q=input.q||'3';$('generic-q').value=state.generic.q;
         state.baseLmfdbField=null;state.baseLmfdbQuery=input.baseQuery||'';$('base-lmfdb-query').value=state.baseLmfdbQuery;
         $('generic-generator').value=input.generator;$('generic-polynomial').value=input.polynomial;

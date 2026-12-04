@@ -4,14 +4,15 @@
   const diagnostics = root.MathWorkspaceDiagnostics || (typeof require === 'function' ? require('./math_workspace_diagnostics.js') : null);
   const panelRegistry = root.MathWorkspacePanelInstances || (typeof require === 'function' ? require('./math_workspace_panel_registry.js') : null);
   const slicing = root.MathWorkspaceSlicing || (typeof require === 'function' ? require('./math_workspace_slicing.js') : null);
+  const places = root.MathWorkspacePlaces || (typeof require === 'function' ? require('./math_workspace_places.js') : null);
   const mosaic = root.MathWorkspaceMosaic || (typeof require === 'function' ? require('./math_workspace_mosaic.js') : null);
   const topology = root.MathWorkspaceTopology || (typeof require === 'function' ? require('./math_workspace_topology.js') : null);
   const structures = root.MathWorkspaceStructures || (typeof require === 'function' ? require('./math_workspace_structures.js') : null);
   const keyOf = ref => ref ? `${ref.kind}:${ref.id}` : '';
   const types = ['A', 'B', 'C', 'D', 'E6', 'E7', 'E8', 'F4', 'G2'];
   const numbers = root.MathWorkspaceNumbers || (typeof require === 'function' ? require('./math_workspace_numbers.js') : null);
-  const inputKinds = ['number', 'young', 'lie', 'field', 'matrix', 'category', 'functor', 'dynkin', 'strands', ...slicing.kinds, ...mosaic.kinds, ...topology.kinds, ...structures.kinds];
-  const kindLabels = { ...topology.labels, ...structures.labels, ...slicing.labels, variety: 'Variety', sheaf:'Sheaf', map:'Map', number:'Number', young: 'Young diagram', lie: 'Lie type', field: 'Ring', matrix: 'Matrix', category: 'Category', functor: 'Functor', dynkin: 'Marked Dynkin diagram', strands: 'Strands' };
+  const inputKinds = ['number', 'young', 'lie', 'field', 'place', 'matrix', 'category', 'functor', 'dynkin', 'strands', ...slicing.kinds, ...mosaic.kinds, ...topology.kinds, ...structures.kinds];
+  const kindLabels = { ...topology.labels, ...structures.labels, ...slicing.labels, variety: 'Variety', sheaf:'Sheaf', map:'Map', number:'Number', young: 'Young diagram', lie: 'Lie type', field: 'Ring', place:'Place', matrix: 'Matrix', category: 'Category', functor: 'Functor', dynkin: 'Marked Dynkin diagram', strands: 'Strands' };
   const coefficientTypes = [['complex','Complex numbers ℂ'],['real','Real numbers ℝ'],['rational','Rational numbers ℚ'],['integer','Integer ring ℤ'],['finite-field','Prime field'],['finite-extension','Finite field F_(p^n)'],['rational-function','Rational function field over ℚ'],['function-field','Function field over a constant field'],['number-field','Number field']];
   function fieldLabel(data) {
     if (data.dataType === 'finite-field') return 'GF(' + data.finiteFieldPrime + ')';
@@ -244,6 +245,8 @@
     { id: 'number-view', label: 'Number Display', objectView: true, slots: [slot('asset','Number','number')], light: true },
     { id: 'field-input', label: 'Ring Input', input: 'field' },
     { id: 'field-view', label: 'Ring Display', objectView: true, slots: [slot('asset','Ring','field')], light: true },
+    { id: 'place-view', label: 'Place Display', objectView: true, slots: [slot('asset','Place','place')], light: true },
+    { id: 'place-input', label: 'Place Input', input: 'place' },
     { id: 'asset-view', label: 'Object Display', objectView: true, slots: [slot('asset','Asset',null,{kinds:['variety','sheaf','map','lie']})], light: true },
     { id: 'matrix-input', label: 'Matrix Input', input: 'matrix', engine: 'matrix' },
     { id: 'matrix-view', label: 'Matrix Display', engine: 'matrix', slots: [slot('matrix', 'Matrix', 'matrix')], light: true },
@@ -286,6 +289,7 @@
     directEdit:['young','dynkin','strands','matrix'].includes(kind),
     properties:definitions.filter(d=>!d.input&&!d.assetView&&!d.objectView&&!d.display&&!d.scene&&!d.slicingScene&&d.id!=='matrix-view'&&(d.slots||[]).some(s=>(s.kinds||[s.kind]).includes(kind))).map(d=>d.id)
   }]));
+  capabilities.place.open='place-view';
   function capabilityFor(asset){return asset?.kind==='variety'&&asset.type==='toric'?{...capabilities.variety,modify:'toric-variety-input'}:capabilities[asset?.kind];}
   for(const kind of mosaic.kinds){kindLabels[kind]=kind==='mosaic-space'?'Mosaic Space':'Mosaic Diagram';capabilities[kind].open='mosaic-view';}
   for(const kind of topology.kinds)capabilities[kind].open=kind+'-view';
@@ -312,6 +316,7 @@
   function compatible(asset, spec, definition) {
     return !!asset && (spec.kinds || [spec.kind]).includes(asset.kind) && (!spec.subtype || asset.type === spec.subtype)
       && (!spec.requiresField || rings.isField(asset))
+      && (!(spec.id==='numberField'||spec.numberFieldOnly) || slicing.isNumberField(asset))
       && !(definition.geometryView&&asset.kind==='variety'&&asset.type!=='toric')
       && !(spec.kind==='frame'&&definition.frameDimension&&asset.data.ambientDimension!==definition.frameDimension)
       && (!spec.families || spec.families.includes(asset.data.family))
@@ -405,6 +410,8 @@
     const registry=panelRegistry.create(key=>!!get(key));
     const panels = new Map(), computations = new Map(), ioRenderers = new Map(), legacyViews=new Map(), dynkinFocus=new Map(),dynkinSelectionModes=new Map();
     let nextId = 0, snapshot = api.snapshot();
+    const numberFieldLookups = new Map(), sUnitSearches = new Map();
+    let loadingPlaceEmbeddings=false;
     const get = key => snapshot.assets.find(asset => keyOf(asset) === key);
     const element = (tag, className, text) => Object.assign(document.createElement(tag), { className: className || '', ...(text == null ? {} : { textContent: text }) });
     const button = (text, action, label = text) => { const node = element('button', 'btn btn-ghost', text); node.type = 'button'; node.setAttribute('aria-label', label); node.addEventListener('click', event => { event.stopPropagation(); try { action(); } catch (error) { api.status(error.message, 'error'); } }); return node; };
@@ -455,6 +462,14 @@
           return added;
         },
         onEditDiagramAsset:key=>{const asset=get(key);if(asset)open(asset.kind+'-input',key,'side');},
+        onMakePlace:data=>{
+          const ring=get(data.field),resolved=places.resolve(data,ring);
+          if(resolved.issue) {api.status(resolved.issue,'error');return;}
+          const existing=snapshot.assets.find(asset=>asset.kind==='place'&&asset.data.field===data.field&&
+            JSON.stringify(slicing.placeSource(asset,snapshot.assets).data)===JSON.stringify(resolved.data));
+          const place=existing||api.create('place',{data:resolved.data});
+          open('place-input',keyOf(place),'side');
+        },
         onEditDiagramTerm:(key,part,index)=>{
           const asset=get(key),term=asset?.data[part]?.[index];if(!term)return;
           if(term.ref&&get(term.ref)){api.edit(refOf(get(term.ref)));return;}
@@ -590,7 +605,7 @@
         if (panel.activeRenderer) {
           const asset=get(panel.assetKey);
           panel.activeRenderer.constructedMatrix=panel.definition.input==='matrix'&&!!asset?.data.construction;
-          panel.activeRenderer.hideInputInspector=panel.activeRenderer.constructedMatrix||panel.definition.input==='lattice'&&['matrix-input','matrix-object'].includes(asset?.data.basisMode);
+          panel.activeRenderer.hideInputInspector=panel.activeRenderer.constructedMatrix||panel.definition.input==='lattice';
           setRendererVisible(panel.activeRenderer, visible);
         }
         return;
@@ -630,7 +645,7 @@
       const options = candidates.map(asset => {
         const name = asset.plainName || asset.name;
         const full = asset.kind === 'field' ? `${name} = ${ringNotation(asset.data)}` : `${name} · ${api.displayDefinition(asset)}`;
-        const text = compact && spec.kind === asset.kind ? `${name} · ${shortSlicingReferenceDetail(asset)}` : full;
+        const text = compact && spec.kind === asset.kind && asset.kind !== 'field' ? `${name} · ${shortSlicingReferenceDetail(asset)}` : full;
         return [asset, text, full];
       });
       const signature = JSON.stringify(options.map(([asset, text, full]) => [keyOf(asset), text, full]));
@@ -691,7 +706,7 @@
     }
     function inputFields(panel) {
       const definition = panel.definition, name = element('input', 'workspace-control workspace-code-control'); name.type = 'text'; name.setAttribute('aria-label', 'Asset name');
-      if (definition.slicing) name.classList.remove('workspace-code-control');
+      if (definition.slicing||definition.input==='place') name.classList.remove('workspace-code-control');
       panel.name = name; panel.controls.append(field('Name', name));
       listen(name, () => {
         const asset = get(panel.assetKey); if (!asset) return;
@@ -702,6 +717,7 @@
         panel.topologyInput=root.MathWorkspaceTopologyUI.mountInput(panel.controls,{read:()=>get(panel.assetKey),assets:()=>snapshot.assets,update:data=>{const a=get(panel.assetKey);if(a)api.update(refOf(a),{data});},feedback:(text,error)=>feedback(panel,text,error),open,generatePreset});return;
       }
       if (definition.slicing) { slicingInputFields(panel); return; }
+      if (definition.input==='place') { placeInputFields(panel); return; }
       if(definition.input==='mosaic-diagram'){
         referenceControl(panel,slot('space','Mosaic space','mosaic-space'),definition,()=>get(panel.assetKey)?.data.space||'',value=>{const asset=get(panel.assetKey);if(asset)api.update(refOf(asset),{data:{...asset.data,space:value}});});
         panel.controls.append(element('p','workspace-card-context','Decorations belong to this diagram. Use Edit Mosaic space to change its shared background.'));
@@ -828,9 +844,69 @@
           });
       }
     }
+    function numberFieldReference(panel,id,write) {
+      const read=()=>{
+        const key=get(panel.assetKey)?.data[id];
+        return slicing.isNumberField(get(key))?key:'';
+      };
+      referenceControl(panel,slot(id,slicing.numberFieldLabel,'field',{numberFieldOnly:true}),panel.definition,read,write,{
+        create:()=>{
+          const ring=api.create('field',{data:{dataType:'number-field'}});
+          write(keyOf(ring));
+          open('field-input',keyOf(ring),'side');
+        }
+      });
+    }
+    function placeInputFields(panel) {
+      const commit=patch=>{
+        const asset=get(panel.assetKey);
+        if(asset) api.update(refOf(asset),{data:{...asset.data,...patch}});
+      };
+      numberFieldReference(panel,'field',field=>commit({field,factor:'',embeddingIndex:null}));
+      const type=element('select','workspace-control');
+      type.append(...places.types.map(([value,label])=>new Option(label,value)));
+      type.addEventListener('change',()=>commit({placeType:type.value,embeddingIndex:null}));
+      const prime=element('input','workspace-control'); prime.type='number'; prime.min='2'; prime.step='1';
+      prime.setAttribute('aria-label','Rational prime');
+      root.CalculatorInputSettings.listenEditable(prime,'change',()=>{
+        if(prime.value!==''&&prime.validity.valid) commit({p:Number(prime.value),factor:''});
+      });
+      const factor=element('select','workspace-control');
+      factor.addEventListener('change',()=>commit({factor:factor.value?factor.value.split(','):''}));
+      const embedding=element('select','workspace-control');
+      embedding.addEventListener('change',()=>{if(embedding.value!=='') commit({embeddingIndex:Number(embedding.value)});});
+      const rows=[field('Rational prime',prime),field('Factor mod p',factor),field('Embedding',embedding)];
+      panel.placeInput={type,prime,factor,embedding,rows};
+      panel.controls.append(field('Type',type),...rows);
+    }
+    function refreshPlaceInput(panel,asset) {
+      const {type,prime,factor,embedding,rows}=panel.placeInput, data=asset.data;
+      const {data:resolved,ring,factors,count,offset,embeddings,issue}=slicing.placeSource(asset,snapshot.assets);
+      type.value=data.placeType;
+      const finite=data.placeType==='finite';
+      rows[0].hidden=rows[1].hidden=!finite; rows[2].hidden=finite;
+      if(finite) {
+        sync(prime,data.p);
+        const symbol=ring?.data.numberFieldSymbol||'a';
+        const options=(factors||[]).map(({factor,e,f})=>new Option(`${places.factorText(factor,data.p,symbol)} (e=${e}, f=${f})`,factor.join(',')));
+        factor.replaceChildren(new Option('Choose a factor…',''),...options);
+        factor.value=Array.isArray(resolved.factor)?resolved.factor.join(','):'';
+        factor.disabled=!options.length;
+      } else {
+        const options=Array.from({length:count??0},(_,i)=>{
+          const z=embeddings?.[i], detail=typeof z==='number'?z.toPrecision(6):z?`${z.re.toPrecision(5)} + ${z.im.toPrecision(5)}i`:'';
+          return new Option('∞'+places.subscript(offset+i+1)+(detail?' · '+detail:''),String(offset+i));
+        });
+        embedding.replaceChildren(new Option('Choose an embedding…',''),...options);
+        embedding.value=data.embeddingIndex==null?'':String(data.embeddingIndex);
+        embedding.disabled=!options.length;
+      }
+      feedback(panel,issue,!!issue);
+    }
     function slicingInputFields(panel) {
       const definition=panel.definition,kind=definition.input;
       const commit=patch=>{ const asset=get(panel.assetKey); if(asset) api.update(refOf(asset),{data:normalize(asset.kind,asset.type,{...asset.data,...patch})}); };
+      let dimensionRow;
       if(kind!=='variety') {
         const n=element('input','workspace-control'); n.type='number'; n.min='2'; n.max='8'; n.step='1'; n.setAttribute('aria-label','Ambient dimension'); panel.dimension=n;
         // Apply is the commit boundary, so keep the raw draft through blur and refresh.
@@ -851,14 +927,14 @@
         derived.append(value,hint);
         panel.dimensionApply=apply; panel.dimensionDerived=derived; panel.dimensionValue=value; panel.dimensionHint=hint;
         const dimensionField=field('Dimension',n); dimensionField.append(derived);
-        const row=element('div','workspace-object-reference'); row.append(dimensionField,apply); panel.controls.append(row);
+        dimensionRow=element('div','workspace-object-reference'); dimensionRow.append(dimensionField,apply); panel.controls.append(dimensionRow);
       }
       if(kind==='polytope') {
         const type=element('select','workspace-control'); type.append(...slicing.subtypes.polytope.map(([v,t])=>new Option(t,v))); panel.slicingType=type;
         type.addEventListener('change',()=>{const a=get(panel.assetKey); if(a) api.update(refOf(a),{type:type.value,data:normalize(a.kind,type.value,a.data)});}); panel.controls.append(field('Type',type));
       }
       if(kind==='lattice') {
-        const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['dynkin','Lie root / weight lattice'],['lmfdb-field','Number field']].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
+        const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['dynkin','Lie root / weight lattice'],['lmfdb-field',slicing.numberFieldLabel],['s-units',slicing.sUnitLabel]].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
         mode.addEventListener('change',()=>commit({basisMode:mode.value})); panel.controls.append(field('Construction',mode));
       }
       const specs=kind==='variety'?[slot('fan','Fan','fan',{optional:true}),slot('cone','Affine cone','cone',{optional:true})]:['roots','weyl','lattice'].includes(kind)?[lie(),...(kind==='lattice'?[slot('matrix','Basis matrix','matrix')]:[])]:kind==='voronoi'?[slot('lattice','Lattice','lattice'),slot('point','Cell center','point')]:['fan','cone'].includes(kind)?[slot('characterLattice','Character lattice','lattice',{optional:true,emptyLabel:'None'})]:[];
@@ -866,6 +942,37 @@
         edit:()=>editMatrixAsset(latticeBasisMatrix(panel)),
         create:()=>{const asset=get(panel.assetKey);if(!asset)return;if(asset.data.basisMode==='matrix-input')latticeBasisMatrix(panel);else{const n=asset.data.ambientDimension,matrix=api.create('matrix',{data:normalize('matrix','matrix',{rows:n,cols:n,dataType:'real'})});commit({basisMode:'matrix-object',matrix:keyOf(matrix)});}}
       }:{}));
+      if(kind==='lattice') {
+        numberFieldReference(panel,'numberField',key=>commit({numberField:key,places:[],...(!key?{lmfdbField:null,lmfdbQuery:''}:{})}));
+        const choices=element('div','workspace-object-scene-choices');
+        choices.setAttribute('role','group'); choices.setAttribute('aria-label','Places');
+        const controls=element('div','workspace-object-reference'), add=button('+',()=>{
+          const lattice=get(panel.assetKey);
+          if(lattice?.data.numberField) {
+            const place=api.create('place',{data:{field:lattice.data.numberField}});
+            open('place-input',keyOf(place),'side');
+          }
+        },'Create Place');
+        const list=element('div','workspace-field workspace-field-inline workspace-place-choices');
+        list.append(element('span','input-label','Places'),choices); controls.append(list,add);
+        const note=element('p','workspace-card-context',places.embeddingNote), warning=element('p','workspace-card-context');
+        const generators=element('details'), summary=element('summary','','Generators'), contents=element('div');
+        generators.append(summary,contents);
+        panel.sUnits={controls,choices,add,note,warning,generators,contents,commit};
+        const embedding=element('select','workspace-control');
+        embedding.setAttribute('aria-label','Embedding coordinates');
+        embedding.append(new Option('raw Re/Im','raw'),new Option('sqrt(2) scaled','minkowski'));
+        embedding.addEventListener('change',()=>commit({embeddingCoordinateMode:embedding.value}));
+        panel.latticeEmbedding=embedding;
+        panel.latticeEmbeddingRow=field('Embedding',embedding);
+        const status=element('span','workspace-dimension-hint');
+        status.setAttribute('role','status');
+        panel.latticeFieldStatus=status;
+        panel.latticeFieldStatusRow=element('div','workspace-field workspace-field-inline');
+        panel.latticeFieldStatusRow.append(element('span','input-label','Status'),status);
+        panel.controls.insertBefore(controls,dimensionRow);
+        panel.controls.append(panel.latticeEmbeddingRow,panel.latticeFieldStatusRow,note,warning,generators);
+      }
       if(kind==='fan') {
         const mode=element('select','workspace-control'); mode.append(new Option('Preset','preset'),new Option('Cone assets','cone-list')); panel.fanMode=mode;
         mode.addEventListener('change',()=>commit({constructionMode:mode.value})); panel.controls.append(field('Construction',mode));
@@ -874,9 +981,53 @@
       if(kind==='cone'||kind==='fan') panel.controls.append(button('Create toric variety',()=>{const asset=get(panel.assetKey); if(!asset) return; const v=api.create('variety',{type:'toric',data:{[kind]:keyOf(asset),dimension:asset.data.ambientDimension}}); open('toric-variety-input',keyOf(v),'side');}));
     }
     function dimensionHint(derived) {
+      if(derived.source==='s-units') return derived.n==null?'from K and S':`from K and S (rank ${derived.n})`;
       if(derived.source==='cones') return derived.n==null?'Cone dimensions differ':'from cones';
       const source=get(derived.sourceKey), name=source.plainName||source.name;
+      if(derived.source==='field') return `from ${name} (degree ${derived.n})`;
       return derived.source==='lie'?`from ${name} (rank ${derived.n})`:`from ${name}`;
+    }
+    function refreshSUnits(panel,asset,source) {
+      const {controls,choices,add,note,warning,generators,contents,commit}=panel.sUnits;
+      const active=asset.data.basisMode==='s-units';
+      controls.hidden=note.hidden=!active; generators.hidden=warning.hidden=true;
+      if(!active) return;
+      const ring=get(asset.data.numberField), labelled=snapshot.assets.filter(a=>a.kind==='place'&&a.data.placeType==='finite'&&a.data.field===asset.data.numberField&&ring);
+      add.disabled=!slicing.isNumberField(ring);
+      const names=labelled.map(a=>[keyOf(a),places.label(a.data,ring,ring.plainName||ring.name,undefined,a.plainName||a.name)]);
+      const stale=asset.data.places.filter(key=>!labelled.some(a=>keyOf(a)===key));
+      const signature=JSON.stringify([names,stale]);
+      if(signature!==choices.dataset.signature) {
+        choices.replaceChildren();
+        names.forEach(([key,name])=>{
+          const label=element('label','workspace-check workspace-card-option'), check=element('input');
+          check.type='checkbox'; check.dataset.place=key; label.append(check,element('span','',name));
+          check.addEventListener('change',()=>{
+            const keys=new Set(get(panel.assetKey).data.places);
+            if(check.checked) keys.add(key); else keys.delete(key);
+            commit({places:[...keys]});
+          });
+          choices.append(label);
+        });
+        stale.forEach(key=>choices.append(button('Remove unavailable Place',()=>commit({places:get(panel.assetKey).data.places.filter(value=>value!==key)}))));
+        choices.dataset.signature=signature;
+      }
+      choices.querySelectorAll('input').forEach(check=>{check.checked=asset.data.places.includes(check.dataset.place);});
+      const {result}=source;
+      if(result&&!result.error&&!result.certified) {
+        warning.hidden=false;
+        warning.textContent=places.uncertified(result);
+      }
+      if(result?.generators?.length) {
+        generators.hidden=false;
+        const signature=JSON.stringify(result);
+        if(contents.dataset.signature!==signature) {
+          const basis=element('p','workspace-card-context',`Coordinates in ${result.powerBasis?'ℤ[a]':'O_K'} basis (${result.integralBasis.join(', ')})`);
+          const list=element('ol');
+          result.generators.forEach(({coordinates})=>list.append(element('li','',`(${coordinates.join(', ')})`)));
+          contents.replaceChildren(basis,list); contents.dataset.signature=signature;
+        }
+      }
     }
     function refreshSlicingInput(panel,asset) {
       panel.inputIssues=slicing.inputIssues(asset,snapshot.assets);
@@ -893,11 +1044,33 @@
         if(!draft.dirty&&!draft.composing) sync(panel.dimension,derived?.n??asset.data.ambientDimension);
       }
       if(panel.slicingType) panel.slicingType.value=asset.type;
-      if(panel.latticeMode) panel.latticeMode.value=asset.data.basisMode;
+      if(panel.latticeMode) {
+        panel.latticeMode.value=asset.data.basisMode;
+        const numberFieldMode=asset.data.basisMode==='lmfdb-field';
+        const sUnitMode=asset.data.basisMode==='s-units', source=sUnitMode?slicing.sUnitSource(asset,snapshot.assets):null;
+        panel.latticeEmbeddingRow.hidden=!numberFieldMode;
+        panel.latticeFieldStatusRow.hidden=!numberFieldMode&&!sUnitMode;
+        refreshSUnits(panel,asset,source);
+        if(sUnitMode) {
+          panel.latticeFieldStatus.textContent=numberFieldLookups.get(keyOf(asset))?.error||source.result?.error||slicing.sUnitStatus(source);
+        }
+        if(numberFieldMode) {
+          panel.latticeEmbedding.value=asset.data.embeddingCoordinateMode;
+          const {cached,issue}=slicing.numberFieldLatticeSource(asset,snapshot.assets);
+          const lookup=numberFieldLookups.get(keyOf(asset));
+          panel.latticeFieldStatus.textContent=issue||lookup?.error||(cached
+            ? cached.powerBasis
+              ? `Using ℤ[${get(asset.data.numberField)?.data.numberFieldSymbol||'a'}]; it may be smaller than O_K (LMFDB unavailable).`
+              : `LMFDB ${cached.label}, degree ${cached.degree}, signature (${cached.r1}, ${cached.r2})`
+            : slicing.searchNumberField);
+        }
+      }
       if(panel.fanMode) panel.fanMode.value=asset.data.constructionMode;
       panel.selectors.forEach(({row,spec,select})=>{
         if(asset.kind==='lattice'&&spec.id!=='asset') {
-          row.hidden=spec.id==='lie'?asset.data.basisMode!=='dynkin':!['matrix-input','matrix-object'].includes(asset.data.basisMode);
+          if(spec.id==='numberField') row.hidden=!['lmfdb-field','s-units'].includes(asset.data.basisMode);
+          else if(spec.id==='lie') row.hidden=asset.data.basisMode!=='dynkin';
+          else row.hidden=!['matrix-input','matrix-object'].includes(asset.data.basisMode);
           if(spec.id==='matrix')select.options[0].textContent=asset.data.basisMode==='matrix-input'?'Stored basis':`Choose ${spec.label}…`;
         }
       });
@@ -984,6 +1157,7 @@
       }
       if (asset) {
         if (format !== 'json') {
+          if(asset.kind==='place') return api.displayDefinition(asset);
           const loader=root.MathWorkspaceLoader,engine=slicing.isAsset(asset)?'slice':({strands:'strand',dynkin:'dynkin',matrix:'matrix'})[asset.kind]||'category';
           const resources=[...new Set([engine,...assetResources(asset)])];
           if(loader?.needs(resources))return loader.ensure(resources).then(()=>exportText(key,format));
@@ -1252,6 +1426,7 @@
             sync(panel.name, asset.name);
             if(panel.topologyInput)panel.topologyInput.refresh();
             else if (panel.definition.slicing) refreshSlicingInput(panel,asset);
+            else if (asset.kind==='place') refreshPlaceInput(panel,asset);
             else if (asset.kind === 'number') {
               const controls=panel.numberControls,pending=panel.numberDraftMode?.key===panel.assetKey?panel.numberDraftMode:null;controls.mode.value=pending?.mode||(asset.data.hasValue?'value':'symbolic');sync(controls.value,pending?.value??asset.data.value);controls.replace.checked=pending?pending.replace:asset.data.replaceWithValue;controls.positive.checked=pending?pending.positive:asset.data.positive;
               panel.numberValueRow.hidden=panel.numberReplaceRow.hidden=controls.mode.value!=='value';panel.numberPositiveRow.hidden=controls.mode.value==='value';
@@ -1396,7 +1571,7 @@
       nextId = Math.max(nextId, Number(id.match(/\d+$/)[0]));
       const node = element('section', 'card workspace-object-panel workspace-assets-inspector-card'), head = element('div', 'card-head'), title = element('span', 'card-head-label', definition.label);
       node.dataset.objectPanel = id; node.dataset.panelType = type;
-      if (definition.input && definition.slicing) node.dataset.formGrammar = 'slicing';
+      if (definition.input && (definition.slicing||definition.input==='place')) node.dataset.formGrammar = 'slicing';
       head.setAttribute('role', 'button'); head.tabIndex = 0; head.setAttribute('aria-expanded', 'true');
       const body = element('div', 'card-body workspace-card-form'), references = element('div', 'workspace-object-references'), controls = element('div', 'workspace-form-fields'), message = element('p', 'workspace-status'), renderArea = element('div', 'workspace-object-render-area'); message.setAttribute('role', 'status');
       if (type==='category-diagram') references.hidden=true;
@@ -1542,8 +1717,87 @@
       target.addEventListener('drop', event => { const panel = panels.get(event.dataTransfer?.getData('application/x-math-workspace-panel')); if (panel) { event.preventDefault(); if (location === 'main') api.focusPane(target.dataset.pane); move(panel, location); } });
     };
     bindDrop(api.side, 'side'); document.querySelectorAll('[data-pane]').forEach(pane => bindDrop(pane, 'main'));
+    function refreshNumberFieldLookups() {
+      const current=new Set();
+      for(const asset of snapshot.assets) {
+        if(asset.kind!=='lattice'||!['lmfdb-field','s-units'].includes(asset.data.basisMode)) continue;
+        const sUnits=asset.data.basisMode==='s-units';
+        const source=sUnits?slicing.sUnitSource(asset,snapshot.assets):slicing.numberFieldLatticeSource(asset,snapshot.assets);
+        if(source.issue||source.cached) continue;
+        const key=keyOf(asset);
+        current.add(key);
+        const previous=numberFieldLookups.get(key);
+        if(previous?.query===source.query&&previous.requireExact===sUnits) continue;
+        previous?.controller.abort();
+        const lookup={query:source.query,requireExact:sUnits,controller:new AbortController()};
+        numberFieldLookups.set(key,lookup);
+        const stillCurrent=()=>numberFieldLookups.get(key)===lookup;
+        root.MathWorkspaceLoader.ensure(['slice']).then(()=>{
+          if(stillCurrent()) return slicing.math('number-field-lattice',{...source,requireExact:sUnits,
+            signal:lookup.controller.signal,proxyUrl:root.SLICE_LMFDB_PROXY_URL});
+        }).then(lmfdbField=>{
+          if(!stillCurrent()||!lmfdbField) return;
+          const lattice=get(key);
+          api.update(refOf(lattice),{data:{...lattice.data,lmfdbField,lmfdbQuery:source.query}});
+        }).catch(error=>{
+          if(!stillCurrent()) return;
+          lookup.error=error.message;
+          panels.forEach(panel=>{if(panel.assetKey===key) refreshPanel(panel);});
+        });
+      }
+      for(const [key,lookup] of numberFieldLookups) if(!current.has(key)) {
+        lookup.controller.abort(); numberFieldLookups.delete(key);
+      }
+    }
+    function searchSUnits(inputs,signal) {
+      if(typeof root.Worker!=='function') return places.search(inputs,{signal});
+      let worker;
+      try { worker=new root.Worker('js/math_workspace_s_units_worker.js?v=20261204-places-1'); }
+      catch(_) { return places.search(inputs,{signal}); }
+      return new Promise((resolve,reject)=>{
+        const stop=()=>{worker.terminate();signal.removeEventListener('abort',cancel);};
+        const cancel=()=>{stop();resolve(null);};
+        signal.addEventListener('abort',cancel,{once:true});
+        worker.onmessage=({data})=>{stop();if(data.error) reject(new Error(data.error));else resolve(data.result);};
+        worker.onerror=event=>{stop();reject(new Error(event.message||'S-unit search failed.'));};
+        worker.postMessage(inputs);
+      });
+    }
+    function refreshSUnitSearches() {
+      const pending=new Set();
+      for(const asset of snapshot.assets) {
+        if(asset.kind!=='lattice'||asset.data.basisMode!=='s-units') continue;
+        const {inputs,issue,result,rank}=slicing.sUnitSource(asset,snapshot.assets);
+        if(issue||!inputs||result) continue;
+        const key=keyOf(asset), signature=JSON.stringify(inputs), previous=sUnitSearches.get(key);
+        pending.add(key);
+        if(previous?.signature===signature) continue;
+        previous?.controller.abort();
+        const controller=new AbortController(), search={signature,controller};
+        sUnitSearches.set(key,search);
+        const save=result=>{
+          if(!result||sUnitSearches.get(key)!==search) return;
+          const current=get(key);
+          api.update(refOf(current),{data:{...current.data,ambientDimension:rank,sUnitResult:{inputs,...result}}});
+        };
+        searchSUnits(inputs,controller.signal).then(save,error=>save({error:error.message}));
+      }
+      for(const [key,search] of sUnitSearches) if(!pending.has(key)) {
+        search.controller.abort(); sUnitSearches.delete(key);
+      }
+    }
+    function loadPlaceEmbeddings() {
+      if(loadingPlaceEmbeddings||root.MathWorkspaceNativeEditors?.factories.slice||
+          !snapshot.assets.some(a=>a.kind==='place'&&a.data.placeType!=='finite')) return;
+      loadingPlaceEmbeddings=true;
+      root.MathWorkspaceLoader.ensure(['slice']).then(()=>refresh(),error=>api.status(error.message,'error'))
+        .finally(()=>{loadingPlaceEmbeddings=false;});
+    }
     function refresh(value = api.snapshot()) {
       snapshot = value;
+      refreshNumberFieldLookups();
+      refreshSUnitSearches();
+      loadPlaceEmbeddings();
       for (const panel of panels.values()) {
         if (panel.definition.overview) {
           const refs = panel.computation.refs;
@@ -1693,6 +1947,7 @@
       return editor.objectIO('number',{value,field});
     });
     slicing.setKernel((action,value)=>{
+      if(action==='number-field-embeddings'&&!root.MathWorkspaceNativeEditors?.factories.slice) return null;
       let editor=ioRenderers.get('slice-kernel');
       if(!editor) { const host=element('section'),inspectorHost=element('section'); api.parking.append(host,inspectorHost); editor=window.MathWorkspaceNativeEditors.factories.slice.mount(host,{id:'slicing-mathematics',inspectorHost}); editor.listCards().forEach(card=>editor.setCardVisible(card.key,false)); editor.configureObjectPanel({mode:'kernel'}); editor.setCanvasActive(false); editor.setInspectorActive(false); ioRenderers.set('slice-kernel',editor); }
       return editor.objectIO(action,value);

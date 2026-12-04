@@ -17,7 +17,7 @@
   let activeCanvasId = '', focusedPane = 'primary', splitView = false, suppressCanvasClickUntil = 0;
   const DEFAULT_CANVAS_HEIGHT = 680, MIN_CANVAS_HEIGHT = 240, MAX_CANVAS_HEIGHT = 1600;
   const ASSET_LAYOUTS = ['icons', 'list', 'details', 'tiles', 'content'];
-  const OBJECT_INPUT_KINDS = ['number', 'young', 'lie', 'field', 'matrix', 'category', 'functor', 'dynkin', 'strands', ...(slicing?.kinds || []), ...(window.MathWorkspaceMosaic?.kinds||[]), ...(window.MathWorkspaceTopology?.kinds||[]), 'complex','filtration','field-extension'];
+  const OBJECT_INPUT_KINDS = ['number', 'young', 'lie', 'field', 'place', 'matrix', 'category', 'functor', 'dynkin', 'strands', ...(slicing?.kinds || []), ...(window.MathWorkspaceMosaic?.kinds||[]), ...(window.MathWorkspaceTopology?.kinds||[]), 'complex','filtration','field-extension'];
   const ASSET_KINDS = ['variety', 'sheaf', 'map', ...OBJECT_INPUT_KINDS];
   const INPUT_AUTOSAVE_DEBOUNCE_MS = 450, INPUT_AUTOSAVE_MAX_WAIT_MS = 1500;
   const assetState = {
@@ -886,14 +886,14 @@
   }
 
   const ASSET_SUBTYPES = {
-    filtration:[['filtration','Filtration']], complex:[['complex','Complex']], 'field-extension':[['field-extension','Field extension']],
+    filtration:[['filtration','Filtration']], complex:[['complex','Complex']],
+    field: [['field', 'Ring']], 'field-extension':[['field-extension','Field extension']], place:slicing.subtypes.place,
     'mosaic-space':[['mosaic-space','Mosaic Space']], 'mosaic-diagram':[['mosaic-diagram','Mosaic Diagram']],
     knot:[['knot','Knot / Link']], 'dual-graph':[['dual-graph','Dual Graph']],
     ...(slicing?.subtypes || {}),
     dynkin: [['dynkin', 'Marked Dynkin diagram']],
     strands: [['strands', 'Strands']],
     matrix: [['matrix', 'Matrix']],
-    field: [['field', 'Ring']],
     number: [['number', 'Number']],
     category: [['category', 'Category']],
     functor: [['functor', 'Functor']],
@@ -997,7 +997,7 @@
   }
   // Definitions name the assets they reference (e.g. "Knot / link on S"); refresh them after a referenced asset is renamed.
   // Definitions are not part of fingerprints, so this never invalidates computed properties.
-  const NAMED_REFERENCE_DEFINITION_KINDS=new Set(['mosaic-diagram','knot','dual-graph','field-extension','number','matrix']);
+  const NAMED_REFERENCE_DEFINITION_KINDS=new Set(['mosaic-diagram','knot','dual-graph','field-extension','number','matrix','place']);
   function synchronizeReferenceDefinitions(){
     let changed=false;
     for(const asset of assetState.snapshot.assets){
@@ -1207,6 +1207,7 @@
   function normalizedAssetData(kind, type, source = {}) {
     source=presentation.split(kind,source).data;
     if (kind === 'variety' && type === 'toric') return slicing.normalize(kind,type,source);
+    if (kind==='place') return slicing.placeSource({kind,data:source},assetState.snapshot.assets).data;
     if (OBJECT_INPUT_KINDS.includes(kind)) return window.MathWorkspaceObjects.normalize(kind, type, source);
     const data = window.MathWorkspaceNumbers.normalizeInputs(kind, type, source);
     if (kind === 'variety' && type === 'ppav-moduli' && typeof data.genus === 'object') {
@@ -1685,9 +1686,10 @@
   }
   function updateSlicingDimensions(record, next) {
     const key = assetKey(record), affected = new Set([key]);
-    if (!['lie','matrix','roots','weyl','lattice','voronoi','cone','fan'].includes(next.kind)) return affected;
+    if (!['lie','matrix','roots','weyl','lattice','voronoi','cone','fan','field','place'].includes(next.kind)) return affected;
     const oldData=record.data, data=next.data;
-    if (['rank','rows','cols','ambientDimension'].every(field=>oldData[field]===data[field])
+    const dimensions=next.kind==='field' ? ['dataType','numberFieldSymbol','numberFieldPolynomial'] : ['rank','rows','cols','ambientDimension'];
+    if (!['place','lattice'].includes(next.kind)&&dimensions.every(field=>oldData[field]===data[field])
       && JSON.stringify(slicing.refKeys(record))===JSON.stringify(slicing.refKeys(next))) return affected;
 
     const before = assetState.snapshot.assets;
@@ -1701,10 +1703,15 @@
       if (!slicing.isAsset(asset) && asset.kind !== 'matrix') return;
       // Resolve upstream dimensions first, including Lie-derived basis matrices.
       for (const ref of slicing.refKeys(asset)) if (index.has(ref)) reconcile(index.get(ref));
+      if(asset.kind==='place') {
+        const {data}=slicing.placeSource(asset,projected);
+        if(JSON.stringify(data)!==JSON.stringify(asset.data)) projected[i]={...asset,data};
+        return;
+      }
       const derived = slicing.derivedDimension(asset, projected);
       if (derived?.n == null || derived.n === asset.data.ambientDimension) return;
       const previous = slicing.derivedDimension(before[i], before);
-      if (derived.n === previous?.n && derived.sourceKey === previous.sourceKey) return;
+      if (derived.source!=='s-units'&&derived.n === previous?.n && derived.sourceKey === previous.sourceKey) return;
       try { projected[i] = { ...asset, data: slicing.resize(asset, derived.n) }; }
       catch (_) { /* Keep the reference and coordinates. Slicing issues report the mismatch. */ }
     }
@@ -2024,6 +2031,10 @@
     if(kind==='dual-graph')return data.genera.length+' vertices · '+data.edges.length+' edges'+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):' · independent');
     if (kind === 'number') return (data.hasValue?data.value:'Symbolic number')+' · '+(referenceName(data.field)||'Ring');
     if (kind === 'field') return window.MathWorkspaceObjects.fieldLabel(data);
+    if (kind === 'place') {
+      const resolved=slicing.placeSource({kind,data},assetState.snapshot.assets);
+      return window.MathWorkspacePlaces.label(data,resolved.ring,referenceName(data.field),resolved);
+    }
     if (slicing?.isAsset({kind,type})) return kind === 'frame' ? 'Point and full basis in R^'+data.ambientDimension : kind === 'variety' ? 'Toric variety · '+(data.fan?'fan':'affine cone') : (slicing.labels[kind]||kind)+' in R^'+data.ambientDimension;
     if (kind === 'dynkin') return (data.lie || 'Choose Lie type') + ' · vertices ' + data.vertices.join(', ') + (data.quiver ? ' · quiver' : '');
     if (kind === 'strands') return (data.lie || 'Choose Lie type') + ' · ' + data.generators.length + ' generators';
@@ -2677,7 +2688,7 @@
 
   const reservedAssetNames = new Set();
   function uniqueDefaultAssetName(kind, type = '', currentKey = '', data = {}) {
-    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',cone:'\\sigma',fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'young' ? '\\lambda' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
+    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',place:'\\mathfrak{p}',cone:'\\sigma',fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'young' ? '\\lambda' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
     // Index the whole expression for subscripted and compound variety names.
     const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type);
     const numberedBase = grouped ? `(${base})` : base;
@@ -2699,7 +2710,11 @@
     const firstVariety = assetState.snapshot.assets.find((asset) => asset.kind === 'variety');
     const source = options.data || (firstVariety && kind === 'sheaf' && isDirectSheafType(type) ? { base: assetKey(firstVariety) } : firstVariety && kind === 'map' && type === 'ordinary' ? { domain: assetKey(firstVariety), codomain: assetKey(firstVariety) } : {});
     const supplied = options.defaults === false ? source : window.MathWorkspaceDefaults.assetData(kind, type, source, ensureDefaultDependency);
-    const data = normalizedAssetData(kind, type, supplied);
+    let data = normalizedAssetData(kind, type, supplied);
+    if(kind==='lattice'&&data.basisMode==='s-units') {
+      const {rank}=slicing.sUnitSource({kind,data},assetState.snapshot.assets);
+      if(rank>=2&&rank<=8) data=slicing.resize({kind,type,data},rank);
+    }
     if (options.defaults !== false) validateAssetData(kind, type, data, '');
     const prefix = { field: 'R', dynkin: 'D', strands: 'W', matrix: 'A', category: 'C', functor: 'F', young: 'Y', lie: 'L', variety: 'X', sheaf: 'E', map: 'M' }[kind] || kind.charAt(0).toUpperCase();
     const name = options.name || uniqueDefaultAssetName(kind, type, '', data);
@@ -2863,12 +2878,16 @@
       let name=a===primary&&destination?destination.name:a.name.trim(),serial=2;
       if(!name||!balancedLatex(name)) throw new Error('Every imported asset needs a complete name.');
       if(!(a===primary&&destination)) { while(usedNames.has(canonicalAssetName(name)))name=a.name.trim()+'_{'+serial+++'}';usedNames.add(canonicalAssetName(name)); }
-      const type=a.type,kind=a.kind,id=key.slice(key.indexOf(':')+1),normalized=normalizedAssetData(kind,type,data),dependencies=assetDependencies(kind,type,normalized);
+      const type=a.type,kind=a.kind,id=key.slice(key.indexOf(':')+1),normalized=kind==='place'?slicing.normalize(kind,type,data):normalizedAssetData(kind,type,data),dependencies=assetDependencies(kind,type,normalized);
       return {kind,id,type,name,plainName:plainAssetName(name),data:normalized,dependencies,typeLabel:ASSET_SUBTYPES[kind]?.find(entry=>entry[0]===type)?.[1]||type,definition:assetDefinitionFor(kind,type,normalized),fingerprint:JSON.stringify({name,type,data:normalized,dependencies})};
     });
     const all=[...assetState.snapshot.assets.filter(a=>!destination||assetKey(a)!==assetKey(destination)),...staged];
     for(const a of staged) {
       const errors=slicing.issues(a,all,false); if(errors.length) throw new Error(errors.join(' '));
+      if(a.kind==='place') {
+        a.data=slicing.placeSource(a,all).data;
+        a.fingerprint=JSON.stringify({name:a.name,type:a.type,data:a.data,dependencies:a.dependencies});
+      }
       if(['formula','tropical'].includes(a.kind)) slicing.math('validate',{asset:a,assets:all});
     }
     // Publish only after the complete graph, references and formulas have passed validation.
@@ -3293,6 +3312,7 @@
     assetState.activeInputInstanceKey = null; assetState.propertyRef = null; assetState.propertySession = null;
     const revision = assetState.snapshot.revision + 1;
     const assets = saved.assets.map(asset => {
+      if(asset.kind==='place') asset={...asset,data:slicing.placeSource(asset,saved.assets).data};
       const dependencies = assetDependencies(asset.kind,asset.type,asset.data);
       return { ...io.clone(asset), plainName: plainAssetName(asset.name), typeLabel: ASSET_SUBTYPES[asset.kind].find(([type]) => type === asset.type)[1], dependencies,
         definition: assetDefinitionFor(asset.kind,asset.type,asset.data), fingerprint: JSON.stringify({name:asset.name,type:asset.type,data:asset.data,dependencies}) };

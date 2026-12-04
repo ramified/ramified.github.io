@@ -45,10 +45,10 @@ async function run() {
       const label = url.searchParams.get('label');
       const coeffs = url.searchParams.get('coeffs');
       const recordLabel = label || (coeffs === 'li-1,-1,1' ? '2.2.5.1' : '');
-      return Response.json({ data: recordLabel ? [{ label: recordLabel, degree: 2, coeffs: [-5, 0, 1] }] : [] });
+      return Response.json({ data: recordLabel ? [{ label: recordLabel, degree: 2, coeffs: [-5, 0, 1], regulator: {data:'0.4812'}, torsion_order:2 }] : [] });
     }
     if (url.pathname === '/api/nf_fields_extra/') {
-      return Response.json({ data: [{ label: url.searchParams.get('label'), frobs: [] }] });
+      return Response.json({ data: [{ label: url.searchParams.get('label'), frobs: [], units:['a+1'], torsion_gen:'-1' }] });
     }
     throw new Error(`Unexpected URL: ${url}`);
   };
@@ -69,6 +69,14 @@ async function run() {
     assert.strictEqual(square.body.proxyApiVersion, 2);
     assert.ok(requests.some((url) => new URL(url).searchParams.get('jump') === 'Qsqrt5'));
     assert.ok(requests.some((url) => new URL(url).searchParams.get('label') === '2.2.5.1'));
+    assert.deepStrictEqual(square.body.field.regulator, {data:'0.4812'});
+    assert.strictEqual(square.body.field.torsion_order, 2);
+    assert.deepStrictEqual(square.body.extra.units, ['a+1']);
+    assert.strictEqual(square.body.extra.torsion_gen, '-1');
+    for (const [table, columns] of [['nf_fields',['regulator','torsion_order']],['nf_fields_extra',['units','torsion_gen']]]) {
+      const request=requests.map(url=>new URL(url)).find(url=>url.pathname===`/api/${table}/`);
+      assert.ok(columns.every(column=>request.searchParams.get('_fields').split(',').includes(column)));
+    }
 
     const compactSquare = await requestField(worker, 'Qsqrt-3');
     assert.strictEqual(compactSquare.response.status, 200, 'legacy QsqrtN syntax must remain supported');

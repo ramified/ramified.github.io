@@ -24,9 +24,11 @@ const FIELD_COLUMNS = [
   'r2',
   'galois_label',
   'class_number',
-  'class_group'
+  'class_group',
+  'regulator',
+  'torsion_order'
 ].join(',');
-const EXTRA_COLUMNS = ['label', 'frobs', 'zk'].join(',');
+const EXTRA_COLUMNS = ['label', 'frobs', 'zk', 'units', 'torsion_gen'].join(',');
 const CACHE_SECONDS = 6 * 60 * 60;
 
 const CORS_HEADERS = {

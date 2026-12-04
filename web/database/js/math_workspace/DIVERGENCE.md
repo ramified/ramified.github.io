@@ -193,3 +193,22 @@ content width from 5D onward. These changes apply inside
 In `.workspace-slicing-modify`, tuple commas sit 6px lower than the digits'
 baseline. The Frame direct-input label shares its first row with the mode
 buttons in every dimension; narrow screens keep the label above them.
+
+### 2026-12-04 · Number field lattice references
+
+The copied slicing explorer shares the LMFDB lookup and basis preparation
+with the workspace adapter and accepts cached power-basis embeddings. The
+workspace Modify form owns the Ring reference, embedding mode and status.
+Display keeps the lattice point controls.
+
+### 2026-12-04 · Place assets and S-unit lattices
+
+The copied ramification engine and its live counterpart expose exact modular
+factors, Kummer–Dedekind index checks and local projectors. The workspace
+extension adapter requests this decomposition for matching number-field Rings
+over ℚ and adds Place creation actions. The standalone calculator retains
+its existing request and display.
+
+The copied slicing explorer retains optional LMFDB unit data. The slicing
+adapter shares the canonical embedding order with Place inputs and renders
+S-unit log bases with the existing lattice renderer.

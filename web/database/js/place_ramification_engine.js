@@ -251,7 +251,7 @@
     return withMultiplication;
   }
 
-  function parseFieldPolynomial(source, baseKind, budget) {
+  function parseFieldPolynomial(source, baseKind, budget, element = false) {
     const text = String(source || '').trim();
     if (!text) throw new EngineError('missing-polynomial', 'Enter an irreducible monic polynomial for E/F.');
     if (/[=;\[\]{}]/.test(text)) throw new EngineError('invalid-expression', 'Assignments, lists, and statement separators are not allowed.');
@@ -348,8 +348,8 @@
 
     const coefficients = xPolyTrim(parseAdditive());
     consume('eof');
-    if (coefficients.length < 3) throw new EngineError('degree-too-small', 'The extension polynomial must have degree at least 2.');
-    if (!symbolicIsOne(coefficients[coefficients.length - 1])) {
+    if (!element && coefficients.length < 3) throw new EngineError('degree-too-small', 'The extension polynomial must have degree at least 2.');
+    if (!element && !symbolicIsOne(coefficients[coefficients.length - 1])) {
       throw new EngineError('not-monic', 'The extension polynomial must be monic in x.');
     }
     return { source: text, baseKind, baseSymbol, degree: coefficients.length - 1, coefficients };
@@ -817,8 +817,109 @@
       label: `\\mathfrak{P}_{${index + 1}}`,
       e: 1,
       f: fieldPolyDegree(factor, field),
-      source
+      source,
+      ...(field instanceof PrimeField ? {factor:factor.map(String)} : {})
     }));
+  }
+
+  function rationalPolynomial(source, symbol = 'a') {
+    const text = String(source).replace(/[A-Za-z_][A-Za-z0-9_]*/g, identifier =>
+      identifier === symbol ? 'x' : 'unsupported_identifier');
+    return parseFieldPolynomial(text, 'Q', new Budget(), true).coefficients.map(value => [value.num[0],value.den[0]]);
+  }
+
+  function inverseModulo(value, modulus, field) {
+    let a=modulus,b=value,s=[0n],t=[1n];
+    while (b.some(coefficient=>!field.isZero(coefficient))) {
+      const {quotient,remainder}=fieldPolyDivmod(a,b,field);
+      [a,b]=[b,remainder];
+      [s,t]=[t,fieldPolyAdd(s,fieldPolyMul(quotient,t,field),field,-1)];
+    }
+    return s.map(coefficient=>field.div(coefficient,a[0]));
+  }
+
+  function isIrreducibleOverQ(coefficients) {
+    // A monic integer polynomial with a squarefree reduction can only
+    // factor over Q by grouping the factors of that reduction.
+    const polynomial=coefficients.map(BigInt), degree=polynomial.length-1;
+    let best;
+    for (const p of [2n,3n,5n,7n,11n,13n,17n,19n,23n,29n,31n,37n,41n,43n]) {
+      const budget=new Budget({operationBudget:20000}), field=new PrimeField(p,budget);
+      const reduced=polynomial.map(value=>field.normalize(value));
+      try {
+        if(!fieldPolySquarefree(reduced,field)) continue;
+        const factors=factorMonicPolynomial(reduced,field,budget);
+        if(factors.length===1) return true;
+        if(!best||factors.length<best.factors.length) best={factors,p};
+        if(factors.length===2) break;
+      } catch(error) {
+        if(error.code!=='computation-too-large') throw error;
+      }
+    }
+    if(!best) throw new EngineError('irreducibility-unverified','Could not verify that the defining polynomial is irreducible.');
+    const {factors,p}=best, budget=new Budget(), field=new PrimeField(p,budget);
+    // Mignotte's bound: 2^degree times the coefficient 1-norm bounds
+    // every coefficient of a monic integral factor.
+    const bound=(1n<<BigInt(degree))*polynomial.reduce((sum,c)=>sum+bigintAbs(c),0n);
+    const end=(1<<factors.length)-1;
+    for(let mask=1;mask<end;mask++) {
+      const left=factors.filter((_,i)=>mask&(1<<i)), leftDegree=left.reduce((sum,f)=>sum+f.length-1,0);
+      if(leftDegree*2>degree||(leftDegree*2===degree&&!(mask&1))) continue;
+      const fold=values=>values.reduce((product,f)=>fieldPolyMul(product,f,field),[1n]);
+      const a=fold(left), b=fold(factors.filter((_,i)=>!(mask&(1<<i))));
+      const invA=inverseModulo(a,b,field), invB=inverseModulo(b,a,field);
+      let liftedA=a.slice(), liftedB=b.slice(), modulus=p;
+      while(modulus<=2n*bound) {
+        const product=intPolyMul(liftedA,liftedB,budget);
+        const error=polynomial.map((value,i)=>field.normalize((value-(product[i]||0n))/modulus));
+        const da=fieldPolyDivmod(fieldPolyMul(error,invB,field),a,field).remainder;
+        const db=fieldPolyDivmod(fieldPolyMul(error,invA,field),b,field).remainder;
+        liftedA=liftedA.map((value,i)=>value+modulus*(da[i]||0n));
+        liftedB=liftedB.map((value,i)=>value+modulus*(db[i]||0n));
+        modulus*=p;
+      }
+      const candidate=liftedA.map(value=>value>modulus/2n?value-modulus:value);
+      const remainder=polynomial.slice();
+      for(let i=degree;i>=leftDegree;i--) {
+        const multiple=remainder[i];
+        candidate.forEach((value,j)=>{remainder[i-leftDegree+j]-=multiple*value;});
+      }
+      if(remainder.every(value=>value===0n)) return false;
+    }
+    return true;
+  }
+
+  function primeDecomposition(coefficients, prime, budget = new Budget()) {
+    if (!/^\d+$/.test(String(prime)) || !Number.isSafeInteger(Number(prime)) ||
+        !isPrimeBigint(BigInt(prime), budget)) {
+      throw new EngineError('invalid-place', 'Enter a rational prime.');
+    }
+    const p = BigInt(prime), polynomial = coefficients.map(BigInt);
+    if (polynomial.length < 3 || polynomial.at(-1) !== 1n) {
+      throw new EngineError('nonintegral-presentation', 'Use a monic integral defining polynomial.');
+    }
+    const field = new PrimeField(p, budget), reduced = polynomial.map(value => field.normalize(value));
+    const factors = new Map();
+    for (const factor of factorMonicPolynomial(reduced, field, budget)) {
+      const key = factor.join(',');
+      const record = factors.get(key) || {factor:factor.map(String), e:0, f:factor.length-1, power:[1n]};
+      record.e++;
+      record.power = intPolyMul(record.power, factor, budget);
+      factors.set(key,record);
+    }
+    const product = [...factors.values()].reduce((value, record) => intPolyMul(value, record.power, budget), [1n]);
+    // Dedekind's index criterion for the chosen lifts of the factors.
+    const correction = polynomial.map((value,i) => field.normalize((value-(product[i]||0n))/p));
+    return [...factors.values()].map(({factor,e,f,power}) => {
+      if (e > 1 && fieldPolyDivmod(correction, factor.map(BigInt), field).remainder.every(value=>field.isZero(value))) {
+        throw new EngineError('prime-divides-index', 'This prime divides the index of ℤ[a]; not supported yet.');
+      }
+      const local = power.map(value => field.normalize(value));
+      const cofactor = fieldPolyDivmod(reduced,local,field).quotient;
+      // The CRT projector is 1 on this primary factor and 0 on all others.
+      const inverse=inverseModulo(cofactor,local,field);
+      return {factor,e,f,projector:fieldPolyDivmod(fieldPolyMul(cofactor,inverse,field),reduced,field).remainder.map(String)};
+    });
   }
 
   function analyzeReducedPlace(spec, polynomial, field, degree, budget) {
@@ -865,9 +966,21 @@
         throw new EngineError('invalid-place', `${prime} is not a rational prime.`);
       }
       const spec = { id: `Q:${prime}`, label: `(${prime})`, base: `(${prime})` };
+      if (request.selection?.kummerDedekind && parsed.coefficients.every(value => value.den[0] === 1n)) {
+        try {
+          const factors=primeDecomposition(parsed.coefficients.map(value=>value.num[0]),prime,budget);
+          const components=factors.map(({factor,e,f},index)=>({factor,e,f,label:`\\mathfrak{P}_{${index+1}}`,source:'Kummer–Dedekind'}));
+          irreducibleWitness ||= isRationalEisenstein(parsed,prime) || components.length===1 && components[0].f===parsed.degree;
+          places.push(resolvedPlace(spec,components,parsed.degree,'Kummer–Dedekind'));
+        } catch (error) {
+          if (error.code !== 'prime-divides-index') throw error;
+          places.push(unresolvedPlace(spec,error.code,error.message));
+        }
+        return;
+      }
       if (isRationalEisenstein(parsed, prime)) {
         irreducibleWitness = true;
-        places.push(resolvedPlace(spec, [{ label: '\\mathfrak{P}', e: parsed.degree, f: 1, source: 'Eisenstein criterion' }], parsed.degree, 'Eisenstein criterion', 'ramified'));
+        places.push(resolvedPlace(spec, [{ label: '\\mathfrak{P}', e: parsed.degree, f: 1, factor:['0','1'], source: 'Eisenstein criterion' }], parsed.degree, 'Eisenstein criterion', 'ramified'));
         return;
       }
       try {
@@ -884,6 +997,12 @@
         throw error;
       }
     });
+    if(request.selection?.kummerDedekind&&!irreducibleWitness&&parsed.coefficients.every(value=>value.den[0]===1n)) {
+      try { irreducibleWitness=isIrreducibleOverQ(parsed.coefficients.map(value=>value.num[0])); }
+      catch(error) {
+        if(!['irreducibility-unverified','computation-too-large'].includes(error.code)) throw error;
+      }
+    }
     if (request.selection?.includeInfinite !== false) {
       places.push(unresolvedPlace(
         { id: 'Q:infinity', scope: 'infinite', label: '\\infty', base: '\\infty', placeType: 'archimedean' },
@@ -1302,7 +1421,10 @@
     ENGINE_VERSION,
     EngineError,
     compute,
-    parseFieldPolynomial
+    parseFieldPolynomial,
+    rationalPolynomial,
+    isIrreducibleOverQ,
+    primeDecomposition
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -58,6 +58,162 @@ async function checkLateMathJax(client,read,url){
   console.log('Slicing late MathJax: Frame fallback, one TeX replay in both surfaces, and focused coordinate draft passed');
 }
 
+async function installNumberFieldProxy(client) {
+  await client.send('Page.addScriptToEvaluateOnNewDocument',{source:`
+    window.SLICE_LMFDB_PROXY_URL = location.origin + '/stub-lmfdb';
+    window.fieldQueries = [];
+    const fetchResource = window.fetch;
+    window.fetch = (url, options) => {
+      if (!String(url).startsWith(window.SLICE_LMFDB_PROXY_URL + '/field?')) return fetchResource(url, options);
+      const query = new URL(url).searchParams.get('q');
+      fieldQueries.push(query);
+      const reply = (label, r2, coeffs, zk) => new Response(JSON.stringify({
+        query, queryType: 'polynomial', field: { label, degree: 2, r2, coeffs }, extra: { zk }
+      }));
+      if (query === 'x^2+1') return new Promise(resolve => {
+        window.finishGaussian = () => resolve(reply('2.0.4.1', 1, [1,0,1], ['1','a']));
+      });
+      if (query === 'x^2-x-1') return Promise.resolve(reply('2.2.5.1', 0, [-5,0,1], ['1','1/2*a + 1/2']));
+      return Promise.resolve(new Response('{"error":"Field unavailable"}',{status:503}));
+    };
+  `});
+}
+
+async function checkNumberFieldLattices(client,read) {
+  await read(()=>{
+    window.gaussian=api.createObjectAsset('field',{name:'K',data:{dataType:'number-field',numberFieldPolynomial:'a^2+1'}});
+    window.golden=api.createObjectAsset('field',{name:'Golden field',data:{dataType:'number-field',numberFieldPolynomial:'a^2-a-1'}});
+    window.rational=api.createObjectAsset('field',{data:{dataType:'rational'}});
+    window.fieldLattice=api.createObjectAsset('lattice',{data:{ambientDimension:4}});
+    window.fieldLatticePanel=panels.open('lattice-input',key(fieldLattice),'side');
+    fieldLatticePanel.node.style.width='360px';
+    window.setLatticeMode=mode=>{
+      fieldLatticePanel.latticeMode.value=mode;
+      fieldLatticePanel.latticeMode.dispatchEvent(new Event('change'));
+    };
+  });
+  const modifyRows=()=> {
+    const p=fieldLatticePanel,visible=node=>!!node?.getClientRects().length;
+    const root=p.activeRenderer.editor.inspectorShadow;
+    return {
+      refs:[...p.controls.querySelectorAll('select[data-object-reference]')].filter(visible).map(select=>select.dataset.objectReference),
+      nested:[...root.querySelectorAll('.workspace-slicing-modify > .slice-row')].filter(visible).map(row=>row.querySelector('.slice-row-label')?.textContent),
+      viewOnly:[...root.querySelectorAll('[aria-label="Lattice point bound shape"],[data-lattice-bound-summary],.slice-inline-check')].some(visible)
+    };
+  };
+  assert.deepEqual(await read(modifyRows),{refs:['matrix'],nested:[],viewOnly:false});
+  await read(()=>{setLatticeMode('matrix-object');choose(fieldLatticePanel,'matrix',key(assets.matrix));});
+  assert.deepEqual(await read(modifyRows),{refs:['matrix'],nested:[],viewOnly:false});
+  await read(()=>{setLatticeMode('dynkin');choose(fieldLatticePanel,'lie',key(assets.lie));});
+  assert.deepEqual(await read(modifyRows),{refs:['lie'],nested:[],viewOnly:false});
+  await read(()=>setLatticeMode('lmfdb-field'));
+  assert.deepEqual(await read(modifyRows),{refs:['numberField'],nested:[],viewOnly:false});
+  const form=await read(()=>{
+    const p=fieldLatticePanel,select=p.controls.querySelector('[data-object-reference="numberField"]');
+    return {
+      width:p.node.getBoundingClientRect().width, label:select.labels[0].querySelector('.input-label').textContent,
+      options:[...select.options].slice(1).map(option=>option.value),
+      ringKeys:api.localAssetSnapshot().assets.filter(a=>a.kind==='field'&&a.data.dataType==='number-field').map(key),
+      missing:p.latticeFieldStatus.textContent, left:[p.name,p.latticeEmbedding,p.latticeFieldStatus].map(control=>control.getBoundingClientRect().left),
+      embeddingVisible:!!p.latticeEmbedding.getClientRects().length,
+      searchVisible:!!p.activeRenderer.editor.inspectorShadow.querySelector('[aria-label="LMFDB number field query"]')?.getClientRects().length
+    };
+  });
+  assert(Math.abs(form.width-360)<=2,JSON.stringify(form));
+  assert(Math.max(...form.left)-Math.min(...form.left)<=2,JSON.stringify(form));
+  assert.equal(form.label,'Number field');
+  assert.deepEqual(form.options,form.ringKeys);
+  assert.equal(form.missing,'Choose a number field.');
+  assert(form.embeddingVisible&&!form.searchVisible);
+  await read(()=>choose(fieldLatticePanel,'numberField',key(gaussian)));
+  await waitFor(()=>read(()=>{
+    if(window.finishGaussian) return true;
+    throw new Error(JSON.stringify({
+      queries:fieldQueries,data:saved(fieldLattice).data,status:fieldLatticePanel.latticeFieldStatus.textContent
+    }));
+  }),5000,'stubbed Gaussian lookup');
+  assert.deepEqual(await read(()=>[fieldLatticePanel.dimension.hidden,fieldLatticePanel.dimensionDerived.textContent,
+    saved(fieldLattice).data.ambientDimension,fieldLatticePanel.latticeFieldStatus.textContent,fieldQueries]),
+  [true,'2 · from K (degree 2)',2,'Searching LMFDB…',['x^2+1']]);
+  await read(()=>finishGaussian());
+  await waitFor(()=>read(()=>saved(fieldLattice).data.lmfdbField?.label==='2.0.4.1'),5000,'persisted LMFDB field');
+  assert.equal(await read(()=>fieldLatticePanel.latticeFieldStatus.textContent),'LMFDB 2.0.4.1, degree 2, signature (0, 1)');
+  const fieldRowTops=await read(()=>{
+    const p=fieldLatticePanel, field=p.selectors.find(entry=>entry.spec.id==='numberField').select;
+    return [p.name,p.latticeMode,field,p.dimensionDerived,p.latticeEmbedding,p.latticeFieldStatus]
+      .map(row=>row.getClientRects().length?row.getBoundingClientRect().top:null);
+  });
+  assert(fieldRowTops[0]<fieldRowTops[4],`Name must be above Embedding: ${fieldRowTops}`);
+  assert(fieldRowTops.every((top,i)=>top!==null&&(!i||top>fieldRowTops[i-1])),
+    `Expected Name, Construction, Number field, Dimension, Embedding, Status in order: ${fieldRowTops}`);
+  await read(()=>{
+    const p=fieldLatticePanel;
+    p.latticeEmbedding.value='minkowski';
+    p.latticeEmbedding.dispatchEvent(new Event('change'));
+    panels.refresh();
+  });
+  assert.deepEqual(await read(()=>[saved(fieldLattice).data.embeddingCoordinateMode,fieldQueries]),['minkowski',['x^2+1']]);
+  await read(()=>fieldLatticePanel.controls.querySelector('[aria-label="Edit Number field"]').click());
+  await read(()=>{
+    const ringPanel=panels.find('field-input',key(gaussian));
+    const polynomial=ringPanel.fieldControls.numberFieldPolynomial;
+    polynomial.focus();polynomial.select();
+  });
+  await client.send('Input.insertText',{text:'a^3-a-1'});
+  await waitFor(()=>read(()=>saved(fieldLattice).data.lmfdbField?.powerBasis),5000,'power basis on proxy failure');
+  const cubic=await read(()=>{
+    const data=saved(fieldLattice).data;
+    return [data.ambientDimension,data.lmfdbQuery,data.lmfdbField.integralBasis,fieldLatticePanel.dimensionDerived.textContent,
+      fieldLatticePanel.latticeFieldStatus.textContent,fieldQueries];
+  });
+  assert.deepEqual(cubic,[3,'x^3-x-1',['1','a','a^2'],'3 · from K (degree 3)',
+    'Using ℤ[a]; it may be smaller than O_K (LMFDB unavailable).',['x^2+1','x^3-x-1']]);
+  await read(()=>{
+    window.cubicFrame=api.createObjectAsset('frame',{data:{ambientDimension:3}});
+    window.cubicScene=panels.open('slicing-scene',key(fieldLattice),'side',{newInstance:true});
+    cubicScene.computation.refs.frame=key(cubicFrame);
+    panels.refresh();
+  });
+  await waitFor(()=>read(()=>cubicScene.propertyRenderer?.editor.objectIO('geometry').picks.some(pick=>
+    pick.objectId===key(fieldLattice)&&Math.abs(pick.ambient[0]-1.324717957)<1e-6)),5000,'projected cubic power-basis point');
+  await read(()=>choose(fieldLatticePanel,'numberField',key(golden)));
+  await waitFor(()=>read(()=>saved(fieldLattice).data.lmfdbField?.label==='2.2.5.1'),5000,'persisted golden field');
+  assert.deepEqual(await read(()=>[saved(fieldLattice).data.lmfdbQuery,saved(fieldLattice).data.lmfdbField.integralBasis]),
+    ['x^2-x-1',['1','1/2*a + 1/2']]);
+  await read(()=>{
+    const json=JSON.parse(panels.exportText(key(fieldLattice)));
+    window.cachedLattice=api.createObjectAsset('lattice');
+    panels.importText(key(cachedLattice),JSON.stringify(json));
+    const legacy={...json,data:{...json.data,lmfdbQuery:'legacy'},dependencies:[]};
+    delete legacy.data.numberField;
+    window.legacyLattice=api.createObjectAsset('lattice');
+    panels.importText(key(legacyLattice),JSON.stringify(legacy));
+    window.legacyPanel=panels.open('lattice-input',key(legacyLattice),'side');
+    panels.refresh();
+  });
+  assert.deepEqual(await read(()=>[
+    saved(cachedLattice).data.lmfdbField?.label,legacyPanel.latticeFieldStatus.textContent,
+    legacyPanel.controls.querySelector('[data-object-reference="numberField"]').value,fieldQueries
+  ]),['2.2.5.1','LMFDB 2.2.5.1, degree 2, signature (2, 0)','',['x^2+1','x^3-x-1','x^2-x-1']]);
+  await read(()=>fieldLatticePanel.controls.querySelector('[aria-label="Create Number field"]').click());
+  assert.deepEqual(await read(()=>{
+    const ring=api.localAssetSnapshot().assets.find(a=>key(a)===saved(fieldLattice).data.numberField);
+    return [ring.data.dataType,ring.data.numberFieldSymbol,ring.data.numberFieldPolynomial,!!panels.find('field-input',key(ring))];
+  }),['number-field','a','a^2 - 2',true]);
+  await waitFor(()=>read(()=>saved(fieldLattice).data.lmfdbQuery==='x^2-2'),5000,'basis for the new Ring');
+  await read(()=>{
+    const earlierRing=api.createObjectAsset('field',{data:{dataType:'number-field',numberFieldPolynomial:'a^2+1'}});
+    window.finishGaussian=null;
+    choose(fieldLatticePanel,'numberField',key(earlierRing));
+  });
+  await waitFor(()=>read(()=>!!window.finishGaussian),5000,'lookup for an earlier Ring selection');
+  await read(()=>choose(fieldLatticePanel,'numberField',key(golden)));
+  await waitFor(()=>read(()=>saved(fieldLattice).data.lmfdbQuery==='x^2-x-1'),5000,'basis for the latest Ring selection');
+  await read(()=>{finishGaussian();return new Promise(requestAnimationFrame);});
+  assert.equal(await read(()=>saved(fieldLattice).data.lmfdbField.label),'2.2.5.1','a delayed proxy reply cannot replace the current Ring basis');
+  console.log('Number field Modify at 360px: Ring references, proxy and cached bases, power-basis projection, degree changes, and row order and visibility passed');
+}
+
 async function run(){
   const server=await startServer();let session;
   try{
@@ -65,8 +221,11 @@ async function run(){
     session=await launchBrowser('about:blank');const {client}=session,errors=[];
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
     await client.send('Runtime.enable');await client.send('Page.enable');
+    await client.send('Network.enable');
+    await client.send('Network.setBlockedURLs',{urls:['https://*']});
     client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
     await checkLateMathJax(client,read,url);
+    await installNumberFieldProxy(client);
     await client.send('Page.navigate',{url});
     await waitFor(()=>read(()=>!location.search&&!!window.MathWorkspaceObjectPanels),20000);
     await read(()=>{
@@ -504,11 +663,12 @@ async function run(){
       const cells=[...grid.querySelectorAll('input')].map(box);
       const labels=[...grid.children].filter(element=>element.tagName==='SPAN').map(box);
       return {directions,direction:directionBounds,cells,labels,wrap:box(wrap),row:box(wrap.closest('.slice-row')),
-        panel:box(fi.node),directLabel:box(wrap.closest('.slice-row').querySelector('.slice-row-label')),control:box(root.querySelector('#direct-input-mode-controls')),scroll:wrap.scrollWidth-wrap.clientWidth,
+        panel:box(fi.node),directLabel:box(wrap.closest('.slice-row').querySelector('.slice-row-label')),control:box(root.querySelector('#direct-input-mode-controls')),
+        firstControl:box(root.querySelector('#direct-input-mode-controls > button')),scroll:wrap.scrollWidth-wrap.clientWidth,
         directionGap};
     };
     for (const [n,width] of [[4,360],[2,360],[3,360],[5,360],[6,360],[7,360],[8,360],[8,300]]) {
-      const {directions,direction,cells,labels,wrap,row,panel,directLabel,control,scroll,directionGap}=await read(frameLayout,n,width);
+      const {directions,direction,cells,labels,wrap,row,panel,directLabel,control,firstControl,scroll,directionGap}=await read(frameLayout,n,width);
       const context=n+'D Frame at '+width+'px';
       assert(Math.abs(panel.width-width)<=1,context);
       const ambient=directions.slice(0,n),basis=directions.slice(n);
@@ -528,7 +688,7 @@ async function run(){
       assert(cells.every((cell,i)=>cell.width>=minCell&&near(cell.width,cells[0].width)&&
         near(centerX(cell),centerX(labels[1+i%n]))&&near(centerY(cell),centerY(labels[n+1+Math.floor(i/n)]))),context);
       const minimumMatrixWidth=labels[0].width+n*(minCell+4);
-      assert(Math.abs(centerY(directLabel)-centerY(control))<=2&&directLabel.right<=control.left,context+' direct input label row '+JSON.stringify([directLabel,control]));
+      assert(Math.abs(centerY(directLabel)-centerY(firstControl))<=2&&directLabel.right<=control.left,context+' direct input label row '+JSON.stringify([directLabel,firstControl]));
       assert.equal(scroll>1,minimumMatrixWidth>wrap.width+1,context);
       assert(near(wrap.right,row.right)&&near(wrap.left,n<=4?control.left:row.left),context);
       if(n<=4)assert(scroll===0&&cells.every(cell=>cell.left>=wrap.left-1&&cell.right<=wrap.right+1),context);
@@ -673,6 +833,8 @@ async function run(){
     await read(()=>{api.selectCanvasTab(fi.id,'primary');panels.move(fi,'main');fi.node.scrollIntoView({block:'start'});});
     assert.equal(await read(()=>getComputedStyle(fi.activeRenderer.host).display),'none','moving an input to the main area must not add a projection canvas');
     const frameShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-frame-input.png'),Buffer.from(frameShot.data,'base64'));
+    await checkNumberFieldLattices(client,read);
+    assert.deepEqual(errors,[]);
     console.log('math_workspace_slicing_ui_test: aligned forms, derived dimensions, frame, references, independent views, drafts and atomic imports passed');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}
 }

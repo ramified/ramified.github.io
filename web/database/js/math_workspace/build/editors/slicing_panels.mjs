@@ -25,7 +25,7 @@ draw = function() { return __panelConfig.mode && __panelConfig.mode!=='kernel' ?
 const __originalDynkinPicker=buildDynkinReferencePicker, __originalSliceParams=rebuildObjectParams;
 const __originalLatticeParams=buildLatticeParams;
 buildLatticeParams=function(container,object) {
-  if(__panelConfig.mode==='input'&&__panelConfig.assetKind==='lattice'&&['matrix-input','matrix-object'].includes(object.data.basisMode))return;
+  if(__panelConfig.mode==='input'&&__panelConfig.assetKind==='lattice')return;
   return __originalLatticeParams(container,object);
 };
 buildDynkinReferencePicker=function(...args) { if(!__panelConfig.mode)return __originalDynkinPicker(...args); };
@@ -78,7 +78,16 @@ function __sliceNative(asset,all) {
     if(asset.kind==='lattice') {
       if(d.basisMode==='matrix-object') data.matrixSourceId=d.matrix;
       if(d.basisMode==='dynkin') data.basisRows=latticeBasisRowsFromDynkin(data,n);
-      if(d.basisMode==='lmfdb-field'&&d.lmfdbField) data.basisRows=lmfdbBasisRowsFromField(d.lmfdbField,d.embeddingCoordinateMode,n);
+      if(d.basisMode==='lmfdb-field') {
+        const {cached}=model.numberFieldLatticeSource(asset,all);
+        if(!cached) return null;
+        Object.assign(data,lmfdbLatticeBasisData(cached,d.embeddingCoordinateMode,n),{lmfdbQuery:d.lmfdbQuery});
+      }
+      if(d.basisMode==='s-units') {
+        const {result}=model.sUnitSource(asset,all);
+        if(!result||result.error||result.basisRows.length!==n) return null;
+        Object.assign(data,{basisMode:'matrix-input',basisRows:__copySlice(result.basisRows)});
+      }
     }
     if(asset.kind==='voronoi') {data.latticeSourceId=d.lattice;data.latticePoint=get(d.point).data.position.slice();}
     if(asset.kind==='fan') {
@@ -108,8 +117,13 @@ function __collectSlice() {
   if(!__sliceTarget||!__sliceModel().isAsset(__sliceTarget)||__sliceTarget.kind==='variety') return null;
   const object=state.objects.find(o=>o.id===__key(__sliceTarget)); if(!object) return null;
   const d={...object.data};
+  if(__sliceTarget.data.basisMode==='s-units') return {type:__sliceTarget.type,data:__sliceTarget.data};
   if(d.dynkinSourceId) d.lie=d.dynkinSourceId;
-  if(__sliceTarget.kind==='lattice') d.matrix=d.matrixSourceId;
+  if(__sliceTarget.kind==='lattice') {
+    d.matrix=d.matrixSourceId;
+    d.numberField=__sliceTarget.data.numberField;
+    d.lmfdbQuery=__sliceTarget.data.lmfdbQuery;
+  }
   if(__sliceTarget.kind==='voronoi') {d.lattice=d.latticeSourceId;d.point=__sliceTarget.data.point;}
   if(__sliceTarget.kind==='fan') { d.cones=d.coneSourceIds; d.characterLattice=d.characterLatticeSourceId; }
   return {type:__sliceTarget.type,data:__sliceModel().normalize(__sliceTarget.kind,__sliceTarget.type,d)};
@@ -254,6 +268,30 @@ function __sliceView(value) {
   __rememberSliceViews();
   return {viewport:{...state.viewport},layers:[...__sliceLayers.entries()],context:__sliceSnapshot,ref:__sliceRef,binding:__sliceBinding};
 }
+async function __loadNumberFieldLattice({query,n,coeffs,proxyUrl,requireExact,signal}) {
+  const proxy=String(proxyUrl??lmfdbProxyUrl()).trim();
+  if(proxy) {
+    try {
+      const timeout=AbortSignal.timeout(10000);
+      const field=await fetchLmfdbFieldForLattice(query,proxy,signal?AbortSignal.any([signal,timeout]):timeout);
+      const exact=field.coeffs.length===coeffs.length&&field.coeffs.every((value,i)=>value===coeffs[i]);
+      if(exact||!requireExact) return lmfdbLatticeBasisData(field,'raw',n).lmfdbField;
+    } catch(_) { /* Use the power basis when the proxy cannot supply a usable integral basis. */ }
+  }
+  if(signal?.aborted) return null;
+  const field={
+    powerBasis:true,query,queryType:'polynomial',normalizedInput:query,degree:n,coeffs,
+    integralBasis:Array.from({length:n},(_,i)=>i===0?'1':i===1?'a':'a^'+i),
+    ...__numberFieldEmbeddings(coeffs)
+  };
+  return lmfdbLatticeBasisData(field,'raw',n).lmfdbField;
+}
+function __numberFieldEmbeddings(coeffs) {
+  const roots=polynomialRootsFromCoeffs(coeffs);
+  const r1=roots.filter(root=>Math.abs(root.im)<=1e-7).length, r2=(coeffs.length-1-r1)/2;
+  if(!Number.isInteger(r2)) throw new Error('Could not compute the number field embeddings.');
+  return {r1,r2,embeddings:canonicalNumberFieldEmbeddings(roots,r1,r2)};
+}
 __editor.setAssetAdapter({
   mathReady: queueMathTypeset,
   panel(config) {
@@ -273,7 +311,7 @@ __editor.setAssetAdapter({
       // Weyl parameters belong to Display, and Voronoi uses workspace references.
       if(['weyl','voronoi'].includes(config.assetKind)) hiddenRows.push('object-params');
       for(const id of hiddenRows){const row=$(id)?.closest('.slice-row');if(row){row.hidden=true;row.style.setProperty('display','none','important');}}
-      __panelStyle('[aria-label="Lattice basis mode"],.slice-control-line:has([aria-label="Matrix object basis source"]),.slice-control-line:has([aria-label="Voronoi lattice source"]),#toric-fan-source-mode,#toric-fan-cone-list-panel,.slice-row:has(#toric-fan-character-lattice){display:none!important}#object-params .slice-inline-check,[aria-label="Weyl label mode"],[aria-label="Weyl label density"],[aria-label="Tropical district label density"],.slice-row:has([aria-label="Lattice point bound shape"]){display:none!important}');
+      __panelStyle('[aria-label="Lattice basis mode"],.slice-control-line:has([aria-label="Matrix object basis source"]),.slice-control-line:has([aria-label="Voronoi lattice source"]),#toric-fan-source-mode,#toric-fan-cone-list-panel,.slice-row:has(#toric-fan-character-lattice){display:none!important}#object-params .slice-inline-check,[aria-label="Weyl label mode"],[aria-label="Weyl label density"],[aria-label="Tropical district label density"],#object-params .slice-row:has(> .slice-control-line > [aria-label="Lattice point bound shape"]),#object-params .slice-target-source-line:has(> .slice-inline-check):not(:has(> :not(.slice-inline-check))){display:none!important}');
     } else if(config.mode==='property') {
       card=$(config.marker)?.closest('.card');
       if(config.operation==='slicing-display') {
@@ -322,6 +360,8 @@ __editor.setAssetAdapter({
   result:__sliceResult,
   io(action,value) {
     if(action==='view') return __sliceView(value);
+    if(action==='number-field-lattice') return __loadNumberFieldLattice(value);
+    if(action==='number-field-embeddings') return __numberFieldEmbeddings(value);
     if(action==='geometry') return {p:state.p.slice(),frame:frameRows(state.frame),picks:state.pickCandidates.map(c=>({objectId:c.objectId,ambient:c.ambient,label:c.label}))};
     if(action==='lie-matrix') { const previous=state.ambientDim;state.ambientDim=value.lie.rank;try{return dynkinMatrixRows(value.lie.family.charAt(0),value.basis,value.lie.rank);}finally{state.ambientDim=previous;} }
     if(action==='validate') {

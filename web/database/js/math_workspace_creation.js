@@ -2,7 +2,7 @@
   'use strict';
   const subjects = [
     {id:'topology',label:'Topology and Mosaic',kinds:['mosaic-space','mosaic-diagram','knot','dual-graph']},
-    {id:'linear',label:'Linear algebra',kinds:['number','field','field-extension','matrix','point','vector','frame','lattice']},
+    {id:'linear',label:'Linear algebra',kinds:['number','field','field-extension','place','matrix','point','vector','frame','lattice']},
     {id:'representation',label:'Representation theory',kinds:['young','lie','dynkin','strands','roots','weyl','fan']},
     {id:'categories',label:'Categories',kinds:['category','functor']},
     {id:'algebraic',label:'Algebraic geometry',kinds:['number','variety','sheaf','map','complex','filtration','fan']},
@@ -30,6 +30,8 @@
   descriptions.knot='A planar knot or link, independently editable or following a Mosaic Diagram.';
   descriptions['dual-graph']='A weighted graph with marked legs, independently editable or following a Mosaic Diagram.';
   aliases.knot='knot link planar crossing PD DT braid trefoil unknot';
+  aliases.place='place prime ideal valuation finite infinite';
+  descriptions.place='A finite or infinite place of a number field.';
   aliases['dual-graph']='dual graph weighted stable genus half edge marking';
   function catalog(subtypes,labels={},capabilities=root.MathWorkspaceObjects?.capabilities||{}) {
     return Object.entries(subtypes).map(([kind,types])=>({kind,label:({variety:'Variety',sheaf:'Sheaf',map:'Map',dynkin:'Dynkin',young:'Young',point:'Point'}[kind])||labels[kind]||types[0][1],description:descriptions[kind]||'',display:displays.find(d=>d.views.includes(capabilities[kind]?.open))?.id||'other',subjects:subjects.filter(s=>s.kinds.includes(kind)).map(s=>s.id),search:[kind,labels[kind]||'',...types.map(t=>t[1]),aliases[kind]||'',descriptions[kind]||''].join(' ').toLowerCase()}));

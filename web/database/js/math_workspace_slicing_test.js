@@ -25,6 +25,35 @@ assert.deepEqual(slicing.derivedDimension(matrixLattice,[matrix,lie]),{n:3,sourc
 assert.equal(slicing.derivedDimension(matrixLattice,[matrix]),null);
 assert.equal(slicing.derivedDimension(matrixLattice,[asset('matrix','m',{rows:2,cols:3})]),null);
 assert.equal(slicing.derivedDimension(matrixLattice,[asset('matrix','m',{rows:1,cols:1})]).n,1);
+const quadratic=asset('field','K',{dataType:'number-field',numberFieldPolynomial:'a^2+1'});
+const cubic=asset('field','L',{dataType:'number-field',numberFieldSymbol:'alpha',numberFieldPolynomial:'alpha(alpha^2 - 1) - 1'});
+const numberLattice=asset('lattice','K',{ambientDimension:2,basisMode:'lmfdb-field',numberField:'field:K'});
+assert.deepEqual(slicing.derivedDimension(numberLattice,[quadratic]),{n:2,source:'field',sourceKey:'field:K'});
+const cubicLattice={...numberLattice,data:{...numberLattice.data,numberField:'field:L'}};
+assert.deepEqual(slicing.derivedDimension(cubicLattice,[cubic]),{n:3,source:'field',sourceKey:'field:L'});
+assert.equal(slicing.numberFieldLatticeSource(cubicLattice,[cubic]).query,'x^3-x-1');
+assert.equal(slicing.resize(cubicLattice,3).numberField,'field:L');
+assert.deepEqual(slicing.refKeys(numberLattice),['field:K']);
+for(const badField of [null,asset('field','K',{dataType:'rational'})]) {
+  const records=[numberLattice,...(badField?[badField]:[])];
+  assert.deepEqual(slicing.issues(numberLattice,records),['Choose a number field.']);
+  assert.deepEqual(slicing.inputIssues(numberLattice,records),[]);
+}
+for(const [polynomial,issue] of [['a^9+1',/degree must be 2–8/],['a+1',/degree must be 2–8/],['a^2+b',/Cannot parse/]]) {
+  const ring=asset('field','K',{...quadratic.data,numberFieldPolynomial:polynomial});
+  assert.match(slicing.inputIssues(numberLattice,[numberLattice,ring]).join(' '),issue);
+}
+const gaussianData={label:'2.0.4.1',degree:2,r1:0,r2:1,coeffs:[1,0,1],integralBasis:['1','a'],embeddings:{real:[],complex:[{re:0,im:1}]}};
+const oldLattice=asset('lattice','legacy',{ambientDimension:2,basisMode:'lmfdb-field',lmfdbQuery:'Qi',lmfdbField:gaussianData});
+assert.equal(oldLattice.data.numberField,'');
+assert.equal(slicing.derivedDimension(oldLattice,[]),null);
+assert.deepEqual(slicing.issues(oldLattice,[oldLattice]),[]);
+assert.deepEqual(slicing.numberFieldLatticeSource(oldLattice,[]).cached,gaussianData);
+const legacyNumberExperiment={version:1,module:'higher-dimensional-slice-explorer',ambientDimension:2,position:[0,0],frame:slicing.identity(2),objects:[
+  {id:'old',name:'Old lattice',data:{objectType:'lattice',...oldLattice.data}}
+]};
+delete legacyNumberExperiment.objects[0].data.numberField;
+assert.deepEqual(slicing.prepareImport(legacyNumberExperiment,objects.normalize).records.find(a=>a.kind==='lattice').data,oldLattice.data);
 assert.deepEqual(slicing.derivedDimension(voronoi,[lattice,point]),{n:3,source:'lattice',sourceKey:'lattice:l'});
 const cone=asset('cone','c',{ambientDimension:2}),cone2=asset('cone','d',{ambientDimension:2}),linkedCone=asset('cone','l',{ambientDimension:2,characterLattice:'lattice:l'});
 const tinyRay=asset('cone','tiny',{ambientDimension:3,generators:[{coordinates:['1','0','1/10000000000000']}]});

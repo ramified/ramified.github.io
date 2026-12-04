@@ -2342,6 +2342,17 @@
     return Number.isFinite(number) ? number : fallback;
   }
 
+  function lmfdbUnitData(field) {
+    const regulator=numberFromLmfdbValue(field.regulator);
+    return {
+      ...(Array.isArray(field.units) ? {units:field.units.map(String)} : {}),
+      ...(regulator>0 ? {regulator} : {}),
+      ...(field.torsionOrder>0 ? {torsionOrder:Number(field.torsionOrder)} : {}),
+      ...(field.torsionGenerator ? {torsionGenerator:String(field.torsionGenerator)} : {}),
+      ...(field.classNumber>0 ? {classNumber:Number(field.classNumber)} : {}),
+    };
+  }
+
   function normalizeLmfdbFieldData(field) {
     if (!field || typeof field !== "object") return null;
     const degree = Math.round(numberFromLmfdbValue(field.degree, 0));
@@ -2354,10 +2365,12 @@
       ? field.integralBasis.map((value) => String(value))
       : [];
     const embeddings = normalizeStoredLmfdbEmbeddings(field.embeddings, r1, r2);
-    if (!field.label || degree < 1) return null;
+    const powerBasis = field.powerBasis === true;
+    if ((!field.label && !powerBasis) || degree < 1) return null;
     return {
-      label: String(field.label),
-      url: String(field.url || `https://www.lmfdb.org/NumberField/${encodeURIComponent(String(field.label))}`),
+      ...(powerBasis ? {powerBasis} : {}),
+      label: String(field.label || ""),
+      url: powerBasis ? "" : String(field.url || `https://www.lmfdb.org/NumberField/${encodeURIComponent(String(field.label))}`),
       query: String(field.query || field.label),
       queryType: String(field.queryType || "label"),
       normalizedInput: String(field.normalizedInput || field.label),
@@ -2367,6 +2380,7 @@
       coeffs,
       integralBasis,
       embeddings,
+      ...lmfdbUnitData(field),
       warnings: Array.isArray(field.warnings) ? field.warnings.map(String) : [],
     };
   }
@@ -2417,6 +2431,8 @@
       coeffs,
       integralBasis,
       embeddings,
+      ...lmfdbUnitData({units:payload.extra?.units,regulator:record.regulator,
+        torsionOrder:record.torsion_order,torsionGenerator:payload.extra?.torsion_gen,classNumber:record.class_number}),
       warnings: Array.isArray(payload.warnings) ? payload.warnings.map(String) : [],
     };
   }
@@ -6531,10 +6547,8 @@
       renderAll();
       return false;
     }
-    const normalized = normalizeLmfdbFieldData(field);
-    if (!normalized) throw new Error("No usable LMFDB field was loaded.");
-    const mode = normalizeEmbeddingCoordinateMode(object.data?.embeddingCoordinateMode);
-    const rows = lmfdbBasisRowsFromField(normalized, mode, normalized.degree);
+    const basisData = lmfdbLatticeBasisData(field, object.data?.embeddingCoordinateMode);
+    const {lmfdbField: normalized, embeddingCoordinateMode: mode} = basisData;
     if (normalized.degree !== state.ambientDim) {
       if (!options.allowResize) throw new Error(`Field degree ${normalized.degree} does not match current R^${state.ambientDim}.`);
       changeAmbientDimension(normalized.degree);
@@ -6553,17 +6567,36 @@
     draft.statusKind = "ok";
     commitLatticeParamChange(object, (latticeData) => {
       clearMatrixTargetDraft(object, "basisRows");
-      latticeData.basisMode = "lmfdb-field";
-      latticeData.lmfdbQuery = normalized.query || normalized.label;
-      latticeData.lmfdbField = normalized;
-      latticeData.embeddingCoordinateMode = mode;
-      latticeData.basisRows = rows;
+      Object.assign(latticeData, basisData);
       latticeData.basisTargetLabels = [];
       syncLmfdbLatticeDisplayName(object);
     }, {
       message: `${object.name} loaded from LMFDB ${normalized.label} in ${embeddingCoordinateModeLabel(mode)} coordinates.`,
     });
     return true;
+  }
+
+  function lmfdbLatticeBasisData(field, coordinateMode, n) {
+    const normalized = normalizeLmfdbFieldData(field);
+    if (!normalized) throw new Error("No usable LMFDB field was loaded.");
+    const mode = normalizeEmbeddingCoordinateMode(coordinateMode);
+    return {
+      basisMode: "lmfdb-field",
+      lmfdbQuery: normalized.query || normalized.label,
+      lmfdbField: normalized,
+      embeddingCoordinateMode: mode,
+      basisRows: lmfdbBasisRowsFromField(normalized, mode, n ?? normalized.degree),
+    };
+  }
+
+  async function fetchLmfdbFieldForLattice(query, proxy, signal) {
+    const response = await fetch(buildLmfdbProxyFieldUrl(proxy, query), {
+      headers: { Accept: "application/json" },
+      ...(signal ? {signal} : {}),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `LMFDB proxy returned HTTP ${response.status}.`);
+    return normalizeLmfdbPayloadForLattice(payload);
   }
 
   async function searchLmfdbFieldForLattice(objectId) {
@@ -6595,12 +6628,7 @@
     renderAll();
     let applied = false;
     try {
-      const response = await fetch(buildLmfdbProxyFieldUrl(proxy, data.lmfdbQuery), {
-        headers: { Accept: "application/json" },
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || `LMFDB proxy returned HTTP ${response.status}.`);
-      const field = normalizeLmfdbPayloadForLattice(payload);
+      const field = await fetchLmfdbFieldForLattice(data.lmfdbQuery, proxy);
       if (field.degree !== state.ambientDim) {
         draft.pendingField = field;
         draft.status = `LMFDB ${field.label} has degree ${field.degree}; current ambient space is R^${state.ambientDim}.`;
@@ -7962,8 +7990,8 @@
         data.lmfdbField = field;
         data.lmfdbQuery = data.lmfdbQuery || field.query || field.label;
         data.basisRows = lmfdbBasisRowsFromField(field, data.embeddingCoordinateMode, state.ambientDim);
-        data.latticeStatus = `O_F lattice for LMFDB ${field.label}, ${embeddingCoordinateModeLabel(data.embeddingCoordinateMode)}`;
-        data.description = `Integer-ring lattice O_F for LMFDB ${field.label}, embedded with ${embeddingCoordinateModeLabel(data.embeddingCoordinateMode)} complex coordinates.`;
+        data.latticeStatus = field.powerBasis ? "Power basis" : `O_F lattice for LMFDB ${field.label}, ${embeddingCoordinateModeLabel(data.embeddingCoordinateMode)}`;
+        data.description = field.powerBasis ? "Lattice from the number field power basis." : `Integer-ring lattice O_F for LMFDB ${field.label}, embedded with ${embeddingCoordinateModeLabel(data.embeddingCoordinateMode)} complex coordinates.`;
       } else {
         data.basisRows = validateFullRankMatrixRows(data.basisRows, state.ambientDim, `${object.name} basis`);
         data.latticeStatus = "manual matrix basis";
