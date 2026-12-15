@@ -1376,10 +1376,26 @@
         panel.message.after(panel.resourceRetry);
       });
     }
+    function refreshReferenceSelectors(panel) {
+      panel.selectors.forEach(({ row, select, spec, definition, read }) => {
+        const source = definition.geometryView && get(panel.computation.refs.asset);
+        const view = definition.geometryView && spec.id === 'frame'
+          ? { ...definition, frameDimension: source?.data.ambientDimension ?? Number(source && slicing.materialize(source, snapshot.assets).data.dimension) }
+          : definition;
+        updateSelector(select, spec, view, read());
+        row.hidden = definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
+          || definition.id === 'plethysm' && spec.id === 'lambda' && panel.computation.settings.mode !== 'advanced'
+          || !!definition.input && spec.id === 'asset' && !!get(panel.assetKey)
+          || (definition.assetView || definition.objectView || definition.id === 'matrix-view') && spec.id !== 'frame' && !!get(read())
+          || definition.geometryView && spec.id === 'frame' && source?.kind === 'frame';
+      });
+    }
     function refreshPanel(panel) {
       if (panel.refreshing) return;
       const resources=resourcesForPanel(panel);
       if (root.MathWorkspaceLoader?.needs(resources)) {
+        // Reference choices come from Assets and can be used before the editor mounts.
+        refreshReferenceSelectors(panel);
         if(!panel.loadingResources&&!panel.resourceRetry?.isConnected&&(!panel.closed||panel.location!=='hidden'))loadPanelResources(panel,resources);
         return;
       }
@@ -1410,15 +1426,7 @@
           }
           panel.powerMode.value=settings.mode;sync(panel.powerDegree,settings.degree);panel.powerDegreeRow.hidden=settings.mode==='advanced';
         }
-          panel.selectors.forEach(({ row, select, spec, definition, read }) => {
-          const source=definition.geometryView&&get(panel.computation.refs.asset);
-          updateSelector(select, spec, definition.geometryView&&spec.id==='frame'?{...definition,frameDimension:source?.data.ambientDimension??Number(source&&slicing.materialize(source,snapshot.assets).data.dimension)}:definition, read());
-          row.hidden = definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
-            || definition.id === 'plethysm' && spec.id === 'lambda' && panel.computation.settings.mode !== 'advanced'
-            || !!definition.input && spec.id==='asset' && !!get(panel.assetKey)
-            || (definition.assetView||definition.objectView||definition.id==='matrix-view') && spec.id!=='frame' && !!get(read())
-            || definition.geometryView && spec.id==='frame' && get(panel.computation.refs.asset)?.kind==='frame';
-        });
+        refreshReferenceSelectors(panel);
         if (panel.definition.input) {
           const asset = get(panel.assetKey);
           panel.controls.querySelectorAll('input,select,button').forEach(node => { node.disabled = !asset; });

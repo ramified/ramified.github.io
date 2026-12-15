@@ -3496,10 +3496,114 @@
     if (!window.MathJax?.typesetPromise) return;
     window.MathJax.typesetPromise([document.body]).then(() => window.MathWorkspaceAssetIcons.typeset(document.body)).catch(() => {});
   }
+
+  function initialiseTutorialNavigation() {
+    const key = 'math-workspace-tutorial-return';
+    const catalog = new URL($('#workspace-tutorials-link').href);
+    const { copy } = window.MathWorkspaceTutorialCatalog;
+    document.addEventListener('click', event => {
+      if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (event.target.closest('a')?.href !== catalog.href) return;
+      // Input autosave commits to the live model. Carry the ordinary workspace
+      // backup across the catalog visit in this tab.
+      try {
+        sessionStorage.setItem(key, JSON.stringify(captureWorkspace()));
+        history.replaceState({ ...history.state, tutorialCatalogReturn: true }, '');
+      } catch (_) {
+        event.preventDefault();
+        status(copy.navigationFailed, 'error');
+      }
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && history.state?.tutorialCatalogReturn) {
+        try { sessionStorage.removeItem(key); } catch (_) {}
+      }
+    });
+    const returning = document.referrer === catalog.href ||
+      history.state?.tutorialCatalogReturn && performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
+    if (!returning) return Promise.resolve();
+    return Promise.resolve().then(async () => {
+      const backup = sessionStorage.getItem(key);
+      if (!backup) return;
+      await restoreWorkspace(backup);
+      sessionStorage.removeItem(key);
+    }).catch(() => {
+      status(copy.restoreFailed, 'error');
+      return false;
+    });
+  }
+
+  function tutorialAssetName(name, excludeKey) {
+    const names = new Set(assetState.snapshot.assets.filter(asset => assetKey(asset) !== excludeKey)
+      .flatMap(asset => [canonicalAssetName(asset.name), plainAssetName(asset.name)]));
+    let candidate = name;
+    for (let index = 2; names.has(canonicalAssetName(candidate)) || names.has(plainAssetName(candidate)); index++) candidate = `${name}_{${index}}`;
+    return candidate;
+  }
+
+  function focusTutorialPanels(keep = []) {
+    const ioCard = $('#workspace-io-card');
+    const ioDock = dockedPanels.get('dock:workspace-io-card');
+    if (ioDock && ioDock.location !== 'side') placeDockedPanel(ioDock, 'side');
+    importExportSlot.visible = assetState.cards.importExport = true;
+    for (const panel of objectWorkspace.panels.values()) {
+      if (!panel.closed && !keep.includes(panel)) objectWorkspace.setVisible(panel.id, false);
+    }
+    for (const record of dockedPanels.values()) {
+      if (record.location !== 'hidden' && record.node !== ioCard) placeDockedPanel(record, 'hidden');
+    }
+    for (const slot of assetsCardState.slots.values()) slot.visible = false;
+    assetState.cards.input = false;
+    if (!canvases.has('assets')) openCanvas('assets');
+    renderInspector();
+    renderCardPicker();
+  }
+
+  function showTutorialSplit(left, right) {
+    if (!canvases.has('assets')) openCanvas('assets');
+    setSplitView(false);
+    objectWorkspace.move(left, 'main');
+    setSplitView(true);
+    focusCanvasPane('secondary');
+    objectWorkspace.move(right, 'main');
+    focusCanvasPane('primary');
+  }
+
   window.addEventListener('workspace-mathjax-ready', typesetWorkspaceWhenReady);
   document.addEventListener('DOMContentLoaded', () => {
     initialise();
     window.MathWorkspaceLoader?.shellReady({ open:openCanvas });
+    window.MathWorkspaceTutorialAPI = Object.freeze({
+      ready: window.MathWorkspaceTutorialCatalog ? initialiseTutorialNavigation() : Promise.resolve(),
+      assetKey,
+      revision: () => assetState.snapshot.revision,
+      snapshot: localAssetSnapshot,
+      selected: () => [...assetState.selected],
+      select: selectAssetKey,
+      uniqueName: tutorialAssetName,
+      create(kind, name, data) {
+        return createObjectAsset(kind, { name: tutorialAssetName(name), data });
+      },
+      update: updateObjectAsset,
+      openPanel: (...args) => objectWorkspace.open(...args),
+      panels: () => [...objectWorkspace.panels.values()],
+      revealPanel: panel => objectWorkspace.reveal(panel),
+      hidePanel: panel => objectWorkspace.setVisible(panel.id, false),
+      focusPanels: focusTutorialPanels,
+      showSplit: showTutorialSplit,
+      promoteSidePanel(panel) {
+        if (panel.location !== 'side') objectWorkspace.move(panel, 'side');
+        promoteInspectorCard(panel.node);
+        syncWorkspaceOwnedCardOrder();
+        if (panel.collapsed) objectWorkspace.reveal(panel);
+      },
+      collapseImportExport() {
+        importExportSlot.collapsed = true;
+        applyWorkspaceOwnedSlotPresentation($('#workspace-io-card'), 'importExport');
+      },
+      openPicker: openCardPicker,
+      closePicker: closeCardPicker
+    });
     if (window.MathJax?.typesetPromise) Promise.resolve(window.MathJax.startup?.promise).then(typesetWorkspaceWhenReady);
   });
 }());
