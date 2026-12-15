@@ -5,7 +5,13 @@
   text-decoration: none;
 }
 
-#workspace-tutorials-link { white-space: nowrap; }
+#workspace-tutorials-link {
+  white-space: nowrap;
+  /* Match the neighbouring header buttons (split view, Settings). */
+  font-weight: 600;
+  line-height: normal;
+  height: 30px;
+}
 
 #workspace-tutorial-catalog {
   display: grid;
@@ -43,7 +49,7 @@
 
 .workspace-tutorial-note { left: 12px; bottom: 12px; }
 .workspace-tutorial-guide p,
-.workspace-tutorial-note p { margin: 4px 0 8px; }
+.workspace-tutorial-note p { margin: 4px 0 8px; font-size: var(--ws-text-sm, 13px); line-height: 1.5; }
 .workspace-tutorial-guide p:empty { display: none; }
 .workspace-tutorial-counter { font-weight: 600; }
 .workspace-tutorial-equation { font-weight: 600; overflow-wrap: anywhere; }
