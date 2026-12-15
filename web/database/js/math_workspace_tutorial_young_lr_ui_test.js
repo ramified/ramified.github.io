@@ -43,12 +43,34 @@ async function run() {
       }, selector, shadowSelector, panelType);
     }
 
+    // Web fonts load without blocking, so the layout can still shift between
+    // measuring a target and pressing it. Click only once the target has
+    // kept its position for two frames and is the element under its centre.
+    async function settledTarget(selector, shadowSelector, panelType) {
+      return read(async (selector, shadowSelector, panelType) => {
+        await document.fonts?.ready;
+        const editor = [...(window.MathWorkspaceObjectPanels?.panels.values() || [])]
+          .find(panel => panel.definition.id === panelType && !panel.closed)?.propertyRenderer?.editor;
+        const root = shadowSelector ? editor?.[shadowSelector] : document;
+        const element = root?.querySelector(selector);
+        if (!element) return null;
+        const before = element.getBoundingClientRect();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const after = element.getBoundingClientRect();
+        if (!after.width || !after.height || before.x !== after.x || before.y !== after.y
+          || before.width !== after.width || before.height !== after.height) return null;
+        const x = after.x + after.width / 2, y = after.y + after.height / 2;
+        const hit = root.elementFromPoint(x, y);
+        return hit && (hit === element || element.contains(hit)) ? { x, y } : null;
+      }, selector, shadowSelector, panelType);
+    }
+
     async function click(selector, { button = 'left', modifiers = 0, shadow, panel, scroll = false } = {}) {
       if (scroll) await read(selector => document.querySelector(selector)?.scrollIntoView({ block: 'center' }), selector);
-      const rect = await target(selector, shadow, panel);
-      assert(rect?.width && rect.height, `Missing click target ${selector}`);
-      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
-      await pointer(x, y, button, modifiers);
+      const point = await waitFor(() => settledTarget(selector, shadow, panel), 5000, `stable click target ${selector}`)
+        .catch(() => null);
+      assert(point, `Missing click target ${selector}`);
+      await pointer(point.x, point.y, button, modifiers);
     }
 
     async function pointer(x, y, button = 'left', modifiers = 0) {
@@ -425,7 +447,7 @@ async function run() {
     await navigate(workspace, () => !!window.MathWorkspaceTutorialAPI && !document.querySelector('#workspace-tutorial-note'));
     const existing = await read(() => MathWorkspaceTutorialAPI.create('young', 'Keep', { rows: [4, 2] }));
     await click('#workspace-tutorials-link');
-    await waitFor(() => read(() => location.pathname.endsWith('math_workspace_tutorials.html') && !!document.querySelector('.workspace-tutorial-card')), 10000, 'catalog in the workspace tab');
+    await waitFor(() => read(() => location.pathname.endsWith('math_workspace_tutorials.html') && !!document.querySelector('.workspace-tutorial-card')), 10000, 'catalog in the workspace tab').catch(async error => { throw new Error(error.message + ' DEBUG ' + JSON.stringify(await read(() => [location.href, document.readyState, document.querySelectorAll('.workspace-tutorial-card').length, document.title]).catch(e => e.message))); });
     await click('#workspace-tutorials-back');
     await waitFor(() => read(id => window.MathWorkspaceTutorialAPI?.snapshot().assets.some(asset => asset.id === id), existing.id));
     assert.deepEqual(await read(id => MathWorkspaceTutorialAPI.snapshot().assets.find(asset => asset.id === id), existing.id), existing);
