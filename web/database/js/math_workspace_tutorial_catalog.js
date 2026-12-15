@@ -33,11 +33,7 @@
     const [lambda, mu] = operandKeys(state), refs = panel.computation?.refs;
     return panel.definition.id === 'lr' && refs.lambda === lambda && refs.mu === mu && !refs.nu;
   };
-  const isA3 = lie => lie?.kind === 'lie' && lie.data.family === 'A' && lie.data.rank === 3;
-  const lrPanel = state => state.panels.find(panel => !panel.closed && matchingPanel(state, panel)
-    && isA3(state.assets.get(panel.computation.refs.lie)));
-  const lieReference = panel => $('[data-object-reference="lie"]', panel.node);
-  const createLie = select => $('button', select.closest('.workspace-object-reference'));
+  const lrPanel = state => state.panels.find(panel => !panel.closed && matchingPanel(state, panel));
   const native = (panel, id) => {
     const editor = panel?.propertyRenderer?.editor;
     return editor?.inspectorShadow?.getElementById(id) || editor?.shadow?.getElementById(id);
@@ -45,7 +41,7 @@
   const formula = panel => $('.decomp-formula', native(panel, 'schur-out'));
   const computed = state => {
     const panel = lrPanel(state);
-    return panel?.computation.status === 'current' && !native(panel, 'fixed-rank-mode')?.checked && !!formula(panel);
+    return panel?.computation.status === 'current' && !panel.computation.settings.fixedRank && !!formula(panel);
   };
   const operandsSelected = state => state.api.selected().join() === operandKeys(state).join();
 
@@ -57,22 +53,9 @@
     return key;
   }
 
-  function openLR(state, keepPickerOpen = false) {
+  function openLR(state) {
     const [lambda, mu] = operandKeys(state);
-    const panel = state.api.openPanel('lr', '', 'side', { refs: { lambda, mu, nu: '' }, keepPickerOpen });
-    const { lie } = panel.computation.refs;
-    const { assets } = state.api.snapshot();
-    if (!isA3(assets.find(record => state.api.assetKey(record) === lie))) {
-      const select = lieReference(panel);
-      const existing = assets.find(isA3);
-      if (existing) {
-        select.value = state.api.assetKey(existing);
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      } else {
-        createLie(select).click();
-      }
-    }
-    return panel;
+    return state.api.openPanel('lr', '', 'side', { refs: { lambda, mu, nu: '' } });
   }
 
   function selectBoth(state) {
@@ -84,11 +67,6 @@
   function compute(state, panel = lrPanel(state)) {
     state.api.closePicker();
     state.api.revealPanel(panel);
-    const fixed = native(panel, 'fixed-rank-mode');
-    if (fixed.checked) {
-      fixed.checked = false;
-      fixed.dispatchEvent(new Event('change', { bubbles: true }));
-    }
     native(panel, 'compute-schur').click();
   }
 
@@ -204,35 +182,20 @@
         perform: selectBoth
       },
       {
-        done: state => !!picker() || state.panels.some(panel => !panel.closed && matchingPanel(state, panel)),
-        target: () => cue(addPanel(), 'Click Add panel to see computations for the two diagrams.'),
-        perform: state => state.api.openPicker()
-      },
-      {
         done: state => !!lrPanel(state),
-        target(state) {
+        target() {
           const choice = $('#workspace-card-options > label input[data-panel-type="lr"]');
-          if (picker() && choice) {
-            return cue(choice.closest('label'), 'Tick Littlewood–Richardson Decomposition. Its A₃ Lie input gives type A.');
-          }
-          const partial = state.panels.find(panel => !panel.closed && matchingPanel(state, panel));
-          if (partial) {
-            const select = lieReference(partial);
-            return [...state.assets.values()].some(isA3)
-              ? panelCue(partial, select, 'Choose type A₃ to compute the classical Schur product.', 'Littlewood–Richardson')
-              : panelCue(partial, createLie(select), 'Click + by Lie type to create the A₃ context.', 'Littlewood–Richardson');
-          }
-          return cue(addPanel(), 'Reopen Add panel to find Littlewood–Richardson Decomposition.');
+          if (picker() && choice) return cue(choice.closest('label'), 'Tick Littlewood–Richardson Decomposition.');
+          return cue(addPanel(), 'Click Add panel to find the decomposition.');
         },
-        perform: state => openLR(state, true)
+        perform: openLR
       },
       {
         done: computed,
         target(state) {
-          if (picker()) return cue(addPanel(), 'Close Add panel to reach compute in the decomposition panel.');
-          const panel = lrPanel(state), fixed = native(panel, 'fixed-rank-mode');
-          if (fixed?.checked) return panelCue(panel, fixed, 'Uncheck fixed rank to get the stable partition expansion.', 'Littlewood–Richardson');
-          return panelCue(panel, native(panel, 'compute-schur'), 'Click compute to find the summands and their multiplicities.', 'Littlewood–Richardson');
+          if (picker()) return cue(addPanel(), 'Close Add panel to reach Compute.');
+          const panel = lrPanel(state);
+          return panelCue(panel, native(panel, 'compute-schur'), 'Click compute to find the summands.', 'Littlewood–Richardson');
         },
         perform: compute
       }

@@ -42,7 +42,7 @@ async function run() {
     await mouse(client,'mousePressed',point.x,point.y,1);await mouse(client,'mouseReleased',point.x,point.y,0);
     await read(()=>document.querySelector('#workspace-add-card').click());
     assert.equal(await read(()=>document.querySelector('#workspace-card-context').textContent),'Selected: alpha');
-    assert.equal(await read(()=>option('lr').closest('label').textContent.includes('Needs: Young diagram μ, Lie type')),true);
+    assert.match(await read(()=>option('lr').closest('label').textContent), /Needs: Young diagram μ$/);
     assert.equal(await read(()=>option('matrix-invariants')),null);
     assert.equal(await read(()=>document.querySelector('#workspace-card-options [data-panel-type$="-input"]')),null);
     await read(()=>option('lr').click());

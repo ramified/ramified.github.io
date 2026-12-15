@@ -72,14 +72,16 @@
     function bindingKey(id, refs = {}, rule) {
       return JSON.stringify([id, Object.entries(refs).filter(([,value]) => Array.isArray(value) ? value.length : !!value).sort(([a],[b]) => a.localeCompare(b)), rule || byId.get(id)?.defaultRule || '']);
     }
-    function suggest(selectedKeys, allAssets, views = []) {
+    function suggest(selectedKeys, allAssets, views = [], settingsFor = () => undefined) {
       const selected = [...new Set(selectedKeys)].map(key => allAssets.find(asset => keyOf(asset) === key)).filter(Boolean), result = [];
       const get = key => allAssets.find(asset => keyOf(asset) === key);
       const emit = (panel, refs, extra = {}) => {
         refs = resolveRefs(panel.id, refs, allAssets);
-        const missing = panel.inputs.filter(input => !input.optional && !refs[input.id]).map(input => input.label);
+        const key = bindingKey(panel.id, refs);
+        const settings = panel.inputs.some(input => input.requiredWhen) ? settingsFor(panel.id, refs, key) : undefined;
+        const missing = panel.inputs.filter(input => !refs[input.id] && (input.requiredWhen?.(settings) ?? !input.optional)).map(input => input.label);
         if (panel.nodes && !(refs[panel.nodes.id] || []).length) missing.push(panel.nodes.label);
-        result.push({ id: panel.id, label: panel.targetLabels?.[get(refs.asset)?.kind]||panel.label, route: panel.route, cardType: panel.cardType, role: panel.role, refs, rule: panel.defaultRule, missing, ready: !missing.length, key: bindingKey(panel.id,refs), ...extra });
+        result.push({ id: panel.id, label: panel.targetLabels?.[get(refs.asset)?.kind]||panel.label, route: panel.route, cardType: panel.cardType, role: panel.role, refs, rule: panel.defaultRule, missing, ready: !missing.length, key, ...extra });
       };
       for (const panel of panels) {
         if (panel.role === 'input') continue;

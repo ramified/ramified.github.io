@@ -479,7 +479,13 @@
       const allPanels = [...(objectWorkspace?.panels.values() || [])];
       const panelLabel = panel => panel.definition.label + (bindings(panel.computation?.refs).length ? ' · ' + bindings(panel.computation.refs).map(name).join(', ') : '');
       const views = allPanels.map((panel,index) => ({ id: panel.id, type: panel.definition.id, closed: panel.closed, active: panel.id === activeCanvasId, assetKeys: panel.assetKey ? [panel.assetKey] : bindings(panel.computation?.refs), label: (panel.assetKey ? name(panel.assetKey) : panelLabel(panel)) + ' · View ' + (index+1) }));
-      const suggestions = panelCatalog.suggest(selected.map(assetKey),assetState.snapshot.assets,views), represented = new Set();
+      const matchingPanel = (type, suggestedRefs, key) => allPanels.filter(panel=>{
+        if(!panel.computation || panel.definition.id!==type)return false;
+        const refs=type==='plethysm'&&!suggestedRefs.lambda&&panel.computation.settings?.mode!=='advanced'?{mu:panel.computation.refs.mu}:panel.computation.refs;
+        return panelCatalog.bindingKey(type,refs,panel.computation.rule)===key;
+      }).sort((a,b)=>Number(a.closed)-Number(b.closed))[0];
+      const suggestions = panelCatalog.suggest(selected.map(assetKey),assetState.snapshot.assets,views,
+        (type, refs, key) => matchingPanel(type, refs, key)?.computation.settings), represented = new Set();
       $('#workspace-card-context').textContent = selected.length ? 'Selected: ' + selected.map(asset => asset.plainName || asset.name).join(', ') : 'Select one or more assets to see matching panels.';
       options.replaceChildren();
       const heading = (label,parent=options) => parent.appendChild(Object.assign(document.createElement('div'),{className:'workspace-card-options-heading',textContent:label}));
@@ -499,11 +505,7 @@
         row.append(check,text);parent.append(row);
       };
       const appendSuggestion = suggestion => {
-        const panel = suggestion.route==='objects' ? allPanels.filter(panel=>{
-          if(!panel.computation)return false;
-          const refs=panel.definition.id==='plethysm'&&!suggestion.refs.lambda&&panel.computation.settings?.mode!=='advanced'?{mu:panel.computation.refs.mu}:panel.computation.refs;
-          return panelCatalog.bindingKey(panel.definition.id,refs,panel.computation.rule)===suggestion.key;
-        }).sort((a,b)=>Number(a.closed)-Number(b.closed))[0] : null;
+        const panel = suggestion.route==='objects' ? matchingPanel(suggestion.id, suggestion.refs, suggestion.key) : null;
         const slot = suggestion.route==='assets' ? assetsCardState.slots.get(suggestion.cardType) : null;
         const target = suggestion.refs.asset, instanceKey = target && assetCardInstanceKey(assetRefFromKey(target),suggestion.cardType);
         const isBound = !!slot && !!instanceKey && slot.activeInstanceKey===instanceKey;

@@ -205,7 +205,7 @@
   }
   const a = () => slot('lambda', 'Young diagram λ', 'young');
   const b = () => slot('mu', 'Young diagram μ', 'young');
-  const lie = () => slot('lie', 'Lie type', 'lie');
+  const lie = options => slot('lie', 'Lie type', 'lie', options);
   const classicalLie = () => slot('lie', 'Lie type (A–D)', 'lie', { families: ['A','B','C','D'] });
   const dynkin = () => slot('dynkin', 'Marked Dynkin diagram', 'dynkin');
   const strands = () => slot('strands', 'Strands', 'strands');
@@ -273,7 +273,7 @@
     { id: 'branching', label: 'Branching Rules', engine: 'young', marker: 'br-output', slots: [a(), b()] },
     { id: 'symmetric', label: 'Symmetric Functions', engine: 'young', marker: 'symfun-output', slots: [a()], light: true },
     { id: 'pair-statistics', label: 'Pair Statistics', engine: 'double-young', marker: 'stats-out', slots: [a(), b(), lie()], light: true },
-    { id: 'lr', label: 'Littlewood–Richardson Decomposition', engine: 'double-young', marker: 'schur-out', slots: [a(), b(), slot('nu','Target ν','young',{optional:true,emptyLabel:'None — full decomposition'}), lie()] },
+    { id: 'lr', label: 'Littlewood–Richardson Decomposition', engine: 'double-young', marker: 'schur-out', slots: [a(), b(), slot('nu','Target ν','young',{optional:true,emptyLabel:'None — full decomposition'}), lie({requiredWhen: settings => !!settings?.fixedRank})] },
     { id: 'invariants', label: 'Lie Algebra Invariants', engine: 'double-young', marker: 'invariants-out', slots: [a(), b(), lie()], light: true },
     { id: 'kostka', label: 'Kostka Tableaux', engine: 'double-young', marker: 'kostka-out', slots: [slot('lambda', 'Shape λ', 'young'), slot('mu', 'Weight μ', 'young')] },
     { id: 'kronecker', label: 'Kronecker Decomposition', engine: 'double-young', marker: 'kronecker-out', slots: [a(), b()] },
@@ -322,9 +322,17 @@
       && (!spec.families || spec.families.includes(asset.data.family))
       && !(definition.engine === 'double-young' && asset.kind === 'young' && asset.type === 'generalized');
   }
+  const lrForcesFixedRank = lie => ['E6','E7','E8','F4','G2'].includes(lie?.data.family);
+  const slotActive = (spec, settings) => spec.requiredWhen?.(settings) ?? true;
+  const inputRefs = (definition, computation) => Object.entries(computation.refs || {})
+    .filter(([id]) => !definition.slots?.some(spec => spec.id === id && !slotActive(spec, computation.settings)))
+    .flatMap(([, value]) => value);
   function contextFor(computation, assets, validation = diagnostics.analyze(assets)) {
     const definition = byType.get(computation.type), objects = {}, missing = [];
-    const invalidMessages=[...new Set(Object.values(computation.refs||{}).flat().filter(key=>typeof key==='string').flatMap(key=>diagnostics.messages(validation[key],assets)))];
+    if (definition.id === 'lr' && lrForcesFixedRank(assets.find(asset => keyOf(asset) === computation.refs.lie))) {
+      computation = { ...computation, settings: { ...computation.settings, fixedRank: true } };
+    }
+    const invalidMessages=[...new Set(inputRefs(definition, computation).filter(key=>typeof key==='string').flatMap(key=>diagnostics.messages(validation[key],assets)))];
     if (definition.slicing) {const context=slicing.context(computation,assets,definition);return {...context,missing:[...context.missing,...invalidMessages],invalid:!!invalidMessages.length};}
     if (definition.scene) {
       const keys = new Set(computation.refs.nodes || []);
@@ -340,6 +348,7 @@
       }
     }
     for (const spec of definition.slots || []) {
+      if (!slotActive(spec, computation.settings)) continue;
       if (computation.type === 'branching' && spec.id === 'mu' && !(computation.rule || 'diag-gl').startsWith('diag-')) continue;
       const original = assets.find(asset => keyOf(asset) === computation.refs[spec.id]);
       const asset = definition.engine==='mosaic'?mosaic.propertyAsset(definition.id,original,assets):original;
@@ -494,6 +503,11 @@
     }
     function nativeChange(panel, renderer, change) {
       if (renderer.applying || panel.refreshing || !renderer.editor) return;
+      if (change?.interaction === 'lr-mode') {
+        setLRMode(panel, change.fixedRank);
+        if (!panel.lrMissingMode.hidden) panel.lrMissingCheckbox.focus();
+        return;
+      }
       if(panel.definition.sheafInput){
         if(!renderer.editor.objectIO('input-changed'))return;
         if(renderer.sourceRevision!==snapshot.revision){feedback(panel,'Assets changed while this draft was open. Reload saved inputs before applying this draft.',true);return;}
@@ -1376,6 +1390,11 @@
         panel.message.after(panel.resourceRetry);
       });
     }
+    function setLRMode(panel, fixedRank) {
+      if (fixedRank === panel.computation.settings.fixedRank) return;
+      panel.computation.settings.fixedRank = fixedRank;
+      refreshPanel(panel);
+    }
     function refreshReferenceSelectors(panel) {
       panel.selectors.forEach(({ row, select, spec, definition, read }) => {
         const source = definition.geometryView && get(panel.computation.refs.asset);
@@ -1383,7 +1402,8 @@
           ? { ...definition, frameDimension: source?.data.ambientDimension ?? Number(source && slicing.materialize(source, snapshot.assets).data.dimension) }
           : definition;
         updateSelector(select, spec, view, read());
-        row.hidden = definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
+        row.hidden = !slotActive(spec, panel.computation?.settings)
+          || definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
           || definition.id === 'plethysm' && spec.id === 'lambda' && panel.computation.settings.mode !== 'advanced'
           || !!definition.input && spec.id === 'asset' && !!get(panel.assetKey)
           || (definition.assetView || definition.objectView || definition.id === 'matrix-view') && spec.id !== 'frame' && !!get(read())
@@ -1392,6 +1412,9 @@
     }
     function refreshPanel(panel) {
       if (panel.refreshing) return;
+      if (panel.definition.id === 'lr' && lrForcesFixedRank(get(panel.computation.refs.lie))) {
+        panel.computation.settings.fixedRank = true;
+      }
       const resources=resourcesForPanel(panel);
       if (root.MathWorkspaceLoader?.needs(resources)) {
         // Reference choices come from Assets and can be used before the editor mounts.
@@ -1476,6 +1499,11 @@
           if(panel.definition.structureScene)refreshDiagramMembers(panel);
           if (panel.definition.slicingScene || panel.definition.scene&&!panel.definition.assetView&&!panel.definition.overview) refreshSceneChoices(panel);
           const computation = panel.computation, context = contextFor(computation, snapshot.assets,snapshot.diagnostics);
+          if (panel.lrMissingMode) {
+            panel.lrMissingMode.hidden = !context.missing.length;
+            panel.lrMissingCheckbox.checked = computation.settings.fixedRank;
+            panel.lrMissingCheckbox.disabled = lrForcesFixedRank(get(computation.refs.lie));
+          }
           if (panel.definition.overview && computation.refs.active && !Object.values(context.objects).some(asset=>keyOf(asset)===computation.refs.active)) computation.refs.active = '';
           const bound=get(computation.refs[panel.definition.viewRole||'asset']);
           if(panel.dynkinRepair){const parent=get(bound?.data.lie);panel.dynkinRepair.hidden=!bound||!parent||!!lieEngineIssues(parent.data,'dynkin').length||!rootObjectIssues(bound,parent).length;}
@@ -1518,7 +1546,7 @@
             window.MathWorkspaceCartan.renderInto(panel.cartanView,matrix,lie.data.family[0]+lie.data.rank);
           }
         }
-        const targets=panel.definition.input?[panel.assetKey]:Object.values(panel.computation?.refs||{}).flat();
+        const targets=panel.definition.input?[panel.assetKey]:inputRefs(panel.definition, panel.computation);
         const messages=[...new Set(targets.flatMap(key=>diagnostics.messages(snapshot.diagnostics?.[key],snapshot.assets)))];
         if(!panel.diagnosticBadge){panel.diagnosticBadge=element('span','workspace-panel-warning','⚠');panel.diagnosticBadge.setAttribute('role','img');panel.title.after(panel.diagnosticBadge);}
         panel.diagnosticBadge.hidden=!messages.length;panel.diagnosticBadge.title=messages.join(' ');panel.diagnosticBadge.setAttribute('aria-label','Needs repair: '+messages.join(' '));
@@ -1600,6 +1628,22 @@
         if(panel.derivedLabel)panel.derivedLabel.hidden=true;
       } else {
         const computation = { id: options.computationId || `computation-${nextId}`, type, refs, options: {}, result: null, status: 'missing', signature: '' };
+        if (type === 'lr') {
+          computation.settings = { fixedRank: options.settings?.fixedRank ?? false };
+          // The native checkbox is inside the result area, which is hidden when inputs are missing.
+          const checkbox = element('input');
+          checkbox.type = 'checkbox';
+          const label = element('label', 'workspace-check');
+          label.hidden = true;
+          label.append(checkbox, document.createTextNode('Lie algebra rank fixed'));
+          checkbox.addEventListener('change', () => {
+            setLRMode(panel, checkbox.checked);
+            panel.propertyRenderer?.editor.inspectorShadow.getElementById('fixed-rank-mode')?.focus();
+          });
+          body.insertBefore(label, renderArea);
+          panel.lrMissingMode = label;
+          panel.lrMissingCheckbox = checkbox;
+        }
         if(type==='plethysm') computation.settings = options.settings ? {...options.settings} : {mode:options.id || refs.lambda ? 'advanced' : 'symmetric',degree:2};
         if (definition.display) {
           const select = element('select', 'workspace-control'); select.setAttribute('aria-label', 'Target view'); panel.viewSelect = select;
@@ -1871,13 +1915,23 @@
           if(native)legacyViews.set(item.assetKey,{engine:native.role==='compact'?'double-young':kind==='strands'?'strand':kind,snapshot:native.snapshot});
         }
       }
-      for (const item of saved) open(item.type, item.assetKey, item.location, { id: item.id, comparison:item.comparison,comparisonIndex:item.comparisonIndex,computationId: item.computation?.id, refs: item.computation?.refs, rule: item.computation?.rule, settings: item.computation?.settings, keepPickerOpen: true });
+      const savedControl = (item, id) => item.renderers.find(renderer => renderer.role === 'property')?.snapshot.ui?.controls?.find(control => control.id === id);
+      for (const item of saved) {
+        let settings = item.computation?.settings;
+        // Older backups saved the checkbox only in the native renderer.
+        if (item.type === 'lr' && !settings) settings = { fixedRank: savedControl(item, 'fixed-rank-mode')?.checked === true };
+        open(item.type, item.assetKey, item.location, { id: item.id, comparison:item.comparison,comparisonIndex:item.comparisonIndex,computationId: item.computation?.id, refs: item.computation?.refs, rule: item.computation?.rule, settings, keepPickerOpen: true });
+      }
       for(const panel of [...panels.values()])if(panel.definition.display){const old=panels.get(panel.computation.refs.view);if(old?.definition.input==='strands'){const view=open('strands-view',old.assetKey,'hidden',{keepPickerOpen:true});panel.computation.refs.view=view.id;}}
       panels.forEach(refreshPanel);
       for (const item of saved) {
         const panel = panels.get(item.id); panel.lastLocation = item.lastLocation;
         panel.canvasHeight=item.canvasHeight; panel.canvasHeightMode=item.canvasHeightMode==='manual'?'manual':'auto';
+        const savedFamily = item.type === 'lr' && savedControl(item, 'lie-type')?.value;
+        // Older stable-mode results could use a bound classical family other than A.
+        const obsoleteLRResult = savedFamily && savedFamily !== 'A' && !panel.computation.settings.fixedRank;
         for (const savedRenderer of item.renderers) {
+          if (obsoleteLRResult && savedRenderer.role === 'property') continue;
           let renderer = savedRenderer.role === 'property' ? panel.propertyRenderer : panel.renderers.get(savedRenderer.role);
           if(savedRenderer.role==='property'&&panel.computation?.status==='invalid')continue;
           if (!renderer && panel.definition.input && panel.definition.engine && savedRenderer.role === 'input') { renderer = createNative(panel, panel.definition.engine, 'input'); panel.renderers.set('input', renderer); panel.activeRenderer = renderer; projectInput(panel); }
@@ -1899,7 +1953,7 @@
         if(panel.definition.structure||panel.definition.structureScene)panel.propertyRenderer?.editor.objectIO('presentation',item.computation?.options?.presentation);
         if(panel.definition.topology){panel.propertyRenderer?.editor.objectIO('invalidate-projection');panel.computation.signature='';refreshPanel(panel);}
         if(panel.definition.structureScene){panel.computation.signature='';refreshPanel(panel);}
-        if (panel.computation) { panel.computation.options = item.computation.options;if(!['missing','invalid'].includes(panel.computation.status)){panel.computation.status = item.computation.status; panel.computation.result = panel.propertyRenderer?.editor.readObjectResult() || panel.computation.result || null;} }
+        if (panel.computation && !obsoleteLRResult) { panel.computation.options = item.computation.options;if(!['missing','invalid'].includes(panel.computation.status)){panel.computation.status = item.computation.status; panel.computation.result = panel.propertyRenderer?.editor.readObjectResult() || panel.computation.result || null;} }
         const collapsed=panel.location!=='main'&&!!item.presentation.collapsed;
         panel.node.classList.toggle('collapsed', collapsed); panel.node.classList.toggle('is-pinned', !!item.presentation.pinned); panel.node.dataset.cardWideState = item.presentation.displayMode;
         panel.head.setAttribute('aria-expanded', String(!collapsed)); panel.collapsed = collapsed;

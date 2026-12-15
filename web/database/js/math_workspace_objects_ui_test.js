@@ -186,8 +186,9 @@ async function run() {
       const transfer = new DataTransfer(); transfer.setData('application/x-math-workspace-asset', JSON.stringify({ kind: 'young', id: testAssets.b }));
       lrPanel.node.querySelector('[data-object-reference="mu"]').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
     });
-    await choose('lrPanel', 'lie', 'lie', 'g');
     await waitFor(() => read(() => !!lrPanel.propertyRenderer));
+    await read(() => lrPanel.propertyRenderer.editor.inspectorShadow.getElementById('fixed-rank-mode').click());
+    await choose('lrPanel', 'lie', 'lie', 'g');
     await read(() => lrPanel.propertyRenderer.editor.inspectorShadow.getElementById('compute-schur').click()); await delay(200);
     assert.equal(await read(() => lrPanel.computation.status), 'current');
     const lr = await read(() => lrPanel.propertyRenderer.editor.readObjectResult().text);

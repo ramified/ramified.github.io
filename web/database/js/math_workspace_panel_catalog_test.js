@@ -25,7 +25,7 @@ assert.deepEqual(suggest(),[]);
 assert(!suggest('young:a').some(panel=>panel.role==='input'));
 const partial = find(suggest('young:a'),'lr');
 assert.deepEqual(partial.refs,{lambda:'young:a'});
-assert.deepEqual(partial.missing,['Young diagram μ','Lie type']);
+assert.deepEqual(partial.missing,['Young diagram μ']);
 assert.equal(partial.ready,false,'unselected existing assets must not fill missing inputs');
 assert.deepEqual(find(suggest('young:b','young:a','lie:g'),'lr').refs,{lambda:'young:b',mu:'young:a',lie:'lie:g'});
 assert.equal(find(suggest('young:b','young:a','lie:g'),'lr').ready,true);

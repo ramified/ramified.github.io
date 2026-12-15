@@ -67,7 +67,7 @@ const assets = [
   { kind: 'lie', id: 'g', type: 'simple', data: { family: 'A', rank: 3 } },
   { kind: 'variety', id: 'x', type: 'grassmannian', data: { r: 2, n: 4 } }
 ];
-const c = { type: 'lr', refs: { lambda: 'young:a', mu: 'young:b', lie: 'lie:g' } };
+const c = { type: 'lr', refs: { lambda: 'young:a', mu: 'young:b', lie: 'lie:g' }, settings: { fixedRank: true } };
 const first = model.contextFor(c, assets);
 const branching = { type: 'branching', refs: { lambda: 'young:a' } };
 assert.deepEqual(model.contextFor(branching, assets).missing, ['Young diagram μ']);

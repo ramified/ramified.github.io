@@ -55,7 +55,7 @@
     if ((definition.slots || []).some(spec => !spec.optional && !refs[spec.id] && !['frame', 'lie', 'point'].includes(spec.kind))) return refs;
     const put = (id, kind, options) => { const asset = ensure(kind, options); if (asset) refs[id] = keyOf(asset); };
     for (const spec of definition.slots || []) {
-      if (spec.optional || Object.hasOwn(refs, spec.id)) continue;
+      if (spec.optional || spec.requiredWhen || Object.hasOwn(refs, spec.id)) continue;
       if (spec.kind === 'frame' && definition.slicingScene) {
         const dimension = asset => {
           if (asset.kind === 'variety') return get(asset.data.fan || asset.data.cone)?.data.ambientDimension ?? Number(asset.data.dimension);

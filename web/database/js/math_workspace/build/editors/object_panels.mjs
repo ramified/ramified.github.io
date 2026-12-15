@@ -355,7 +355,10 @@ function __objectConfigureSpecific(config) {
     // Existing listeners captured the old function before this adapter mounted.
     for (const id of ['grid-rows','grid-cols']) $(id).addEventListener('change', event => { event.stopImmediatePropagation(); applyGridSize(); }, true);
   }
-  if (config.operation === 'lr') { $('fixed-rank-mode').checked = true; refreshLRModeHint(); }
+  if (config.operation === 'lr') {
+    const checkbox = $('fixed-rank-mode');
+    checkbox.addEventListener('change', () => __editor.notifyChange({ interaction: 'lr-mode', fixedRank: checkbox.checked }));
+  }
   if (config.operation === 'slice') {
     __editor.mountObjectSurfaces({content:[$('slice-canvas')],toolbar:[$('slice-panel').querySelector('.panel-title'),$('slice-legend')]});
     for (const id of ['slice-layer-card', 'slice-weight-info-card']) {
@@ -372,7 +375,12 @@ function __objectProject(objects, binding) {
   const cols = space ? Number(space.n) - Number(space.r) : Math.max(state.lambda.maxCols, state.mu.maxCols, ...partitions.flat(), 5);
   for (const slot of ['lambda','mu']) { state[slot].maxRows = rows; state[slot].maxCols = cols; }
   __objectSync('grid-rows', rows); __objectSync('grid-cols', cols);
-  if (objects.lie) {
+  if (binding.operation === 'lr') {
+    $('fixed-rank-mode').checked = binding.settings.fixedRank;
+    __objectSync('lie-type', objects.lie?.data.family ?? 'A');
+    __objectSync('lie-rank', objects.lie?.data.rank ?? 3);
+    window.onTypeChange();
+  } else if (objects.lie) {
     __objectSync('lie-type', objects.lie.data.family); __objectSync('lie-rank', objects.lie.data.rank); window.onTypeChange();
   }
   ['lambda','mu'].forEach((slot, index) => {

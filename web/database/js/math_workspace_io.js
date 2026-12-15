@@ -117,7 +117,9 @@
       if(definition.structureScene){const nodes=panel.computation.refs.nodes;if(!Array.isArray(nodes)||nodes.some(key=>typeof key!=='string'||! /^(complex|filtration):[A-Za-z0-9_-]+$/.test(key))||new Set(nodes).size!==nodes.length)throw new Error('Invalid complex / filtration display references.');}
       if (panel.computation?.settings != null) {
         const settings=panel.computation.settings;
-        if (panel.type!=='plethysm' || !record(settings) || !['symmetric','exterior','advanced'].includes(settings.mode) || !Number.isInteger(settings.degree) || settings.degree<0 || settings.degree>12) throw new Error('Invalid plethysm power settings.');
+        if (panel.type === 'lr') {
+          if (!record(settings) || typeof settings.fixedRank !== 'boolean') throw new Error('Invalid Littlewood–Richardson rank setting.');
+        } else if (panel.type!=='plethysm' || !record(settings) || !['symmetric','exterior','advanced'].includes(settings.mode) || !Number.isInteger(settings.degree) || settings.degree<0 || settings.degree>12) throw new Error('Invalid plethysm power settings.');
       }
       if (panel.computation?.rule && !['diag-gl','diag-o','diag-sp','sum-gl','sum-o','sum-sp','pol-o-gl','pol-sp-gl','gl-o','gl-sp','gl-o-gl','gl-sp-gl'].includes(panel.computation.rule)) throw new Error('Invalid branching rule.');
       if(panel.drafts!=null&&(!Array.isArray(panel.drafts)||panel.drafts.some(d=>!Number.isInteger(d.index)||d.index<0||typeof d.value!=='string')))throw new Error('Invalid saved input drafts.');

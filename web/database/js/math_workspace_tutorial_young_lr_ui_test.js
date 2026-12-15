@@ -106,8 +106,11 @@ async function run() {
           terms: [...root.querySelectorAll('#schur-out .decomp-row')].map(row => [
             row.querySelector('.decomp-label').textContent.replace(/\s/g, ''), row.querySelector('.decomp-mult').textContent
           ]).sort((a, b) => a[0] < b[0] ? -1 : 1),
-          lie: bound('lie').data, lieLabel: panel.node.querySelector('[data-object-reference="lie"]').selectedOptions[0].textContent,
+          lieAssets: assets.filter(asset => asset.kind === 'lie').length,
+          lieRef: refs.lie || '',
+          lieHidden: !panel.node.querySelector('[data-object-reference="lie"]').checkVisibility(),
           status, fixed: root.querySelector('#fixed-rank-mode').checked,
+          fixedRank: panel.computation.settings.fixedRank,
           target: panel.node.querySelector('[data-object-reference="nu"]').selectedOptions[0].textContent,
           title: document.querySelector('.workspace-tutorial-equation').textContent,
           inView, search: location.search, hash: location.hash,
@@ -124,11 +127,12 @@ async function run() {
       });
       assert.deepEqual(result.rows, [[3, 1], [2]]);
       assert.deepEqual(result.terms, expectedTerms);
-      assert.equal(result.lie.family, 'A');
-      assert.equal(result.lie.rank, 3);
-      assert.match(result.lieLabel, / · A3$/);
+      assert.equal(result.lieAssets, 0);
+      assert.equal(result.lieRef, '');
+      assert.equal(result.lieHidden, true);
       assert.equal(result.status, 'current');
       assert.equal(result.fixed, false);
+      assert.equal(result.fixedRank, false);
       assert.equal(result.target, 'None — full decomposition');
       assert.equal(result.inView, true, 'the five terms are visible below Compute and clear of the note');
       assert.equal(result.split, 'true');
@@ -181,7 +185,7 @@ async function run() {
       const before = window.beforeTutorial, after = MathWorkspaceTutorialAPI.snapshot().assets;
       return { unchanged: before.every(asset => JSON.stringify(asset) === JSON.stringify(after.find(item => item.id === asset.id))),
         counts: [after.filter(asset => asset.kind === 'young').length, after.filter(asset => asset.kind === 'lie').length] };
-    }), { unchanged: true, counts: [4, 1] });
+    }), { unchanged: true, counts: [4, 0] });
     assert.deepEqual(await read(() => [document.querySelector('#workspace-tutorials-link').textContent,
       document.querySelector('#workspace-tutorials-link').getAttribute('href'), window.innerWidth]), ['Tutorials', catalog.slice(1), 390]);
     assert(await read(() => {
@@ -260,28 +264,37 @@ async function run() {
     await cue(6, /Click Add panel/, '#workspace-add-card');
     await click('#workspace-add-card');
     const lr = '#workspace-card-options > label:has(input[data-panel-type="lr"])';
-    await cue(7, /Tick Littlewood–Richardson.*A₃/, lr);
+    await cue(6, /Tick Littlewood–Richardson/, lr);
+    assert.deepEqual(await read(selector => {
+      const row = document.querySelector(selector);
+      let heading = row.previousElementSibling;
+      while (heading && !heading.matches('.workspace-card-options-heading')) heading = heading.previousElementSibling;
+      return [heading.textContent, row.textContent.includes('Needs:')];
+    }, lr), ['Properties', false]);
     await click('#workspace-add-card');
     await cue(6, /Click Add panel/, '#workspace-add-card');
     await click('#workspace-add-card');
-    await cue(7, /Tick Littlewood–Richardson.*A₃/, lr);
+    await cue(6, /Tick Littlewood–Richardson/, lr);
     await click(lr);
-    await cue(8, /Close Add panel/, '#workspace-add-card');
+    await cue(7, /Close Add panel/, '#workspace-add-card');
     await click('#workspace-add-card');
     const latePanel = await read(() => MathWorkspaceTutorialAPI.openPanel('statistics').id);
     const lrHead = '[data-panel-type="lr"] > .card-head';
     await click(`${lrHead} .card-head-label`, { scroll: true });
-    await cue(8, /Expand Littlewood–Richardson/, lrHead);
+    await cue(7, /Expand Littlewood–Richardson/, lrHead);
     await click(`${lrHead} .card-head-label`);
-    await cue(8, /Uncheck fixed rank/, '#fixed-rank-mode', 'inspectorShadow', 'lr');
-    await click('#fixed-rank-mode', { shadow: 'inspectorShadow', panel: 'lr' });
-    await cue(8, /Click compute/, '#compute-schur', 'inspectorShadow', 'lr');
+    await cue(7, /Click compute/, '#compute-schur', 'inspectorShadow', 'lr');
+    assert.deepEqual(await read(() => {
+      const panel = MathWorkspaceTutorialAPI.panels().find(item => item.definition.id === 'lr');
+      return [panel.computation.status, panel.propertyRenderer.editor.inspectorShadow.getElementById('fixed-rank-mode').checked,
+        panel.node.querySelector('[data-object-reference="lie"]').checkVisibility()];
+    }), ['stale', false, false]);
     await click('#compute-schur', { shadow: 'inspectorShadow', panel: 'lr' });
     const guided = await result();
     assert.deepEqual(guided.names, ['\\lambda', '\\mu']);
     assert.deepEqual(guided.tabs, ['Assets', 'λ · Young diagram', 'μ · Young diagram']);
     assert.equal(guided.search, '');
-    assert.equal(await read(() => document.querySelector('#workspace-tutorial-note .workspace-tutorial-counter').textContent), 'Step 9 of 9');
+    assert.equal(await read(() => document.querySelector('#workspace-tutorial-note .workspace-tutorial-counter').textContent), 'Step 8 of 8');
     assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring')), false);
     assert.deepEqual(await read((property, input) => [property, input].map(id => MathWorkspaceObjectPanels.panels.get(id).closed),
       latePanel, lambdaInput), [true, true]);
@@ -300,6 +313,66 @@ async function run() {
       const panel = MathWorkspaceObjectPanels.panels.get(id);
       return [panel.closed, panel.node.checkVisibility(), panel.assetKey];
     }, lambdaInput), [false, true, keys[0]]);
+
+    await read(() => {
+      window.lrPanel = () => MathWorkspaceTutorialAPI.panels().find(panel => panel.definition.id === 'lr');
+      window.lrControl = id => lrPanel().propertyRenderer.editor.inspectorShadow.getElementById(id);
+      window.lrLie = () => lrPanel().node.querySelector('[data-object-reference="lie"]');
+      window.bindLRLie = key => {
+        lrLie().value = key;
+        lrLie().dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      lrControl('fixed-rank-mode').click();
+    });
+    assert.deepEqual(await read(() => [lrPanel().computation.settings.fixedRank, lrPanel().computation.status,
+      lrLie().checkVisibility(), lrPanel().message.textContent]), [true, 'missing', true, 'Required inputs: Lie type']);
+    await read(() => lrPanel().lrMissingCheckbox.click());
+    assert.deepEqual(await read(() => [lrPanel().computation.status, lrLie().checkVisibility()]), ['stale', false]);
+    await read(() => lrControl('fixed-rank-mode').click());
+    const lieKey = await read(() => {
+      const api = MathWorkspaceTutorialAPI;
+      const key = api.assetKey(api.create('lie', 'B₃', { family: 'B', rank: 3 }));
+      bindLRLie(key);
+      return key;
+    });
+    assert.equal(await read(() => lrPanel().computation.status), 'stale');
+    await read(() => lrControl('compute-schur').click());
+    assert.equal(await read(() => lrPanel().computation.status), 'current');
+    assert.match(await read(() => lrControl('schur-out').querySelector('.decomp-formula').textContent), /B.?3/);
+    await read(() => lrControl('fixed-rank-mode').click());
+    assert.deepEqual(await read(() => [lrPanel().computation.status, lrLie().checkVisibility(), lrPanel().computation.refs.lie]),
+      ['stale', false, lieKey]);
+    await read(() => lrControl('compute-schur').click());
+    assert.deepEqual(await read(() => [...lrControl('schur-out').querySelectorAll('.decomp-row')].map(row => [
+      row.querySelector('.decomp-label').textContent.replace(/\s/g, ''), row.querySelector('.decomp-mult').textContent
+    ]).sort()), expectedTerms);
+    async function roundTrip(fixedRank) {
+      const backedUpMode = await read(async () => {
+        const panels = MathWorkspaceObjectPanels, backup = panels.exportText('workspace');
+        const saved = JSON.parse(backup).panels.find(panel => panel.type === 'lr');
+        await panels.importText('workspace', backup);
+        return saved.computation.settings.fixedRank;
+      });
+      assert.equal(backedUpMode, fixedRank);
+      assert.deepEqual(await read(() => [lrPanel().computation.settings.fixedRank, lrControl('fixed-rank-mode').checked,
+        lrLie().checkVisibility(), lrLie().value]), [fixedRank, fixedRank, fixedRank, lieKey]);
+    }
+    await roundTrip(false);
+    await read(() => lrControl('fixed-rank-mode').click());
+    assert.deepEqual(await read(() => [lrLie().checkVisibility(), lrLie().value, lrPanel().computation.status]),
+      [true, lieKey, 'stale']);
+    await roundTrip(true);
+    await read(key => {
+      const { id } = lrPanel();
+      MathWorkspaceObjectPanels.setVisible(id, false);
+      MathWorkspaceObjectPanels.setVisible(id, true);
+      if (!lrControl('fixed-rank-mode').checked) throw new Error('Reopening lost fixed-rank mode');
+      lrControl('fixed-rank-mode').click();
+      const api = MathWorkspaceTutorialAPI;
+      api.update(api.snapshot().assets.find(asset => api.assetKey(asset) === key), { data: { family: 'G2', rank: 2 } });
+    }, lieKey);
+    assert.deepEqual(await read(() => [lrPanel().computation.settings.fixedRank,
+      lrControl('fixed-rank-mode').checked, lrControl('fixed-rank-mode').disabled]), [true, true, true]);
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
     await create(1);
@@ -336,7 +409,7 @@ async function run() {
     assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring')), false);
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
-    for (let step = 1; step <= 8; step++) {
+    for (let step = 1; step <= 7; step++) {
       await waitFor(() => read(step => document.querySelector('#workspace-tutorial-guide')?.dataset.step === String(step), step), 5000, `skip to step ${step}`);
       await guideAction('Skip step');
     }
