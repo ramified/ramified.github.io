@@ -617,6 +617,11 @@
     const head = card.querySelector('.card-head'); if (!head) return;
     if (!head.querySelector('.drag-handle')) head.insertBefore(Object.assign(document.createElement('span'), { className: 'drag-handle', textContent: '⋮⋮' }), head.firstChild).setAttribute('aria-hidden', 'true');
     const tools = Object.assign(document.createElement('span'), { className: 'workspace-card-tools' });
+    // Cards without "move to main" keep an empty slot so pin / ↑ / ↓ / × line up across cards.
+    if (!(options.actions || []).some(([actionKey]) => actionKey === 'move-area')) {
+      const spacer = Object.assign(document.createElement('span'), { className: 'workspace-card-tool workspace-card-tool-spacer' });
+      spacer.setAttribute('aria-hidden', 'true'); tools.appendChild(spacer);
+    }
     const hide = () => {
       if (options.hide) { options.hide(); refreshWorkspaceOwnedCardChrome(); renderCardPicker(); return; }
       const slot = workspaceOwnedCardSlot(key); if (!slot) return;

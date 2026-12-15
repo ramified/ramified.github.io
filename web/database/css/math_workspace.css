@@ -106,8 +106,16 @@ html { scrollbar-gutter: stable; }
 .workspace-object-references .workspace-object-reference > .btn { grid-row: 1; }
 .workspace-object-panel[data-panel-type='matrix-input'] .workspace-form-fields .workspace-object-reference { display: flex; }.workspace-object-panel[data-panel-type='matrix-input'] .workspace-form-fields .workspace-object-reference > label { grid-template-columns: var(--ws-inline-columns); column-gap: var(--ws-inline-gap); }
 .workspace-object-panel[data-panel-type='matrix-input'] .workspace-form-fields .workspace-object-reference > label { grid-template-rows: auto; }
-.workspace-object-reference > .btn { padding: 4px 6px; flex-shrink: 0; }
+.workspace-object-reference > .btn, .workspace-reference-additions > .btn { padding: 4px 6px; flex-shrink: 0; }
 .workspace-object-references { display: grid; gap: 8px; }
+.workspace-reference-additions { display: flex; flex-wrap: wrap; gap: var(--ws-inline-gap); }
+.workspace-reference-operands {
+  --ws-inline-columns: auto minmax(0, 1fr);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ws-inline-gap);
+}
 .workspace-object-panel[data-panel-type='complex-diagrams'] .workspace-object-references details { font-size: var(--ws-text-sm); color: var(--muted); }
 .workspace-object-panel[data-panel-type='complex-diagrams'] .workspace-object-references summary { cursor: pointer; padding: 3px 0; }
 .workspace-object-panel[data-panel-type='complex-diagrams'] .workspace-object-references .workspace-form-fields { padding-top: 8px; gap: 6px; color: var(--text); }
@@ -606,3 +614,13 @@ html { scrollbar-gutter: stable; }
 .workspace-knot-smoothing-card .workspace-card-context { margin: 8px 0 0; }
 .workspace-knot-smoothing-preview [data-knot-drawing] { width: 100%; min-height: 0; max-height: 160px; }
 @media (max-width: 620px) { .workspace-knot-smoothing-grid { grid-template-columns: 1fr; } }
+/* LR rank mode switch: reuses the Export / Import tab look, left-aligned in the reference area. */
+.workspace-object-references .workspace-lr-mode { margin-inline: 0; }
+.workspace-card-tool-spacer { visibility: hidden; pointer-events: none; }
+/* Panel titles stay on one line; the full name is in the tooltip. */
+.workspace-object-panel > .card-head .card-head-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* Compact header buttons: 24px targets, no extra gaps, same order and look. */
+.workspace-assets-inspector-card > .card-head .workspace-card-tools { gap: 0; }
+.workspace-assets-inspector-card > .card-head :is(.workspace-card-tool, .card-pin-btn) { min-width: 24px; padding: 0; }
+.workspace-assets-inspector-card > .card-head .toggle-icon { min-width: 20px; margin-right: 0; }
+.workspace-assets-inspector-card > .card-head .card-title-tools { margin-right: 0; }

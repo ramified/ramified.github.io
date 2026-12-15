@@ -273,7 +273,7 @@
     { id: 'branching', label: 'Branching Rules', engine: 'young', marker: 'br-output', slots: [a(), b()] },
     { id: 'symmetric', label: 'Symmetric Functions', engine: 'young', marker: 'symfun-output', slots: [a()], light: true },
     { id: 'pair-statistics', label: 'Pair Statistics', engine: 'double-young', marker: 'stats-out', slots: [a(), b(), lie()], light: true },
-    { id: 'lr', label: 'Littlewood–Richardson Decomposition', engine: 'double-young', marker: 'schur-out', slots: [a(), b(), slot('nu','Target ν','young',{optional:true,emptyLabel:'None — full decomposition'}), lie({requiredWhen: settings => !!settings?.fixedRank})] },
+    { id: 'lr', label: 'Littlewood–Richardson Decomposition', shortLabel: 'LR decomposition', engine: 'double-young', marker: 'schur-out', slots: [a(), b(), slot('nu','Target ν','young',{optional:true,emptyLabel:'None — full decomposition'}), lie({requiredWhen: settings => !!settings?.fixedRank})] },
     { id: 'invariants', label: 'Lie Algebra Invariants', engine: 'double-young', marker: 'invariants-out', slots: [a(), b(), lie()], light: true },
     { id: 'kostka', label: 'Kostka Tableaux', engine: 'double-young', marker: 'kostka-out', slots: [slot('lambda', 'Shape λ', 'young'), slot('mu', 'Weight μ', 'young')] },
     { id: 'kronecker', label: 'Kronecker Decomposition', engine: 'double-young', marker: 'kronecker-out', slots: [a(), b()] },
@@ -505,7 +505,6 @@
       if (renderer.applying || panel.refreshing || !renderer.editor) return;
       if (change?.interaction === 'lr-mode') {
         setLRMode(panel, change.fixedRank);
-        if (!panel.lrMissingMode.hidden) panel.lrMissingCheckbox.focus();
         return;
       }
       if(panel.definition.sheafInput){
@@ -653,18 +652,20 @@
       if (asset.kind === 'matrix' && rows != null && cols != null) return `${rows} × ${cols}`;
       return api.displayDefinition(asset);
     }
-    function updateSelector(select, spec, definition, value) {
+    function updateSelector(select, spec, definition, value, operandSymbol) {
       const candidates = snapshot.assets.filter(asset => compatible(asset, spec, definition));
       const compact = definition.slicing && definition.input;
       const options = candidates.map(asset => {
         const name = asset.plainName || asset.name;
         const full = asset.kind === 'field' ? `${name} = ${ringNotation(asset.data)}` : `${name} · ${api.displayDefinition(asset)}`;
-        const text = compact && spec.kind === asset.kind && asset.kind !== 'field' ? `${name} · ${shortSlicingReferenceDetail(asset)}` : full;
+        const text = operandSymbol && asset.kind === 'young' && asset.type === 'partition' ? `${name} (${(asset.data.rows || []).join(',')})`
+          : compact && spec.kind === asset.kind && asset.kind !== 'field' ? `${name} · ${shortSlicingReferenceDetail(asset)}` : full;
         return [asset, text, full];
       });
-      const signature = JSON.stringify(options.map(([asset, text, full]) => [keyOf(asset), text, full]));
+      const canEdit = !!operandSymbol && !!get(value);
+      const signature = JSON.stringify([options.map(([asset, text, full]) => [keyOf(asset), text, full]), canEdit]);
       if (select.dataset.signature !== signature || (value && ![...select.options].some(option => option.value === value))) {
-        select.replaceChildren(new Option(spec.emptyLabel || (spec.optional ? 'None (when the rule uses one input)' : `Choose ${spec.label}…`), ''));
+        select.replaceChildren(new Option(spec.emptyLabel || (spec.optional ? 'None (when the rule uses one input)' : `Choose ${operandSymbol || spec.label}…`), ''));
         const counts = new Map();
         if (compact) for (const [, text] of options) counts.set(text, (counts.get(text) || 0) + 1);
         for (const [asset, text, full] of options) {
@@ -673,6 +674,12 @@
           select.append(option);
         }
         if (value && !candidates.some(asset => keyOf(asset) === value)) {const existing=get(value);select.append(new Option(existing?(existing.plainName||existing.name)+' · incompatible':'Missing asset', value));}
+        if (operandSymbol) {
+          const separator = new Option('────────');
+          separator.disabled = true;
+          select.append(separator, new Option('New Young diagram…', ':new'));
+          if (canEdit) select.append(new Option(`Edit ${operandSymbol}…`, ':edit'));
+        }
         select.dataset.signature = signature;
       }
       select.value = value || '';
@@ -681,6 +688,8 @@
     function referenceControl(panel, spec, definition, read, write, actions = {}) {
       const row = element('div', 'workspace-object-reference'), select = element('select', 'workspace-control'); select.dataset.objectReference = spec.id;
       select.setAttribute('aria-label', spec.label);
+      const operandSymbol = panel.referenceOperands && { lambda: 'λ', mu: 'μ' }[spec.id];
+      const entry = { row, select, spec, definition, read, operandSymbol };
       const commit = value => {
         write(value);
         if(definition.slicingScene) {
@@ -700,23 +709,59 @@
         refreshPanel(panel);
         if (definition.overview && value) selectOverviewAsset(panel,value);
       };
-      select.addEventListener('change', () => commit(select.value));
+      const create = () => {
+        if(actions.create)return actions.create();
+        const asset = api.create(spec.kind, spec.requiresField ? {data:{dataType:'rational'}} : spec.subtype ? { type: spec.subtype, ...(spec.subtype === 'grassmannian' ? {data: { r: '2', n: '4' }} : {}) } : {});
+        write(keyOf(asset)); refreshPanel(panel);
+        if (operandSymbol) return api.edit(refOf(asset));
+        if (['lie','field'].includes(spec.kind)) open(spec.kind+'-input', keyOf(asset), 'side');
+      };
+      const edit = () => {
+        if (actions.edit) return actions.edit();
+        const asset = get(read());
+        if (asset) return api.edit(refOf(asset));
+      };
+      select.addEventListener('change', async () => {
+        const value = select.value;
+        if (!operandSymbol || (value !== ':new' && value !== ':edit')) {
+          commit(value);
+          return;
+        }
+        select.value = read();
+        try { await (value === ':new' ? create() : edit()); }
+        catch (error) { api.status(error.message, 'error'); }
+      });
       select.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('application/x-math-workspace-asset')) event.preventDefault(); });
       select.addEventListener('drop', event => {
         event.preventDefault(); let key = event.dataTransfer?.getData('application/x-math-workspace-asset') || '';
         try { const parsed = JSON.parse(key); key = typeof parsed === 'string' ? parsed : keyOf(parsed); } catch (_) {}
         if (compatible(get(key), spec, definition)) commit(key);
       });
-      row.append(field(spec.label, select));
-      if(definition.objectView || definition.assetView || definition.id==='matrix-view') { panel.references.append(row);panel.selectors.push({row,select,spec,definition,read});return; }
-      row.append(button('+', () => {
-        if(actions.create){actions.create();return;}
-        const asset = api.create(spec.kind, spec.requiresField ? {data:{dataType:'rational'}} : spec.subtype ? { type: spec.subtype, ...(spec.subtype === 'grassmannian' ? {data: { r: '2', n: '4' }} : {}) } : {});
-        write(keyOf(asset)); refreshPanel(panel);
-        if (['lie','field'].includes(spec.kind)) open(spec.kind+'-input', keyOf(asset), 'side');
-      }, `Create ${spec.label}`));
-      if (!definition.input || spec.id !== 'asset') row.append(button('edit', () => { if(actions.edit){actions.edit();return;}const asset = get(read()); if (asset) api.edit(refOf(asset)); }, `Edit ${spec.label}`));
-      panel.references.append(row); panel.selectors.push({ row, select, spec, definition, read });
+      // LR operands read as a formula: the asset name in the select is the label.
+      row.append(operandSymbol ? select : field(spec.label, select));
+      panel.selectors.push(entry);
+      if (operandSymbol) {
+        if (spec.id === 'mu') panel.referenceOperands.append(element('span', '', '⊗'));
+        panel.referenceOperands.append(row);
+        return;
+      }
+      panel.references.append(row);
+      if (definition.objectView || definition.assetView || definition.id === 'matrix-view') return;
+      row.append(button('+', create, `Create ${spec.label}`));
+      if (!definition.input || spec.id !== 'asset') row.append(button('edit', edit, `Edit ${spec.label}`));
+      if (spec.optional && spec.id !== 'asset' && !definition.geometryView && !definition.input
+          && !definition.display && !definition.scene && !definition.slicingScene) {
+        panel.referenceAdditions ??= element('div', 'workspace-reference-additions');
+        entry.addButton = button(panel.referenceOperands && spec.id === 'nu' ? '+ ν' : `+ ${spec.label}`, () => {
+          row.hidden = false;
+          select.focus();
+          refreshReferenceSelectors(panel);
+        }, `Add ${spec.label}`);
+        panel.referenceAdditions.append(entry.addButton);
+        select.addEventListener('blur', () => {
+          if (!read()) queueMicrotask(() => refreshReferenceSelectors(panel));
+        });
+      }
     }
     function inputFields(panel) {
       const definition = panel.definition, name = element('input', 'workspace-control workspace-code-control'); name.type = 'text'; name.setAttribute('aria-label', 'Asset name');
@@ -1390,25 +1435,41 @@
         panel.message.after(panel.resourceRetry);
       });
     }
+    function syncLRMode(panel) {
+      if (!panel.lrModeButtons) return;
+      const computation = panel.computation, forced = lrForcesFixedRank(get(computation.refs.lie));
+      for (const [node, fixedRank] of panel.lrModeButtons) {
+        node.setAttribute('aria-pressed', String(computation.settings.fixedRank === fixedRank));
+        node.setAttribute('aria-selected', String(computation.settings.fixedRank === fixedRank));
+        node.disabled = forced && !fixedRank;
+      }
+    }
     function setLRMode(panel, fixedRank) {
       if (fixedRank === panel.computation.settings.fixedRank) return;
       panel.computation.settings.fixedRank = fixedRank;
       refreshPanel(panel);
     }
     function refreshReferenceSelectors(panel) {
-      panel.selectors.forEach(({ row, select, spec, definition, read }) => {
+      panel.selectors.forEach(({ row, select, spec, definition, read, operandSymbol, addButton }) => {
         const source = definition.geometryView && get(panel.computation.refs.asset);
         const view = definition.geometryView && spec.id === 'frame'
           ? { ...definition, frameDimension: source?.data.ambientDimension ?? Number(source && slicing.materialize(source, snapshot.assets).data.dimension) }
           : definition;
-        updateSelector(select, spec, view, read());
-        row.hidden = !slotActive(spec, panel.computation?.settings)
+        const value = read();
+        updateSelector(select, spec, view, value, operandSymbol);
+        const hiddenByRule = !slotActive(spec, panel.computation?.settings)
           || definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
           || definition.id === 'plethysm' && spec.id === 'lambda' && panel.computation.settings.mode !== 'advanced'
           || !!definition.input && spec.id === 'asset' && !!get(panel.assetKey)
-          || (definition.assetView || definition.objectView || definition.id === 'matrix-view') && spec.id !== 'frame' && !!get(read())
+          || (definition.assetView || definition.objectView || definition.id === 'matrix-view') && spec.id !== 'frame' && !!get(value)
           || definition.geometryView && spec.id === 'frame' && source?.kind === 'frame';
+        const collapsed = !!addButton && !value && document.activeElement !== select;
+        row.hidden = hiddenByRule || collapsed;
+        if (addButton) addButton.hidden = hiddenByRule || !collapsed;
       });
+      if (panel.referenceAdditions) {
+        panel.referenceAdditions.hidden = !panel.selectors.some(({ addButton }) => addButton && !addButton.hidden);
+      }
     }
     function refreshPanel(panel) {
       if (panel.refreshing) return;
@@ -1499,15 +1560,12 @@
           if(panel.definition.structureScene)refreshDiagramMembers(panel);
           if (panel.definition.slicingScene || panel.definition.scene&&!panel.definition.assetView&&!panel.definition.overview) refreshSceneChoices(panel);
           const computation = panel.computation, context = contextFor(computation, snapshot.assets,snapshot.diagnostics);
-          if (panel.lrMissingMode) {
-            panel.lrMissingMode.hidden = !context.missing.length;
-            panel.lrMissingCheckbox.checked = computation.settings.fixedRank;
-            panel.lrMissingCheckbox.disabled = lrForcesFixedRank(get(computation.refs.lie));
-          }
+          syncLRMode(panel);
           if (panel.definition.overview && computation.refs.active && !Object.values(context.objects).some(asset=>keyOf(asset)===computation.refs.active)) computation.refs.active = '';
           const bound=get(computation.refs[panel.definition.viewRole||'asset']);
           if(panel.dynkinRepair){const parent=get(bound?.data.lie);panel.dynkinRepair.hidden=!bound||!parent||!!lieEngineIssues(parent.data,'dynkin').length||!rootObjectIssues(bound,parent).length;}
-          panel.title.textContent = panel.definition.assetView&&!panel.definition.overview&&bound?(bound.plainName||bound.name)+' · '+panel.definition.label:panel.definition.label;
+          panel.title.textContent = panel.definition.assetView&&!panel.definition.overview&&bound?(bound.plainName||bound.name)+' · '+panel.definition.label:panel.definition.shortLabel||panel.definition.label;
+          if (panel.definition.shortLabel) panel.title.title = panel.definition.label;
           if (context.missing.length) {
             computation.status = context.invalid ? 'invalid' : 'missing'; computation.signature = ''; computation.result = null; panel.renderArea.hidden = true;
             if (panel.propertyRenderer) setRendererVisible(panel.propertyRenderer, false, true);
@@ -1535,7 +1593,7 @@
               if(panel.definition.slicing&&computation.result?.hasResult===false){computation.result=null;computation.status='pending';}
             }
             setRendererVisible(renderer, !panel.closed && !panel.collapsed && !panel.node.hidden, true);
-            feedback(panel, computation.status === 'pending' ? 'Computing…' : computation.status === 'stale' ? 'Inputs changed. Use compute to update the result.' : '');
+            feedback(panel, computation.status === 'pending' ? 'Computing…' : '');
           }
         }
         if(panel.definition.id==='dynkin-cartan') {
@@ -1630,19 +1688,17 @@
         const computation = { id: options.computationId || `computation-${nextId}`, type, refs, options: {}, result: null, status: 'missing', signature: '' };
         if (type === 'lr') {
           computation.settings = { fixedRank: options.settings?.fixedRank ?? false };
-          // The native checkbox is inside the result area, which is hidden when inputs are missing.
-          const checkbox = element('input');
-          checkbox.type = 'checkbox';
-          const label = element('label', 'workspace-check');
-          label.hidden = true;
-          label.append(checkbox, document.createTextNode('Lie algebra rank fixed'));
-          checkbox.addEventListener('change', () => {
-            setLRMode(panel, checkbox.checked);
-            panel.propertyRenderer?.editor.inspectorShadow.getElementById('fixed-rank-mode')?.focus();
+          panel.referenceOperands = element('div', 'workspace-reference-operands');
+          panel.references.append(panel.referenceOperands);
+          // Stable / Fixed rank switch (same look as the Export / Import tabs); the native checkbox is hidden state.
+          const modes = element('div', 'import-export-tabs workspace-lr-mode');
+          modes.setAttribute('role', 'group'); modes.setAttribute('aria-label', 'Rank mode');
+          panel.lrModeButtons = [['Stable (GL)', false], ['Fixed rank', true]].map(([text, fixedRank]) => {
+            const node = element('button', 'import-export-tab', text); node.type = 'button';
+            node.addEventListener('click', event => { event.stopPropagation(); setLRMode(panel, fixedRank); });
+            modes.append(node); return [node, fixedRank];
           });
-          body.insertBefore(label, renderArea);
-          panel.lrMissingMode = label;
-          panel.lrMissingCheckbox = checkbox;
+          panel.references.append(modes);
         }
         if(type==='plethysm') computation.settings = options.settings ? {...options.settings} : {mode:options.id || refs.lambda ? 'advanced' : 'symmetric',degree:2};
         if (definition.display) {
@@ -1650,7 +1706,7 @@
           select.addEventListener('change', () => { computation.refs.view = select.value; refreshPanel(panel); });
           panel.references.append(field('View', select));
         }
-        computations.set(computation.id, computation); panel.computation = computation;
+        computations.set(computation.id, computation); panel.computation = computation; syncLRMode(panel);
         if(type==='dynkin-cartan') {
           panel.addCartan=button('Add to Assets',()=>{
             const matrix=panel.computation.status==='current'&&panel.computation.result?.cartan;
@@ -1669,6 +1725,7 @@
           panel.references.append(field('Rule', rule));
         }
         definition.slots.forEach(spec => referenceControl(panel, spec, definition, () => computation.refs[spec.id] || '', value => { computation.refs[spec.id] = value; }));
+        if (panel.referenceAdditions) (panel.referenceOperands || panel.references).append(panel.referenceAdditions);
       }
       move(panel, location); if (!options.keepPickerOpen) api.closePicker();
       panel.observer = new ResizeObserver(() => updateDensity(panel)); panel.observer.observe(node);

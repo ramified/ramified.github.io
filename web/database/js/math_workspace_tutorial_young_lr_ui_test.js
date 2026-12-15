@@ -132,8 +132,9 @@ async function run() {
           lieRef: refs.lie || '',
           lieHidden: !panel.node.querySelector('[data-object-reference="lie"]').checkVisibility(),
           status, fixed: root.querySelector('#fixed-rank-mode').checked,
+          nativeModeRowHidden: !root.querySelector('#fixed-rank-mode').closest('label').checkVisibility(),
           fixedRank: panel.computation.settings.fixedRank,
-          target: panel.node.querySelector('[data-object-reference="nu"]').selectedOptions[0].textContent,
+          targetCollapsed: panel.references.querySelector('[aria-label="Add Target ν"]')?.checkVisibility(),
           title: document.querySelector('.workspace-tutorial-equation').textContent,
           inView, search: location.search, hash: location.hash,
           split: document.querySelector('#workspace-canvas-panes').dataset.split,
@@ -154,8 +155,9 @@ async function run() {
       assert.equal(result.lieHidden, true);
       assert.equal(result.status, 'current');
       assert.equal(result.fixed, false);
+      assert.equal(result.nativeModeRowHidden, true, 'the long rank-mode hint is gone');
       assert.equal(result.fixedRank, false);
-      assert.equal(result.target, 'None — full decomposition');
+      assert.equal(result.targetCollapsed, true);
       assert.equal(result.inView, true, 'the five terms are visible below Compute and clear of the note');
       assert.equal(result.split, 'true');
       assert.equal(result.tabs.length, 3);
@@ -348,7 +350,7 @@ async function run() {
     });
     assert.deepEqual(await read(() => [lrPanel().computation.settings.fixedRank, lrPanel().computation.status,
       lrLie().checkVisibility(), lrPanel().message.textContent]), [true, 'missing', true, 'Required inputs: Lie type']);
-    await read(() => lrPanel().lrMissingCheckbox.click());
+    await read(() => lrPanel().lrModeButtons[0][0].click());
     assert.deepEqual(await read(() => [lrPanel().computation.status, lrLie().checkVisibility()]), ['stale', false]);
     await read(() => lrControl('fixed-rank-mode').click());
     const lieKey = await read(() => {

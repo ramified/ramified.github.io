@@ -297,7 +297,7 @@ function __objectProject(objects, binding) {
   if (binding.operation === 'branching') {
     __objectSync('br-rule', binding.rule || 'diag-gl'); onBranchingRuleChange();
     __objectSync('br-source-b', (objects.mu?.data?.rows || []).join(', ')); markBranchingStale();
-    document.getElementById('br-output').textContent = 'Inputs changed. Click compute.';
+    document.getElementById('br-output').textContent = 'Inputs changed — press Compute.';
   }
   if (binding.mode === 'property') refreshOpenCalculations();
 }
@@ -357,6 +357,13 @@ function __objectConfigureSpecific(config) {
   }
   if (config.operation === 'lr') {
     const checkbox = $('fixed-rank-mode');
+    // The workspace panel shows its own Stable / Fixed rank switch; this checkbox stays as hidden state.
+    checkbox.closest('label').style.display = 'none';
+    // No reserved blank space under a one-line output (e.g. "Inputs changed").
+    $('schur-out').style.minHeight = '0';
+    // Method note: one line, fixed rank only; the full explanation stays on hover.
+    const note = $('schur-out').nextElementSibling;
+    if (note?.classList.contains('hint')) { note.id = 'lr-method-note'; note.title = note.textContent.trim(); note.textContent = 'Fixed rank: Freudenthal characters + Brauer–Klimyk straightening.'; }
     checkbox.addEventListener('change', () => __editor.notifyChange({ interaction: 'lr-mode', fixedRank: checkbox.checked }));
   }
   if (config.operation === 'slice') {
@@ -377,6 +384,7 @@ function __objectProject(objects, binding) {
   __objectSync('grid-rows', rows); __objectSync('grid-cols', cols);
   if (binding.operation === 'lr') {
     $('fixed-rank-mode').checked = binding.settings.fixedRank;
+    if ($('lr-method-note')) $('lr-method-note').style.display = binding.settings.fixedRank ? '' : 'none';
     __objectSync('lie-type', objects.lie?.data.family ?? 'A');
     __objectSync('lie-rank', objects.lie?.data.rank ?? 3);
     window.onTypeChange();
@@ -389,7 +397,7 @@ function __objectProject(objects, binding) {
   });
   if (binding.mode === 'property') {
     for (const id of ['schur-out','kostka-out','kronecker-out','plethysm-out','schur-functor-out','grassmannian-out']) {
-      const output = $(id); output.textContent = 'Inputs changed. Click compute.';
+      const output = $(id); output.textContent = 'Inputs changed — press Compute.';
     }
     updateStats({ force: true }); updateInvariants(); renderSymmetricPolynomialProduct();
     if (binding.operation === 'slice') {
