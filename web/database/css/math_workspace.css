@@ -100,6 +100,10 @@ html { scrollbar-gutter: stable; }
 .workspace-object-reference:has(> .btn) > label { grid-row: 1 / span 2; grid-template-rows: subgrid; row-gap: 4px; }
 .workspace-object-reference:has(> .btn) > label > .input-label { white-space: normal; }
 .workspace-object-reference > .btn { grid-row: 2; }
+/* Reference rows: label on the left, controls on one line (same grammar as matrix-input). */
+.workspace-object-references .workspace-object-reference > label { grid-template-columns: var(--ws-inline-columns); column-gap: var(--ws-inline-gap); align-items: center; }
+.workspace-object-references .workspace-object-reference:has(> .btn) > label { grid-row: 1; grid-template-rows: none; }
+.workspace-object-references .workspace-object-reference > .btn { grid-row: 1; }
 .workspace-object-panel[data-panel-type='matrix-input'] .workspace-form-fields .workspace-object-reference { display: flex; }.workspace-object-panel[data-panel-type='matrix-input'] .workspace-form-fields .workspace-object-reference > label { grid-template-columns: var(--ws-inline-columns); column-gap: var(--ws-inline-gap); }
 .workspace-object-panel[data-panel-type='matrix-input'] .workspace-form-fields .workspace-object-reference > label { grid-template-rows: auto; }
 .workspace-object-reference > .btn { padding: 4px 6px; flex-shrink: 0; }

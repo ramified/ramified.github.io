@@ -42,7 +42,7 @@
     const output = definition.finish(state);
     if (!output) throw new Error(copy.failed);
     const box = note(definition.interpretation, definition, mode);
-    const scroll = () => output.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    const scroll = () => output.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     scroll();
     const rect = output.getBoundingClientRect();
     if (rect.bottom > innerHeight || rect.top < 0) {
