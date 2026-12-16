@@ -3,7 +3,8 @@
 
   const copy = {
     result: 'Show me the result', guide: 'Guide me', all: 'All tutorials', close: 'Close',
-    back: 'Back', next: 'Next', skip: 'Skip step', exit: 'Exit', step: (n, total) => `Step ${n} of ${total}`,
+    back: 'Back', next: 'Next', skip: 'Skip step', exit: 'Exit', done: 'Done — press Next.',
+    step: (n, total) => `Step ${n} of ${total}`,
     unknown: 'This tutorial or mode is unavailable.', failed: 'The tutorial could not start.',
     failedStep: 'This step could not be completed. Try it in the workspace or exit.',
     navigationFailed: 'The workspace could not be saved for this catalog visit.',
@@ -24,11 +25,10 @@
     { role: 'lambda', name: '\\lambda', rows: [3, 1], ordinal: 'first', symbol: 'λ' },
     { role: 'mu', name: '\\mu', rows: [2], ordinal: 'second', symbol: 'μ' }
   ];
-  const hasRows = (asset, part) => asset?.type === 'partition' && String(asset.data.rows) === String(part.rows);
   const operandKeys = state => parts.map(part => state.keys[part.role]);
   const asset = (state, part) => state.assets.get(state.keys[part.role]);
-  const diagramName = (state, part) => state.api.uniqueName(part.name, state.keys[part.role]);
-  const hasName = (state, part) => asset(state, part)?.name === diagramName(state, part);
+  const youngView = (state, key) => state.panels.find(panel => !panel.closed && panel.definition.id === 'young-view'
+    && panel.computation.refs.lambda === key);
   const matchingPanel = (state, panel) => {
     const [lambda, mu] = operandKeys(state), refs = panel.computation?.refs;
     return panel.definition.id === 'lr' && refs.lambda === lambda && refs.mu === mu && !refs.nu;
@@ -38,10 +38,10 @@
     const editor = panel?.propertyRenderer?.editor;
     return editor?.inspectorShadow?.getElementById(id) || editor?.shadow?.getElementById(id);
   };
-  const formula = panel => $('.decomp-formula', native(panel, 'schur-out'));
+  const outputEquation = output => output?.querySelector('.decomp-formula, :scope > .hint');
   const computed = state => {
     const panel = lrPanel(state);
-    return panel?.computation.status === 'current' && !panel.computation.settings.fixedRank && !!formula(panel);
+    return panel?.computation.status === 'current' && !!outputEquation(native(panel, 'schur-out'));
   };
   const operandsSelected = state => state.api.selected().join() === operandKeys(state).join();
 
@@ -101,39 +101,32 @@
   }
 
   function diagramSteps(part) {
-    const modify = state => state.panels.find(panel => !panel.closed && panel.definition.id === 'young-input'
-      && panel.assetKey === state.keys[part.role]);
     return [
       {
         done: state => !!asset(state, part),
         target: () => createCue(part),
         perform(state) {
-          const panel = state.api.openPanel('young-input', createYoung(state, part));
+          createYoung(state, part);
           $('#workspace-create-dialog[open]')?.close();
-          return panel;
         }
       },
       {
-        done: state => hasName(state, part) && hasRows(asset(state, part), part),
+        done: state => {
+          const diagram = asset(state, part);
+          return diagram?.type === 'partition' && diagram.data.rows.length > 0;
+        },
+        keepTargetWhenDone: true,
         target(state) {
-          const dialog = $('#workspace-create-dialog[open]');
-          if (dialog) return cue($('header button', dialog), `Close New object to edit ${part.symbol}.`);
-          const panel = modify(state), key = state.keys[part.role];
-          if (!panel) {
-            const menu = menuItem('Modify'), tile = assetTile(key);
-            if (menu && state.api.selected().includes(key)) return cue(menu, `Choose Modify to edit ${part.symbol}.`);
-            return shown(tile) ? cue(tile, `Right-click ${part.ordinal} diagram and choose Modify to edit its rows.`) : assetsCue();
+          const key = state.keys[part.role], panel = youngView(state, key);
+          if (panel) {
+            return panelCue(panel, native(panel, 'yd-canvas'),
+              `Click cells to draw ${part.symbol}, e.g. (${part.rows.join(',')}).`, `${part.symbol} diagram`);
           }
-          if (asset(state, part).type !== 'partition') {
-            return panelCue(panel, panel.youngType, 'Choose Young diagram to enter an ordinary partition.', 'Modify');
-          }
-          if (!hasName(state, part)) {
-            return panelCue(panel, panel.name, `Type ${diagramName(state, part)} in Name to label the ${part.ordinal} factor.`, 'Modify');
-          }
-          return panelCue(panel, panel.rows, `Type ${part.rows.join(',')} in Rows to set the shape of ${part.symbol}.`, 'Modify');
+          const tile = assetTile(key);
+          return shown(tile) ? cue(tile, `Double-click the ${part.symbol} diagram in Assets to open its display.`) : assetsCue();
         },
         perform: state => state.api.update(asset(state, part), {
-          name: diagramName(state, part), type: 'partition', data: { rows: part.rows }
+          data: { rows: part.rows }
         })
       }
     ];
@@ -145,26 +138,23 @@
     blurb: 'Multiply the Schur functions for λ = (3,1) and μ = (2). The Littlewood–Richardson rule tells you which partitions appear and how often.',
     resultLine: 's₍₃,₁₎ · s₍₂₎ = s₍₅,₁₎ + s₍₄,₂₎ + s₍₄,₁,₁₎ + s₍₃,₃₎ + s₍₃,₂,₁₎',
     interpretation: 'The Littlewood–Richardson coefficients give the multiplicities of the five summands in the tensor product of the two representations.',
+    guideInterpretation: 'The Littlewood–Richardson coefficients give the multiplicities of the summands in this tensor product.',
+    tryIt: 'Try it: click cells in the λ or μ diagram to change it, then press Compute in the LR panel.',
     resources: ['double-young', 'young'],
     refresh(state) {
       for (const part of parts) {
         if (!asset(state, part)) delete state.keys[part.role];
       }
-      const next = !asset(state, parts[0]) ? parts[0]
-        : hasName(state, parts[0]) && hasRows(asset(state, parts[0]), parts[0]) && !asset(state, parts[1]) ? parts[1] : null;
+      const next = parts.find(part => !asset(state, part));
       for (const [key, record] of state.assets) {
         if (next && !state.keys[next.role] && !state.seen.has(key) && record.kind === 'young' && record.type === 'partition') {
           state.keys[next.role] = key;
+          const name = state.api.uniqueName(next.name, key);
+          if (record.name !== name) state.api.update(record, { name });
+          const modify = state.panels.find(panel => !panel.closed && panel.definition.id === 'young-input' && panel.assetKey === key);
+          if (modify) state.api.hidePanel(modify);
         }
         state.seen.add(key);
-      }
-      for (const part of parts) {
-        if (!hasName(state, part) || !hasRows(asset(state, part), part)) continue;
-        const key = state.keys[part.role];
-        const panel = state.panels.find(panel => panel.definition.id === 'young-input' && panel.assetKey === key);
-        if (!panel || state.finishedInputs.has(panel)) continue;
-        state.finishedInputs.add(panel);
-        if (!panel.closed) state.api.hidePanel(panel);
       }
     },
     steps: [
@@ -209,6 +199,7 @@
     guidePanels(state) {
       const keys = operandKeys(state);
       return state.panels.filter(panel => (panel.definition.id === 'young-input' && keys.includes(panel.assetKey))
+        || (panel.definition.id === 'young-view' && keys.includes(panel.computation.refs.lambda))
         || matchingPanel(state, panel));
     },
     finish(state) {
@@ -217,7 +208,8 @@
       state.api.focusPanels([...views, panel]);
       state.api.showSplit(...views);
       state.api.promoteSidePanel(panel);
-      return native(panel, 'schur-out');
+      const output = native(panel, 'schur-out');
+      return { output, equation: outputEquation(output) };
     }
   }];
 
@@ -246,8 +238,8 @@
       const card = element('article', '', 'workspace-tutorial-card');
       const actions = element('div', '', 'workspace-tutorial-actions');
       actions.append(
-        link(copy.result, tutorialURL(tutorial.id, 'result')),
-        link(copy.guide, tutorialURL(tutorial.id, 'guide'), 'btn')
+        link(copy.result, tutorialURL(tutorial.id, 'result'), 'btn'),
+        link(copy.guide, tutorialURL(tutorial.id, 'guide'))
       );
       card.append(element('h2', tutorial.title), element('p', tutorial.blurb), actions);
       catalog.append(card);

@@ -3506,16 +3506,57 @@
 
   function initialiseTutorialNavigation() {
     const key = 'math-workspace-tutorial-return';
+    const ownKey = 'math-workspace-tutorial-own';
     const catalog = new URL($('#workspace-tutorials-link').href);
     const { copy } = window.MathWorkspaceTutorialCatalog;
+    const blank = captureWorkspace();
+    const blankBackup = JSON.stringify(blank);
+    let ownWork, catalogReturn;
+
+    try { sessionStorage.removeItem(ownKey); } catch (_) {}
+
+    function clearSession() {
+      sessionStorage.removeItem(ownKey);
+      ownWork = null;
+    }
+    function beginSession() {
+      if (!ownWork) {
+        const saved = captureWorkspace();
+        const hasWork = saved.assets.length > 0 || saved.calculators.length > 0
+          || saved.panels.some(panel => !blank.panels.some(item => item.id === panel.id))
+          || saved.workspace.dockedPanels.some(panel => !blank.workspace.dockedPanels.some(item => item.id === panel.id));
+        const backup = JSON.stringify(saved);
+        sessionStorage.setItem(ownKey, backup);
+        ownWork = { backup, hasWork };
+      }
+      return restoreWorkspace(blankBackup);
+    }
+    async function endSession() {
+      if (!ownWork) return;
+      if (ownWork.hasWork) await restoreWorkspace(ownWork.backup);
+      clearSession();
+    }
+    async function restoreCatalogReturn(backup) {
+      try {
+        if (backup === undefined) backup = sessionStorage.getItem(key);
+        if (backup) await restoreWorkspace(backup);
+        sessionStorage.removeItem(key);
+      } catch (_) {
+        status(copy.restoreFailed, 'error');
+        return false;
+      }
+    }
+
     document.addEventListener('click', event => {
       if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       if (event.target.closest('a')?.href !== catalog.href) return;
       // Input autosave commits to the live model. Carry the ordinary workspace
       // backup across the catalog visit in this tab.
       try {
-        sessionStorage.setItem(key, JSON.stringify(captureWorkspace()));
+        sessionStorage.setItem(key, ownWork?.backup ?? JSON.stringify(captureWorkspace()));
         history.replaceState({ ...history.state, tutorialCatalogReturn: true }, '');
+        catalogReturn = ownWork?.backup;
+        if (ownWork) clearSession();
       } catch (_) {
         event.preventDefault();
         status(copy.navigationFailed, 'error');
@@ -3523,21 +3564,15 @@
     });
     window.addEventListener('pageshow', event => {
       if (event.persisted && history.state?.tutorialCatalogReturn) {
-        try { sessionStorage.removeItem(key); } catch (_) {}
+        restoreCatalogReturn(catalogReturn ?? null);
+        catalogReturn = null;
       }
     });
-    const returning = document.referrer === catalog.href ||
-      history.state?.tutorialCatalogReturn && performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
-    if (!returning) return Promise.resolve();
-    return Promise.resolve().then(async () => {
-      const backup = sessionStorage.getItem(key);
-      if (!backup) return;
-      await restoreWorkspace(backup);
-      sessionStorage.removeItem(key);
-    }).catch(() => {
-      status(copy.restoreFailed, 'error');
-      return false;
-    });
+    const navigationType = performance.getEntriesByType('navigation')[0]?.type;
+    const returning = navigationType !== 'reload' && (document.referrer === catalog.href
+      || history.state?.tutorialCatalogReturn && navigationType === 'back_forward');
+    const ready = returning ? Promise.resolve().then(() => restoreCatalogReturn()) : Promise.resolve();
+    return { ready, beginSession, endSession };
   }
 
   function tutorialAssetName(name, excludeKey) {
@@ -3581,7 +3616,7 @@
     initialise();
     window.MathWorkspaceLoader?.shellReady({ open:openCanvas });
     window.MathWorkspaceTutorialAPI = Object.freeze({
-      ready: window.MathWorkspaceTutorialCatalog ? initialiseTutorialNavigation() : Promise.resolve(),
+      ...(window.MathWorkspaceTutorialCatalog ? initialiseTutorialNavigation() : { ready: Promise.resolve() }),
       assetKey,
       revision: () => assetState.snapshot.revision,
       snapshot: localAssetSnapshot,
