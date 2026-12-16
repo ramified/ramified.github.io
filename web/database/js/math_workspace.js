@@ -754,7 +754,10 @@
           document.body.classList.remove('card-dragging');
           card.dataset.workspaceCardDragSuppressed = 'true';
           suppressCanvasClickUntil=Date.now()+500;
-          if (finishEvent.type === 'pointerup') {
+          // A restricted tutorial can veto a tab drop before it changes the layout.
+          if (finishEvent.type === 'pointerup' && (!tab || tab.dispatchEvent(new CustomEvent('workspace-tab-drop', {
+            bubbles: true, cancelable: true, detail: destination
+          })))) {
             if (drag.target === 'tabs'||drag.target === 'main' && destination) {
               if(destination)focusedPane=destination.dataset.pane;
               if(panel){if(panel.location!=='main')objectWorkspace.move(panel,'main');else selectCanvasTab(id);}
@@ -2697,12 +2700,23 @@
 
   const reservedAssetNames = new Set();
   function uniqueDefaultAssetName(kind, type = '', currentKey = '', data = {}) {
-    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',place:'\\mathfrak{p}',cone:'\\sigma',fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'young' ? '\\lambda' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
+    const isTaken = (candidate) => reservedAssetNames.has(canonicalAssetName(candidate)) || assetState.snapshot.assets.some((asset) => assetKey(asset) !== currentKey && canonicalAssetName(asset.name) === canonicalAssetName(candidate));
+    if (kind === 'young') {
+      const bases = ['\\lambda', '\\mu', '\\nu'];
+      const displayNames = new Set(assetState.snapshot.assets.filter(asset => assetKey(asset) !== currentKey)
+        .map(asset => plainAssetName(asset.name)));
+      for (let index = 1; ; index++) {
+        for (const base of bases) {
+          const candidate = index === 1 ? base : `${base}_{${index}}`;
+          if (!isTaken(candidate) && !displayNames.has(plainAssetName(candidate))) return candidate;
+        }
+      }
+    }
+    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',place:'\\mathfrak{p}',cone:'\\sigma',fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
     // Index the whole expression for subscripted and compound variety names.
     const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type);
     const numberedBase = grouped ? `(${base})` : base;
     const numbered = (number) => kind === 'sheaf' ? `\\mathcal{E}_{${number}}` : `${numberedBase}_{${number}}`;
-    const isTaken = (candidate) => reservedAssetNames.has(canonicalAssetName(candidate)) || assetState.snapshot.assets.some((asset) => assetKey(asset) !== currentKey && canonicalAssetName(asset.name) === canonicalAssetName(candidate));
     const current = currentKey && assetByKey(currentKey);
     if (current && current.autoName === current.name && (current.name === base || current.name.startsWith(numberedBase + '_{') && /^_\{[1-9]\d*\}$/.test(current.name.slice(numberedBase.length)))) return current.name;
     if (grouped && current && current.autoName === current.name && current.name.startsWith(base + '_{')) {
@@ -3176,6 +3190,7 @@
   }
   function showAssetsContextMenu(x, y, kind) {
     closeAssetsContextMenu(); const menu = $('#workspace-assets-context-menu'); menu.replaceChildren(); menu.style.maxHeight = ''; menu.classList.toggle('workspace-touch-menu', !!assetState.touchMenu);
+    menu.dataset.menuOwner = kind === 'item' ? 'asset-item' : 'asset-background';
     if (kind === 'item') {
       menu.append(
         menuButton('Open', openSelectedAsset, { disabled: assetState.selected.size !== 1 }),
@@ -3515,79 +3530,8 @@
     window.MathJax.typesetPromise([document.body]).then(() => window.MathWorkspaceAssetIcons.typeset(document.body)).catch(() => {});
   }
 
-  function initialiseTutorialNavigation() {
-    const key = 'math-workspace-tutorial-return';
-    const ownKey = 'math-workspace-tutorial-own';
-    const catalog = new URL($('#workspace-tutorials-link').href);
-    const { copy } = window.MathWorkspaceTutorialCatalog;
-    const blank = captureWorkspace();
-    const blankBackup = JSON.stringify(blank);
-    let ownWork, catalogReturn;
-
-    try { sessionStorage.removeItem(ownKey); } catch (_) {}
-
-    function clearSession() {
-      sessionStorage.removeItem(ownKey);
-      ownWork = null;
-    }
-    function beginSession() {
-      if (!ownWork) {
-        const saved = captureWorkspace();
-        const hasWork = saved.assets.length > 0 || saved.calculators.length > 0
-          || saved.panels.some(panel => !blank.panels.some(item => item.id === panel.id))
-          || saved.workspace.dockedPanels.some(panel => !blank.workspace.dockedPanels.some(item => item.id === panel.id));
-        const backup = JSON.stringify(saved);
-        sessionStorage.setItem(ownKey, backup);
-        ownWork = { backup, hasWork };
-      }
-      return restoreWorkspace(blankBackup);
-    }
-    async function endSession() {
-      if (!ownWork) return;
-      if (ownWork.hasWork) await restoreWorkspace(ownWork.backup);
-      clearSession();
-    }
-    async function restoreCatalogReturn(backup) {
-      try {
-        if (backup === undefined) backup = sessionStorage.getItem(key);
-        if (backup) await restoreWorkspace(backup);
-        sessionStorage.removeItem(key);
-      } catch (_) {
-        status(copy.restoreFailed, 'error');
-        return false;
-      }
-    }
-
-    document.addEventListener('click', event => {
-      if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      if (event.target.closest('a')?.href !== catalog.href) return;
-      // Input autosave commits to the live model. Carry the ordinary workspace
-      // backup across the catalog visit in this tab.
-      try {
-        sessionStorage.setItem(key, ownWork?.backup ?? JSON.stringify(captureWorkspace()));
-        history.replaceState({ ...history.state, tutorialCatalogReturn: true }, '');
-        catalogReturn = ownWork?.backup;
-        if (ownWork) clearSession();
-      } catch (_) {
-        event.preventDefault();
-        status(copy.navigationFailed, 'error');
-      }
-    });
-    window.addEventListener('pageshow', event => {
-      if (event.persisted && history.state?.tutorialCatalogReturn) {
-        restoreCatalogReturn(catalogReturn ?? null);
-        catalogReturn = null;
-      }
-    });
-    const navigationType = performance.getEntriesByType('navigation')[0]?.type;
-    const returning = navigationType !== 'reload' && (document.referrer === catalog.href
-      || history.state?.tutorialCatalogReturn && navigationType === 'back_forward');
-    const ready = returning ? Promise.resolve().then(() => restoreCatalogReturn()) : Promise.resolve();
-    return { ready, beginSession, endSession };
-  }
-
-  function tutorialAssetName(name, excludeKey) {
-    const names = new Set(assetState.snapshot.assets.filter(asset => assetKey(asset) !== excludeKey)
+  function tutorialAssetName(name) {
+    const names = new Set(assetState.snapshot.assets
       .flatMap(asset => [canonicalAssetName(asset.name), plainAssetName(asset.name)]));
     let candidate = name;
     for (let index = 2; names.has(canonicalAssetName(candidate)) || names.has(plainAssetName(candidate)); index++) candidate = `${name}_{${index}}`;
@@ -3625,15 +3569,28 @@
   window.addEventListener('workspace-mathjax-ready', typesetWorkspaceWhenReady);
   document.addEventListener('DOMContentLoaded', () => {
     initialise();
+    // Take the reset template from the freshly initialized workspace.
+    const blank = captureWorkspace();
+    delete blank.workspace.settings;
     window.MathWorkspaceLoader?.shellReady({ open:openCanvas });
     window.MathWorkspaceTutorialAPI = Object.freeze({
-      ...(window.MathWorkspaceTutorialCatalog ? initialiseTutorialNavigation() : { ready: Promise.resolve() }),
+      beginSession() {
+        restoringWorkspace = true;
+        try {
+          applyWorkspaceBackup(window.MathWorkspaceIO.clone(blank));
+          showImportExportTab('export');
+          status('');
+        } finally {
+          restoringWorkspace = false;
+          scheduleDefaultCleanup();
+          updateImportExport();
+        }
+      },
       assetKey,
       revision: () => assetState.snapshot.revision,
       snapshot: localAssetSnapshot,
       selected: () => [...assetState.selected],
       select: selectAssetKey,
-      uniqueName: tutorialAssetName,
       create(kind, name, data) {
         return createObjectAsset(kind, { name: tutorialAssetName(name), data });
       },
@@ -3641,7 +3598,6 @@
       openPanel: (...args) => objectWorkspace.open(...args),
       panels: () => [...objectWorkspace.panels.values()],
       revealPanel: panel => objectWorkspace.reveal(panel),
-      hidePanel: panel => objectWorkspace.setVisible(panel.id, false),
       focusPanels: focusTutorialPanels,
       showSplit: showTutorialSplit,
       promoteSidePanel(panel) {

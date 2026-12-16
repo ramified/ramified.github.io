@@ -12,14 +12,15 @@ async function run() {
   const workspace = '/math_workspace.html';
   const catalog = '/math_workspace_tutorials.html';
   const path = mode => `${workspace}?tutorial=young-lr&mode=${mode}`;
-  const ownKey = 'math-workspace-tutorial-own';
+  const createPreferencesKey = 'math-workspace-create-preferences-v1';
+  const createPreferences = '{"favorites":["young"],"recent":["young"],"hiddenRows":[]}';
   const note = '#workspace-tutorial-note';
   const guide = '#workspace-tutorial-guide';
   const nextButton = `${guide} .workspace-tutorial-actions button:nth-child(2)`;
   const tile = key => `[data-asset-key="${key}"]`;
   const exportTab = '[data-workspace-io-tab="export"]';
   const importTab = '[data-workspace-io-tab="import"]';
-  let session;
+  let session, touch = false;
   try {
     session = await launchBrowser('about:blank');
     const { client } = session, errors = [];
@@ -27,7 +28,6 @@ async function run() {
     await client.send('Runtime.enable');
     await client.send('Log.enable');
     await client.send('Page.enable');
-    await client.send('Browser.setDownloadBehavior', { behavior: 'deny' });
     client.socket.addEventListener('message', event => {
       const { method, params } = JSON.parse(String(event.data));
       if (method === 'Runtime.exceptionThrown') errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
@@ -75,13 +75,27 @@ async function run() {
     }
 
     async function click(selector, { button = 'left', modifiers = 0, shadow, panel, scroll = false,
-      count = 1, fractions = [0.5, 0.5] } = {}) {
+      count = 1, fractions = [0.5, 0.5], hold = 0, label } = {}) {
       if (scroll) await read(selector => document.querySelector(selector)?.scrollIntoView({ block: 'center' }), selector);
-      const point = await waitFor(() => settledTarget(selector, shadow, panel, fractions), 5000, `stable click target ${selector}`)
+      const point = await waitFor(() => settledTarget(selector, shadow, panel, fractions, label), 5000, `stable click target ${selector}`)
         .catch(() => null);
       assert(point, `Missing click target ${selector}`);
-      await pointer(point.x, point.y, button, modifiers, count);
+      if (touch) {
+        assert.equal(button, 'left');
+        assert.equal(modifiers, 0);
+        for (let i = 0; i < count; i++) {
+          await dispatchTouch('touchStart', point);
+          if (hold) await new Promise(resolve => setTimeout(resolve, hold));
+          await dispatchTouch('touchEnd');
+        }
+      } else {
+        await pointer(point.x, point.y, button, modifiers, count);
+      }
     }
+
+    const dispatchTouch = (type, point) => client.send('Input.dispatchTouchEvent', {
+      type, touchPoints: point ? [{ ...point, id: 1 }] : []
+    });
 
     async function pointer(x, y, button = 'left', modifiers = 0, count = 1) {
       await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
@@ -97,13 +111,15 @@ async function run() {
       await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...fields });
     }
 
+    const skipStep = () => key('ArrowRight', 'ArrowRight', 39, 9); // Alt+Shift
+
     async function cue(step, message, selector, shadow, panel, adjacent = false) {
       let observed;
       await waitFor(async () => {
         const frame = await read(() => {
           const bar = document.querySelector('#workspace-tutorial-guide');
           const ring = document.querySelector('#workspace-tutorial-ring');
-          return bar && ring && { step: Number(bar.dataset.step), text: bar.querySelector('[aria-live]').textContent,
+          return bar && ring && { step: bar.dataset.step === 'tip' ? 'tip' : Number(bar.dataset.step), text: bar.querySelector('[aria-live]').textContent,
             ring: ring.hidden ? null : ring.getBoundingClientRect().toJSON(), bar: bar.getBoundingClientRect().toJSON(),
             pointerEvents: getComputedStyle(ring).pointerEvents,
             shadow: getComputedStyle(ring).boxShadow, transition: getComputedStyle(ring).transitionProperty,
@@ -132,8 +148,26 @@ async function run() {
       });
     }
 
+    const tutorialUI = () => read(() => !!document.querySelector(
+      '#workspace-tutorial-guide, #workspace-tutorial-ring, #workspace-tutorial-note, body[data-tutorial-guide]'));
+    const tutorialStorageKeys = () => read(() => Object.keys(sessionStorage)
+      .filter(key => key.startsWith('math-workspace-tutorial')));
+    const workspaceLayout = () => read(() => {
+      const panes = document.querySelector('#workspace-canvas-panes');
+      return {
+        split: panes.dataset.split,
+        tabs: [...document.querySelectorAll('[data-canvas-tab]')]
+          .map(tab => [tab.dataset.canvasTab, tab.dataset.shownIn, tab.ariaCurrent]),
+        panels: MathWorkspaceTutorialAPI.panels().map(({ id, closed, location }) => ({ id, closed, location })),
+        side: [...document.querySelector('#workspace-cards').children].map(node => [node.id, node.className, node.hidden]),
+        ioTab: document.querySelector('[data-workspace-io-tab][aria-selected="true"]')?.dataset.workspaceIoTab
+      };
+    });
+
     async function result({ guided = false, walked = false, rows = [[3, 1], [2]], terms = expectedTerms } = {}) {
-      await waitFor(() => read(() => !!document.querySelector('.workspace-tutorial-equation')), 15000, 'tutorial result');
+      const quiet = guided || walked;
+      await waitFor(async () => quiet ? !await tutorialUI()
+        : read(() => !!document.querySelector('.workspace-tutorial-equation')), 15000, 'tutorial result');
       const result = await read(() => {
         const api = MathWorkspaceTutorialAPI, assets = api.snapshot().assets;
         const panel = api.panels().find(panel => panel.definition.id === 'lr' && !panel.closed);
@@ -143,8 +177,8 @@ async function run() {
         const bound = role => assets.find(asset => api.assetKey(asset) === refs[role]);
         const output = root.querySelector('#schur-out').getBoundingClientRect();
         const compute = root.querySelector('#compute-schur').getBoundingClientRect();
-        const note = document.querySelector('#workspace-tutorial-note').getBoundingClientRect();
-        const inView = output.top >= 0 && output.bottom <= innerHeight && compute.bottom <= output.top
+        const note = document.querySelector('#workspace-tutorial-note')?.getBoundingClientRect();
+        const inView = note && output.top >= 0 && output.bottom <= innerHeight && compute.bottom <= output.top
           && (output.bottom <= note.top || output.right <= note.left || output.left >= note.right);
         return {
           rows: ['lambda', 'mu'].map(role => bound(role).data.rows), names: ['lambda', 'mu'].map(role => bound(role).name),
@@ -158,7 +192,7 @@ async function run() {
           nativeModeRowHidden: !root.querySelector('#fixed-rank-mode').closest('label').checkVisibility(),
           fixedRank: panel.computation.settings.fixedRank,
           targetCollapsed: panel.references.querySelector('[aria-label="Add Target ν"]')?.checkVisibility(),
-          equation: document.querySelector('.workspace-tutorial-equation').innerHTML,
+          equation: document.querySelector('.workspace-tutorial-equation')?.innerHTML,
           outputEquation: root.querySelector('#schur-out .decomp-formula').innerHTML,
           inView, search: location.search, hash: location.hash,
           split: document.querySelector('#workspace-canvas-panes').dataset.split,
@@ -182,40 +216,42 @@ async function run() {
       assert.equal(result.nativeModeRowHidden, true, 'the long rank-mode hint is gone');
       assert.equal(result.fixedRank, false);
       assert.equal(result.targetCollapsed, true);
-      assert.equal(result.inView, true, 'the terms are visible below Compute and clear of the note');
-      assert.equal(result.split, 'true');
-      assert.equal(result.tabs.length, 3);
-      assert.equal(result.tabs[0], 'Assets');
-      assert(result.tabs.slice(1).every(tab => / · Young diagram$/.test(tab)));
-      assert.deepEqual(result.panes, result.names.map((name, i) => ({ name, rows: result.rows[i], rendered: true })));
-      assert.deepEqual(result.side, ['lr', 'workspace-io-card']);
+      if (!quiet) assert.equal(result.inView, true, 'the terms are visible below Compute and clear of the note');
+      if (!guided) {
+        assert.equal(result.split, 'true');
+        assert.equal(result.tabs.length, 3);
+        assert.equal(result.tabs[0], 'Assets');
+        assert(result.tabs.slice(1).every(tab => / · Young diagram$/.test(tab)));
+        assert.deepEqual(result.panes, result.names.map((name, i) => ({ name, rows: result.rows[i], rendered: true })));
+        assert.deepEqual(result.side, ['lr', 'workspace-io-card']);
+      }
       assert.equal(result.unboundInputs, 0);
-      assert.equal(result.equation, result.outputEquation);
-      assert.deepEqual(await read(() => [...document.querySelectorAll('#workspace-tutorial-note .workspace-tutorial-actions > *')]
-        .map(control => control.textContent)), guided ? ['All tutorials', 'Close']
-        : walked ? ['Guide me', 'All tutorials', 'Close'] : ['Show me how', 'Guide me', 'All tutorials', 'Close']);
+      if (!quiet) assert.equal(result.equation, result.outputEquation);
+      assert.deepEqual(await read(() => [...document.querySelectorAll('#workspace-tutorial-note button, #workspace-tutorial-note a')]
+        .map(control => [control.textContent, control.getAttribute('aria-label')])),
+      quiet ? [] : [['×', 'Close tutorial'], ['Show me how', null]]);
       return result;
     }
 
     async function skipResult() {
       await click(`${note} button.btn:not(.btn-ghost)`);
-      for (let step = 1; step <= 3; step++) {
+      for (let step = 1; step <= 2; step++) {
         await waitFor(() => read((guide, step) => document.querySelector(guide)?.dataset.step === String(step), guide, step),
           10000, `result step ${step}`);
-        await guideAction('Skip step');
+        await skipStep();
       }
     }
 
     await navigate(catalog, () => !!document.querySelector('.workspace-tutorial-card'));
     assert.deepEqual(await read(() => [...document.querySelectorAll('.workspace-tutorial-card')].map(card => ({
       title: card.querySelector('h2').textContent,
-      links: [...card.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])
+      links: [...card.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href'), link.target])
     }))), [{ title: 'Littlewood–Richardson product of Young diagrams', links: [
-      ['Show me the result', path('result').slice(1)], ['Guide me', path('guide').slice(1)]
+      ['Show me the result', path('result').slice(1), ''], ['Guide me', path('guide').slice(1), '']
     ] }]);
     assert.deepEqual(errors, [], 'catalog console');
     const workspaceMarkup = await (await fetch(origin + workspace)).text();
-    assert.match(workspaceMarkup, /<a id="workspace-tutorials-link"[^>]+href="math_workspace_tutorials\.html">Tutorials<\/a>/);
+    assert.match(workspaceMarkup, /<a id="workspace-tutorials-link"[^>]+href="math_workspace_tutorials\.html" target="_blank" rel="noopener">Tutorials<\/a>/);
 
     // Seed ordinary assets before the runner starts on the actual deep link.
     const seed = await client.send('Page.addScriptToEvaluateOnNewDocument', { source: `
@@ -223,54 +259,59 @@ async function run() {
         Object.defineProperty(window, 'MathWorkspaceTutorialAPI', { value: api, configurable: true });
         const user = api.create('young', 'Mine', { rows: [1] });
         api.create('young', 'μ', { rows: [4] });
-        window.unrelated = [
-          api.openPanel('young-input'),
-          api.openPanel('young-view', api.assetKey(user), 'main'),
-          api.openPanel('statistics', api.assetKey(user))
-        ].map(panel => ({ id: panel.id, location: panel.location }));
+        api.openPanel('young-input');
+        api.openPanel('young-view', api.assetKey(user), 'main');
+        api.openPanel('statistics', api.assetKey(user));
         document.querySelector('.workspace-assets-input-card').hidden = false;
-        window.beforeTutorial = api.snapshot().assets;
       }});` });
     await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await navigate(`${path('result')}&keep=1#test`, () => !!document.querySelector('#workspace-tutorial-note'));
+    await navigate(`${path('result')}&source=test#test`, () => !!document.querySelector('#workspace-tutorial-note'));
+    assert(await read(() => document.querySelector('#workspace-tutorial-note').getBoundingClientRect().right <= innerWidth));
     await skipResult();
     const skippedTerms = ['(6,1)', '(5,2)', '(5,1,1)', '(4,3)', '(4,2,1)'].sort().map(partition => [partition, '×1']);
     const output = await result({ walked: true, rows: [[4, 1], [2]], terms: skippedTerms });
     assert.deepEqual(output.names, ['\\lambda', '\\mu']);
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets.map(asset => asset.name)), output.names);
-    assert.equal(output.search, '?keep=1');
+    assert.deepEqual((await workspaceLayout()).panels.map(panel => panel.closed), [false, false, false]);
+    assert.equal(output.search, '?source=test');
     assert.equal(output.hash, '#test');
     assert.deepEqual(await read(() => [document.querySelector('#workspace-tutorials-link').textContent,
-      document.querySelector('#workspace-tutorials-link').getAttribute('href'), window.innerWidth]), ['Tutorials', catalog.slice(1), 390]);
-    assert(await read(() => {
-      const backup = MathWorkspaceObjectPanels.exportText('workspace');
-      return !backup.includes('workspace-tutorial') && document.querySelector('#workspace-tutorial-note').getBoundingClientRect().right <= innerWidth;
-    }));
-    await click(`${note} button`);
-    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-note')), false);
-    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), await read(() => beforeTutorial));
-    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.panels().map(({ id, location }) => ({ id, location }))),
-      await read(() => unrelated));
-    assert.equal(await read(key => sessionStorage.getItem(key), ownKey), null);
+      document.querySelector('#workspace-tutorials-link').getAttribute('href'), document.querySelector('#workspace-tutorials-link').target,
+      window.innerWidth]), ['Tutorials', catalog.slice(1), '_blank', 390]);
+    assert(await read(() => !MathWorkspaceObjectPanels.exportText('workspace').includes('workspace-tutorial')));
+    assert.deepEqual(await tutorialStorageKeys(), []);
     await client.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: seed.identifier });
     await client.send('Emulation.clearDeviceMetricsOverride');
     await read(() => MathWorkspaceTutorials.start('young-lr', 'result'));
-    assert(await read(key => sessionStorage.getItem(key), ownKey));
+    await result();
+    const previousDocument = await read(() => performance.timeOrigin);
     await client.send('Page.reload');
-    await waitFor(() => read(() => !!window.MathWorkspaceTutorialAPI && !window.beforeTutorial));
-    const idle = await read(key => ({
+    await waitFor(async () => await read(() => performance.timeOrigin) !== previousDocument
+      && await read(() => !!window.MathWorkspaceTutorialAPI));
+    const idle = await read(() => ({
       assets: MathWorkspaceTutorialAPI.snapshot().assets.length,
       panels: MathWorkspaceTutorialAPI.panels().length,
       tutorialUI: !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring, #workspace-tutorial-note'),
-      doubleYoung: !!MathWorkspaceNativeEditors.factories['double-young'],
-      staleSession: sessionStorage.getItem(key)
-    }), ownKey);
-    assert.deepEqual(idle, { assets: 0, panels: 0, tutorialUI: false, doubleYoung: false, staleSession: null });
+      doubleYoung: !!MathWorkspaceNativeEditors.factories['double-young']
+    }));
+    assert.deepEqual(idle, { assets: 0, panels: 0, tutorialUI: false, doubleYoung: false });
+    assert.deepEqual(await tutorialStorageKeys(), []);
 
-    const youngChoice = '#workspace-create-dialog [data-create-kind="young"]';
+    const youngChoice = '#workspace-create-dialog [data-create-group] [data-create-kind="young"]';
     const diagramCanvas = '#yd-canvas';
+    const canvasPanes = '#workspace-canvas-panes';
     const lr = '#workspace-card-options > label:has(input[data-panel-type="lr"])';
     const computeButton = '#compute-schur';
+    const computeArea = '.card-body:has(#schur-out)';
+    const guideRects = () => read(guide => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+      return { bar: rect(guide), ring: rect('#workspace-tutorial-ring'), pane: rect('#workspace-canvas-panes') };
+    }, guide);
+    // Compare against the canvas panes: a page scroll caused by the LR panel is not tutorial movement.
+    const samePosition = (before, after, pane = [0, 0]) => ['left', 'top', 'right', 'bottom']
+      .every(edge => Math.abs(before[edge] - after[edge] - (edge === 'left' || edge === 'right' ? pane[0] : pane[1])) <= 1);
+    const paneShift = (before, after) => [before.pane.left - after.pane.left, before.pane.top - after.pane.top];
+    const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
     const diagramKeys = () => read(() => MathWorkspaceTutorialAPI.snapshot().assets
       .filter(asset => asset.kind === 'young').map(MathWorkspaceTutorialAPI.assetKey));
     const diagramRows = key => read(key => MathWorkspaceTutorialAPI.snapshot().assets
@@ -280,25 +321,42 @@ async function run() {
     const mathSettled = () => waitFor(() => read(async () => { if (!window.MathJax?.startup?.promise) return false; await window.MathJax.startup.promise; return true; }), 10000, 'MathJax settled');
 
     async function guideAction(label) {
-      const buttons = `${guide} .workspace-tutorial-actions > button`;
-      const point = await waitFor(() => settledTarget(buttons, undefined, undefined, [0.5, 0.5], label),
-        5000, `stable guide action ${label}`)
-        .catch(async error => { throw new Error(`${error.message}; note: ${await read(() => document.querySelector('#workspace-tutorial-note')?.textContent || 'none')}`); });
-      await pointer(point.x, point.y);
+      await click(`${guide} button`, { label });
+    }
+
+    async function assertGuideBar(step, total, primary = 'Next') {
+      const bar = await read(guide => {
+        const element = document.querySelector(guide);
+        const instruction = element.querySelector('[aria-live]');
+        const buttons = [...element.querySelectorAll('button')];
+        return {
+          progress: element.querySelector('.workspace-tutorial-counter').textContent,
+          instructionHeight: instruction.getBoundingClientRect().height,
+          lineHeight: parseFloat(getComputedStyle(instruction).lineHeight),
+          buttons: buttons.map(button => button.textContent),
+          visibleButtons: buttons.filter(button => button.checkVisibility()).map(button => button.textContent),
+          closeLabel: buttons[0].getAttribute('aria-label')
+        };
+      }, guide);
+      assert.equal(bar.progress, step === 'tip' ? 'Tip' : `${step}/${total}`);
+      assert(bar.instructionHeight > 0 && bar.instructionHeight <= 1.6 * bar.lineHeight, 'instruction fits on one line');
+      assert.deepEqual(bar.buttons, ['×', '‹ Back', primary]);
+      assert.deepEqual(bar.visibleButtons, step === 1 ? ['×', primary] : ['×', '‹ Back', primary]);
+      assert.equal(bar.closeLabel, 'Close tutorial');
     }
 
     const guideProgress = () => read((guide, next) => {
       const bar = document.querySelector(guide);
-      return bar && [Number(bar.dataset.step), document.querySelector(next).hasAttribute('disabled'),
+      return bar && [Number(bar.dataset.step), document.querySelector(next).getAttribute('aria-disabled') === 'true',
         bar.querySelector('[aria-live]').textContent];
     }, guide, nextButton);
 
-    async function waitForNext(step, disabled) {
+    async function waitForNext(step, disabled, doneText = /^Nice.*press Next/i) {
       await waitFor(async () => {
         const progress = await guideProgress();
         return progress?.[0] === step && progress[1] === disabled
-          && (disabled || progress[2] === "Nice — that's done! Press Next to continue.");
-      }, 5000, `step ${step} with Next ${disabled ? 'disabled' : 'enabled'}`);
+          && (disabled || doneText.test(progress[2]));
+      }, 5000, `step ${step} with primary action ${disabled ? 'disabled' : 'enabled'}`);
     }
 
     async function nextStep(step, viaKeyboard = false) {
@@ -311,26 +369,62 @@ async function run() {
       }
     }
 
-    async function create(step) {
+    const menuButton = '#workspace-assets-context-menu[data-tutorial-menu]:not([hidden]) > button';
+    const openAssetItem = `${menuButton}:first-child`;
+    const newAssetItem = `${menuButton}:first-of-type`;
+    const tab = panel => `[data-canvas-tab="${panel}"]`;
+
+    async function create(step, viaContext = false) {
       const first = step === 1;
       const opener = first ? '[data-assets-create]' : '[data-workspace-add-tab]';
-      await cue(step, first ? /Click New object/ : /Open \+/, opener, undefined, undefined, true);
-      await click(opener);
-      if (!first) {
-        const menuItem = '#workspace-assets-context-menu button:nth-of-type(2)';
-        await cue(step, /Choose New object/, menuItem);
+      await cue(step, first ? /^(Click|Tap) New object, then choose Young for λ\.$/
+        : /^(Click|Tap) \+ next to the tabs to create μ\.$/, opener, undefined, undefined, true);
+      if (viaContext) {
+        await click('[data-assets-content]', { button: 'right', fractions: [0.5, 0.8] });
+        await cue(step, /^Click New, then choose Young for μ\.$/, newAssetItem);
+        await click(newAssetItem);
+      } else {
+        await click(opener);
+      }
+      if (!first && !viaContext) {
+        const menuItem = `${menuButton}:nth-of-type(2)`;
+        await cue(step, /^(Click|Tap) New object, then choose Young for μ\.$/, menuItem);
         await click(menuItem);
       }
-      await cue(step, /Choose Young/, youngChoice);
+      await cue(step, first ? /^Now choose Young for λ\.$/ : /^Now choose Young for μ\.$/, youngChoice);
+      assert.equal(await read(() => {
+        const shortcuts = [...document.querySelectorAll('#workspace-create-dialog[open] [data-create-shortcuts]')];
+        return shortcuts.length > 0 && shortcuts.every(row => !row.checkVisibility());
+      }), true, 'saved shortcut rows exist but are hidden in the create dialog');
+      assert.equal(await read((guide, youngChoice) => {
+        const bar = document.querySelector(guide).getBoundingClientRect();
+        const tile = document.querySelector(youngChoice).closest('.workspace-create-tile').getBoundingClientRect();
+        return bar.right <= tile.left || bar.left >= tile.right || bar.bottom <= tile.top || bar.top >= tile.bottom;
+      }, guide, youngChoice), true, 'the bar leaves the highlighted grid tile uncovered');
       await click(youngChoice);
     }
 
-    async function openDraw(step, assetKey) {
-      await cue(step, /Double-click/, tile(assetKey));
-      await click(tile(assetKey), { count: 2 });
+    async function openDraw(step, assetKey, via = 'double') {
+      const openText = touch ? /Double-tap/ : /Double-click/;
+      const selector = tile(assetKey);
+      await cue(step, openText, selector);
+      if (via === 'context') {
+        await click(selector, { button: 'right' });
+        await cue(step, openText, openAssetItem);
+        await click(`${menuButton}:nth-of-type(2)`);
+        assert.equal(await blockedHint(), 'Try the highlighted spot.');
+        assert.equal(await read(() => MathWorkspaceTutorialAPI.panels().some(panel => panel.definition.id === 'young-view')), false);
+        await click(openAssetItem);
+      } else if (via === 'enter') {
+        await click(selector);
+        assert.equal(await read(selector => document.activeElement.matches(selector), selector), true);
+        await key('Enter', 'Enter', 13, 0, '\r');
+      } else {
+        await click(selector, { count: 2 });
+      }
       const panel = await waitFor(() => read(assetKey => MathWorkspaceTutorialAPI.panels()
         .find(item => item.definition.id === 'young-view' && item.computation.refs.lambda === assetKey)?.id, assetKey));
-      await cue(step, /Click cells to draw/, diagramCanvas, 'shadow', panel);
+      await cue(step, /(?:Click|Tap) cells to draw/, diagramCanvas, 'shadow', panel);
       return panel;
     }
 
@@ -343,25 +437,102 @@ async function run() {
       await click(diagramCanvas, { shadow: 'shadow', panel, fractions: [(col - 0.5) / cols, (row - 0.5) / rows] });
     }
 
+    async function splitTip(lambdaView, muView, useTip) {
+      const lambda = tab(lambdaView), mu = tab(muView);
+      await cue('tip', /^Drag the λ tab onto the left pane to see both shapes beside the result\.$/, lambda);
+      const equation = await resultEquation();
+      assert.equal(await computationStatus(), 'current', 'the tip starts with a computed result');
+      if (useTip) {
+        const start = await waitFor(() => settledTarget(lambda, undefined, undefined, [0.5, 0.5]));
+        const end = await read(() => {
+          const pane = document.querySelector('#workspace-canvas-pane-primary');
+          const { left, right, top, bottom } = pane.getBoundingClientRect();
+          const x = (Math.max(0, left) + Math.min(right, innerWidth)) / 2;
+          const visibleTop = Math.max(0, top), visibleBottom = Math.min(bottom, innerHeight);
+          return [0.5, 0.25, 0.75].map(fraction => ({ x, y: visibleTop + (visibleBottom - visibleTop) * fraction }))
+            .find(({ x, y }) => pane.contains(document.elementFromPoint(x, y))) || null;
+        });
+        assert(end, 'the left pane has a visible drop point');
+        if (touch) {
+          await dispatchTouch('touchStart', start);
+          await dispatchTouch('touchMove', { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 });
+          await dispatchTouch('touchMove', end);
+          await dispatchTouch('touchEnd');
+        } else {
+          await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
+          await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
+          await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
+        }
+        await cue('tip', /^Nice — both at once!$/, lambda);
+        assert.deepEqual(await read((lambda, mu) => [lambda, mu].map(tab => document.querySelector(tab).dataset.shownIn),
+          lambda, mu), ['primary', 'secondary']);
+        assert.equal(await computationStatus(), 'current', 'dragging the tab keeps the LR result current');
+        assert.equal(await resultEquation(), equation, 'dragging the tab preserves the equation');
+      }
+      await finishGuide();
+    }
+
     async function selectOperands(lambda, mu) {
       await cue(5, /first diagram/, lambda);
       await click(lambda);
-      await cue(5, /Ctrl\/Cmd-click/, mu);
-      await click(mu, { modifiers: 2 });
+      if (touch) {
+        await cue(5, /Long-press λ/, lambda);
+        await click(lambda, { hold: 650 });
+        const select = await read(() => [...document.querySelectorAll('#workspace-assets-context-menu > button')]
+          .findIndex(button => button.textContent === 'Select multiple') + 1);
+        assert(select > 0);
+        const option = `${menuButton}:nth-of-type(${select})`;
+        await cue(5, /Tap Select multiple/, option);
+        await click(option);
+        assert.equal(await read(() => document.querySelector('#workspace-assets-context-menu').hidden), true,
+          'the selection menu closes after activation');
+        await cue(5, /Tap μ to select both/, mu);
+        await click(mu);
+      } else {
+        await cue(5, /Ctrl\/Cmd-click/, mu);
+        await click(mu, { modifiers: 2 });
+      }
       await nextStep(5);
     }
 
-    async function openLRPicker() {
-      await cue(6, /Click Add panel/, '#workspace-add-card');
-      await click('#workspace-add-card');
+    async function openLRPicker(viaTabMenu = false) {
+      await cue(6, /(?:Click|Tap) Add panel/, '#workspace-add-card');
+      if (viaTabMenu) {
+        await click('[data-workspace-add-tab]');
+        const entry = `${menuButton}:last-of-type`;
+        await cue(6, /Click Add panel/, entry);
+        await click(entry);
+      } else {
+        await click('#workspace-add-card');
+      }
       await cue(6, /Tick Littlewood–Richardson/, lr);
     }
 
     async function computeGuideResult() {
-      await cue(7, /Click Compute/, computeButton, 'inspectorShadow', 'lr', true);
+      await cue(7, /(?:Click|Tap) Compute/, computeButton, 'inspectorShadow', 'lr', true);
+      await assertGuideBar(7, 7);
       await click(computeButton, { shadow: 'inspectorShadow', panel: 'lr' });
+      await waitForNext(7, false, /^These are the LR coefficients — how often each shape appears\. Press Next\.$/);
+      assert.equal(await read(guide => document.querySelector(`${guide} [aria-live] strong`)?.textContent, guide), 'Next');
+      assert.equal(await computationStatus(), 'current');
       assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-note')), false);
-      await nextStep(7);
+      await guideAction('Next');
+    }
+
+    async function finishGuide() {
+      await waitFor(() => read(guide => document.querySelector(guide)?.dataset.step === 'tip', guide), 5000, 'final tip');
+      await assertGuideBar('tip', 7, 'Done');
+      assert.equal(await read(next => document.querySelector(next).getAttribute('aria-disabled'), nextButton), null);
+      const layout = await workspaceLayout();
+      const assets = await read(() => MathWorkspaceTutorialAPI.snapshot().assets);
+      const equation = await resultEquation();
+      await guideAction('Done');
+      assert.equal(await tutorialUI(), false, 'Done removes all guide UI');
+      assert.deepEqual(await workspaceLayout(), layout, 'Done keeps panels, split state and tabs');
+      assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), assets, 'Done keeps both diagrams');
+      assert.equal(await computationStatus(), 'current');
+      assert.equal(await resultEquation(), equation);
+      assert.deepEqual(await tutorialStorageKeys(), []);
     }
 
     await navigate(path('result'), () => !!document.querySelector('#workspace-tutorial-note'));
@@ -370,8 +541,10 @@ async function run() {
     const computationStatus = () => read(() => MathWorkspaceTutorialAPI.panels()
       .find(panel => panel.definition.id === 'lr').computation.status);
     await result();
-    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring')), false);
-    assert.match(await read(selector => document.querySelector(selector).textContent, note), /Here's your answer! λ ⊗ μ splits into five pieces\. ✨/);
+    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring, body[data-tutorial-guide]')), false);
+    assert.deepEqual(await read(selector => [...document.querySelector(selector).children]
+      .filter(node => !node.hidden).map(node => node.tagName), note), ['DIV', 'P', 'BUTTON']);
+    assert.equal(await read(selector => document.querySelector(`${selector} h2`).textContent, note), 'λ ⊗ μ splits into five pieces. ✨');
     assert.equal(await computationStatus(), 'current');
     const startingEquation = await resultEquation();
     const exampleKeys = await diagramKeys();
@@ -381,74 +554,139 @@ async function run() {
     assert.deepEqual(await diagramKeys(), exampleKeys, 'Show me how keeps the example assets');
 
     const resultStep = () => read(() => document.querySelector('#workspace-tutorial-guide .workspace-tutorial-counter').textContent);
-    await cue(1, /Your turn/, '#workspace-canvas-panes', undefined, undefined, true);
-    assert.equal(await resultStep(), 'Step 1 of 3');
+    await cue(1, /Your turn/, canvasPanes, undefined, undefined, true);
+    assert.equal(await resultStep(), '1/2');
+    await assertGuideBar(1, 2);
     await waitForNext(1, true);
     assert.deepEqual(await read(selector => {
       const next = document.querySelector(selector);
-      return [next.title, next.classList.contains('btn-ghost')];
-    }, nextButton), ['Change a diagram first.', true]);
+      return [next.hasAttribute('title'), next.classList.contains('btn-ghost'), next.disabled, getComputedStyle(next).cursor];
+    }, nextButton), [false, true, false, 'not-allowed']);
+    assert.equal(await read(() => document.body.hasAttribute('data-tutorial-guide')), true);
+    const blockedHint = () => read(guide => document.querySelector(`${guide} [role="status"]`).textContent, guide);
+    assert.equal(await blockedHint(), '');
     await click(exportTab, { scroll: true });
     assert.equal(await read(selector => document.querySelector(selector).ariaSelected, importTab), 'true');
-    assert.equal(await read(guide => document.querySelector(`${guide} [role="status"]`).textContent, guide),
-      'Try the highlighted spot — or use Skip step.');
+    assert.equal(await blockedHint(), 'Try the highlighted spot.');
+    await waitFor(async () => await blockedHint() === '', 3000, 'blocked hint to clear');
+    await read(next => document.querySelector(next).focus({ preventScroll: true }), nextButton);
+    await key(' ', 'Space', 32, 0, ' ');
+    assert.deepEqual((await guideProgress()).slice(0, 2), [1, true]);
+    assert.equal(await blockedHint(), 'Change a diagram first.');
     const [resultLambda] = await diagramKeys();
     assert.deepEqual(await diagramRows(resultLambda), [3, 1]);
     const resultLambdaView = await read(key => MathWorkspaceTutorialAPI.panels()
       .find(panel => panel.definition.id === 'young-view' && panel.computation.refs.lambda === key).id, resultLambda);
-    await read(() => document.querySelector('#workspace-canvas-panes').scrollIntoView({ block: 'start' }));
+    await read(selector => document.querySelector(selector).scrollIntoView({ block: 'start' }), canvasPanes);
+    await cue(1, /Your turn/, canvasPanes, undefined, undefined, true);
+    await waitFor(async () => await blockedHint() === '', 3000, 'waiting hint to clear before measuring');
+    const reshapeBefore = await guideRects();
     await clickCell(resultLambdaView, 1, 4);
     assert.deepEqual(await diagramRows(resultLambda), [4, 1]);
     assert.equal(await computationStatus(), 'stale');
-    await cue(1, /Nice/, nextButton);
+    await cue(1, /Nice/, canvasPanes, undefined, undefined, true);
+    const reshapeAfter = await guideRects();
+    assert(samePosition(reshapeBefore.bar, reshapeAfter.bar, paneShift(reshapeBefore, reshapeAfter)), 'completing reshape leaves the bar in place');
+    assert(samePosition(reshapeBefore.ring, reshapeAfter.ring, paneShift(reshapeBefore, reshapeAfter)), 'completing reshape leaves the ring in place');
     assert.deepEqual(await read((guide, selector) => {
       const next = document.querySelector(selector);
-      return [next.className, document.activeElement === next,
+      return [next.className, document.activeElement === next, next.hasAttribute('data-tutorial-target'),
         document.querySelector(`${guide} [aria-live] strong`)?.textContent];
-    }, guide, nextButton), ['btn', true, 'Next']);
+    }, guide, nextButton), ['btn', true, false, 'Next']);
+    // A finished reshape step still lets the user keep editing both diagrams.
+    await clickCell(resultLambdaView, 1, 5);
+    assert.deepEqual(await diagramRows(resultLambda), [5, 1]);
+    assert.notEqual(await blockedHint(), 'Try the highlighted spot.');
+    await clickCell(resultLambdaView, 1, 5);
+    assert.deepEqual(await diagramRows(resultLambda), [4, 1]);
+    await waitForNext(1, false);
     await nextStep(1);
 
-    await cue(2, /Now hit Compute/, computeButton, 'inspectorShadow', 'lr', true);
-    assert.equal(await resultStep(), 'Step 2 of 3');
+    await cue(2, /Now hit Compute/, computeButton, 'inspectorShadow', 'lr');
+    await assertGuideBar(2, 2, 'Done');
+    assert.equal(await resultStep(), '2/2');
     await waitForNext(2, true);
+    await click(nextButton);
+    assert.deepEqual((await guideProgress()).slice(0, 2), [2, true]);
+    assert.equal(await blockedHint(), 'Compute the new result first.');
+    await waitFor(async () => await blockedHint() === '', 3000, 'waiting hint to clear before measuring');
+    const computeBefore = await guideRects();
+    assert(!overlaps(computeBefore.bar, await target('#schur-out', 'inspectorShadow', 'lr')), 'the bar clears the output at entry');
     await click(computeButton, { shadow: 'inspectorShadow', panel: 'lr' });
-    await waitForNext(2, false);
+    const computeDoneText = /^See how it changed\? Try another shape, or press Done\.$/;
+    await waitForNext(2, false, computeDoneText);
+    await cue(2, computeDoneText, computeArea, 'inspectorShadow', 'lr');
+    const computeAfter = await guideRects();
+    assert(samePosition(computeBefore.bar, computeAfter.bar, paneShift(computeBefore, computeAfter)), 'completing Compute leaves the bar in place');
+    await assertGuideBar(2, 2, 'Done');
+    assert.deepEqual(await read(guide => {
+      const bar = document.querySelector(guide);
+      const bounds = bar.getBoundingClientRect();
+      const panel = MathWorkspaceTutorialAPI.panels().find(panel => panel.definition.id === 'lr');
+      const output = panel.propertyRenderer.editor.inspectorShadow.querySelector('#schur-out').getBoundingClientRect();
+      const clear = bounds.right <= output.left || bounds.left >= output.right
+        || bounds.bottom <= output.top || bounds.top >= output.bottom;
+      return [clear, bar.dataset.side, bar.querySelector('[aria-live] strong')?.textContent];
+    }, guide), [true, '', 'Done'], 'the completed walkthrough clears the result and emphasises Done without an arrow');
     assert.equal(await computationStatus(), 'current');
     const changedEquation = await resultEquation();
     assert.notEqual(changedEquation, startingEquation);
-    await nextStep(2);
 
-    const download = '#workspace-io-download';
-    await cue(3, /Save it with Download/, download, undefined, undefined, true);
-    assert.equal(await resultStep(), 'Step 3 of 3');
-    await waitForNext(3, true);
-    const selectedProperty = await read(() => {
-      const create = URL.createObjectURL.bind(URL);
-      URL.createObjectURL = blob => {
-        window.downloadedResult = blob.text();
-        return create(blob);
-      };
-      const panel = MathWorkspaceTutorialAPI.panels().find(panel => panel.definition.id === 'lr');
-      return document.querySelector('#workspace-io-exporter').value === 'property:' + panel.computation.id;
+    await guideAction('‹ Back');
+    await waitForNext(1, false);
+    await cue(1, /Nice/, canvasPanes, undefined, undefined, true);
+    const reshapeBack = await guideRects();
+    assert(!overlaps(reshapeBack.bar, await target(canvasPanes)), 'Back leaves the diagrams uncovered');
+    if (samePosition(reshapeBack.bar, computeAfter.bar)) {
+      assert(await read(guide => document.querySelector(guide).dataset.side, guide), 'Back restores placement beside the diagrams');
+    }
+    assert.equal(await read(next => document.querySelector(next).className, nextButton), 'btn');
+    await nextStep(1);
+    await cue(2, computeDoneText, computeArea, 'inspectorShadow', 'lr');
+    await read(() => {
+      const panel = MathWorkspaceTutorialAPI.panels().find(item => item.definition.id === 'lr');
+      panel.propertyRenderer.editor.inspectorShadow.getElementById('compute-schur')
+        .addEventListener('click', () => { window.tutorialRecomputed = true; }, { once: true });
     });
-    assert.equal(selectedProperty, true, 'the Import / Export card selects the LR result');
-    await click(download);
-    const exported = await waitFor(() => read(() => window.downloadedResult));
-    const saved = JSON.parse(exported);
-    assert.equal(saved.property, 'lr');
-    assert.equal(saved.status, 'current');
-    assert(saved.result, 'the download contains the computed result');
-    await nextStep(3);
-    await result({ walked: true, rows: [[4, 1], [2]], terms: skippedTerms });
-    assert.equal(await read(() => document.querySelector('.workspace-tutorial-equation').textContent), changedEquation);
-    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring')), false);
+    await click(computeButton, { shadow: 'inspectorShadow', panel: 'lr' });
+    assert.equal(await read(() => window.tutorialRecomputed), true, 'Compute remains clickable on a completed step');
+
+    await clickCell(resultLambdaView, 1, 5);
+    assert.deepEqual(await diagramRows(resultLambda), [5, 1]);
+    assert.equal(await computationStatus(), 'stale');
+    await waitForNext(2, true);
+    await cue(2, /Now hit Compute/, computeButton, 'inspectorShadow', 'lr');
+    // A stale result must not lock the diagrams: a second edit before Compute still works.
+    await clickCell(resultLambdaView, 2, 2);
+    assert.deepEqual(await diagramRows(resultLambda), [5, 2]);
+    assert.notEqual(await blockedHint(), 'Try the highlighted spot.');
+    await clickCell(resultLambdaView, 2, 2);
+    assert.deepEqual(await diagramRows(resultLambda), [5, 1]);
+    await waitForNext(2, true);
+    await click(computeButton, { shadow: 'inspectorShadow', panel: 'lr' });
+    await waitForNext(2, false, computeDoneText);
+    assert.equal(await computationStatus(), 'current');
+    const recomputedEquation = await resultEquation();
+    assert.notEqual(recomputedEquation, changedEquation);
+    const layoutBeforeDone = await workspaceLayout();
+    await guideAction('Done');
+    assert.equal(await tutorialUI(), false, 'Done removes the walkthrough without opening a note');
+    assert.equal(await computationStatus(), 'current');
+    assert.equal(await resultEquation(), recomputedEquation);
+    assert.deepEqual(await diagramKeys(), exampleKeys, 'Done keeps the same diagrams');
+    assert.deepEqual(await workspaceLayout(), layoutBeforeDone, 'Done keeps the panel layout and selected tabs');
+    assert.deepEqual(await tutorialStorageKeys(), []);
+    const recomputedTerms = ['(7,1)', '(6,2)', '(6,1,1)', '(5,3)', '(5,2,1)'].sort()
+      .map(partition => [partition, '×1']);
+    await result({ walked: true, rows: [[5, 1], [2]], terms: recomputedTerms });
+    await click(exportTab, { scroll: true });
+    assert.equal(await read(selector => document.querySelector(selector).ariaSelected, exportTab), 'true');
     await click(importTab, { scroll: true });
     assert.equal(await read(selector => document.querySelector(selector).ariaSelected, importTab), 'true');
-    await click(`${note} button`);
     assert.equal(await read(() => MathWorkspaceTutorialAPI.snapshot().assets.filter(asset => asset.kind === 'young').length), 2);
     assert.equal(await computationStatus(), 'current');
-    assert.equal(await read(key => sessionStorage.getItem(key), ownKey), null);
 
+    await read((key, value) => localStorage.setItem(key, value), createPreferencesKey, createPreferences);
     await navigate(workspace, () => !!window.MathWorkspaceTutorialAPI);
     // The tab handlers attach after load; make sure the precondition (Import selected) really holds.
     await waitFor(async () => {
@@ -457,27 +695,40 @@ async function run() {
     }, 5000, 'Import tab selected before the guide');
     await read(() => MathWorkspaceTutorials.start('young-lr', 'guide'));
     await cue(1, /Click New object/, '[data-assets-create]');
-    await click(exportTab);
+    await assertGuideBar(1, 7);
+    await waitForNext(1, true);
+    await click(nextButton);
+    assert.deepEqual((await guideProgress()).slice(0, 2), [1, true]);
+    assert.equal(await blockedHint(), 'Create the λ diagram first.');
+    await waitFor(async () => await blockedHint() === '', 3000, 'waiting hint to clear');
+    await read(next => document.querySelector(next).focus({ preventScroll: true }), nextButton);
+    await key('Enter', 'Enter', 13, 0, '\r');
+    assert.deepEqual((await guideProgress()).slice(0, 2), [1, true]);
+    assert.equal(await blockedHint(), 'Create the λ diagram first.');
+    await click(importTab);
     const canvas = await target('[data-assets-content]');
     await pointer(canvas.left + 24, canvas.top + 24);
-    await pointer(canvas.left + 24, canvas.top + 24, 'right');
-    assert.deepEqual(await read(() => [document.querySelector('[data-workspace-io-tab="import"]').ariaSelected,
+    await click(importTab, { button: 'right' });
+    assert.deepEqual(await read(() => [document.querySelector('[data-workspace-io-tab="export"]').ariaSelected,
       document.querySelector('#workspace-tutorial-guide').dataset.step,
       !!document.querySelector('dialog[open], #workspace-assets-context-menu:not([hidden])'),
       document.querySelector('#workspace-tutorial-guide [role="status"]').textContent]),
-    ['true', '1', false, 'Try the highlighted spot — or use Skip step.']);
+    ['true', '1', false, 'Try the highlighted spot.']);
     await create(1);
     await nextStep(1);
     const [lambdaKey] = await diagramKeys();
     const lambda = tile(lambdaKey);
-    const lambdaView = await openDraw(2, lambdaKey);
+    const lambdaView = await openDraw(2, lambdaKey, 'context');
+    await assertGuideBar(2, 7);
     assert.deepEqual(await diagramRows(lambdaKey), []);
     assert.deepEqual((await guideProgress()).slice(0, 2), [2, true]);
     await click(nextButton);
     assert.deepEqual((await guideProgress()).slice(0, 2), [2, true]);
+    assert.equal(await blockedHint(), 'Draw a non-empty λ diagram first.');
 
     const outsideInput = '#workspace-io-input';
     const beforeTyping = await read(selector => {
+      document.querySelector('#workspace-io-import-panel').hidden = false;
       const input = document.querySelector(selector);
       const importer = document.querySelector('#workspace-io-importer');
       importer.value = 'workspace';
@@ -489,26 +740,38 @@ async function run() {
     await key('x', 'KeyX', 88, 0, 'x');
     await client.send('Input.insertText', { text: 'y' });
     assert.equal(await read(selector => document.querySelector(selector).value, outsideInput), beforeTyping);
+    await read(() => { document.querySelector('#workspace-io-import-panel').hidden = true; });
 
     await clickCell(lambdaView, 1, 1);
     await waitForNext(2, false);
+    await cue(2, /Nice! Keep drawing/, diagramCanvas, 'shadow', lambdaView);
     await clickCell(lambdaView, 1, 1);
     await waitForNext(2, true);
     assert.deepEqual(await diagramRows(lambdaKey), []);
+    await clickCell(lambdaView, 3, 5);
+    assert.deepEqual(await diagramRows(lambdaKey), [5, 5, 5]);
+    const lambdaTooBig = "That's too big — keep λ to 14 boxes or fewer.";
+    await cue(2, /^That's too big — keep λ to 14 boxes or fewer\.$/, diagramCanvas, 'shadow', lambdaView);
+    await waitForNext(2, true);
+    await click(nextButton);
+    assert.equal(await blockedHint(), lambdaTooBig);
+    await clickCell(lambdaView, 3, 5);
+    assert.deepEqual(await diagramRows(lambdaKey), [5, 5, 4]);
+    await waitForNext(2, false);
+    await clickCell(lambdaView, 1, 1);
     await clickCell(lambdaView, 1, 3);
     await clickCell(lambdaView, 2, 1);
     assert.deepEqual(await diagramRows(lambdaKey), [3, 1]);
     await nextStep(2, true);
 
-    await create(3);
+    await create(3, true);
     await nextStep(3);
     const [, muKey] = await diagramKeys();
     const mu = tile(muKey);
-    const muView = await openDraw(4, muKey);
+    const muView = await openDraw(4, muKey, 'enter');
     await clickCell(muView, 1, 2);
     assert.deepEqual(await diagramRows(muKey), [2]);
     await nextStep(4);
-    const lambdaInput = await read(key => MathWorkspaceObjectPanels.find('young-input', key).id, lambdaKey);
     const modify = '#workspace-assets-context-menu > button:nth-of-type(2)';
     await selectOperands(lambda, mu);
     await openLRPicker();
@@ -535,28 +798,36 @@ async function run() {
         panel.node.querySelector('[data-object-reference="lie"]').checkVisibility()];
     }), ['stale', false, false]);
     await computeGuideResult();
+    await splitTip(lambdaView, muView, true);
     const guided = await result({ guided: true });
     assert.deepEqual(guided.names, ['\\lambda', '\\mu']);
     assert.deepEqual(guided.tabs, ['Assets', 'λ · Young diagram', 'μ · Young diagram']);
     assert.equal(guided.search, '');
-    assert.equal(await read(() => document.querySelector('#workspace-tutorial-note .workspace-tutorial-counter').textContent), 'Step 8 of 8');
+    assert.deepEqual(guided.panes.map(pane => pane?.name), guided.names);
     assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring')), false);
-    assert.deepEqual(await read((property, input) => [property, input].map(id => MathWorkspaceObjectPanels.panels.get(id).closed),
-      latePanel, lambdaInput), [true, true]);
+    assert.equal(await read(() => document.body.hasAttribute('data-tutorial-guide')), false);
+    assert.equal(await read(key => localStorage.getItem(key), createPreferencesKey), createPreferences);
+    assert.equal(await read(id => MathWorkspaceObjectPanels.panels.get(id).closed, latePanel), false);
+    assert.equal(await read(key => !!MathWorkspaceObjectPanels.find('young-input', key), lambdaKey), true,
+      'choosing Young follows the ordinary product creation path');
+    await read(id => MathWorkspaceObjectPanels.setVisible(id, false), latePanel);
     await click('#workspace-add-card', { scroll: true });
-    assert.equal(await read(id => !!document.querySelector(`#workspace-card-options [data-card-key="${id}"]`), lambdaInput), false);
+    assert.equal(await read(() => !!document.querySelector('#workspace-card-options [data-panel-type="young-input"]')), false);
     await click('.workspace-existing-panels > summary', { scroll: true });
     await click(`.workspace-existing-panels [data-card-key="${latePanel}"]`, { scroll: true });
     assert.equal(await read(id => MathWorkspaceObjectPanels.panels.get(id).node.checkVisibility(), latePanel), true);
     await click('#workspace-add-card', { scroll: true });
+    // Tab clicks are ignored for 500 ms after a tab drag (the tip's drag); a person is slower than this test.
+    await new Promise(resolve => setTimeout(resolve, 600));
     await click('[data-canvas-tab="assets"]', { scroll: true });
+    await waitFor(() => read(selector => !!document.querySelector(selector)?.checkVisibility(), lambda));
     await click(lambda, { button: 'right', scroll: true });
     assert.equal(await read(selector => document.querySelector(selector).textContent, modify), 'Modify');
     await click(modify);
-    assert.deepEqual(await read(id => {
-      const panel = MathWorkspaceObjectPanels.panels.get(id);
+    assert.deepEqual(await read(key => {
+      const panel = MathWorkspaceObjectPanels.find('young-input', key);
       return [panel.closed, panel.node.checkVisibility(), panel.assetKey];
-    }, lambdaInput), [false, true, lambdaKey]);
+    }, lambdaKey), [false, true, lambdaKey]);
 
     await read(() => {
       window.lrPanel = () => MathWorkspaceTutorialAPI.panels().find(panel => panel.definition.id === 'lr');
@@ -632,38 +903,40 @@ async function run() {
     await clickCell(alternateMuView, 1, 2);
     await nextStep(4);
     await selectOperands(tile(alternateLambda), tile(alternateMu));
-    await openLRPicker();
+    await openLRPicker(true);
     await click(lr);
     await nextStep(6, true);
     await cue(7, /Close Add panel/, '#workspace-add-card');
     await click('#workspace-add-card');
     await computeGuideResult();
+    await splitTip(alternateLambdaView, alternateMuView, false);
     await result({ guided: true, rows: [[2, 2], [2]],
       terms: ['(2,2,2)', '(3,2,1)', '(4,2)'].map(partition => [partition, '×1']) });
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
     await cue(1, /Click New object/, '[data-assets-create]');
     await click('[data-assets-create]');
-    await cue(1, /Choose Young/, youngChoice);
+    await cue(1, /Now choose Young for λ\./, youngChoice);
     await key('Escape', 'Escape', 27);
-    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-create-dialog[open]')), false);
+    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-create-dialog[open], body[data-tutorial-guide]')), false);
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
 
-    await guideAction('Skip step');
+    await skipStep();
     const skippedLambda = await waitFor(async () => (await diagramKeys())[0], 5000, 'λ created by Skip step');
     await cue(2, /Double-click/, tile(skippedLambda));
-    await guideAction('Back');
+    await guideAction('‹ Back');
     await nextStep(1);
     await cue(2, /Double-click/, tile(skippedLambda));
-    await guideAction('Skip step');
-    await cue(3, /Open \+/, '[data-workspace-add-tab]');
+    await skipStep();
+    await cue(3, /Click \+ next to the tabs/, '[data-workspace-add-tab]');
     await key('Escape', 'Escape', 27);
     assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring')), false);
+    assert.deepEqual(await diagramKeys(), [skippedLambda]);
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
-    await guideAction('Exit');
-    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring')), false);
+    await guideAction('×');
+    assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring, body[data-tutorial-guide]')), false);
     assert.equal(await read(async () => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring');
@@ -674,9 +947,11 @@ async function run() {
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
     for (let step = 1; step <= 7; step++) {
-      await waitFor(() => read(step => document.querySelector('#workspace-tutorial-guide')?.dataset.step === String(step), step), 5000, `skip to step ${step}`);
-      await guideAction('Skip step');
+      await waitFor(() => read(step => document.querySelector('#workspace-tutorial-guide')?.dataset.step === String(step),
+        step), 5000, `skip to step ${step}`);
+      await skipStep();
     }
+    await finishGuide();
     await result({ guided: true });
 
     for (const query of ['tutorial=missing&mode=guide', 'tutorial=young-lr&mode=missing']) {
@@ -689,57 +964,110 @@ async function run() {
     await navigate(workspace, () => !!window.MathWorkspaceTutorialAPI && !document.querySelector('#workspace-tutorial-note'));
     const existing = await read(() => MathWorkspaceTutorialAPI.create('young', 'Mine', { rows: [4, 2] }));
     await mathSettled();
+    const workspaceDocument = await read(() => performance.timeOrigin);
+    const targetsBefore = new Set((await client.send('Target.getTargets')).targetInfos.map(target => target.targetId));
     await click('#workspace-tutorials-link');
-    await waitFor(() => read(() => location.pathname.endsWith('math_workspace_tutorials.html') && !!document.querySelector('.workspace-tutorial-card')), 10000, 'catalog in the workspace tab').catch(async error => { throw new Error(error.message + ' DEBUG ' + JSON.stringify(await read(() => [location.href, document.readyState, document.querySelectorAll('.workspace-tutorial-card').length, document.title]).catch(e => e.message))); });
-    await click('#workspace-tutorials-back');
-    await waitFor(() => read(id => window.MathWorkspaceTutorialAPI?.snapshot().assets.some(asset => asset.id === id), existing.id));
-    assert.deepEqual(await read(id => MathWorkspaceTutorialAPI.snapshot().assets.find(asset => asset.id === id), existing.id), existing);
-    await mathSettled();
-    await click('#workspace-tutorials-link');
-    await waitFor(() => read(() => !!document.querySelector('.workspace-tutorial-card')));
-    await click('.workspace-tutorial-card a:first-child');
-    await result();
-    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets.map(asset => asset.name)), ['\\lambda', '\\mu']);
-    await click(`${note} button.btn:not(.btn-ghost)`);
-    await cue(1, /Your turn/, '#workspace-canvas-panes');
-    await guideAction('Exit');
-    await waitFor(() => read(key => sessionStorage.getItem(key) === null, ownKey));
+    const catalogTab = await waitFor(async () => (await client.send('Target.getTargets')).targetInfos
+      .find(target => !targetsBefore.has(target.targetId) && target.type === 'page' && target.url === origin + catalog),
+    10000, 'catalog in a separate tab');
+    assert.equal(await read(() => performance.timeOrigin), workspaceDocument);
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), [existing]);
+    assert.deepEqual(await tutorialStorageKeys(), []);
+    await client.send('Target.closeTarget', { targetId: catalogTab.targetId });
+    await client.send('Page.bringToFront');
 
     await read(() => MathWorkspaceTutorials.start('young-lr', 'result'));
     await result();
-    const backup = await read(key => sessionStorage.getItem(key), ownKey);
-    await click(`${note} a:first-of-type`, { scroll: true });
+    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets.map(asset => asset.name)), ['\\lambda', '\\mu']);
+    assert.deepEqual(await tutorialStorageKeys(), []);
+    const exampleAssets = await read(() => MathWorkspaceTutorialAPI.snapshot().assets);
+    const exampleLayout = await workspaceLayout();
+    const exampleEquation = await resultEquation();
+    await click(`${note} button.btn:not(.btn-ghost)`);
+    await cue(1, /Your turn/, '#workspace-canvas-panes');
+    await guideAction('×');
+    assert.equal(await tutorialUI(), false);
+    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), exampleAssets);
+    assert.deepEqual(await workspaceLayout(), exampleLayout);
+    assert.equal(await computationStatus(), 'current');
+    assert.equal(await resultEquation(), exampleEquation);
+    assert.deepEqual(await tutorialStorageKeys(), []);
+
+    await read(() => MathWorkspaceTutorials.start('young-lr', 'result'));
+    await result();
+    await click(`${note} button[aria-label="Close tutorial"]`);
+    assert.equal(await tutorialUI(), false);
+    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), exampleAssets);
+    assert.equal(await computationStatus(), 'current');
+    assert.equal(await resultEquation(), exampleEquation);
+
+    await navigate(catalog, () => !!document.querySelector('.workspace-tutorial-card'));
+    await click('.workspace-tutorial-card a:nth-child(2)');
     await cue(1, /Click New object/, '[data-assets-create]');
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);
-    assert.equal(await read(key => sessionStorage.getItem(key), ownKey), backup);
+    assert.deepEqual(await tutorialStorageKeys(), []);
     await create(1);
-    await guideAction('Exit');
-    await waitFor(() => read(key => sessionStorage.getItem(key) === null, ownKey));
-    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), [existing]);
+    await waitForNext(1, false);
+    const firstDiagram = await read(() => MathWorkspaceTutorialAPI.snapshot().assets);
+    await guideAction('×');
+    assert.equal(firstDiagram.length, 1);
+    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), firstDiagram);
+    assert.deepEqual(await tutorialStorageKeys(), []);
 
     await read(() => MathWorkspaceTutorials.start('young-lr', 'guide'));
+    await cue(1, /Click New object/, '[data-assets-create]');
+    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);
     await create(1);
     await nextStep(1);
     for (let step = 2; step <= 7; step++) {
       await waitFor(() => read(step => document.querySelector('#workspace-tutorial-guide')?.dataset.step === String(step), step), 5000, `skip to step ${step}`);
-      await guideAction('Skip step');
+      await skipStep();
     }
+    await finishGuide();
     await result({ guided: true });
-    await click(`${note} button`);
-    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), [existing]);
+    assert.deepEqual(await tutorialStorageKeys(), []);
 
-    await read(() => MathWorkspaceTutorials.start('young-lr', 'result'));
+    await navigate(catalog, () => !!document.querySelector('.workspace-tutorial-card'));
+    const catalogHistory = await client.send('Page.getNavigationHistory');
+    await click('.workspace-tutorial-card a:first-child');
     await result();
-    await click(`${note} a[href="${catalog.slice(1)}"]`);
+    await client.send('Page.navigateToHistoryEntry', { entryId: catalogHistory.entries[catalogHistory.currentIndex].id });
     await waitFor(() => read(() => !!document.querySelector('.workspace-tutorial-card')));
-    assert.equal(await read(key => sessionStorage.getItem(key), ownKey), null);
     await click('#workspace-tutorials-back');
-    await waitFor(() => read(() => window.MathWorkspaceTutorialAPI?.snapshot().assets.some(asset => asset.name === 'Mine')));
-    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), [existing]);
+    await waitFor(() => read(() => !!window.MathWorkspaceTutorialAPI));
+    assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);
+    assert.deepEqual(await tutorialStorageKeys(), []);
+
+    await client.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: true });
+    await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    touch = true;
+    await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
+    assert.deepEqual(await read(() => [innerWidth, innerHeight, matchMedia('(pointer: coarse)').matches]), [1024, 768, true]);
+    await create(1);
+    await nextStep(1);
+    const [touchLambda] = await diagramKeys();
+    const touchLambdaView = await openDraw(2, touchLambda);
+    await clickCell(touchLambdaView, 1, 3);
+    await clickCell(touchLambdaView, 2, 1);
+    await nextStep(2);
+    await create(3);
+    await nextStep(3);
+    const [, touchMu] = await diagramKeys();
+    const touchMuView = await openDraw(4, touchMu);
+    await clickCell(touchMuView, 1, 2);
+    await nextStep(4);
+    await selectOperands(tile(touchLambda), tile(touchMu));
+    await openLRPicker();
+    await click(lr);
+    await nextStep(6);
+    // On touch, tapping Next outside the picker dismisses it on pointer-down.
+    if (await read(() => !document.querySelector('#workspace-card-picker').hidden)) await click('#workspace-add-card');
+    await computeGuideResult();
+    await splitTip(touchLambdaView, touchMuView, true);
+    assert.deepEqual((await result({ guided: true })).panes.map(pane => pane?.name), ['\\lambda', '\\mu']);
 
     assert.deepEqual(errors, []);
-    console.log('Free result note, three-step spotlight walkthrough, adjacent guide bar, LR recompute and download, fresh sessions, catalog return, narrow layout, Next, Skip, Back, Exit/Esc, and invalid links passed');
+    console.log('Result note, two-step walkthrough, seven-step mouse and touch guide, optional split tip, equivalent Assets paths, quiet Done, spotlight, hints, LR recompute, tab isolation, narrow layout, Skip, Back, Close/Esc, and invalid links passed');
   } finally {
     if (session) {
       session.client.close();

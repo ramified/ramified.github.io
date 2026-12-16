@@ -30,3 +30,25 @@ When changing a calculator's editable text or number controls:
 5. Normalize at a commit boundary. A valid preview may update while typing; an incomplete or invalid number must not replace the last valid model value.
 6. Run `node js/calculator_input_drafts_test.js`, `node js/calculator_input_drafts_ui_test.js`, and relevant calculator tests. The UI test uses an isolated browser and real keystrokes; setting `.value` once is not sufficient to test sequential editing.
 7. Rebuild and check the live workspace bundle when shared input behavior or a bundled calculator changes, and bump affected page script cache queries.
+
+# UI minimalism
+
+When adding or changing user-facing UI (panels, tutorials, dialogs, toolbars):
+
+1. Before designing, name 1–2 well-known reference patterns (e.g. Driver.js / Apple TipKit for guided tours) and follow their density.
+2. One primary action per surface. Close with an icon ×, not a text "Exit"/"Close" button. Hide secondary or debug-only actions (skip, reset) behind shortcuts or an overflow menu.
+3. Instructional text: one short line. Show error/hint text only when triggered, not permanently.
+4. After implementing, do a removal pass: list every visible button and sentence and remove or merge any that are not essential, and report what was removed.
+
+# Math Workspace tutorials
+
+When creating or changing a workspace tutorial (`js/math_workspace_tutorial_catalog.js`) or the tutorial engine (`js/math_workspace_tutorials.js`, `css/math_workspace_tutorials.css`):
+
+1. Read `implement_plan/math_workspace_tutorial_principles.md` first. In short:
+   - When a step completes, nothing moves except Next.
+   - Keep the work area usable after a step completes.
+   - Next is `aria-disabled` and gives feedback before the step is done.
+   - Hide user-specific UI such as Recent.
+   - One-line copy.
+2. Run `node js/math_workspace_tutorial_input_test.js`, then run `node js/math_workspace_tutorial_young_lr_ui_test.js` locally 6 times in a row.
+3. Show before/after screenshots.

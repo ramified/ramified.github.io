@@ -1,0 +1,7 @@
+Implemented all six Round 9 items on top of the uncommitted Rounds 6–8 work. The seven-step guide now includes an optional split-view tip, accepts equivalent mouse and keyboard actions, and supports touch input. The result note is shorter, Young diagrams use the standard λ, μ, ν naming sequence, and the homepage links to Tutorials in English and Simplified Chinese. No commit was created.
+
+**Files changed** include the workspace and tutorial scripts, tutorial CSS and HTML, homepage and locale files, tests, and tutorial principles. The [Round 9 report](C:/Users/bbh8149/xiaoxiang_zhou/structured/github/ramified.github.io/web/database/implement_plan/tasks/2026-12-16-tutorial-guide-spotlight.round9.report.md) lists every file and the verified input paths.
+
+**Verification** passed for all eight tutorial input checks, `node --check` on all eight changed JavaScript files, `git diff --check`, and static checks of the homepage translations and Young naming sequence.
+
+**Open issues** remain in browser verification. The index i18n browser test stalled in the sandbox, and the tutorial browser runs and screenshots remain unverified. Two supplemental Node tests reproduced pre-existing failures documented in the report.

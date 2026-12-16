@@ -137,6 +137,10 @@ async function run(){
     assert.deepEqual(await read(()=>[...document.querySelectorAll('[data-create-shortcuts="favorites"] [data-create-kind]')].map(button=>button.dataset.createKind)),['matrix']);
     assert.equal(await read(()=>document.querySelectorAll('[data-create-shortcuts="recent"]').length),0);
     assert(await read(()=>document.querySelector('[data-create-group="geometry"] [data-create-kind="point"]').getClientRects().length>0),'obsolete collapse preferences cannot hide objects');
+    assert.deepEqual(await read(() => {
+      const { createObjectAsset } = MathWorkspaceAssetsTest;
+      return Array.from({ length: 7 }, () => createObjectAsset('young').name);
+    }), ['\\lambda', '\\mu', '\\nu', '\\lambda_{2}', '\\mu_{2}', '\\nu_{2}', '\\lambda_{3}']);
     assert.deepEqual(errors,[]);
     console.log('PASS compact creation: no group headings, collapsed search, transparent subtle stars/hover highlight, favorites/recent persistence, sequential typing, keyboard, narrow layout and legacy preferences');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}

@@ -23,6 +23,10 @@ async function run() {
       await switchLanguage(locale);
       assert.equal(await read('document.documentElement.lang'),locale);
       assert.equal(await read('document.querySelector("h1").textContent'),locale==='en'?'Math Workspace':'数学工作区');
+      assert.deepStrictEqual(await read(`(() => {
+        const tutorials = document.querySelector('[data-i18n="index.tutorials"]');
+        return [tutorials.textContent, tutorials.getAttribute('href'), tutorials.target];
+      })()`), [locale==='en'?'Tutorials':'教程', 'math_workspace_tutorials.html', '']);
       assert.equal(await read('document.querySelector("meta[name=description]").content'),await read('SiteI18n.t("index.description")'));
       assert.deepStrictEqual(await read('[...document.links].map(a=>a.getAttribute("href"))'),linksBefore);
       assert.deepStrictEqual(await read('[...document.querySelectorAll(".mock tspan[font-style=italic]")].map(n=>n.textContent)'),mathBefore);

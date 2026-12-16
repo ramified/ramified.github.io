@@ -282,14 +282,17 @@ html { scrollbar-gutter: stable; }
 .workspace-tensor-factor > button { justify-self: end; }
 .workspace-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .workspace-assets-inspector-card .workspace-card-tools { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
-.workspace-assets-inspector-card .workspace-card-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; padding: 0 4px; font: 14px var(--ws-font-ui); }
+.workspace-assets-inspector-card .workspace-card-tool,
+.workspace-tutorial-close { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; padding: 0 4px; font: 14px var(--ws-font-ui); }
 /* Card-head controls: 28px hit areas with clear spacing (pin, menu caret, move, hide). */
 .card-head .card-pin-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 4px; }
 .card-head .toggle-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; min-height: 28px; margin-right: 4px; }
 /* Import / Export: the status line takes no space until it has a message. */
 #workspace-io-card .workspace-status:empty { display: none !important; }
-.workspace-assets-inspector-card .workspace-card-tool:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.workspace-assets-inspector-card .workspace-card-tool:focus-visible { outline: 2px solid var(--accent); }
+.workspace-assets-inspector-card .workspace-card-tool:hover,
+.workspace-tutorial-close:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.workspace-assets-inspector-card .workspace-card-tool:focus-visible,
+.workspace-tutorial-close:focus-visible { outline: 2px solid var(--accent); }
 .workspace-assets-inspector-card .workspace-card-tool:disabled { cursor: not-allowed; opacity: .35; background: transparent; }
 .workspace-assets-inspector-card .drag-handle { padding: 0 6px 0 0; color: var(--border); cursor: grab; user-select: none; }
 .workspace-assets-inspector-card .drag-handle:hover { color: var(--muted); }
@@ -617,6 +620,6 @@ html { scrollbar-gutter: stable; }
 .workspace-object-panel > .card-head .card-head-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* Compact header buttons: 24px targets, no extra gaps, same order and look. */
 .workspace-assets-inspector-card > .card-head .workspace-card-tools { gap: 0; }
-.workspace-assets-inspector-card > .card-head :is(.workspace-card-tool, .card-pin-btn) { min-width: 24px; padding: 0; }
+.workspace-assets-inspector-card > .card-head :is(.workspace-card-tool, .card-pin-btn), .workspace-tutorial-close { min-width: 24px; padding: 0; }
 .workspace-assets-inspector-card > .card-head .toggle-icon { min-width: 20px; margin-right: 0; }
 .workspace-assets-inspector-card > .card-head .card-title-tools { margin-right: 0; }

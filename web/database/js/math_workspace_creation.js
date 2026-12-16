@@ -213,7 +213,9 @@
       if(pending===request)clearPending();
       const focus=await create(request.item.kind,request.options);
       if(focus===null){showStatus('The object could not be added.');return;}
-      preferences.recent=[request.item.kind,...preferences.recent.filter(kind=>kind!==request.item.kind)].slice(0,6);savePreferences();
+      if(request.recordRecent){
+        preferences.recent=[request.item.kind,...preferences.recent.filter(kind=>kind!==request.item.kind)].slice(0,6);savePreferences();
+      }
       if(typeof focus==='function')lastCreatedFocus=focus;
       if(!request.keepOpen){creating=true;dialog.close();lastCreatedFocus?.();}
       showStatus('Added '+request.item.label+'.');
@@ -229,12 +231,14 @@
       if(busy||pending||capabilities()?.[item.kind]===false)return;
       const activation={};busy=activation;
       const keepOpen=stayOpen.checked,scroll=list.scrollTop,pageX=window.scrollX,pageY=window.scrollY;
+      // Tutorial picks should not enter the user's Recent row, even after an editor download.
+      const recordRecent=!document.body.hasAttribute('data-tutorial-guide');
       let request;
       try{
         const mode=dependencyMode.value,slots=mode==='automatic'?[]:dependencies(item.kind);
         const options=mode==='review'&&slots.length?await chooseDependencies(item,slots):{data:Object.fromEntries(slots.map(slot=>[slot.field,slot.candidates[0].key]))};
         if(options===null){button.focus({preventScroll:true});return;}
-        request={item,button,keepOpen,options};await finish(request);
+        request={item,button,keepOpen,options,recordRecent};await finish(request);
       }catch(error){showStatus(error.message||'The object could not be added.');}
       finally{
         if(busy===activation)busy=false;

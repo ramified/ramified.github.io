@@ -1,0 +1,7 @@
+Simplified the full guide and walkthrough bars. Both now show compact progress, one instruction line, and Next. No commit was made.
+
+- **Files changed** Tutorial controller and catalog, workspace and tutorial CSS, both HTML entry points, and two tutorial tests. [Implementation report](C:/Users/bbh8149/xiaoxiang_zhou/structured/github/ramified.github.io/web/database/implement_plan/tasks/2026-12-16-tutorial-guide-spotlight.simplify.report.md)
+- **Removal pass** Replaced Exit with ×, removed the visible Skip step button and desktop advice, shortened the progress and three cues, and made the blocked hint temporary. Kept Next and moved ‹ Back out of view on step 1. Escape and × share the restore path.
+- **Test edits** The UI test uses × and ‹ Back, sends Skip through real CDP key events, and checks progress, visible controls, the close label, one-line instructions, and hint dismissal. The Node test uses the skip API and × lookup and supplies the timer functions needed by its fixture. Existing assertions were retained or updated for the new copy.
+- **Results** The Node input test, JavaScript syntax checks, and `git diff --check` passed. The tutorial, objects, and reference-rows browser suites could not complete. Edge’s local DevTools connections were refused, and automatic approval for an outside-sandbox rerun failed.
+- **Open issues** Real-input and layout verification in Edge remains open. Extremely narrow placements can truncate the instruction with an ellipsis.

@@ -10,7 +10,7 @@
     'index.gamesShort': ['Minigames', '小游戏'],
     'index.lead': ['Create, edit and compare mathematical objects, from Young diagrams and Lie types to lattices, fans and mosaic diagrams, in one window.', '在同一个窗口中创建、编辑和比较数学对象，从杨图、李型，到格、扇和镶嵌图。'],
     'index.openWorkspace': ['Open the workspace', '打开数学工作区'],
-    'index.tutorial': ['Tutorial: in preparation', '使用教程尚在筹备'],
+    'index.tutorials': ['Tutorials', '教程'],
     'index.note': ['Some parts are still being fixed. The classic index at the bottom of this page has the same calculators as separate pages.', '部分功能仍在完善。如遇问题，可通过页底的旧版入口使用独立计算器。'],
     'index.more': ['Also on this site', '其他工具'],
     'index.graph': ['Theorem Graph Calculator', '定理依赖图工具'],

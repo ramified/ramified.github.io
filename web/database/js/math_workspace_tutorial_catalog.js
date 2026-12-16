@@ -2,32 +2,39 @@
   'use strict';
 
   const copy = {
-    result: 'Show me the result', guide: 'Guide me', all: 'All tutorials', close: 'Close',
-    back: 'Back', next: 'Next', skip: 'Skip step', exit: 'Exit',
-    done: "Nice — that's done! Press Next to continue.",
-    tryOwn: 'Want to try your own?', showHow: 'Show me how',
-    blocked: 'Try the highlighted spot — or use Skip step.',
+    result: 'Show me the result', guide: 'Guide me',
+    back: '‹ Back', next: 'Next', finish: 'Done', tip: 'Tip', closeTutorial: 'Close tutorial',
+    done: action => `Nice — that's done! Press ${action}${action === 'Next' ? ' to continue' : ''}.`,
+    showHow: 'Show me how',
+    blocked: 'Try the highlighted spot.',
     missingDiagrams: 'The example diagrams are missing. Use Guide me to start from scratch.',
-    step: (n, total) => `Step ${n} of ${total}`,
+    missingPanels: 'Open a Young diagram display and the Littlewood–Richardson panel, then try again.',
     unknown: 'This tutorial or mode is unavailable.', failed: 'The tutorial could not start.',
-    failedStep: 'This step could not be completed. Try it in the workspace or exit.',
-    navigationFailed: 'The workspace could not be saved for this catalog visit.',
-    restoreFailed: 'The workspace could not be restored after visiting the tutorial catalog.',
-    narrow: 'Guides work best on desktop.'
+    failedStep: 'This step could not be completed. Try it in the workspace or exit.'
   };
   const $ = (selector, root = document) => root?.querySelector(selector);
   const contextMenu = '#workspace-assets-context-menu:not([hidden])';
   const addPanel = () => $('#workspace-add-card');
   const picker = () => $('#workspace-card-picker:not([hidden])');
+  const addTab = () => $('[data-workspace-add-tab]');
   const assetTile = key => $(`[data-asset-key="${CSS.escape(key || '')}"]`);
   const canvasTab = id => $(`[data-canvas-tab="${CSS.escape(id)}"]`);
-  const menuItem = text => [...($(contextMenu)?.querySelectorAll('button') || [])]
-    .find(button => button.textContent === text);
+  const menuItem = (text, owner) => {
+    const menu = $(contextMenu);
+    if (menu?.dataset.menuOwner === owner) return [...menu.querySelectorAll(':scope > button')]
+      .find(button => !button.disabled && button.textContent === text);
+  };
+  const coarse = () => matchMedia('(pointer: coarse)').matches;
+  const activate = () => coarse() ? 'Tap' : 'Click';
+  const assetsBackground = path => path.includes($('[data-assets-content]'))
+    && !path.some(node => node.matches?.('[data-asset-key], input, select, button, a'));
   const shown = element => element?.checkVisibility({ visibilityProperty: true }) && !element.closest('[inert]');
-  const cue = (element, text, emphasis) => ({ element, text, emphasis });
+  const cue = (element, text, emphasis, allow) => ({ element, text, emphasis, allow });
+  const menuCue = (item, text, ...alsoAllow) =>
+    ({ ...cue(item, text, undefined, [item, ...alsoAllow]), menu: item.closest(contextMenu) });
   const parts = [
-    { role: 'lambda', name: '\\lambda', rows: [3, 1], ordinal: 'first', symbol: 'λ' },
-    { role: 'mu', name: '\\mu', rows: [2], ordinal: 'second', symbol: 'μ' }
+    { role: 'lambda', name: '\\lambda', rows: [3, 1], symbol: 'λ' },
+    { role: 'mu', name: '\\mu', rows: [2], symbol: 'μ' }
   ];
   const operandKeys = state => parts.map(part => state.keys[part.role]);
   const asset = (state, part) => state.assets.get(state.keys[part.role]);
@@ -42,10 +49,29 @@
     const editor = panel?.propertyRenderer?.editor;
     return editor?.inspectorShadow?.getElementById(id) || editor?.shadow?.getElementById(id);
   };
-  const outputEquation = output => output?.querySelector('.decomp-formula, :scope > .hint');
+  const outputEquation = output => output?.querySelector('.decomp-formula');
   const lrOutput = state => native(lrPanel(state), 'schur-out');
+  // The stable GL engine keeps this cap private to double_young_diagram.js.
+  const MAX_STABLE_LR_BOXES = 15;
+  const MAX_LAMBDA_BOXES = MAX_STABLE_LR_BOXES - 1;
+  const tooBig = `That's too big to compute — keep λ and μ to ${MAX_STABLE_LR_BOXES} boxes in total.`;
+  const lambdaTooBig = `That's too big — keep λ to ${MAX_LAMBDA_BOXES} boxes or fewer.`;
+  const goBack = "That's too big — go back and make λ or μ smaller.";
+  const boxCount = (state, operands = parts) => operands.reduce((total, part) =>
+    total + (asset(state, part)?.data.rows || []).reduce((size, row) => size + row, 0), 0);
+  const overBoxLimit = state => boxCount(state) > MAX_STABLE_LR_BOXES;
   const computed = state => lrPanel(state)?.computation.status === 'current' && !!outputEquation(lrOutput(state));
   const operandsSelected = state => state.api.selected().join() === operandKeys(state).join();
+  const computeControl = panel => native(panel, 'compute-schur');
+  const stableControl = panel => panel?.lrModeButtons?.find(([, fixed]) => !fixed)?.[0];
+  const needsStable = panel => panel?.computation.settings.fixedRank && !shown(computeControl(panel));
+  const needsSmallerDiagrams = state => {
+    const panel = lrPanel(state);
+    return !needsStable(panel) && (overBoxLimit(state)
+      || (panel?.computation.status === 'current' && !outputEquation(lrOutput(state))));
+  };
+  const diagramControl = panel => native(panel, 'yd-canvas');
+  const canDraw = panel => shown(diagramControl(panel));
 
   function createYoung(state, part, rows = []) {
     const record = state.api.create('young', part.name, { rows });
@@ -69,7 +95,8 @@
   function compute(state, panel = lrPanel(state)) {
     state.api.closePicker();
     state.api.revealPanel(panel);
-    native(panel, 'compute-schur').click();
+    if (needsStable(panel)) stableControl(panel).click();
+    computeControl(panel).click();
   }
 
   function panelCue(panel, control, instruction, label, emphasis) {
@@ -78,31 +105,48 @@
     return cue(control, instruction, emphasis);
   }
 
+  function computeCue(panel, instruction) {
+    const recover = needsStable(panel);
+    return panelCue(panel, recover ? stableControl(panel) : computeControl(panel),
+      recover ? 'Switch back to Stable (GL) to compute.' : instruction, 'Littlewood–Richardson',
+      recover ? 'Stable (GL)' : 'Compute');
+  }
+
   function createCue(part) {
     const dialog = $('#workspace-create-dialog[open]');
     if (dialog) {
-      const young = [...dialog.querySelectorAll('[data-create-kind="young"]')].find(shown);
-      if (young) return cue(young, `Choose Young to create the ${part.ordinal} diagram, ${part.symbol}.`);
+      const young = $('[data-create-group] [data-create-kind="young"]', dialog);
+      if (shown(young)) return cue(young, `Now choose Young for ${part.symbol}.`);
       const search = $('[data-create-search]', dialog);
       return shown(search) ? cue(search, 'Clear the search or filters to find Young.')
         : cue($('.workspace-create-filter-details > summary', dialog), 'Open Filters to find Young.');
     }
-    const newObject = menuItem('New object…') || menuItem('New…');
-    if (newObject) return cue(newObject, `Choose New object to make the ${part.ordinal} diagram.`);
+    const newObject = menuItem('New object…', 'add-tab') || menuItem('New…', 'asset-background');
+    const instruction = `${activate()} New object, then choose Young for ${part.symbol}.`;
+    if (newObject) return menuCue(newObject, newObject.textContent === 'New…'
+      ? `${activate()} New, then choose Young for ${part.symbol}.` : instruction);
     const button = [...document.querySelectorAll('[data-assets-create], [data-canvas-empty-action="new-object"]')].find(shown);
-    if (button) return cue(button, `Click New object to make the ${part.ordinal} diagram.`);
-    return cue($('[data-workspace-add-tab]'), `Open + above Assets to create the ${part.ordinal} diagram.`);
+    const plus = addTab();
+    return { ...cue(button || plus, button ? instruction : `${activate()} + next to the tabs to create ${part.symbol}.`,
+      undefined, [button, plus]),
+      context: assetsBackground };
   }
 
   function assetsCue() {
     const tab = canvasTab('assets');
     if (tab) return cue(tab, 'Open the Assets tab to find the diagrams.');
-    const entry = menuItem('Assets');
-    if (entry) return cue(entry, 'Choose Assets to find the diagrams.');
-    return cue($('[data-workspace-add-tab]'), 'Open + to bring Assets back.');
+    const entry = menuItem('Assets', 'add-tab');
+    if (entry) return menuCue(entry, 'Choose Assets to find the diagrams.');
+    return cue(addTab(), 'Open + to bring Assets back.');
   }
 
   function diagramSteps(part) {
+    const [lambda] = parts;
+    const drawingLambda = part === lambda;
+    const limitHint = drawingLambda ? lambdaTooBig : tooBig;
+    const tooBigToDraw = drawingLambda ? state => boxCount(state, [lambda]) > MAX_LAMBDA_BOXES : overBoxLimit;
+    const mustShrinkLambda = state => !drawingLambda && boxCount(state, [lambda]) > MAX_LAMBDA_BOXES;
+    const shrinkLambdaHint = 'Leave room for μ — go back and make λ smaller.';
     return [
       {
         done: state => !!asset(state, part),
@@ -116,18 +160,29 @@
       {
         done: state => {
           const diagram = asset(state, part);
-          return diagram?.type === 'partition' && diagram.data.rows.length > 0;
+          return diagram?.type === 'partition' && diagram.data.rows.length > 0 && !tooBigToDraw(state);
         },
-        keepTargetWhenDone: true,
-        waitingHint: `Draw a non-empty ${part.symbol} diagram first.`,
-        target(state) {
+        workArea: state => {
+          const panel = youngView(state, state.keys[part.role]);
+          return canDraw(panel) ? drawControls(panel) : [];
+        },
+        doneSpotlight: state => diagramControl(youngView(state, state.keys[part.role])),
+        doneText: 'Nice! Keep drawing, or press Next.',
+        waitingHint: state => mustShrinkLambda(state) ? shrinkLambdaHint
+          : tooBigToDraw(state) ? limitHint : `Draw a non-empty ${part.symbol} diagram first.`,
+        target(state, back) {
+          if (mustShrinkLambda(state)) return cue(back, shrinkLambdaHint);
           const key = state.keys[part.role], panel = youngView(state, key);
           if (panel) {
-            return panelCue(panel, native(panel, 'yd-canvas'),
-              `Click cells to draw ${part.symbol}. Try (${part.rows.join(',')}).`, `${part.symbol} diagram`);
+            return panelCue(panel, diagramControl(panel),
+              tooBigToDraw(state) ? limitHint : `${activate()} cells to draw ${part.symbol}, for example (${part.rows.join(',')}).`,
+              `${part.symbol} diagram`);
           }
           const tile = assetTile(key);
-          return shown(tile) ? cue(tile, `Double-click the ${part.symbol} diagram in Assets to open its display.`) : assetsCue();
+          if (!shown(tile)) return assetsCue();
+          const text = `${coarse() ? 'Double-tap' : 'Double-click'} ${part.symbol} in Assets to open its display.`;
+          const open = state.api.selected().join() === key && menuItem('Open', 'asset-item');
+          return open ? menuCue(open, text, tile) : cue(tile, text);
         },
         perform: state => state.api.update(asset(state, part), {
           data: { rows: part.rows }
@@ -139,23 +194,67 @@
   const resultRows = state => parts.map(part => asset(state, part).data.rows);
   const changedDiagrams = state => {
     const rows = resultRows(state);
-    return rows.every(row => row.length) && JSON.stringify(rows) !== state.walkthroughRows;
+    return rows.every(row => row.length) && !overBoxLimit(state) && JSON.stringify(rows) !== state.walkthroughRows;
   };
   const walkPanels = state => operandKeys(state).map(key => youngView(state, key));
-  const diagramControl = panel => native(panel, 'yd-canvas');
-  const canDraw = panel => shown(diagramControl(panel));
+  // Only the controls the lesson needs (I3). Display options opens a top-layer popover that would cover the bar.
+  const drawControls = panel => ['yd-canvas', 'grid-rows', 'grid-cols'].map(id => native(panel, id)).filter(Boolean);
+  const walkCards = state => walkPanels(state).filter(canDraw).flatMap(drawControls);
   const canvasPanes = () => $('#workspace-canvas-panes');
+  const operandTabs = state => operandKeys(state).map(key => canvasTab(youngView(state, key)?.id || ''));
+  const sideBySide = state => {
+    const [lambda, mu] = operandTabs(state);
+    return lambda?.dataset.shownIn === 'primary' && mu?.dataset.shownIn === 'secondary';
+  };
+  const splitTip = {
+    tip: true,
+    done: sideBySide,
+    doneText: 'Nice — both at once!',
+    target(state) {
+      const [lambda, mu] = operandTabs(state);
+      if (!lambda || !mu) return cue(null, 'Your result is ready.');
+      const restoreMu = mu.dataset.shownIn !== 'secondary';
+      const tab = restoreMu ? mu : lambda;
+      const pane = $(restoreMu ? '#workspace-canvas-pane-secondary' : '#workspace-canvas-pane-primary');
+      const text = restoreMu ? 'Drag the μ tab onto the right pane to bring it back.'
+        : 'Drag the λ tab onto the left pane to see both shapes beside the result.';
+      return { ...cue(tab, text), dropPane: pane, focusPane: pane, avoid: [tab, pane, lrOutput(state)].filter(Boolean) };
+    }
+  };
+
+  function selectCue(state) {
+    const selected = state.api.selected(), [lambda, mu] = operandKeys(state);
+    const first = assetTile(lambda), second = assetTile(mu);
+    if (!shown(first) || !shown(second)) return assetsCue();
+    const addSecond = selected[0] === lambda;
+    const multiple = first.closest('.workspace-assets-view').dataset.touchMultiselect === 'true';
+    const menu = menuItem(multiple ? 'Finish multiple selection' : 'Select multiple', 'asset-item');
+    if (menu) return menuCue(menu, multiple ? 'Tap Finish multiple selection.' : 'Tap Select multiple.', first, second);
+    if (!addSecond) return cue(first, `${activate()} the first diagram to select λ as the first factor.`);
+    if (coarse()) {
+      if (!multiple) return cue(first, 'Long-press λ to find Select multiple.');
+      return cue(second, 'Tap μ to select both factors.', undefined, [first, second]);
+    }
+    return cue(second, 'Ctrl/Cmd-click the second diagram to select both factors.', undefined, [first, second]);
+  }
+
+  const reshapeControl = state => {
+    const panels = walkPanels(state).filter(canDraw);
+    const panes = canvasPanes();
+    return panels.length === 2 && panels.every(panel => panes.contains(panel.node))
+      ? panes : diagramControl(panels[0]);
+  };
 
   const walkthroughSteps = [
     {
       done: changedDiagrams,
-      waitingHint: 'Change a diagram first.',
+      workArea: walkCards,
+      doneSpotlight: reshapeControl,
+      doneText: 'Nice! Keep reshaping, or press Next.',
+      waitingHint: state => overBoxLimit(state) ? tooBig : 'Change a diagram first.',
       target(state) {
-        const panels = walkPanels(state).filter(canDraw);
-        const panes = canvasPanes();
-        const control = panels.length === 2 && panels.every(panel => panes.contains(panel.node))
-          ? panes : diagramControl(panels[0]);
-        return cue(control, 'Your turn — click some boxes to reshape λ or μ.');
+        // The spotlight covers both panes; only the work area (cells, rows, cols) is clickable.
+        return cue(reshapeControl(state), overBoxLimit(state) ? tooBig : `Your turn — ${activate().toLowerCase()} some boxes to reshape λ or μ.`, undefined, []);
       },
       perform(state) {
         const rows = [[4, 1], resultRows(state)[1]];
@@ -166,29 +265,16 @@
     },
     {
       done: computed,
-      waitingHint: 'Compute the new result first.',
-      enter(state) {
-        if (!lrPanel(state)) openLR(state);
-      },
+      doneText: 'See how it changed? Try another shape, or press Done.',
+      workArea: state => [...walkCards(state), computeControl(lrPanel(state))].filter(Boolean),
+      doneSpotlight: state => lrOutput(state)?.closest('.card-body'),
+      avoid: state => [lrOutput(state), ...walkPanels(state).filter(canDraw).map(diagramControl)],
+      waitingHint: state => needsSmallerDiagrams(state) ? tooBig : 'Compute the new result first.',
       target(state) {
-        const panel = lrPanel(state);
-        return panelCue(panel, native(panel, 'compute-schur'),
-          'Now hit Compute and watch the result change.', 'Littlewood–Richardson', 'Compute');
+        if (needsSmallerDiagrams(state)) return cue(reshapeControl(state), tooBig, undefined, []);
+        return computeCue(lrPanel(state), 'Now hit Compute and watch the result change.');
       },
       perform: compute
-    },
-    {
-      waitingHint: 'Download the result first.',
-      enter(state) {
-        const control = state.api.preparePropertyExport(lrPanel(state));
-        const record = () => { state.exportedRows = JSON.stringify(resultRows(state)); };
-        state.exportControl = control;
-        control.addEventListener('click', record);
-        return () => control.removeEventListener('click', record);
-      },
-      done: state => state.exportedRows === JSON.stringify(resultRows(state)),
-      target: state => cue(state.exportControl, 'Love it? Save it with Download.', 'Download'),
-      perform: state => state.exportControl.click()
     }
   ];
 
@@ -196,15 +282,13 @@
     id: 'young-lr',
     title: 'Littlewood–Richardson product of Young diagrams',
     blurb: 'Multiply the Schur functions for λ = (3,1) and μ = (2). The Littlewood–Richardson rule tells you which partitions appear and how often.',
-    resultIntro: "Here's your answer! λ ⊗ μ splits into five pieces. ✨",
-    interpretation: 'The Littlewood–Richardson coefficients give the multiplicities of the summands in this tensor product.',
+    resultTitle: 'λ ⊗ μ splits into five pieces. ✨',
     resources: ['double-young', 'young'],
     walkthroughSteps,
     prepareWalkthrough(state) {
-      if (!parts.every(part => asset(state, part)?.type === 'partition')) return false;
+      if (!parts.every(part => asset(state, part)?.type === 'partition')) return copy.missingDiagrams;
+      if (!walkPanels(state).some(canDraw) || !lrPanel(state)) return copy.missingPanels;
       state.walkthroughRows = JSON.stringify(resultRows(state));
-      if (!walkPanels(state).some(canDraw)) state.api.openPanel('young-view', state.keys.lambda, 'main');
-      return true;
     },
     refresh(state) {
       for (const part of parts) {
@@ -214,10 +298,6 @@
       for (const [key, record] of state.assets) {
         if (next && !state.keys[next.role] && !state.seen.has(key) && record.kind === 'young' && record.type === 'partition') {
           state.keys[next.role] = key;
-          const name = state.api.uniqueName(next.name, key);
-          if (record.name !== name) state.api.update(record, { name });
-          const modify = state.panels.find(panel => !panel.closed && panel.definition.id === 'young-input' && panel.assetKey === key);
-          if (modify) state.api.hidePanel(modify);
         }
         state.seen.add(key);
       }
@@ -227,14 +307,8 @@
       {
         done: operandsSelected,
         waitingHint: 'Select both diagrams first.',
-        target(state) {
-          const selected = state.api.selected(), [lambda, mu] = operandKeys(state);
-          const second = selected.length === 1 && selected[0] === lambda;
-          const tile = assetTile(second ? mu : lambda);
-          if (!shown(tile)) return assetsCue();
-          return second ? cue(tile, 'Ctrl/Cmd-click the second diagram to select both factors.')
-            : cue(tile, 'Click the first diagram to select λ as the first factor.');
-        },
+        target: selectCue,
+        doneText: 'Nice — both selected! Press Next.',
         perform: selectBoth
       },
       {
@@ -243,33 +317,30 @@
         target() {
           const choice = $('#workspace-card-options > label input[data-panel-type="lr"]');
           if (picker() && choice) return cue(choice.closest('label'), 'Tick Littlewood–Richardson Decomposition.');
-          return cue(addPanel(), 'Click Add panel to find the decomposition.');
+          const entry = menuItem('Add panel…', 'add-tab');
+          if (entry) return menuCue(entry, `${activate()} Add panel to find the decomposition.`);
+          return cue(addPanel(), `${activate()} Add panel to find the decomposition.`, undefined, [addPanel(), addTab()]);
         },
         perform: openLR
       },
       {
         done: computed,
-        waitingHint: 'Compute the Littlewood–Richardson product first.',
-        target(state) {
+        doneText: 'These are the LR coefficients — how often each shape appears. Press Next.',
+        waitingHint: state => needsSmallerDiagrams(state) ? goBack : 'Compute the Littlewood–Richardson product first.',
+        target(state, back) {
           if (picker()) return cue(addPanel(), 'Close Add panel to reach Compute.');
-          const panel = lrPanel(state);
-          return panelCue(panel, native(panel, 'compute-schur'),
-            'Click Compute to see which summands appear.', 'Littlewood–Richardson', 'Compute');
+          if (needsSmallerDiagrams(state)) return cue(back, goBack);
+          return computeCue(lrPanel(state), `${activate()} Compute to see which summands appear.`);
         },
         perform: compute
-      }
+      },
+      splitTip
     ],
     result(state) {
       for (const part of parts) createYoung(state, part, part.rows);
       selectBoth(state);
       const panel = openLR(state);
       compute(state, panel);
-    },
-    guidePanels(state) {
-      const keys = operandKeys(state);
-      return state.panels.filter(panel => (panel.definition.id === 'young-input' && keys.includes(panel.assetKey))
-        || (panel.definition.id === 'young-view' && keys.includes(panel.computation.refs.lambda))
-        || matchingPanel(state, panel));
     },
     showResult(state) {
       const panel = lrPanel(state);
@@ -284,7 +355,6 @@
     }
   }];
 
-  const catalogURL = 'math_workspace_tutorials.html';
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
 
   function element(tag, text, className = '') {
@@ -293,14 +363,6 @@
 
   function link(label, url, className = 'btn btn-ghost') {
     return Object.assign(element('a', label, className), { href: url });
-  }
-
-  function follow(control, action) {
-    control.addEventListener('click', event => {
-      if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      if (action()) event.preventDefault();
-    });
-    return control;
   }
 
   const catalog = $('#workspace-tutorial-catalog');
@@ -316,5 +378,5 @@
       catalog.append(card);
     }
   }
-  window.MathWorkspaceTutorialCatalog = { copy, tutorials, catalogURL, tutorialURL, element, link, follow };
+  window.MathWorkspaceTutorialCatalog = { copy, tutorials, element };
 })();
