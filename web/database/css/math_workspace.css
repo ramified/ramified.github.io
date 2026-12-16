@@ -153,7 +153,6 @@ html { scrollbar-gutter: stable; }
 .workspace-existing-panels { margin: 6px 0; border-top: 1px solid var(--border); }
 .workspace-existing-panels > summary { cursor: pointer; padding: 10px 2px 4px; font-size: var(--ws-text-sm); color: var(--muted); }
 .workspace-card-options-unavailable { margin-top: 4px; padding: 9px 2px 4px; border-top: 1px solid var(--border); color: var(--muted); font: 600 var(--ws-text-xs) var(--ws-font-ui); letter-spacing: var(--ws-label-tracking); text-transform: var(--ws-label-transform); }
-.workspace-card-options-legacy { margin-top: 4px; padding: 9px 2px 4px; border-top: 1px solid var(--border); color: var(--accent2); font: 600 var(--ws-text-xs) var(--ws-font-ui); letter-spacing: var(--ws-label-tracking); text-transform: var(--ws-label-transform); }
 .workspace-assets-inspector-card[hidden] { display: none; }
 .workspace-assets-inspector-card .card-head-label mjx-container { text-transform: none; }
 
@@ -175,7 +174,6 @@ html { scrollbar-gutter: stable; }
  * .workspace-code-control, .workspace-check, and .workspace-form-actions.
  */
 .workspace-card-form { display: grid; gap: 12px; }
-.workspace-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .workspace-form-fields { display: grid; gap: 12px; }
 .workspace-field { display: grid; min-width: 0; gap: 4px; }
 .workspace-field > .input-label { margin: 0; }
@@ -296,7 +294,6 @@ html { scrollbar-gutter: stable; }
 .workspace-assets-inspector-card .drag-handle { padding: 0 6px 0 0; color: var(--border); cursor: grab; user-select: none; }
 .workspace-assets-inspector-card .drag-handle:hover { color: var(--muted); }
 .workspace-assets-inspector-card .drag-handle:active { cursor: grabbing; }
-.workspace-assets-inspector-card.workspace-card-dragging, .workspace-native-inspector.workspace-card-dragging { opacity: .58; box-shadow: 0 0 0 2px var(--accent); }
 
 /* Assets view */
 .workspace-assets-view { width: 100%; min-width: 0; max-width: 100%; height: var(--workspace-session-pane-height, 100%); max-height: 100%; min-height: 0; overflow: auto; background: var(--surface); outline: none; user-select: none; }
@@ -565,7 +562,6 @@ html { scrollbar-gutter: stable; }
 @media (max-width: 620px) {
   .math-workspace-layout { margin: 18px auto; padding: 0 14px; }
   .workspace-canvas-controls { align-items: center; width: auto; }
-  .workspace-form-grid { grid-template-columns: 1fr; }
   .workspace-assets-count { width: 100%; margin-left: 0; }
   .workspace-assets-content[data-layout='details'] { overflow-x: auto; }
   .workspace-assets-details-header,

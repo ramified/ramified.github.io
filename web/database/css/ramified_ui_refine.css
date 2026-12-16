@@ -2,12 +2,6 @@
 /* Override the shared card body's 1400px hidden-overflow cap for long experiments. */
 .workspace-design-lab:not(.collapsed) > .card-body { max-height: none; overflow: visible; }
 .workspace-design-lab:not(.collapsed):not([data-location='main']) > .card-body { max-height: min(75dvh, 900px); overflow: auto; }
-.workspace-empty-create-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-top: 12px; }
-.workspace-empty-create-option { display: grid; grid-template-rows: auto 1fr auto; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
-.workspace-empty-create-option[data-selected='true'] { border-color: var(--accent); }
-.workspace-empty-create-option > button { justify-self: start; }
-.workspace-empty-create-label { font: 600 var(--ws-text-xs)/1.4 var(--ws-font-ui); }
-.workspace-empty-create-preview { --workspace-session-pane-height: 260px; height: 260px; min-height: 0; }
 /* Fit real empty views to the available content box, excluding pane borders. */
 .workspace-assets-view > .workspace-assets-content[data-assets-empty='empty'] { height: 100%; grid-template-rows: minmax(0, 1fr); }
 .workspace-assets-view > .workspace-assets-content[data-assets-empty='empty'] > .workspace-assets-empty[data-empty-create-variant] { min-height: 0; }
@@ -15,7 +9,6 @@
 .workspace-assets-empty[data-empty-create-raised='true'] { grid-template-rows: minmax(0, .8fr) auto minmax(0, 1.2fr); }
 .workspace-empty-create-body { grid-row: 2; display: grid; justify-items: center; gap: 5px; min-width: 0; padding: 8px; overflow-wrap: anywhere; }
 .workspace-empty-create-hint { margin: 0; color: var(--muted); }
-.workspace-empty-create-sentence { margin: 8px 0; color: var(--muted); }
 body.ramified-theme [data-empty-create-variant] .workspace-assets-create { max-width: 100%; min-height: 34px; white-space: normal; }
 body.ramified-theme :is([data-empty-create-variant='outline'], [data-empty-create-variant='round']) .workspace-assets-create { color: var(--accent); border-color: var(--accent); }
 body.ramified-theme :is([data-empty-create-variant='outline'], [data-empty-create-variant='round']) .workspace-assets-create:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
@@ -32,7 +25,6 @@ body.ramified-theme [data-empty-create-variant] .workspace-assets-create:focus-v
   body.ramified-theme [data-empty-create-variant] .workspace-assets-create { min-width: 44px; min-height: 44px; }
   body.ramified-theme [data-empty-create-variant='round'] .workspace-assets-create { width: 44px; height: 44px; }
   body.ramified-theme [data-empty-create-variant='none'] .workspace-assets-create:not(:focus-visible) { min-width: 0; min-height: 0; }
-  .workspace-empty-create-option > button { min-height: 44px; }
 }
 
 /* Frozen Interface theme selection; removing this stylesheet restores the prior theme. */

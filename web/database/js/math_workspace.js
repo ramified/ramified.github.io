@@ -1083,7 +1083,6 @@
   const isDirectSheafType = (type) => DIRECT_SHEAF_TYPES.has(type);
   function inferredSheafBase(type,data={}) {return window.MathWorkspaceSheafModel.base({kind:'sheaf',id:'draft',type,data},assetState.snapshot.assets);}
   const nonnegativeInt = (value, fallback = 0) => Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : fallback;
-  const positiveInt = (value, fallback = 1) => Math.max(1, nonnegativeInt(value, fallback));
   function degreeList(value) {
     return window.MathWorkspaceSheafModel.degrees(value ?? '');
   }
