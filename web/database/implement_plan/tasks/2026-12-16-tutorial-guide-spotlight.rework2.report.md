@@ -1,0 +1,6 @@
+Implemented **返工 2**. No commit was made.
+
+- **Files changed** `js/math_workspace_tutorials.js`, `math_workspace.html`, and the new `js/math_workspace_tutorial_input_test.js`. [Rework 2 report](C:/Users/bbh8149/xiaoxiang_zhou/structured/github/ramified.github.io/web/database/implement_plan/tasks/2026-12-16-tutorial-guide-spotlight.rework2.report.md)
+- **Root cause** The guard could check a different target from the one on screen, and `pointerup` unlocked placement before native click activation. The guide now uses the displayed target through the press, and a relaunch waits for any pending workspace restore.
+- **Tests** The deterministic regression, objects unit test, syntax checks, and whitespace checks passed. All three required UI tests were attempted. Isolated Edge crashed before assertions, and the approval service rejected the run outside the sandbox.
+- **Open issues** Six consecutive local Edge runs are still needed to verify the reported New object, Skip, and Exit failures. The catalog round-trip flake remains open.

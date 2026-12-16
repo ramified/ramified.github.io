@@ -48,13 +48,69 @@
 }
 
 .workspace-tutorial-note { left: 12px; bottom: 12px; }
+.workspace-tutorial-guide { pointer-events: none; }
+.workspace-tutorial-guide .workspace-tutorial-actions > button { pointer-events: auto; }
 .workspace-tutorial-guide p,
 .workspace-tutorial-note p { margin: 4px 0 8px; font-size: var(--ws-text-sm, 13px); line-height: 1.5; }
 .workspace-tutorial-guide p:empty { display: none; }
 .workspace-tutorial-counter { font-weight: 600; }
 .workspace-tutorial-equation { font-weight: 600; overflow-wrap: anywhere; }
 .workspace-tutorial-narrow { display: none; color: var(--muted); font-size: .9em; }
-.workspace-tutorial-guide-compact { overflow: auto; }
+.workspace-tutorial-guide-compact { overflow: auto; pointer-events: auto; }
+
+.workspace-tutorial-guide[data-side]:not([data-side=""])::before,
+.workspace-tutorial-guide[data-side]:not([data-side=""])::after {
+  content: "";
+  position: absolute;
+  border: 8px solid transparent;
+  --tutorial-arrow-color: var(--border);
+  --tutorial-arrow-inset: 1px;
+  pointer-events: none;
+}
+
+.workspace-tutorial-guide[data-side]:not([data-side=""])::after {
+  --tutorial-arrow-color: var(--surface);
+  --tutorial-arrow-inset: 0px;
+}
+
+.workspace-tutorial-guide:is([data-side="below"], [data-side="above"])::before,
+.workspace-tutorial-guide:is([data-side="below"], [data-side="above"])::after {
+  left: var(--tutorial-arrow-offset);
+  transform: translateX(-50%);
+}
+
+.workspace-tutorial-guide[data-side="below"]::before,
+.workspace-tutorial-guide[data-side="below"]::after {
+  bottom: calc(100% + var(--tutorial-arrow-inset));
+  border-bottom-color: var(--tutorial-arrow-color);
+}
+
+.workspace-tutorial-guide[data-side="above"]::before,
+.workspace-tutorial-guide[data-side="above"]::after {
+  top: calc(100% + var(--tutorial-arrow-inset));
+  border-top-color: var(--tutorial-arrow-color);
+}
+
+.workspace-tutorial-guide:is([data-side="right"], [data-side="left"])::before,
+.workspace-tutorial-guide:is([data-side="right"], [data-side="left"])::after {
+  top: var(--tutorial-arrow-offset);
+  transform: translateY(-50%);
+}
+
+.workspace-tutorial-guide[data-side="right"]::before,
+.workspace-tutorial-guide[data-side="right"]::after {
+  right: calc(100% + var(--tutorial-arrow-inset));
+  border-right-color: var(--tutorial-arrow-color);
+}
+
+.workspace-tutorial-guide[data-side="left"]::before,
+.workspace-tutorial-guide[data-side="left"]::after {
+  left: calc(100% + var(--tutorial-arrow-inset));
+  border-left-color: var(--tutorial-arrow-color);
+}
+
+.workspace-tutorial-guide [data-tutorial-target] { outline: 3px solid var(--accent); }
+dialog:has(> .workspace-tutorial-ring)::backdrop { background: transparent; }
 
 .workspace-tutorial-ring {
   position: fixed;
@@ -62,7 +118,8 @@
   box-sizing: border-box;
   border: 3px solid var(--accent);
   border-radius: 7px;
-  box-shadow: 0 0 0 1px var(--surface);
+  box-shadow: 0 0 0 100vmax rgba(0,0,0,.45);
+  transition: none;
   pointer-events: none;
 }
 

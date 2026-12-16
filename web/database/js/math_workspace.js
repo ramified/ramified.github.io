@@ -2552,9 +2552,12 @@
     const content = assetState.view.querySelector('[data-assets-content]'), entries = orderedAssets();
     const hiddenDefaults = assetState.showDefaults ? 0 : assetState.snapshot.assets.filter(asset => asset.isDefault).length;
     assetState.view.querySelector('[data-assets-count]').textContent = `${entries.length} object${entries.length === 1 ? '' : 's'}${hiddenDefaults ? ` · ${hiddenDefaults} default${hiddenDefaults === 1 ? '' : 's'} hidden` : ''}${assetState.selected.size ? ` · ${assetState.selected.size} selected` : ''}`;
-    content.dataset.layout = assetState.layout; content.dataset.assetsEmpty = !assetState.ready ? 'loading' : !entries.length ? 'empty' : 'false'; content.replaceChildren();
+    content.dataset.layout = assetState.layout; content.dataset.assetsEmpty = !assetState.ready ? 'loading' : !entries.length ? 'empty' : 'false';
     content.setAttribute('role', entries.length ? 'listbox' : 'group');
     if (entries.length) content.setAttribute('aria-multiselectable', 'true'); else content.removeAttribute('aria-multiselectable');
+    // Keep an in-progress press or keyboard focus on New object across empty Assets renders.
+    if (assetState.ready && !entries.length && content.firstElementChild?.querySelector('[data-assets-create]')) return;
+    content.replaceChildren();
     if (!assetState.ready) { content.appendChild(Object.assign(document.createElement('p'), { className: 'workspace-assets-empty', textContent: 'Loading Assets…' })); return; }
     if (!entries.length) {
       const empty = Object.assign(document.createElement('div'), { className: 'workspace-assets-empty' });
@@ -3653,8 +3656,14 @@
         applyWorkspaceOwnedSlotPresentation($('#workspace-io-card'), 'importExport');
       },
       preparePropertyExport(panel) {
+        const ioCard = $('#workspace-io-card');
+        const dock = dockedPanels.get('dock:workspace-io-card');
+        if (dock && !ioCard.checkVisibility()) {
+          importExportSlot.visible = assetState.cards.importExport = true;
+          placeDockedPanel(dock, 'side');
+        }
         importExportSlot.collapsed = false;
-        applyWorkspaceOwnedSlotPresentation($('#workspace-io-card'), 'importExport');
+        applyWorkspaceOwnedSlotPresentation(ioCard, 'importExport');
         showImportExportTab('export');
         $('#workspace-io-exporter').value = 'property:' + panel.computation.id;
         updateImportExport();
