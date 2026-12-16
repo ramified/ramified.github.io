@@ -3421,6 +3421,13 @@
     $('#workspace-io-input').disabled = !importer.value;
     $('#workspace-io-import').disabled = importing || !importer.value;
   }
+  function showImportExportTab(name) {
+    document.querySelectorAll('[data-workspace-io-tab]').forEach(tab => {
+      tab.setAttribute('aria-selected', String(tab.dataset.workspaceIoTab === name));
+    });
+    $('#workspace-io-export-panel').hidden = name !== 'export';
+    $('#workspace-io-import-panel').hidden = name !== 'import';
+  }
   function initialiseImportExport() {
     const run = action => async () => { try { await action(); } catch (error) { status(error.message, 'error'); } };
     const currentExport = () => objectWorkspace.exportText($('#workspace-io-exporter').value, $('#workspace-io-format').value || 'json');
@@ -3477,7 +3484,9 @@
     // The + button toggles its own menu, so its pointer-down must not close it first.
     document.addEventListener('pointerdown', (event) => { if (!$('#workspace-assets-context-menu').hidden && !$('#workspace-assets-context-menu').contains(event.target) && !(addTabMenuOpen() && event.target.closest?.('[data-workspace-add-tab]'))) closeAssetsContextMenu(); const picker = assetState.referencePicker; if (picker && !picker.node.contains(event.target) && !picker.control.contains(event.target)) closeReferencePicker(); }, true);
     window.addEventListener('blur', () => { closeAssetsContextMenu(); closeReferencePicker(); }); window.addEventListener('resize', () => { updateCanvasHeightLayout(); closeAssetsContextMenu(); closeCardPicker(); closeReferencePicker(); });
-    document.querySelectorAll('[data-workspace-io-tab]').forEach((tab) => tab.addEventListener('click', () => { const name = tab.dataset.workspaceIoTab; document.querySelectorAll('[data-workspace-io-tab]').forEach((item) => item.setAttribute('aria-selected', String(item === tab))); $('#workspace-io-export-panel').hidden = name !== 'export'; $('#workspace-io-import-panel').hidden = name !== 'import'; }));
+    document.querySelectorAll('[data-workspace-io-tab]').forEach(tab => {
+      tab.addEventListener('click', () => showImportExportTab(tab.dataset.workspaceIoTab));
+    });
     openCanvas('assets');
     const creationEntries=window.MathWorkspaceCreation.catalog(ASSET_SUBTYPES,window.MathWorkspaceObjects.kindLabels);
     creationPicker = window.MathWorkspaceCreation.init({entries:creationEntries,create:createAsset,prepare:prepareAssetCreation,dependencies:creationDependencies,capabilities:()=>assetState.snapshot.capabilities,returnFocus:()=>assetState.view});
@@ -3642,6 +3651,14 @@
       collapseImportExport() {
         importExportSlot.collapsed = true;
         applyWorkspaceOwnedSlotPresentation($('#workspace-io-card'), 'importExport');
+      },
+      preparePropertyExport(panel) {
+        importExportSlot.collapsed = false;
+        applyWorkspaceOwnedSlotPresentation($('#workspace-io-card'), 'importExport');
+        showImportExportTab('export');
+        $('#workspace-io-exporter').value = 'property:' + panel.computation.id;
+        updateImportExport();
+        return $('#workspace-io-download');
       },
       openPicker: openCardPicker,
       closePicker: closeCardPicker

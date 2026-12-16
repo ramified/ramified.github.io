@@ -39,10 +39,8 @@
     return editor?.inspectorShadow?.getElementById(id) || editor?.shadow?.getElementById(id);
   };
   const outputEquation = output => output?.querySelector('.decomp-formula, :scope > .hint');
-  const computed = state => {
-    const panel = lrPanel(state);
-    return panel?.computation.status === 'current' && !!outputEquation(native(panel, 'schur-out'));
-  };
+  const lrOutput = state => native(lrPanel(state), 'schur-out');
+  const computed = state => lrPanel(state)?.computation.status === 'current' && !!outputEquation(lrOutput(state));
   const operandsSelected = state => state.api.selected().join() === operandKeys(state).join();
 
   function createYoung(state, part, rows = []) {
@@ -132,15 +130,65 @@
     ];
   }
 
+  const resultRows = state => parts.map(part => asset(state, part).data.rows);
+  const startingRows = JSON.stringify(parts.map(part => part.rows));
+  const changedDiagrams = state => {
+    const rows = resultRows(state);
+    return rows.every(row => row.length) && JSON.stringify(rows) !== startingRows;
+  };
+
+  const resultSteps = [
+    {
+      done: computed,
+      target(state, done) {
+        const output = lrOutput(state);
+        return done ? { ...cue(output, 'Here is the result: '), equation: outputEquation(output) }
+          : cue(output, 'Computing the Littlewood–Richardson product…');
+      }
+    },
+    {
+      done: changedDiagrams,
+      target: (_state, done) => cue($('#workspace-canvas-panes'), done ? copy.done : 'Click cells in λ or μ to change a diagram.'),
+      perform(state) {
+        const rows = [[4, 1], parts[1].rows];
+        parts.forEach((part, i) => state.api.update(asset(state, part), { data: { rows: rows[i] } }));
+      }
+    },
+    {
+      done: computed,
+      target(state, done) {
+        const target = cue(native(lrPanel(state), 'compute-schur'), 'Press Compute to see the new result.');
+        return done ? { ...target, text: 'Here is your new result: ', equation: outputEquation(lrOutput(state)) } : target;
+      },
+      perform: compute
+    },
+    {
+      enter(state) {
+        const panel = lrPanel(state), button = native(panel, 'export-schur');
+        const control = shown(button) ? button : state.api.preparePropertyExport(panel);
+        const record = () => { state.exportedRows = JSON.stringify(resultRows(state)); };
+        state.exportControl = control;
+        control.addEventListener('click', record);
+        return () => control.removeEventListener('click', record);
+      },
+      done: state => state.exportedRows === JSON.stringify(resultRows(state)),
+      target(state, done) {
+        const control = state.exportControl;
+        const instruction = control.id === 'export-schur' ? 'Press Export to save the result.'
+          : 'Press Download in the Export tab to save the result.';
+        return cue(control, done ? copy.done : instruction);
+      },
+      perform: state => state.exportControl.click()
+    }
+  ];
+
   const tutorials = [{
     id: 'young-lr',
     title: 'Littlewood–Richardson product of Young diagrams',
     blurb: 'Multiply the Schur functions for λ = (3,1) and μ = (2). The Littlewood–Richardson rule tells you which partitions appear and how often.',
-    resultLine: 's₍₃,₁₎ · s₍₂₎ = s₍₅,₁₎ + s₍₄,₂₎ + s₍₄,₁,₁₎ + s₍₃,₃₎ + s₍₃,₂,₁₎',
-    interpretation: 'The Littlewood–Richardson coefficients give the multiplicities of the five summands in the tensor product of the two representations.',
-    guideInterpretation: 'The Littlewood–Richardson coefficients give the multiplicities of the summands in this tensor product.',
-    tryIt: 'Try it: click cells in the λ or μ diagram to change it, then press Compute in the LR panel.',
+    interpretation: 'The Littlewood–Richardson coefficients give the multiplicities of the summands in this tensor product.',
     resources: ['double-young', 'young'],
+    resultSteps,
     refresh(state) {
       for (const part of parts) {
         if (!asset(state, part)) delete state.keys[part.role];
@@ -202,13 +250,15 @@
         || (panel.definition.id === 'young-view' && keys.includes(panel.computation.refs.lambda))
         || matchingPanel(state, panel));
     },
-    finish(state) {
+    showResult(state) {
       const panel = lrPanel(state);
       const views = operandKeys(state).map(key => state.api.openPanel('young-view', key, 'main'));
       state.api.focusPanels([...views, panel]);
       state.api.showSplit(...views);
       state.api.promoteSidePanel(panel);
-      const output = native(panel, 'schur-out');
+    },
+    readResult(state) {
+      const output = lrOutput(state);
       return { output, equation: outputEquation(output) };
     }
   }];

@@ -3,7 +3,7 @@
 
   const url = new URL(location.href);
   const { copy, tutorials, catalogURL, tutorialURL, element, link, follow } = window.MathWorkspaceTutorialCatalog;
-  let stopGuide, guardInput, launchNumber = 0;
+  let stopWalkthrough, guardInput, launchNumber = 0;
 
   const noteElement = () => document.getElementById('workspace-tutorial-note');
   const removeNote = () => noteElement()?.remove();
@@ -58,8 +58,8 @@
     const actions = element('div', '', 'workspace-tutorial-actions');
     if (tutorial) {
       if (mode === 'guide') status.append(element('span', copy.step(tutorial.steps.length + 1, tutorial.steps.length + 1), 'workspace-tutorial-counter'));
-      const equation = element('p', tutorial.resultLine, 'workspace-tutorial-equation');
-      if (mode === 'guide') equation.replaceChildren(...[...computedEquation.childNodes].map(node => node.cloneNode(true)));
+      const equation = element('p', '', 'workspace-tutorial-equation');
+      equation.append(...[...computedEquation.childNodes].map(node => node.cloneNode(true)));
       status.append(equation);
       if (mode === 'result') {
         actions.append(follow(link(copy.guide, tutorialURL(tutorial.id, 'guide')), () => {
@@ -70,7 +70,6 @@
       actions.append(link(copy.all, catalogURL));
     }
     status.append(element('p', message));
-    if (mode === 'result' && tutorial?.tryIt) status.append(element('p', tutorial.tryIt, 'workspace-tutorial-try'));
     actions.append(button(copy.close, closeNote));
     box.append(status, actions);
     document.body.append(box);
@@ -78,10 +77,10 @@
   }
 
   function finish(state, definition, mode) {
-    const { output, equation } = definition.finish(state);
-    if (!output || (mode === 'guide' && !equation)) throw new Error(copy.failed);
-    const message = mode === 'guide' ? definition.guideInterpretation : definition.interpretation;
-    const box = note(message, definition, mode, equation);
+    if (mode === 'guide') definition.showResult(state);
+    const { output, equation } = definition.readResult(state);
+    if (!output || !equation) throw new Error(copy.failed);
+    const box = note(definition.interpretation, definition, mode, equation);
     const scroll = () => output.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     scroll();
     const rect = output.getBoundingClientRect();
@@ -160,8 +159,8 @@
     }
   }
 
-  function guide(state, definition) {
-    const { steps } = definition;
+  function walkthrough(state, definition, mode) {
+    const steps = mode === 'guide' ? definition.steps : definition.resultSteps;
     const bar = element('section', '', 'workspace-tutorial-guide');
     bar.id = 'workspace-tutorial-guide';
     bar.setAttribute('aria-label', definition.title);
@@ -178,13 +177,12 @@
     const back = button(copy.back, () => {
       closeCreationDialog();
       state.api.closePicker();
-      index--;
-      refresh();
+      moveTo(index - 1);
     });
     const next = button(copy.next, advance);
     const skip = button(copy.skip, () => {
       try {
-        if (!refresh()) steps[index].perform(state);
+        if (!refresh()) steps[index].perform?.(state);
         error.textContent = '';
         // Some steps finish asynchronously (Compute); a skip moves on once the step is done.
         if (refresh()) advance(); else skipPending = index;
@@ -196,11 +194,19 @@
     actions.append(back, next, skip, button(copy.exit, exit));
     bar.append(counter, line, tip, error, actions);
 
-    let frame, stopped = false, index = 0, furthest = 0, target, instruction, nextCheck = 0;
-    let pulse, announced = false, skipPending = -1;
+    let frame, stopped = false, index = 0, furthest = 0, target, instruction, shownEquation, nextCheck = 0;
+    let pulse, announced = false, skipPending = -1, leaveStep;
+    function moveTo(step) {
+      leaveStep?.();
+      skipPending = -1;
+      index = step;
+      leaveStep = steps[index].enter?.(state);
+      refresh();
+    }
     function stop() {
       stopped = true;
       cancelAnimationFrame(frame);
+      leaveStep?.();
       guardInput = null;
       document.removeEventListener('wheel', guard, true);
       pulse?.cancel();
@@ -240,19 +246,20 @@
     }
     function advance() {
       if (!refresh()) return;
-      if (++index === steps.length) {
+      const nextIndex = index + 1;
+      if (nextIndex === steps.length) {
         stop();
-        try { finish(state, definition, 'guide'); }
+        try { finish(state, definition, mode); }
         catch (failure) { console.error(failure); note(copy.failedStep); }
         return;
       }
-      furthest = Math.max(index, furthest);
+      furthest = Math.max(nextIndex, furthest);
       error.textContent = '';
-      refresh();
+      moveTo(nextIndex);
     }
     function stepCue(done) {
       const step = steps[index];
-      if (!done) return step.target(state);
+      if (!done || mode === 'result') return step.target(state, done);
       return { element: step.keepTargetWhenDone ? step.target(state).element : null, text: copy.done };
     }
     function refresh() {
@@ -261,13 +268,18 @@
       readWorkspace(state);
       const done = steps[index].done(state);
       bar.dataset.step = String(index + 1);
-      const progress = copy.step(index + 1, steps.length + 1);
+      const progress = copy.step(index + 1, mode === 'guide' ? steps.length + 1 : steps.length);
       if (counter.textContent !== progress) counter.textContent = progress;
       back.disabled = index === 0;
       next.disabled = !done;
       skip.hidden = index < furthest && done;
-      const { element: newTarget, text } = stepCue(done);
-      if (text !== instruction) line.textContent = instruction = text;
+      const { element: newTarget, text, equation } = stepCue(done);
+      if (text !== instruction || equation !== shownEquation) {
+        instruction = text;
+        shownEquation = equation;
+        if (equation) line.replaceChildren(text, ...[...equation.childNodes].map(node => node.cloneNode(true)), ' Press Next.');
+        else line.textContent = text;
+      }
       if (newTarget !== target) {
         target = newTarget;
         if (target?.checkVisibility() && !visibleRect(target)) {
@@ -275,7 +287,11 @@
         }
       }
       placeGuide(bar, ring, target);
-      if (done && skipPending === index) { skipPending = -1; queueMicrotask(advance); }
+      if (done && skipPending === index) {
+        const skipped = index;
+        skipPending = -1;
+        queueMicrotask(() => { if (!stopped && index === skipped) advance(); });
+      }
       return done;
     }
     function draw(time) {
@@ -322,7 +338,7 @@
     if (await api.ready === false) return;
     await window.MathWorkspaceLoader.ensure(tutorial.resources);
     if (request !== launchNumber) return;
-    stopGuide?.();
+    stopWalkthrough?.();
     removeNote();
     closeCreationDialog();
     await api.beginSession();
@@ -330,12 +346,12 @@
     const state = { api, keys: {} };
     readWorkspace(state);
     state.seen = new Set(state.assets.keys());
-    if (mode === 'guide') stopGuide = guide(state, tutorial);
-    else {
+    if (mode === 'result') {
       tutorial.result(state);
       readWorkspace(state);
-      finish(state, tutorial, 'result');
+      tutorial.showResult(state);
     }
+    stopWalkthrough = walkthrough(state, tutorial, mode);
   }
 
   const launch = (id, mode) => start(id, mode).catch(error => { console.error(error); note(copy.failed); });
