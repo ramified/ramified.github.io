@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const settledRestore = () => new Promise(resolve => setImmediate(resolve));
 
 class Element extends EventTarget {
   constructor(text = '') {
@@ -13,7 +14,7 @@ class Element extends EventTarget {
     this.dataset = {};
     this.attributes = new Map();
     this.style = { setProperty() {} };
-    this.classList = { contains: () => false, remove() {}, toggle() {} };
+    this.classList = { contains: () => false, add() {}, remove() {}, toggle() {} };
   }
   append(...children) {
     for (const child of children) {
@@ -32,6 +33,9 @@ class Element extends EventTarget {
     for (let node = child; node; node = node.parentElement) if (node === this) return true;
     return false;
   }
+  get firstElementChild() { return this.children[0]; }
+  get lastElementChild() { return this.children.at(-1); }
+  get offsetHeight() { return this.getBoundingClientRect().height; }
   replaceChildren(...children) {
     this.children = [];
     this.append(...children);
@@ -48,6 +52,7 @@ class Element extends EventTarget {
 function fixture() {
   const document = Object.assign(new EventTarget(), {
     body: new Element(),
+    createElementNS: () => new Element(),
     getElementById(id) { return this.body.children.find(node => node.id === id); },
     querySelector: () => null,
     readyState: 'complete'
@@ -57,7 +62,7 @@ function fixture() {
   const choice = new Element('Young');
   const outside = new Element('Outside');
   document.body.append(opener, choice, outside);
-  let cue = opener, opens = 0, done = false, begins = 0;
+  let cue = opener, opens = 0, done = false, begins = 0, restoreCount = 0, finishRestore;
   opener.addEventListener('click', () => { opens++; cue = choice; });
   choice.addEventListener('click', () => { done = true; });
   const step = {
@@ -100,6 +105,12 @@ function fixture() {
     },
     MathWorkspaceTutorialAPI: {
       beginSession() { begins++; cue = opener; done = false; },
+      captureWorkspace() { return { cue, done }; },
+      async restoreWorkspace(saved) {
+        restoreCount++;
+        if (finishRestore) await new Promise(resolve => finishRestore = resolve);
+        ({ cue, done } = saved);
+      },
       closePicker() {}, revision: () => 0, snapshot: () => ({ revision: 0, assets: [] }), panels: () => []
     },
     MathWorkspaceLoader: { ensure() {} },
@@ -119,10 +130,14 @@ function fixture() {
   return {
     opener, choice, outside, input, click, frame, guide, opens: () => opens, begins: () => begins,
     step, steps, errors,
+    restoreCount: () => restoreCount,
+    holdRestore() { finishRestore = true; return () => { finishRestore(); finishRestore = null; }; },
     add(element) { document.body.append(element); },
     markStale() { done = false; },
     setCue: target => { cue = target; },
     ring: () => byId('workspace-tutorial-ring'),
+    holes: () => document.body.children.find(node => node.attributes.get('class') === 'workspace-tutorial-dim')
+      ?.children[0].children.slice(1) || [],
     skip: () => window.MathWorkspaceTutorials.skip(),
     action: label => {
       const [header, , actions] = guide().children;
@@ -223,10 +238,10 @@ async function completedStep() {
   assert.equal(parseFloat(view.ring().style.top), diagramsTop - 3, 'the completed spotlight is on the work area');
   assert(view.input('click', compute), 'the completed step allows an additional target');
 
-  diagramsTop = 390;
+  diagramsTop = 480;
   view.choice.getBoundingClientRect = () => ({ left: 40, top: 50, right: 140, bottom: 90 });
   view.frame();
-  assert(top() >= 400 && top() + 40 <= 600, 'the bar prioritises the result when no gap fits');
+  assert(top() >= 400 && top() + 40 <= diagramsTop, 'the bar still clears the work area and result after scrolling');
   assert.equal(view.input('click', view.outside), false);
   assert.equal(view.input('click', view.outside, { isTrusted: false }), false);
   view.click(cell);
@@ -237,6 +252,7 @@ async function completedStep() {
 
 async function backToCompletedStep() {
   const view = fixture();
+  view.step.backTo = 'done';
   view.step.workArea = () => [view.choice];
   view.outside.getBoundingClientRect = () => ({ left: 640, top: 400, right: 740, bottom: 440 });
   view.steps[1] = { done: () => false, target: () => ({ element: view.outside, text: 'Compute' }) };
@@ -251,10 +267,33 @@ async function backToCompletedStep() {
   assert.deepEqual(position(), before, 'a kept target and its bar stay in place after completion');
   view.click(view.action('Next'));
   assert.notDeepEqual(position(), before, 'Next places the bar beside the entered step');
+  view.markStale();
+  const finish = view.holdRestore();
   view.click(view.action('‹ Back'));
+  view.click(view.action('‹ Back'));
+  assert.equal(view.restoreCount(), 1, 'a second press cannot start a second restore');
+  assert.equal(bar.dataset.step, '2', 'navigation waits for the restore');
+  assert.equal(view.input('click', view.choice), false, 'workspace input is blocked during restore');
+  finish();
+  await settledRestore();
   assert.deepEqual(position(), before, 'Back places the bar and ring beside the completed target');
   assert.equal(view.action('Next').ariaDisabled, null);
   console.log('PASS tutorial spotlight and placement when returning to a completed step');
+}
+
+async function backToActionStep() {
+  const view = fixture();
+  await view.start();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    view.skip();
+    assert.equal(view.guide().dataset.step, '2');
+    view.click(view.action('‹ Back'));
+    await settledRestore();
+    assert.equal(view.guide().dataset.step, '1');
+    assert.equal(view.action('Next').ariaDisabled, 'true', 'the action can be performed again');
+    assert.equal(view.guide().children[1].textContent, 'New object');
+  }
+  assert.equal(view.restoreCount(), 2);
 }
 
 async function deadEnd() {
@@ -300,6 +339,7 @@ async function backCue() {
   view.click(view.action('Done'));
   assert.equal(bar.children[2].children[2].textContent, 'Make the diagrams smaller.');
   view.click(back);
+  await settledRestore();
   assert.equal(bar.dataset.step, '1');
   assert.deepEqual(view.errors, []);
   console.log('PASS a cued Back button, dynamic waiting hint and recovery navigation');
@@ -330,10 +370,12 @@ async function optionalTip() {
   assert.equal(view.guide().children[0].children[0].textContent, '2/2');
   dropped = false;
   view.click(view.action('‹ Back'));
+  await settledRestore();
   assert.equal(view.guide().dataset.step, 'tip');
   view.click(view.action('Next'));
   assert.equal(view.guide().dataset.step, '2', 'the user can skip the optional drag by clicking Next');
   view.click(view.action('‹ Back'));
+  await settledRestore();
   view.skip();
   assert.equal(view.guide().dataset.step, '2', 'the debug shortcut also advances past an optional tip');
   assert.deepEqual(view.errors, []);
@@ -384,9 +426,10 @@ async function equivalentMenu() {
   view.opener.dataset.assetKey = 'young:Y1';
   let menuOpen = false;
   view.step.target = () => menuOpen
-    ? { element: open, text: 'Open the diagram', allow: [open, view.opener], menu }
-    : { element: view.opener, text: 'Open the diagram', context: path => path.includes(background) };
+    ? { element: open, text: 'Choose Open.', allow: [open, view.opener], menu }
+    : { element: view.opener, text: 'Open the diagram', highlights: [background], context: path => path.includes(background) };
   await view.start();
+  assert.equal(view.holes().length, 2, 'the dim mask has both holes');
   assert(view.input('keydown', view.opener, { key: 'Enter' }), 'Enter reaches the focused tile');
   assert.equal(view.input('keydown', view.opener, { key: 'Delete' }), false);
   assert.equal(view.input('click', background), false);
@@ -395,12 +438,35 @@ async function equivalentMenu() {
   menuOpen = true;
   view.frame();
   assert(menu.hasAttribute('data-tutorial-menu'));
+  assert.equal(view.holes().length, 1, 'the cue follows the opened menu');
+  assert.equal(view.guide().children[1].textContent, 'Choose Open.');
+  assert.equal(view.guide().children[2].children[2].textContent, '');
   assert(view.input('click', open), 'the permitted menu action accepts input');
   assert.equal(view.input('click', modify), false, 'the raised menu does not allow unrelated actions');
+  assert.equal(view.guide().children[2].children[2].textContent, 'Blocked');
+  menuOpen = false;
+  view.frame();
+  assert.equal(view.holes().length, 2, 'closing the menu returns to the original targets');
   view.click(view.action('×'));
   assert.equal(menu.hasAttribute('data-tutorial-menu'), false);
   assert.deepEqual(view.errors, []);
   console.log('PASS equivalent menu and keyboard paths keep unrelated input blocked');
+}
+
+async function pickerScrollGuard() {
+  const view = fixture();
+  const picker = new Element('Picker'), option = new Element('An unrelated option');
+  picker.append(option);
+  view.add(picker);
+  view.step.target = () => ({ element: picker, allow: [], scrollArea: picker, text: 'Scroll the list.' });
+  await view.start();
+  assert(view.input('wheel', option), 'wheel input can scroll the picker');
+  assert(!view.input('wheel', option, { ctrlKey: true }), 'wheel zoom stays blocked');
+  assert(view.input('mousedown', picker), 'the scrollbar accepts a mouse press');
+  assert(view.input('pointerdown', option, { pointerType: 'touch' }), 'a swipe can begin over another row');
+  assert(!view.input('click', option), 'scroll permission cannot activate another row');
+  assert.deepEqual(view.errors, []);
+  console.log('PASS the picker scrolls while unrelated rows stay blocked');
 }
 
 function lrProgress() {
@@ -412,18 +478,37 @@ function lrProgress() {
     ['[data-canvas-tab="assets"]', assetsTab], ['[data-canvas-tab="lambda"]', lambdaTab],
     ['[data-canvas-tab="mu"]', muTab]
   ]);
+  const picker = new Element(), list = new Element(), row = new Element();
+  const choice = new Element();
+  picker.querySelector = () => list;
+  choice.closest = () => row;
+  list.getBoundingClientRect = () => ({ top: 120, bottom: 400 });
+  let rowTop = 90, touch = false;
+  row.getBoundingClientRect = () => ({ top: rowTop, bottom: rowTop + 40 });
+  elements.set('#workspace-card-picker:not([hidden])', picker);
+  elements.set('#workspace-card-options > label input[data-panel-type="lr"]', choice);
   const window = {};
   const document = { querySelector: selector => elements.get(selector) || null };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'),
-    { window, document, CSS: { escape: value => value }, matchMedia: () => ({ matches: false }) });
+    { window, document, innerHeight: 600, CSS: { escape: value => value }, matchMedia: () => ({ matches: touch }) });
   const { copy, tutorials: [tutorial] } = window.MathWorkspaceTutorialCatalog;
   const [reshape, walkCompute] = tutorial.walkthroughSteps;
-  const [, drawLambda, , drawMu, select, , guideCompute, tip] = tutorial.steps;
+  const [, drawLambda, , drawMu, select, addLR, guideCompute, tip] = tutorial.steps;
   assert.equal(tutorial.steps.length, 8);
   assert.equal(tutorial.steps.filter(step => step.tip).length, 1);
   assert.equal(tip.tip, true);
   assert.equal(guideCompute.doneText, 'These are the LR coefficients — how often each shape appears. Press Next.');
   const lambdaTooBig = "That's too big — keep λ to 14 boxes or fewer.";
+  assert.equal(addLR.target().element, list, 'an option clipped on entry cues its scroll container');
+  assert.match(addLR.target().text, /^Scroll the list/);
+  touch = true;
+  assert.match(addLR.target().text, /^Swipe the list/);
+  rowTop = 140;
+  assert.equal(addLR.target().element, row, 'a visible option takes over the cue');
+  rowTop = 410;
+  assert.equal(addLR.target().element, list, 'a fully hidden option returns to the list cue');
+  elements.delete('#workspace-card-picker:not([hidden])');
+  touch = false;
   const keys = { lambda: 'lambda', mu: 'mu' };
   const assets = new Map(Object.values(keys).map(key => [key, { type: 'partition', data: { rows: [] } }]));
   const drawPanels = Object.values(keys).map(key => {
@@ -447,17 +532,25 @@ function lrProgress() {
     node: lrNode, definition: { id: 'lr' }, computation, lrModeButtons: [[stable, false]],
     propertyRenderer: { editor: { inspectorShadow: { getElementById: id => id === 'schur-out' ? output : compute } } }
   };
-  const state = { keys, assets, panels: [...drawPanels, lr], walkthroughRows: '[[3,1],[2]]', api: { selected: () => [] } };
+  const revisions = new Map(Object.values(keys).map(key => [key, 0]));
+  const state = { keys, assets, panels: [...drawPanels, lr],
+    api: { selected: () => [], youngRowsRevision: key => revisions.get(key) } };
   function draw(lambda, mu) {
-    assets.get(keys.lambda).data.rows = lambda;
-    assets.get(keys.mu).data.rows = mu;
+    for (const [key, rows] of [[keys.lambda, lambda], [keys.mu, mu]]) {
+      if (assets.get(key).data.rows.join() !== rows.join()) revisions.set(key, revisions.get(key) + 1);
+      assets.get(key).data.rows = rows;
+    }
   }
 
   draw([3, 1], [2]);
   assert.equal(tutorial.prepareWalkthrough({ ...state, panels: [lr] }), copy.missingPanels);
   assert.equal(tutorial.prepareWalkthrough({ ...state, panels: drawPanels }), copy.missingPanels);
   assert.equal(tutorial.prepareWalkthrough(state), undefined, 'the walkthrough uses the existing display and LR panel');
-  assert.equal(reshape.done(state), false, 'the starting diagrams must change');
+  draw([3, 1], [2]);
+  assert.equal(reshape.done(state), false, 'a no-op does not count as an edit');
+  draw([4, 1], [2]);
+  draw([3, 1], [2]);
+  assert.equal(reshape.done(state), true, 'a real edit counts even after returning to the starting rows');
   draw([5, 5, 5], []);
   assert.equal(drawLambda.done(state), false, 'λ must leave room for a μ box');
   assert.equal(drawLambda.target(state).text, lambdaTooBig);
@@ -504,5 +597,5 @@ function lrProgress() {
   console.log('PASS LR tutorial size boundaries, missing-equation recovery and Stable (GL) recovery');
 }
 
-run().then(completedStep).then(backToCompletedStep).then(deadEnd).then(backCue).then(optionalTip).then(finalTip).then(equivalentMenu).then(lrProgress)
+run().then(completedStep).then(backToCompletedStep).then(backToActionStep).then(deadEnd).then(backCue).then(optionalTip).then(finalTip).then(equivalentMenu).then(pickerScrollGuard).then(lrProgress)
   .catch(error => { console.error(error); process.exitCode = 1; });

@@ -31,8 +31,11 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   to Next. Next turns primary in place.
 - The bar is placed once, on step entry (Next, Back or launch). It moves only when the anchor element changes
   (for example, a dialog opens) or the anchor scrolls. It never moves just because the step completed.
-- Areas the bar must not cover, such as the result output or the diagrams, go in the step's `avoid` and apply
-  from step entry. The bar must not jump there after the action.
+- **I6. The bar clears the work area and the result.** Reserve space at entry for inputs, every highlighted
+  target, and the result the user will create. Use `avoid` for space that is needed before the tile, view or
+  result appears.
+- Never scroll to reveal a cue in a restricted tutorial. If a picker option is out of view, ring the list and
+  say how to scroll or swipe to it. Return to the option once it is fully visible.
 - Watch for layout shifts caused by the page itself, not by the tutorial. Examples:
   - MathJax typesetting after load: the guide waits in `layoutSettled()`.
   - A panel that collapses its output when inputs change: prefer keeping stale output, dimmed.
@@ -51,13 +54,18 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   is done. The done text says so: "Nice! Keep reshaping, or press Next."
 - A step that depends on a result (Compute) must survive the loop "edit → stale → compute again". An edit
   makes the step not-done again: Next goes back to disabled and the cue returns to Compute.
-- ‹ Back re-enters a step fully: spotlight on its work area and the bar beside it, even if the step is
-  already done.
+- ‹ Back restores the destination step's entry snapshot for an action step so the user can repeat it.
+  For editing steps (`backTo: 'done'`), restore the snapshot taken when the user pressed Next so their drawing
+  stays editable. Await restoration before re-entering the step. Include selection, tabs, panes and computation
+  state in checkpoints.
 - **The spotlight and the clickable set are separate.** The spotlight says where to look; `workArea` and
   `cue.allow` say what may be clicked. A wide spotlight (the whole canvas) must not open everything inside it.
   Pass `allow: []` when the work area already covers the action.
 - Accept equivalent product paths. For an Assets tile, support double-click, right-click then Open, and
   Enter on the focused tile. Raise the relevant menu above the dim layer and allow only the lesson's action.
+- Show the primary path and at most one alternative in the instruction and spotlight. When the user opens a
+  menu on a valid path, cue its relevant action, for example "Choose Open." Show blocked feedback only for
+  blocked gestures. Return to the original cue when the menu closes.
 - Every step must work by touch. Use pointer-aware copy and let users finish with taps and the product's
   touch gestures. Verify touch input without a mouse or keyboard.
 - **Keep the work area small and closed.** Include only what the lesson needs, and make sure every change inside
@@ -90,6 +98,8 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
 - Progress must visibly move when the user acts. If one step needs two actions inside a modal (open a dialog,
   then pick), keep it one step. Say both actions: "Click New object, then choose Young for λ.". Then narrow
   the cue: "Now choose Young for λ.".
+- For an edit step, record that a real edit occurred. Returning to the starting shape still counts. Keep
+  validity checks for the next operation, such as the LR box limit.
 - Each step has: `done`, `target` (cue + one-line instruction), `waitingHint`, `perform` (for Skip), and when
   needed `doneText`, `workArea`, `doneSpotlight`, `avoid`.
 - Copy: one short line, friendly, at most one emoji per run. English first. Each done text tells the user what
@@ -100,7 +110,8 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   locally.
 - Assert stillness: bar and ring rects are unchanged across step completion. Measure them relative to the work
   area, so page scrolls caused by panels are diagnosed separately.
-- Assert placement: the bar does not intersect the target or the `avoid` rects, including after Back.
+- Assert placement: the bar does not intersect any highlighted target, work area or result, including after
+  Back and after an action creates a new tile or panel.
 - Seed `localStorage` with Favorites and Recent to prove that they are hidden and left unchanged.
 - Run the tutorial test 6 times in a row. All 6 must pass, since flakes usually mean layout shifts.
 - Run `node js/math_workspace_tutorial_monkey_ui_test.js` (state matrix + 3 seeds), plus at least two extra

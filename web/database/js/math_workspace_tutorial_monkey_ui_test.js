@@ -99,7 +99,10 @@ async function run(runSeeds) {
             const target = step.target;
             step.target = function (...args) {
               const cue = target.apply(this, args);
-              probe.cue = { index: step.tip ? 'tip' : index + 1, mode, element: cue.element };
+              const [state] = args;
+              probe.cue = { index: step.tip ? 'tip' : index + 1, mode, element: cue.element,
+                protected: [cue.element, cue.menu, ...(cue.highlights || []), ...(cue.avoid || []),
+                  ...(step.workArea?.(state) || []), ...(step.avoid?.(state) || [])] };
               return cue;
             };
           });
@@ -155,6 +158,13 @@ async function run(runSeeds) {
       const nextButton = document.querySelector(next.selector);
       const editor = probe.panel('lr')?.propertyRenderer?.editor;
       const output = editor?.inspectorShadow?.getElementById('schur-out') || editor?.shadow?.getElementById('schur-out');
+      const bounds = bar.getBoundingClientRect();
+      const modal = document.querySelector('dialog:modal');
+      const overlap = probe.cue?.protected.filter(node => {
+        if (!node?.checkVisibility({ visibilityProperty: true }) || bar.contains(node) || modal && !modal.contains(node)) return false;
+        const rect = node.getBoundingClientRect();
+        return rect.left < bounds.right && rect.right > bounds.left && rect.top < bounds.bottom && rect.bottom > bounds.top;
+      }).map(node => node.id || node.dataset.assetKey || node.tagName);
       return {
         step: bar.dataset.step === 'tip' ? 'tip' : Number(bar.dataset.step),
         cueStep: probe.cue?.index,
@@ -164,7 +174,7 @@ async function run(runSeeds) {
         capped: /Stable type A decomposition capped at \d+ total boxes\./.test(output?.textContent || ''),
         cueReachable: !!cue?.checkVisibility({ visibilityProperty: true }) && !cue.matches(':disabled') && !cue.closest('[inert]'),
         cueHit: !!probe.point(cue),
-        hint: bar.querySelector('[role="status"]').textContent
+        hint: bar.querySelector('[role="status"]').textContent, overlap
       };
     }, guide, next);
 
@@ -183,13 +193,14 @@ async function run(runSeeds) {
         const bar = document.querySelector('#workspace-tutorial-guide');
         const button = document.querySelector(next.selector);
         const r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-        if (y < 0 || y > innerHeight) return null;
+        if (y < 0 || y > innerHeight) return 'outside viewport';
         let hit = document.elementFromPoint(x, y);
         if (bar.contains(hit)) return null;
         while (hit?.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(x, y); if (!inner || inner === hit) break; hit = inner; }
         return `${hit?.tagName}.${hit?.className}`;
       }, next);
       assert.equal(covering, null, `${where}: ${current.primaryLabel} is not covered`);
+      assert.deepEqual(current.overlap, [], `${where}: the bar clears the step's work area and result (I6)`);
       assert.deepEqual(deadEnds, [], `${where}: no tutorial dead end was logged`);
       if (current.capped) assert.doesNotMatch(current.message, /^Now hit Compute/, `${where}: the cap needs a recovery cue`);
       if (!current.done || current.step === 'tip') {
@@ -341,14 +352,15 @@ async function run(runSeeds) {
       await openWalkthrough();
       await blocked('reshape entry', outsideReshape);
       await diagrams(roles);
-      await expect(1, false);
+      // diagrams() edits each diagram and reverses the edit; a real edit completes reshape even if reversed.
+      await expect(1, true);
       await cell('lambda', 1, 4);
       await expect(1, true);
       await blocked('reshape done', outsideReshape);
       await diagrams(roles);
       await cell('lambda', 1, 4);
-      await expect(1, false);
-      await blocked('reshape undone', outsideReshape);
+      await expect(1, true);
+      await blocked('reshape returned to the example', outsideReshape);
       await diagrams(roles);
       await growOversized();
       assert.equal((await expect(1, false)).message, tooBig);
@@ -503,7 +515,10 @@ async function run(runSeeds) {
       for (let step = 1; step <= 2; step++) {
         async function returnToStep(where) {
           const after = await alive(where);
-          if (after.step > step) await click(back);
+          if (after.step > step) {
+            await click(back);
+            await expect(1, true);
+          }
           if (after.step < step) {
             await finishAction(after.step);
             await click(next);
@@ -514,7 +529,7 @@ async function run(runSeeds) {
           const where = `seed ${seed}, step ${step}, click ${attempt}`;
           await press(await randomPoint(random, await frame()));
           await returnToStep(where);
-          if (attempt % 15 === 0 && (step === 1 || attempt < 60)) {
+          if (random() < 0.1) {
             // On step 2, reserve Done for the end of the run.
             await click(step === 1 ? next : back);
             await returnToStep(`${where}, ${step === 1 ? 'Next' : 'Back'}`);

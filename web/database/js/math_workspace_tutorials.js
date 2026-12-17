@@ -3,7 +3,7 @@
 
   const url = new URL(location.href);
   const { copy, tutorials, element } = window.MathWorkspaceTutorialCatalog;
-  let stopWalkthrough, guardInput, skipStep, launchNumber = 0;
+  let stopWalkthrough, guardInput, skipStep, pendingRestore, launchNumber = 0;
 
   const noteElement = () => document.getElementById('workspace-tutorial-note');
   const removeNote = () => noteElement()?.remove();
@@ -127,6 +127,15 @@
     && a?.right === b?.right && a?.bottom === b?.bottom;
   const isVisible = element => element?.checkVisibility({ visibilityProperty: true });
 
+  function pageScrollInstruction(target) {
+    if (!isVisible(target) || visibleRect(target)) return;
+    const { top, bottom } = target.getBoundingClientRect();
+    if (bottom > 0 && top < innerHeight) return;
+    const above = bottom <= 0;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    return touch ? `Swipe ${above ? 'down' : 'up'} to continue.` : `Scroll ${above ? 'up' : 'down'} to continue.`;
+  }
+
   function reachableCue(element) {
     if (!isVisible(element) || element.matches?.(':disabled') || getComputedStyle(element).pointerEvents === 'none') return false;
     const modal = document.querySelector('dialog:modal');
@@ -138,83 +147,118 @@
     return insideModal;
   }
 
-  function placeRing(ring, rect) {
-    if (!rect) {
-      // The spotlight still dims the viewport while scrolling between targets.
-      rect = { left: -10, top: -10, right: -9, bottom: -9 };
+  function makeSpotlight() {
+    function svg(tag, attributes) {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      return node;
     }
-    moveBox(ring, rect.left - 3, rect.top - 3);
-    ring.style.width = `${rect.right - rect.left + 6}px`;
-    ring.style.height = `${rect.bottom - rect.top + 6}px`;
-  }
-
-  function clearGuidePosition(elements, { left, right, top, bottom }, width, height) {
-    if (right < left || bottom < top) return;
-    // The first anchor takes priority when the bar cannot clear every anchor.
-    const rects = elements.map(visibleRect);
-    const anchors = rects.filter(Boolean);
-    const xs = [left, right, ...anchors.flatMap(rect => [rect.left - width, rect.right])];
-    const ys = [top, bottom, ...anchors.flatMap(rect => [rect.top - height, rect.bottom])];
-    const positions = [[left, top], [right, top], [left, bottom], [right, bottom],
-      ...xs.flatMap(x => ys.map(y => [x, y]))];
-    let best, leastPriorityOverlap = Infinity, leastOverlap = Infinity;
-    for (const [x, y] of positions) {
-      if (x < left || x > right || y < top || y > bottom) continue;
-      const overlap = rect => Math.max(0, Math.min(x + width, rect.right) - Math.max(x, rect.left))
-        * Math.max(0, Math.min(y + height, rect.bottom) - Math.max(y, rect.top));
-      const total = anchors.reduce((area, rect) => area + overlap(rect), 0);
-      if (!total) return [x, y];
-      const priority = rects[0] ? overlap(rects[0]) : 0;
-      if (priority < leastPriorityOverlap || (priority === leastPriorityOverlap && total < leastOverlap)) {
-        best = [x, y];
-        leastPriorityOverlap = priority;
-        leastOverlap = total;
+    const maskId = 'workspace-tutorial-mask';
+    const mask = svg('mask', { id: maskId, maskUnits: 'userSpaceOnUse', x: '0', y: '0', width: '100%', height: '100%' });
+    const base = svg('rect', { width: '100%', height: '100%', fill: 'white' });
+    mask.append(base);
+    const dim = svg('svg', { class: 'workspace-tutorial-dim', 'aria-hidden': 'true' });
+    dim.append(mask, svg('rect', { width: '100%', height: '100%', mask: `url(#${maskId})` }));
+    const ring = element('div', '', 'workspace-tutorial-ring');
+    ring.id = 'workspace-tutorial-ring';
+    ring.hidden = true;
+    ring.setAttribute('aria-hidden', 'true');
+    let rings = [ring], previous = [];
+    return {
+      attach(host) { host.append(dim, ...rings); },
+      remove() { dim.remove(); rings.forEach(node => node.remove()); },
+      pulse() {
+        return rings.filter(node => !node.hidden).map(node => node.animate([
+          { outline: '0 solid var(--accent)' },
+          { outline: '3px solid var(--accent)' },
+          { outline: '0 solid var(--accent)' }
+        ], 240));
+      },
+      update(rects) {
+        if (rects.length === previous.length && rects.every((rect, i) => sameRect(rect, previous[i]))) return;
+        previous = rects;
+        while (rings.length > Math.max(1, rects.length)) rings.pop().remove();
+        while (rings.length < rects.length) {
+          const extra = element('div', '', 'workspace-tutorial-ring');
+          extra.setAttribute('aria-hidden', 'true');
+          dim.parentElement.append(extra);
+          rings.push(extra);
+        }
+        ring.hidden = !rects.length;
+        const holes = rects.map((rect, i) => {
+          moveBox(rings[i], rect.left - 3, rect.top - 3);
+          rings[i].style.width = `${rect.right - rect.left + 6}px`;
+          rings[i].style.height = `${rect.bottom - rect.top + 6}px`;
+          return svg('rect', {
+            x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top,
+            rx: 4, fill: 'black'
+          });
+        });
+        mask.replaceChildren(base, ...holes);
       }
-    }
-    return best;
+    };
   }
 
-  function placeGuide(bar, bounds, rect, avoid) {
+  function clearGuidePosition(anchors, { left, right, top, bottom }, width, height, preferred) {
+    if (right < left || bottom < top) return;
+    const xs = [left, right, ...anchors.flatMap(rect => [rect.left - width - 4, rect.right + 4])];
+    const ys = [top, bottom, ...anchors.flatMap(rect => [rect.top - height - 4, rect.bottom + 4])];
+    const positions = [...preferred, [left, top], [right, top], [left, bottom], [right, bottom],
+      ...xs.flatMap(x => ys.map(y => [x, y]))];
+    return positions.find(([x, y]) => x >= left && x <= right && y >= top && y <= bottom
+      && anchors.every(rect => x + width <= rect.left - 3 || x >= rect.right + 3
+        || y + height <= rect.top - 3 || y >= rect.bottom + 3));
+  }
+
+  function placeGuide(bar, bounds, rect, avoid, preferLeft) {
     const gap = 12;
-    bar.style.maxWidth = `${bounds.right - bounds.left - gap * 2}px`;
-    const previous = bar.getBoundingClientRect();
-    const { width } = previous;
-    const height = bar.classList.contains('workspace-tutorial-guide-compact') ? bar.scrollHeight + 2 : previous.height;
-    const left = bounds.left + gap, right = bounds.right - gap - width;
-    const top = bounds.top + gap, bottom = bounds.bottom - gap - height;
+    const maxWidth = bounds.right - bounds.left - gap * 2;
+    bar.style.maxHeight = '';
+    bar.classList.remove('workspace-tutorial-guide-compact');
     const centerX = rect && (rect.left + rect.right) / 2;
     const centerY = rect && (rect.top + rect.bottom) / 2;
-    const x = clamp(centerX - width / 2, left, right);
-    const y = clamp(centerY - height / 2, top, bottom);
     const spacing = gap + 3; // Leave the gap outside the ring's border.
-    const positions = rect ? [
-      [x, rect.bottom + spacing, 'below'],
-      [x, rect.top - spacing - height, 'above'],
-      [rect.right + spacing, y, 'right'],
-      [rect.left - spacing - width, y, 'left']
-    ] : [[clamp(previous.left, left, right), clamp(previous.top, top, bottom)]];
-    const position = avoid ? clearGuidePosition(avoid, { left, right, top, bottom }, width, height)
-      : positions.find(([x, y]) => x >= left && x <= right && y >= top && y <= bottom);
-    const side = position?.[2];
-    bar.dataset.side = side || '';
-    if (position) {
-      bar.style.maxHeight = '';
-      bar.classList.remove('workspace-tutorial-guide-compact');
-      const [x, y] = position;
-      moveBox(bar, x, y);
+    const left = bounds.left + gap, top = bounds.top + gap;
+    for (const limit of new Set([maxWidth, Math.min(maxWidth, 340), Math.min(maxWidth, 260)])) {
+      bar.style.maxWidth = `${limit}px`;
+      const { width, height } = bar.getBoundingClientRect();
+      const right = bounds.right - gap - width, bottom = bounds.bottom - gap - height;
+      const x = clamp(centerX - width / 2, left, right);
+      const y = clamp(centerY - height / 2, top, bottom);
+      const preferred = rect ? [
+        [x, rect.bottom + spacing, 'below'],
+        [x, rect.top - spacing - height, 'above'],
+        [rect.right + spacing, y, 'right'],
+        [rect.left - spacing - width, y, 'left']
+      ] : [];
+      if (preferLeft) preferred.unshift(...preferred.splice(3, 1));
+      const position = clearGuidePosition(avoid, { left, right, top, bottom }, width, height, preferred);
+      if (!position) continue;
+      const [xPosition, yPosition, side] = position;
+      bar.dataset.side = side || '';
+      moveBox(bar, xPosition, yPosition);
       if (side) {
         const vertical = side === 'above' || side === 'below';
-        const offset = vertical ? centerX - x : centerY - y;
+        const offset = vertical ? centerX - xPosition : centerY - yPosition;
         bar.style.setProperty('--tutorial-arrow-offset', `${clamp(offset, gap, (vertical ? width : height) - gap)}px`);
       }
-    } else {
-      // On very small viewports a tall target may intersect every corner.
-      bar.classList.add('workspace-tutorial-guide-compact');
-      const above = rect ? rect.top - top - spacing : 0;
-      const below = rect ? bounds.bottom - gap - rect.bottom - spacing : bounds.bottom - top - gap;
-      bar.style.maxHeight = `${Math.max(32, above, below)}px`;
-      moveBox(bar, left, above > below ? top : bounds.bottom - gap - bar.getBoundingClientRect().height);
+      return;
     }
+    // Fit a scrollable bar in the remaining gap on short viewports.
+    bar.dataset.side = '';
+    bar.classList.add('workspace-tutorial-guide-compact');
+    const { width, height } = bar.getBoundingClientRect();
+    const right = bounds.right - gap - width, bottom = bounds.bottom - gap;
+    const controlsHeight = bar.firstElementChild.offsetHeight + bar.lastElementChild.offsetHeight + 16;
+    for (let compact = Math.min(height, bottom - top); compact >= controlsHeight; compact -= 4) {
+      const position = clearGuidePosition(avoid, { left, right, top, bottom: bottom - compact }, width, compact, []);
+      if (!position) continue;
+      bar.style.maxHeight = `${compact}px`;
+      moveBox(bar, ...position);
+      return;
+    }
+    const position = clearGuidePosition(avoid.slice(0, 1), { left, right, top, bottom: bottom - height }, width, height, []);
+    moveBox(bar, ...(position || [left, Math.max(top, bottom - height)]));
   }
 
   function focusInTextField() {
@@ -225,7 +269,7 @@
   }
 
   function writeInstruction(line, text, emphasis) {
-    if (!emphasis) {
+    if (!emphasis || !text.includes(emphasis)) {
       line.textContent = text;
       return;
     }
@@ -240,9 +284,7 @@
     const bar = element('section', '', 'workspace-tutorial-guide');
     bar.id = 'workspace-tutorial-guide';
     bar.setAttribute('aria-label', definition.title);
-    const ring = element('div', '', 'workspace-tutorial-ring');
-    ring.id = 'workspace-tutorial-ring';
-    ring.setAttribute('aria-hidden', 'true');
+    const spotlight = makeSpotlight();
     const header = element('div', '', 'workspace-tutorial-guide-header');
     const counter = element('span', '', 'workspace-tutorial-counter');
     header.append(counter, closeButton(exit));
@@ -251,15 +293,9 @@
     const error = element('span', '', 'workspace-tutorial-error');
     error.setAttribute('role', 'status');
     const actions = element('div', '', 'workspace-tutorial-actions');
-    const back = button(copy.back, () => {
-      if (!stopped) {
-        closeCreationDialog();
-        state.api.closePicker();
-        moveTo(index - 1);
-      }
-    });
+    const back = button(copy.back, goBack);
     const next = button(copy.next, () => {
-      if (stopped) return;
+      if (stopped || restoring) return;
       if (next.ariaDisabled !== 'true') {
         advance();
         return;
@@ -267,21 +303,18 @@
       const { waitingHint } = steps[index];
       showHint(typeof waitingHint === 'function' ? waitingHint(state) : waitingHint);
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        ringPulse?.cancel();
-        ringPulse = ring.animate([
-          { outline: '0 solid var(--accent)' },
-          { outline: '3px solid var(--accent)' },
-          { outline: '0 solid var(--accent)' }
-        ], 240);
+        ringPulses.forEach(animation => animation.cancel());
+        ringPulses = spotlight.pulse();
       }
     });
     actions.append(back, next, error);
     bar.append(header, line, actions);
 
-    let frame, stopped = false, index = 0, target, instruction, nextCheck = 0;
+    let frame, stopped = false, restoring = false, index = 0, target, instruction, nextCheck = 0;
     let anchor, placement, currentCue, allowedTargets = [];
+    const checkpoints = [];
     const reportedDeadEnds = new Set();
-    let pulse, ringPulse, hintTimer, skipPending = false, press, releaseFrame;
+    let pulse, ringPulses = [], hintTimer, skipPending = false, press, releaseFrame;
     function clearHint() {
       clearTimeout(hintTimer);
       hintTimer = undefined;
@@ -293,7 +326,7 @@
       hintTimer = setTimeout(clearHint, 2000);
     }
     function skip() {
-      if (stopped || skipPending) return;
+      if (stopped || restoring || skipPending) return;
       try {
         if (!refresh()) steps[index].perform?.(state);
         clearHint();
@@ -312,6 +345,36 @@
       anchor = placement = undefined;
       refresh();
     }
+    function checkpoint() {
+      return { workspace: state.api.captureWorkspace(), keys: { ...state.keys }, seen: new Set(state.seen) };
+    }
+    async function goBack() {
+      if (stopped || restoring || index === 0) return;
+      const previous = index - 1;
+      const keepEdits = steps[previous].backTo === 'done';
+      const saved = checkpoints[keepEdits ? index : previous];
+      restoring = true;
+      skipPending = false;
+      clearPress();
+      clearHint();
+      closeCreationDialog();
+      try {
+        pendingRestore = state.api.restoreWorkspace(saved.workspace);
+        await pendingRestore;
+        if (stopped) return;
+        state.keys = { ...saved.keys };
+        state.seen = new Set(saved.seen);
+        state.revision = undefined;
+        checkpoints.length = previous + 1;
+        moveTo(previous);
+      } catch (failure) {
+        if (!stopped) showHint(copy.failedBack);
+        console.error(failure);
+      } finally {
+        pendingRestore = undefined;
+        restoring = false;
+      }
+    }
     function stop() {
       if (stopped) return;
       stopped = true;
@@ -327,9 +390,9 @@
       window.removeEventListener('pointercancel', releasePointer, true);
       window.removeEventListener('blur', clearPress);
       pulse?.cancel();
-      ringPulse?.cancel();
+      ringPulses.forEach(animation => animation.cancel());
       bar.remove();
-      ring.remove();
+      spotlight.remove();
       document.body.removeAttribute('data-tutorial-guide');
     }
     function clearPress() {
@@ -355,6 +418,10 @@
       return [bar, ...(cue.allow ?? [cue.element]), ...workArea].filter(Boolean);
     }
     function guard(event) {
+      if (restoring) {
+        block(event);
+        return;
+      }
       if (event.type === 'wheel' && !event.ctrlKey) return;
       if (event.type === 'keydown') {
         if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) return;
@@ -383,24 +450,30 @@
         cue = step.target(state, back);
         targets = inputTargets(cue, step.workArea?.(state) || []);
       }
-      const context = (event.type === 'contextmenu' || event.button === 2
+      const context = (event.type === 'contextmenu' || event.type === 'pointerdown' && event.pointerType === 'touch' || event.button === 2
         && ['pointerdown', 'mousedown', 'mouseup'].includes(event.type)) && cue?.context?.(path);
+      const scroll = path.includes(cue?.scrollArea) && (
+        event.type === 'pointerdown' && event.pointerType === 'touch'
+        || path[0] === cue.scrollArea && ['pointerdown', 'mousedown', 'mouseup'].includes(event.type));
       const paneBackground = cue?.focusPane && path.includes(cue.focusPane) && event.button === 0
         && !path.some(node => node.matches?.('button, input, select, a, [data-asset-key], [data-object-panel]'));
       const asset = path.some(node => node.dataset?.assetKey);
       const assetShortcut = asset && (event.type === 'dragstart' || event.type === 'keydown'
         && !['Enter', 'ContextMenu'].includes(event.key) && !(event.shiftKey && event.key === 'F10'));
-      const allowed = !assetShortcut && (targets.some(target => path.includes(target)) || context || paneBackground);
+      const allowed = !assetShortcut && (targets.some(target => path.includes(target)) || context || scroll || paneBackground);
       if (event.type === 'pointerdown' && event.isPrimary) {
         clearPress();
-        if (allowed) press = { id: event.pointerId, type: event.pointerType };
+        if (allowed && !scroll) press = { id: event.pointerId, type: event.pointerType };
       }
       if (event.type === 'mouseup' && event.buttons === 0 && press?.type === 'mouse') releaseAfterActivation();
       if (event.type === 'click') {
         if (press?.id === event.pointerId) clearPress();
         if (allowed) nextCheck = 0;
       }
-      if (allowed) return;
+      if (allowed) {
+        if (event.type === 'contextmenu') nextCheck = 0;
+        return;
+      }
 
       block(event);
       if (event.type === 'click' || event.type === 'pointerdown' && cue?.menu && path.includes(cue.menu)) showHint(copy.blocked);
@@ -415,32 +488,52 @@
       closeCreationDialog();
     }
     function advance() {
-      if (stopped || !refresh()) return;
+      if (stopped || restoring || !refresh()) return;
       const nextIndex = index + 1;
       if (nextIndex === steps.length) {
         stop();
         return;
       }
+      checkpoints[nextIndex] = checkpoint();
       moveTo(nextIndex);
     }
     function updatePlacement() {
       const modal = document.querySelector('dialog:modal');
       const host = modal || document.body;
-      if (bar.parentElement !== host) host.append(bar, ring);
+      if (bar.parentElement !== host) {
+        host.append(bar);
+        spotlight.attach(host);
+      }
       const bounds = modal?.getBoundingClientRect() || viewport();
       const rect = element => (!modal || modal.contains(element)) ? visibleRect(element) : null;
       const anchorRect = rect(anchor);
-      const menu = currentCue?.menu, menuRect = rect(menu);
+      const menuRect = rect(currentCue?.menu);
       if (!placement || placement.anchor !== anchor || placement.host !== host || !sameRect(placement.bounds, bounds)
         || !sameRect(placement.rect, anchorRect) || !sameRect(placement.menuRect, menuRect)) {
-        const avoid = steps[index].avoid?.(state) || currentCue?.avoid;
-        placeGuide(bar, bounds, anchorRect, menuRect ? [menu, ...(avoid || [])] : avoid);
+        const step = steps[index];
+        const avoid = new Set([currentCue.menu, ...(step.avoid?.(state) || []), ...(currentCue.avoid || []),
+          anchor, target, ...(currentCue.highlights || []), ...allowedTargets]);
+        const reserved = [...avoid].filter(node => node && !bar.contains(node)).map(rect).filter(Boolean);
+        const growingOutput = rect(step.growingOutput?.(state));
+        if (growingOutput) reserved.unshift({ ...growingOutput, bottom: bounds.bottom });
+        // Stillness: when only the anchor moved (scroll or reflow), keep the bar on the same side of it, as long
+        // as the shifted bar still fits and covers nothing reserved; otherwise choose a new place.
+        const box = bar.getBoundingClientRect();
+        const shifted = placement && placement.anchor === anchor && placement.host === host && placement.rect && anchorRect
+          && sameRect(placement.bounds, bounds) && sameRect(placement.menuRect, menuRect)
+          && { left: box.left + anchorRect.left - placement.rect.left, top: box.top + anchorRect.top - placement.rect.top };
+        const fits = shifted && shifted.left >= bounds.left && shifted.top >= bounds.top
+          && shifted.left + box.width <= bounds.right && shifted.top + box.height <= bounds.bottom
+          && reserved.every(area => shifted.left + box.width <= area.left || shifted.left >= area.right
+            || shifted.top + box.height <= area.top || shifted.top >= area.bottom);
+        if (fits) moveBox(bar, shifted.left, shifted.top);
+        else placeGuide(bar, bounds, anchorRect, reserved, !!currentCue.scrollArea);
         placement = { anchor, host, bounds, rect: anchorRect, menuRect };
       }
-      const ringRect = target === anchor ? anchorRect : rect(target);
+      const ringRect = rect(target);
       next.toggleAttribute('data-tutorial-target', target === next && !!ringRect);
       back.toggleAttribute('data-tutorial-target', target === back && !!ringRect);
-      placeRing(ring, ringRect);
+      spotlight.update([ringRect, ...(currentCue.highlights || []).map(rect)].filter(Boolean));
     }
     function refresh() {
       readWorkspace(state);
@@ -466,27 +559,29 @@
         reportedDeadEnds.add(index);
         console.error('tutorial dead end', step);
       }
-      const spotlight = done && !step.tip ? [step.doneSpotlight?.(state), workArea[0]].find(isVisible) : cue.element;
-      target = ready && !spotlight ? next : spotlight;
+      const highlighted = done && !step.tip && !cue.menu && !cue.scrollArea
+        ? [step.doneSpotlight?.(state), workArea[0]].find(isVisible) : cue.element;
+      target = ready && !highlighted ? next : highlighted;
       const doneText = typeof step.doneText === 'function' ? step.doneText(state) : step.doneText;
-      const { text, emphasis } = done ? { text: doneText || copy.done(primaryLabel), emphasis: step.tip ? undefined : primaryLabel } : cue;
-      if (text !== instruction) {
-        instruction = text;
-        writeInstruction(line, text, emphasis);
+      const { text, emphasis } = done && !cue.menu
+        ? { text: doneText || copy.done(primaryLabel), emphasis: step.tip ? undefined : primaryLabel } : cue;
+      const scrollText = !cue.scrollArea && pageScrollInstruction(target);
+      if ((scrollText || text) !== instruction) {
+        instruction = scrollText || text;
+        writeInstruction(line, instruction, scrollText ? undefined : emphasis);
       }
       // Enter at the current cue, including a completed work area when going back.
       // Keep that anchor through completion. A cue inside the bar cannot anchor the bar itself.
-      const newAnchor = isVisible(anchor) && (done || cue.element === currentCue?.element) ? anchor
-        : [spotlight, cue.element].find(element => isVisible(element) && !bar.contains(element));
+      const cueAnchor = cue.placementAnchor || cue.element;
+      const newAnchor = done && anchor && !cue.menu && !currentCue?.menu ? anchor
+        : [cueAnchor, highlighted, anchor].find(element => isVisible(element) && !bar.contains(element));
       if (currentCue?.menu !== cue.menu) {
         currentCue?.menu?.removeAttribute('data-tutorial-menu');
         cue.menu?.setAttribute('data-tutorial-menu', '');
+        clearHint();
       }
       currentCue = cue;
-      if (newAnchor !== anchor) {
-        anchor = newAnchor;
-        if (anchor && !visibleRect(anchor)) anchor.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      }
+      anchor = newAnchor;
       updatePlacement();
       if (focusNext) next.focus({ preventScroll: true });
       return ready;
@@ -494,7 +589,7 @@
     function draw(time) {
       if (stopped) return;
       try {
-        if (!press) {
+        if (!press && !restoring) {
           if (time >= nextCheck) {
             const done = refresh();
             nextCheck = time + 80;
@@ -518,6 +613,7 @@
     window.addEventListener('pointerup', releasePointer, true);
     window.addEventListener('pointercancel', releasePointer, true);
     window.addEventListener('blur', clearPress);
+    checkpoints[0] = checkpoint();
     draw(0);
     return stopped ? null : stop;
   }
@@ -556,6 +652,7 @@
     const request = ++launchNumber;
     await window.MathWorkspaceLoader.ensure(tutorial.resources);
     await layoutSettled();
+    if (pendingRestore) await Promise.allSettled([pendingRestore]);
     if (request !== launchNumber) return;
     stopWalkthrough?.();
     removeNote();

@@ -10,12 +10,15 @@
     missingDiagrams: 'The example diagrams are missing. Use Guide me to start from scratch.',
     missingPanels: 'Open a Young diagram display and the Littlewood–Richardson panel, then try again.',
     unknown: 'This tutorial or mode is unavailable.', failed: 'The tutorial could not start.',
-    failedStep: 'This step could not be completed. Try it in the workspace or exit.'
+    failedStep: 'This step could not be completed. Try it in the workspace or exit.',
+    failedBack: 'Could not go back. Try again.'
   };
   const $ = (selector, root = document) => root?.querySelector(selector);
   const contextMenu = '#workspace-assets-context-menu:not([hidden])';
   const addPanel = () => $('#workspace-add-card');
   const picker = () => $('#workspace-card-picker:not([hidden])');
+  const pickerList = () => $('#workspace-card-options', picker());
+  const assetsContent = () => $('[data-assets-content]');
   const addTab = () => $('[data-workspace-add-tab]');
   const assetTile = key => $(`[data-asset-key="${CSS.escape(key || '')}"]`);
   const canvasTab = id => $(`[data-canvas-tab="${CSS.escape(id)}"]`);
@@ -26,7 +29,7 @@
   };
   const coarse = () => matchMedia('(pointer: coarse)').matches;
   const activate = () => coarse() ? 'Tap' : 'Click';
-  const assetsBackground = path => path.includes($('[data-assets-content]'))
+  const assetsBackground = path => path.includes(assetsContent())
     && !path.some(node => node.matches?.('[data-asset-key], input, select, button, a'));
   const shown = element => element?.checkVisibility({ visibilityProperty: true }) && !element.closest('[inert]');
   const cue = (element, text, emphasis, allow) => ({ element, text, emphasis, allow });
@@ -72,6 +75,7 @@
   };
   const diagramControl = panel => native(panel, 'yd-canvas');
   const canDraw = panel => shown(diagramControl(panel));
+  const drawControls = panel => ['yd-canvas', 'grid-rows', 'grid-cols'].map(id => native(panel, id)).filter(Boolean);
 
   function createYoung(state, part, rows = []) {
     const record = state.api.create('young', part.name, { rows });
@@ -127,8 +131,12 @@
       ? `${activate()} New, then choose Young for ${part.symbol}.` : instruction);
     const button = [...document.querySelectorAll('[data-assets-create], [data-canvas-empty-action="new-object"]')].find(shown);
     const plus = addTab();
-    return { ...cue(button || plus, button ? instruction : `${activate()} + next to the tabs to create ${part.symbol}.`,
-      undefined, [button, plus]),
+    const background = assetsContent();
+    const alternative = !button && shown(background) ? `, or ${coarse() ? 'long-press' : 'right-click'} empty space in Assets,` : '';
+    const primary = button || plus;
+    const text = button ? instruction : `${activate()} + next to the tabs${alternative} to create ${part.symbol}.`;
+    return { ...cue(primary, text, undefined, [button, plus]),
+      highlights: alternative ? [background] : [],
       context: assetsBackground };
   }
 
@@ -150,6 +158,7 @@
     return [
       {
         done: state => !!asset(state, part),
+        avoid: () => [assetsContent()],
         waitingHint: `Create the ${part.symbol} diagram first.`,
         target: () => createCue(part),
         perform(state) {
@@ -158,6 +167,7 @@
         }
       },
       {
+        backTo: 'done',
         done: state => {
           const diagram = asset(state, part);
           return diagram?.type === 'partition' && diagram.data.rows.length > 0 && !tooBigToDraw(state);
@@ -167,6 +177,11 @@
           return canDraw(panel) ? drawControls(panel) : [];
         },
         doneSpotlight: state => diagramControl(youngView(state, state.keys[part.role])),
+        avoid(state) {
+          const panel = youngView(state, state.keys[part.role]);
+          // A display opens into the canvas beside Assets. Use the canvas bounds before that pane exists.
+          return panel && canDraw(panel) ? [panel.node] : [canvasPanes()];
+        },
         doneText: 'Nice! Keep drawing, or press Next.',
         waitingHint: state => mustShrinkLambda(state) ? shrinkLambdaHint
           : tooBigToDraw(state) ? limitHint : `Draw a non-empty ${part.symbol} diagram first.`,
@@ -180,9 +195,11 @@
           }
           const tile = assetTile(key);
           if (!shown(tile)) return assetsCue();
-          const text = `${coarse() ? 'Double-tap' : 'Double-click'} ${part.symbol} in Assets to open its display.`;
+          const text = coarse()
+            ? `Double-tap ${part.symbol}, or long-press it and choose Open.`
+            : `Double-click ${part.symbol}, or right-click it and choose Open.`;
           const open = state.api.selected().join() === key && menuItem('Open', 'asset-item');
-          return open ? menuCue(open, text, tile) : cue(tile, text);
+          return open ? menuCue(open, 'Choose Open.', tile) : cue(tile, text);
         },
         perform: state => state.api.update(asset(state, part), {
           data: { rows: part.rows }
@@ -192,14 +209,12 @@
   }
 
   const resultRows = state => parts.map(part => asset(state, part).data.rows);
-  const changedDiagrams = state => {
-    const rows = resultRows(state);
-    return rows.every(row => row.length) && !overBoxLimit(state) && JSON.stringify(rows) !== state.walkthroughRows;
-  };
+  const reshaped = state => operandKeys(state).some((key, index) => state.api.youngRowsRevision(key) !== state.reshapeRevisions[index])
+    && resultRows(state).every(row => row.length) && !overBoxLimit(state);
   const walkPanels = state => operandKeys(state).map(key => youngView(state, key));
   // Only the controls the lesson needs (I3). Display options opens a top-layer popover that would cover the bar.
-  const drawControls = panel => ['yd-canvas', 'grid-rows', 'grid-cols'].map(id => native(panel, id)).filter(Boolean);
-  const walkCards = state => walkPanels(state).filter(canDraw).flatMap(drawControls);
+  const visibleWalkPanels = state => walkPanels(state).filter(canDraw);
+  const walkCards = state => visibleWalkPanels(state).flatMap(drawControls);
   const canvasPanes = () => $('#workspace-canvas-panes');
   const operandTabs = state => operandKeys(state).map(key => canvasTab(youngView(state, key)?.id || ''));
   const sideBySide = state => {
@@ -218,7 +233,7 @@
       const pane = $(restoreMu ? '#workspace-canvas-pane-secondary' : '#workspace-canvas-pane-primary');
       const text = restoreMu ? 'Drag the μ tab onto the right pane to bring it back.'
         : 'Drag the λ tab onto the left pane to see both shapes beside the result.';
-      return { ...cue(tab, text), dropPane: pane, focusPane: pane, avoid: [tab, pane, lrOutput(state)].filter(Boolean) };
+      return { ...cue(tab, text), dropPane: pane, focusPane: pane, avoid: [tab, canvasPanes(), lrOutput(state)].filter(Boolean) };
     }
   };
 
@@ -235,7 +250,28 @@
       if (!multiple) return cue(first, 'Long-press λ to find Select multiple.');
       return cue(second, 'Tap μ to select both factors.', undefined, [first, second]);
     }
-    return cue(second, 'Ctrl/Cmd-click the second diagram to select both factors.', undefined, [first, second]);
+    return cue(second, 'Ctrl/Cmd-click or Shift-click μ to select both factors.', undefined, [first, second]);
+  }
+
+  function addLRCue() {
+    const list = pickerList();
+    const choice = $('#workspace-card-options > label input[data-panel-type="lr"]')?.closest('label');
+    if (list && choice) {
+      const bounds = list.getBoundingClientRect(), row = choice.getBoundingClientRect();
+      // Clickable counts as in view: the row's centre is inside the list's visible part.
+      const middle = (row.top + row.bottom) / 2;
+      const inView = middle >= Math.max(0, bounds.top) && middle <= Math.min(innerHeight, bounds.bottom);
+      return {
+        ...cue(inView ? choice : list, inView ? 'Tick Littlewood–Richardson Decomposition.'
+          : `${coarse() ? 'Swipe' : 'Scroll'} the list to find Littlewood–Richardson.`, undefined, [inView ? choice : null, addPanel()]),
+        scrollArea: list, avoid: [picker(), addPanel()], placementAnchor: picker()
+      };
+    }
+    const entry = menuItem('Add panel…', 'add-tab');
+    if (entry) return menuCue(entry, `${activate()} Add panel to find the decomposition.`);
+    const plus = addTab(), button = addPanel();
+    return { ...cue(button, `${activate()} Add panel, or + then Add panel, to find the decomposition.`, undefined, [button, plus]),
+      highlights: [plus] };
   }
 
   const reshapeControl = state => {
@@ -247,8 +283,10 @@
 
   const walkthroughSteps = [
     {
-      done: changedDiagrams,
+      backTo: 'done',
+      done: reshaped,
       workArea: walkCards,
+      avoid: state => visibleWalkPanels(state).map(panel => panel.node),
       doneSpotlight: reshapeControl,
       doneText: 'Nice! Keep reshaping, or press Next.',
       waitingHint: state => overBoxLimit(state) ? tooBig : 'Change a diagram first.',
@@ -257,9 +295,7 @@
         return cue(reshapeControl(state), overBoxLimit(state) ? tooBig : `Your turn — ${activate().toLowerCase()} some boxes to reshape λ or μ.`, undefined, []);
       },
       perform(state) {
-        const rows = [[4, 1], resultRows(state)[1]];
-        if (JSON.stringify(rows) === state.walkthroughRows) rows[0] = [3, 1];
-        if (!rows[1].length) rows[1] = parts[1].rows;
+        const rows = [resultRows(state)[0].join() === '4,1' ? [3, 1] : [4, 1], parts[1].rows];
         parts.forEach((part, i) => state.api.update(asset(state, part), { data: { rows: rows[i] } }));
       }
     },
@@ -268,7 +304,8 @@
       doneText: 'See how it changed? Try another shape, or press Done.',
       workArea: state => [...walkCards(state), computeControl(lrPanel(state))].filter(Boolean),
       doneSpotlight: state => lrOutput(state)?.closest('.card-body'),
-      avoid: state => [lrOutput(state), ...walkPanels(state).filter(canDraw).map(diagramControl)],
+      avoid: state => [lrOutput(state), ...walkCards(state)],
+      growingOutput: state => lrPanel(state)?.node,
       waitingHint: state => needsSmallerDiagrams(state) ? tooBig : 'Compute the new result first.',
       target(state) {
         if (needsSmallerDiagrams(state)) return cue(reshapeControl(state), tooBig, undefined, []);
@@ -288,7 +325,7 @@
     prepareWalkthrough(state) {
       if (!parts.every(part => asset(state, part)?.type === 'partition')) return copy.missingDiagrams;
       if (!walkPanels(state).some(canDraw) || !lrPanel(state)) return copy.missingPanels;
-      state.walkthroughRows = JSON.stringify(resultRows(state));
+      state.reshapeRevisions = operandKeys(state).map(state.api.youngRowsRevision);
     },
     refresh(state) {
       for (const part of parts) {
@@ -306,6 +343,7 @@
       ...parts.flatMap(diagramSteps),
       {
         done: operandsSelected,
+        avoid: state => operandKeys(state).map(assetTile),
         waitingHint: 'Select both diagrams first.',
         target: selectCue,
         doneText: 'Nice — both selected! Press Next.',
@@ -313,18 +351,15 @@
       },
       {
         done: state => !!lrPanel(state),
+        growingOutput: () => $('#workspace-cards'),
         waitingHint: 'Add the Littlewood–Richardson panel first.',
-        target() {
-          const choice = $('#workspace-card-options > label input[data-panel-type="lr"]');
-          if (picker() && choice) return cue(choice.closest('label'), 'Tick Littlewood–Richardson Decomposition.');
-          const entry = menuItem('Add panel…', 'add-tab');
-          if (entry) return menuCue(entry, `${activate()} Add panel to find the decomposition.`);
-          return cue(addPanel(), `${activate()} Add panel to find the decomposition.`, undefined, [addPanel(), addTab()]);
-        },
+        target: addLRCue,
         perform: openLR
       },
       {
         done: computed,
+        avoid: state => [picker(), lrOutput(state)],
+        growingOutput: state => lrPanel(state)?.node,
         doneText: 'These are the LR coefficients — how often each shape appears. Press Next.',
         waitingHint: state => needsSmallerDiagrams(state) ? goBack : 'Compute the Littlewood–Richardson product first.',
         target(state, back) {

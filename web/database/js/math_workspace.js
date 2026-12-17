@@ -554,7 +554,8 @@
   function openCardPicker() {
     const picker = $('#workspace-card-picker'), button = $('#workspace-add-card'), rect = button.getBoundingClientRect();
     picker.hidden = false; renderCardPicker();picker.style.left = `${Math.max(8, Math.min(rect.right - 310, window.innerWidth - 318))}px`; picker.style.top = `${Math.min(rect.bottom + 7, window.innerHeight - 120)}px`;
-    button.setAttribute('aria-expanded', 'true'); $('#workspace-card-options input')?.focus();
+    button.setAttribute('aria-expanded', 'true');
+    $('#workspace-card-options input')?.focus({ preventScroll: document.body.hasAttribute('data-tutorial-guide') });
   }
 
   function workspaceOwnedAssetCards() {
@@ -2823,6 +2824,10 @@
     const view=patch.view||presentation.split(record.kind,patch.data||{}).view;if(Object.keys(view).length)viewDefaults.set(assetKey(record),JSON.parse(JSON.stringify(view)));
     const next = { ...record, name, type, data, dependencies: assetDependencies(record.kind, type, data) };
     if (inputSemanticValue(next) === inputSemanticValue(record)) return record;
+    if (tutorialYoungEdits && record.kind === 'young' && JSON.stringify(data.rows) !== JSON.stringify(record.data.rows)) {
+      const key = assetKey(record);
+      tutorialYoungEdits.set(key, (tutorialYoungEdits.get(key) || 0) + 1);
+    }
     const affectedAssetKeys = updateSlicingDimensions(record, next);
     Object.assign(record, next, {
       plainName: plainAssetName(name), typeLabel: ASSET_SUBTYPES[record.kind].find(entry => entry[0] === type)?.[1] || type,
@@ -3566,6 +3571,12 @@
     focusCanvasPane('primary');
   }
 
+  let tutorialYoungEdits;
+  function restoreTutorialSelectionMode(multiple) {
+    assetState.touchMultiSelect = multiple;
+    if (assetState.view) assetState.view.dataset.touchMultiselect = String(multiple);
+  }
+
   window.addEventListener('workspace-mathjax-ready', typesetWorkspaceWhenReady);
   document.addEventListener('DOMContentLoaded', () => {
     initialise();
@@ -3575,6 +3586,8 @@
     window.MathWorkspaceLoader?.shellReady({ open:openCanvas });
     window.MathWorkspaceTutorialAPI = Object.freeze({
       beginSession() {
+        tutorialYoungEdits = new Map();
+        restoreTutorialSelectionMode(false);
         restoringWorkspace = true;
         try {
           applyWorkspaceBackup(window.MathWorkspaceIO.clone(blank));
@@ -3588,7 +3601,30 @@
       },
       assetKey,
       revision: () => assetState.snapshot.revision,
+      youngRowsRevision: key => tutorialYoungEdits?.get(key) || 0,
       snapshot: localAssetSnapshot,
+      captureWorkspace() {
+        return {
+          workspace: captureWorkspace(),
+          multiple: !!assetState.touchMultiSelect,
+          pickerOpen: !$('#workspace-card-picker').hidden
+        };
+      },
+      async restoreWorkspace(checkpoint) {
+        await restoreWorkspace(JSON.stringify(checkpoint.workspace));
+        restoreTutorialSelectionMode(checkpoint.multiple);
+        for (const panel of objectWorkspace.panels.values()) {
+          if (panel.definition.id !== 'lr' || panel.computation.status !== 'current') continue;
+          const editor = panel.propertyRenderer?.editor;
+          const output = editor?.inspectorShadow?.getElementById('schur-out') || editor?.shadow?.getElementById('schur-out');
+          if (!output?.querySelector('.decomp-formula')) {
+            panel.computation.status = 'stale';
+            panel.computation.result = null;
+            panel.node.classList.add('is-stale');
+          }
+        }
+        if (checkpoint.pickerOpen) openCardPicker();
+      },
       selected: () => [...assetState.selected],
       select: selectAssetKey,
       create(kind, name, data) {

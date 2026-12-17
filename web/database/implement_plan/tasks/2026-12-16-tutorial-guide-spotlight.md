@@ -838,3 +838,196 @@ Changes:
 - Update the principles doc wording if it says where the tip goes.
 - Bump the cache queries. Don't commit. Never overwrite an existing report.
 - Report: `.round9.rework1.report.md` (new).
+
+## Pending requirements, batch 2 (collecting; do NOT implement until the user approves the batch)
+1. Show me how 1/2, "reshape λ or μ". Done is computed by comparing the current shapes with the example shapes
+   (`changedDiagrams`). If the user edits and then returns to the original shape, for example λ back to
+   (3,1), the step counts as not done, although the user clearly did the step.
+
+   Proposal: done = the user made at least one real edit to λ or μ during this step, tracked by edit events or
+   by an asset revision change, not by "the shape differs from the start".
+   - Step 2 (Compute) is unaffected: any edit already marks the LR result stale, so Compute is still needed.
+2. Guide 1/7 done: the bar covers the λ tile that was just created. The bar is placed once at step entry
+   ("nothing moves except Next"), next to the create cue. The new tile then appears under it.
+
+   Proposal:
+   - At step entry, place the bar so that it also avoids where the step's result will appear. For each create
+     step, add the Assets tile area (the first free tile slot, or simply the Assets content's top-left region)
+     to the step's `avoid` list.
+   - The bar still does not move when the step completes.
+   - Generalise I5 ("nothing covers the bar") with a new invariant, I6: the bar never covers the step's
+     result. Test: after each step completes, the new tile, view or result does not intersect the bar.
+3. Back does not undo anything. The user is on step 4 (μ already exists), presses Back to 2/7 and then Next.
+   Step 3 ("create μ") is already satisfied (`done: !!asset(μ)`), so it shows done at once, and the user
+   experiences it as "step 3 was skipped".
+
+   Options (under discussion):
+   - (A) Back undoes the later step's effect, for example deleting μ. This is destructive, it is hard for the
+     draw and open steps, and it touches the user's work.
+   - (B, recommended) Back is review only. Moving forward into a step that is already satisfied says so
+     explicitly, with a step-specific line such as "μ already exists — press Next." Never show the generic
+     "Nice — that's done!" for a step the user did not just do.
+   - (C) Remove Back. Not possible as is: the λ-too-big recovery ("go back and make λ smaller") uses Back.
+   - Also seen in this screenshot: the 2/7 bar covers the draw view's size label and the rows/cols inputs,
+     which are part of the work area. Cover this with batch-2 item 2 (the bar never covers the work area or
+     the result).
+   - User leans to (A), with snapshots: record the state at each step and have Back restore it. Refined
+     proposal:
+     - At the entry of each step k, take a snapshot S_k with the existing `captureWorkspace()`. It covers
+       assets, panels, panes, split and tabs; add the selection if it is not covered.
+     - Back from step k restores S_k (the state when step k−1 had just been completed) and moves to step k−1.
+       The user sees their step k−1 result intact, shown as done, and step k's effect (for example μ) is gone.
+     - Next never meets an already-satisfied step, so "Already done" copy is not needed.
+     - Restore uses the existing `restoreWorkspace()`. Wait for the restore, then refresh. Keep the stillness
+       rule: the bar is re-placed for step k−1 as on entry.
+     - LR computation: restore it as stale or current, as captured. If capture cannot hold the result, the step
+       shows stale and asks for Compute.
+     - λ-too-big recovery from the μ steps takes several Backs, and each one removes later work. Check that the
+       recovery copy still makes sense, or make its cue jump straight to step 2 with a single confirmation-free
+       restore of S_3.
+     - Tests:
+       - Back from every step restores exactly S_k: assets, rows, panes and selection;
+       - Back → Next → Back → Next round trips;
+       - the monkey test includes random Back presses.
+   - User concern: restoring "just done" means that Back to a one-click step (create, open, select, add
+     panel, Compute) only shows "that's done!", so the user cannot click it again. Restoring "the start" makes
+     draw steps lose the drawing.
+   - Proposal (hybrid, by step type):
+     - Action steps (one click; nothing to edit once done): Back restores the START of that step (S_{k−1}).
+       The action is undone, and the user does it again.
+     - Editing steps (draw λ, draw μ, reshape; they stay editable after done): Back restores the state
+       when that step was completed (S_k). The drawing is kept, and the step shows its normal "Keep drawing, or
+       press Next" state, so the user can still edit.
+     - Declare it per step, for example `backTo: 'start' | 'done'`, with default 'start'. Draw and reshape steps
+       set 'done'.
+     - λ-too-big recovery: Back to "draw λ" keeps λ, so the user just shrinks it. Going from the μ steps
+       still takes several Backs, and each one removes μ's later work.
+4. Guide 6/7 "Tick Littlewood–Richardson Decomposition". When the user scrolls the Add panel list to the
+   bottom:
+   - The LR option scrolls out of the list, so the spotlight has no visible target (`visibleRect` returns
+     null). The dim layer then shows a huge curved hole over the right side, which looks broken.
+   - The bar sits on top of the picker list and covers its options.
+   - The list's first visible row is clipped under the sticky "Selected: λ, μ" header. This is a product
+     issue, not a tutorial one.
+
+   Proposals:
+   - (a) No broken spotlight. When the cue target is scrolled out of its scroll container, keep the dim
+     layer, put the ring on the visible part of the container (the picker list), and show a one-line hint:
+     "Scroll up to find Littlewood–Richardson." When the target is visible again, return to the normal cue.
+     Never draw a hole from a null or partial rect. Add a test that scrolls the list away and back.
+   - (b) At step entry, scroll the option into view once. This is allowed: it is entry, not completion.
+   - (c) The bar avoids the whole picker (the step's work area). Place it to the left of the picker; this is
+     the same as batch-2 item 2's "never cover the work area".
+   - (d) Product: rows scrolled under the sticky "Selected:" header must not show through. Give the header an
+     opaque background and use `scroll-padding-top` on the list.
+   - Revised (user, 2026-12-17):
+     - Drop (b): auto-scrolling breaks "don't move things"; the tutorial teaches scrolling instead.
+     - Drop (d): a row half-hidden at the edge of a scrolled list is normal.
+     - Update (a): whenever the target option is outside the list's visible area, at entry or after the user
+       scrolls, ring the list and show "Scroll the list to find Littlewood–Richardson." (pointer-aware:
+       "Swipe the list" on touch).
+       - The list must scroll by mouse wheel, by dragging the scrollbar and by touch swipe while the guide is
+         active. Check the wheel/pointer guard.
+       - When the option becomes visible, switch to the normal cue.
+5. Guide 3/7 "Click + next to the tabs to create μ.": the step accepts right-click on empty Assets space → New
+   (batch-1 item 5), but neither the copy nor the highlight mentions it. The bar also sits over the Assets
+   empty space, which is exactly where that path happens.
+
+   Proposal:
+   - When a step accepts several paths, show the primary one and at most one alternative, both in copy and in
+     highlight.
+     - Copy, one line: "Click + next to the tabs, or right-click empty space in Assets, to create μ." On touch:
+       "Tap +, or long-press empty space in Assets, …".
+     - Highlight: the spotlight gets several holes, one per target (+ and the Assets content area), so that
+       neither looks disabled. Today it has a single box-shadow hole; switch to an SVG-mask dim layer or
+       similar with N rects. Each hole gets the same ring outline.
+     - The bar avoids all highlighted targets.
+   - Audit the other multi-path steps (open λ/μ: double-click or right-click → Open) and apply the same rule:
+     "Double-click λ, or right-click it and choose Open."
+   - Tests:
+     - both holes are visible and hit-testable;
+     - the bar does not intersect either;
+     - each path completes the step.
+6. Guide 4/7 with μ's context menu open: the bar still says "Double-click μ in Assets to open its display." and
+   also shows the blocked hint "Try the highlighted spot.". Both are wrong: the user is on a valid path
+   (right-click → Open).
+
+   Proposal:
+   - While the step's own context menu is open, the cue follows the path: the text becomes "Choose Open." and
+     the ring moves to the Open item (the existing `menuCue` pattern). Moving the ring here follows the user's
+     own action; it is not a completion move.
+   - When the menu closes, return to the step's normal cue.
+   - The right-click that opens the menu must never trigger the blocked hint. Show the hint only for genuinely
+     blocked clicks, such as Modify, Rename or Delete in that menu.
+   - Same screenshot: the sidebar shows "μ · Modify" and "λ · Modify" panels. If they came from clicking Modify
+     in the tutorial menu, that click should have been blocked (batch-1 item 5). Check it, and add a test that
+     Modify, Rename and Delete in a tutorial context menu do nothing apart from the hint.
+7. Product, not tutorial: in an empty workspace (after deleting an asset), the sidebar shows an "Assets · Input"
+   panel (the legacy asset create/edit form: Object, Name, Type, …). User: it should not exist at all.
+   - Creating already goes through the New object dialog, and editing through the per-object "· Modify"
+     panels.
+   - The panel is still wired in `math_workspace.js`: `ensureAssetsEditor()` at 831, the `prepare-create` and
+     `select-for-modify` actions at 2100–2101, the reveal at 2621, the autosave status, the conflict
+     resolution and the slot visibility at 198.
+   - Tests referencing it: `math_workspace_card_identity_test.js`, the young_lr UI test, and
+     `math_workspace_drag_regression_test.js` (protected; not editable).
+
+   Proposal:
+   - Step 1, audit: list every flow that creates, shows or relies on the Assets · Input card. For each, name
+     its replacement (New object dialog or Modify panel), or report it as having none.
+   - Step 2, remove: delete the card and its show paths. Keep the shared input-instance machinery only if
+     Modify panels use it.
+   - Tests: update card_identity and young_lr. drag_regression must be checked; it is protected, so if it
+     depends on the card, stop and report instead of editing it.
+   - It is large. It may be better as its own round or session after the tutorial batch. The user decides.
+
+## Round 10 (2026-12-17): implement batch 2, items 1–6 (item 7 is a separate later round)
+The user approved batch 2. Implement items 1–6 under "Pending requirements, batch 2", using each item's latest
+text and decisions:
+- item 1: done = a real edit;
+- item 2 + the item-3 note: the bar never covers the step's result or its work area (I6);
+- item 3: hybrid Back with snapshots, `backTo: 'start' | 'done'`;
+- item 4 (revised): the scroll-the-list cue, with no auto-scroll;
+- item 5: multi-path copy and multi-hole spotlight;
+- item 6: the menu-following cue, and blocked menu items.
+
+Do NOT touch the Assets · Input card (item 7).
+
+Order of work: 3 (Back snapshots) → 1 → 6 → 5 → 2 → 4. Keep Rounds 6–9 intact: I1–I5, the quiet Done, own
+tab, λ/μ/ν names, equivalent and touch paths, the tip after Compute.
+
+Principles doc: add these rules.
+- Back = undo to the step's start (action steps) or its completed state (editing steps).
+- Done = the user acted, not "the state differs".
+- The bar never covers the work area or the result (I6).
+- Show at most primary + 1 alternative path.
+- The cue follows the user's own valid path.
+- Never auto-scroll; teach scrolling.
+
+Tests:
+- Update the young_lr UI test (mouse and touch), the monkey test (random Back included; check I6) and the
+  input test.
+- Run `node js/math_workspace_tutorial_input_test.js` and `node --check`. Browser tests cannot run in the
+  sandbox; say so.
+
+Rules:
+- Bump the cache queries.
+- English only.
+- Don't commit.
+- Never touch archive/, ../main/recommend.html, js/math_workspace_drag_regression_test.js or AGENTS.md.
+- Never edit or overwrite an existing report.
+- Report: `.round10.report.md` (new).
+
+### Round 10 local acceptance (2026-12-17, main session)
+First local run: monkey failed on all seeds; young_lr failed 6/6. Fixes made in the main session (each small):
+- Engine (`updatePlacement`): when only the anchor moved (page scroll or reflow), the bar keeps its side and
+  offset if the shifted bar still fits and covers nothing reserved; otherwise it is placed again. Before this,
+  the reshape-done scroll (the LR panel clearing its output) flipped the bar from below the panes to above them.
+- Catalog (`addLRCue`): the LR row counts as in view when its centre is inside the list's visible part.
+  Before, a row that was 80% visible and clickable still asked the user to scroll.
+- Monkey test: after `diagrams()` (which edits and reverts each diagram) the reshape step is done (batch-2
+  item 1), so the expectation becomes `expect(1, true)`.
+- young_lr test:
+  - a reopened picker can start with LR out of view, so scroll it like a user before expecting "Tick";
+  - drag the native scrollbar with a hover and intermediate moves; the bare press/move/release did not scroll,
+    even without the tutorial.

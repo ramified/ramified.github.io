@@ -50,5 +50,29 @@ When creating or changing a workspace tutorial (`js/math_workspace_tutorial_cata
    - Next is `aria-disabled` and gives feedback before the step is done.
    - Hide user-specific UI such as Recent.
    - One-line copy.
-2. Run `node js/math_workspace_tutorial_input_test.js`, then run `node js/math_workspace_tutorial_young_lr_ui_test.js` locally 6 times in a row.
-3. Show before/after screenshots.
+   - Never do the user's work. Don't open panels, change the layout, switch views or rename objects behind
+     the user's back. At the end, the workspace must look exactly as the user built it, so that they can
+     reproduce it.
+   - Never auto-scroll. If a target is out of view, teach the user to scroll.
+   - Accept every equivalent product path: double-click, right-click → Open or New, Enter, and touch. Show the
+     primary path plus at most one alternative, in the copy and in the highlight. The cue follows the user's
+     own valid path, such as an open context menu.
+   - Every step must work by touch (iPad): no step may depend on right-click, hover or a keyboard shortcut.
+   - The bar never covers the step's target, its work area or its result.
+   - A step's copy may only name objects that exist at that point.
+   - "Done" means the user acted. It does not mean "the state differs from the start".
+   - Back is a real undo: an action step returns to its start; an editing step returns to its completed
+     state.
+   - A step belongs in the flow only if the previous step leaves a question that only this step answers.
+     Extras, such as export or layout tips, are optional and unnumbered. Teach a skill at the moment the user
+     needs it.
+   - Tutorials run in their own tab from a blank workspace. There is no save or restore.
+2. Run `node js/math_workspace_tutorial_input_test.js`, then run
+   `node js/math_workspace_tutorial_young_lr_ui_test.js` locally 6 times in a row, then run
+   `node js/math_workspace_tutorial_monkey_ui_test.js` (also with extra `--seed` values).
+3. When a browser test fails, decide whether the product is wrong or the test is. For example, the test might
+   click faster than a person: tab clicks are ignored for 500 ms after a drag. Reproduce the failure outside
+   the tutorial before you change either one.
+4. Show before/after screenshots.
+5. Process: collect the user's feedback as a list of pending requirements in the task spec, and agree the
+   approach first. Then implement the whole batch in one round, not one round per remark.
