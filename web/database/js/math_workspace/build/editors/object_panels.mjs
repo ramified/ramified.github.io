@@ -185,7 +185,10 @@ function __objectConfigure(config) {
     __editor.setCardVisible(__objectCard.dataset.workspaceCardId, true);
     __objectCard.addEventListener('click', event => {
       if (!event.target.closest('[data-shortcut-primary],button[id^="compute"]')) return;
-      queueMicrotask(() => { __objectStale = false; __editor.notifyChange({ interaction: 'object-compute' }); });
+      queueMicrotask(() => {
+        if (__objectHasResult(__objectPanel.operation)) __objectStale = false;
+        __editor.notifyChange({ interaction: 'object-compute' });
+      });
     });
   }
   __objectConfigureSpecific(config);
@@ -196,16 +199,25 @@ __editor.setAssetAdapter({
   apply: (snapshot, ref, properties, binding = {}) => {
     const find = ref => snapshot.assets.find(asset => __objectKey(asset) === __objectKey(ref));
     const objects = Object.fromEntries(Object.entries(binding.refs || { lambda: ref }).map(([role, ref]) => [role, find(ref)]));
-    __objectStale = binding.mode === 'property' && !binding.light;
     __objectProject(objects, binding);
     return true;
   },
   collect: () => __objectRows(),
   capture: () => __objectCard ? [...__objectCard.querySelectorAll('input[id],select[id],textarea[id]')].filter(control => !control.readOnly && !control.disabled).map(control => ({ id: control.id, value: control.value, checked: control.type === 'checkbox' ? control.checked : undefined })) : [],
-  result: () => __objectCard ? { text: (__objectCard.querySelector('.card-body') || __objectCard).innerText || document.getElementById(__objectPanel.marker)?.textContent || '', stale: __objectStale } : null
+  result: () => __objectCard ? { text: (__objectCard.querySelector('.card-body') || __objectCard).innerText || document.getElementById(__objectPanel.marker)?.textContent || '', stale: __objectStale, hasResult: __objectHasResult(__objectPanel.operation) } : null,
+  io: (action, value) => {
+    if (action !== 'compute-prompt' || !__objectCard) return;
+    const output = document.getElementById(__objectPanel.marker);
+    if (!output) return;
+    __objectStale = value.status === 'stale';
+    output.textContent = value.prompt;
+    return true;
+  }
 });
 `;
 export const singleObjectPanel = String.raw`
+let __youngName, __displayedYoungName;
+function __objectHasResult(operation) { return operation !== 'branching' || !!_lastBranching; }
 function __objectRows() { return { rows: isGeneralizedCanvasActive() ? generalizedCanvasRows.slice(0, generalizedCanvasActiveRows) : rowLengths(), type: isGeneralizedCanvasActive() ? 'generalized' : 'partition' }; }
 function __objectConfigureSpecific(config) {
   if (config.mode === 'property') {
@@ -238,6 +250,23 @@ function __objectConfigureSpecific(config) {
       // Breakpoints change density, not the user's grid or mathematical data.
       handleLayoutBreakpointChange=()=>resize();
       const toolbar=document.querySelector('.canvas-toolbar');
+      const shape = document.getElementById('shape-badge');
+      __youngName = document.createElement('span');
+      __youngName.dataset.youngViewName = '';
+      const equals = document.createElement('span');
+      equals.textContent = ' = ';
+      equals.style.whiteSpace = 'pre';
+      shape.before(__youngName, equals);
+      shape.parentElement.title = 'Shape';
+      const labelStyle = document.createElement('style');
+      labelStyle.textContent = '.shape-indicator { font-family: var(--ws-font-ui, inherit); font-size: var(--ws-text-sm, inherit); }\n'
+        + '[data-young-view-name] mjx-container { font-size: 100% !important; font-weight: inherit; margin: 0 !important; }';
+      toolbar.append(labelStyle);
+      const updateBadge = updateShapeBadge;
+      updateShapeBadge = function() {
+        if (isGeneralizedCanvasActive()) updateBadge();
+        else shape.textContent = '(' + rowLengths().join(',') + ')';
+      };
       const options=['showhooks','shadehooks','showcoords'].map(id=>document.getElementById(id)?.closest('label')).filter(Boolean);
       const surface=__editor.mountObjectSurfaces({content:[document.getElementById('canvas-wrap')],toolbar:[toolbar]});
       const details=document.createElement('details'),summary=document.createElement('summary'),controls=document.createElement('div');
@@ -297,7 +326,21 @@ function __objectProject(objects, binding) {
   if (binding.operation === 'branching') {
     __objectSync('br-rule', binding.rule || 'diag-gl'); onBranchingRuleChange();
     __objectSync('br-source-b', (objects.mu?.data?.rows || []).join(', ')); markBranchingStale();
-    document.getElementById('br-output').textContent = 'Inputs changed — press Compute.';
+  }
+  if (__youngName && asset) {
+    if (asset.name !== __displayedYoungName) {
+      __displayedYoungName = asset.name;
+      window.MathJax?.typesetClear?.([__youngName]);
+      const name = asset.plainName || asset.name;
+      // Use the workspace title glyph for a single Greek letter so it shares the toolbar font.
+      if (/^\p{Script=Greek}$/u.test(name) && /^(?:\\[A-Za-z]+|\p{Script=Greek})$/u.test(asset.name)) {
+        __youngName.textContent = name;
+      } else {
+        __youngName.textContent = '\\(' + asset.name + '\\)';
+        window.MathJax?.typesetPromise?.([__youngName]).catch(() => {});
+      }
+    }
+    updateShapeBadge();
   }
   if (binding.mode === 'property') refreshOpenCalculations();
 }
@@ -306,6 +349,11 @@ function __objectProject(objects, binding) {
 export const doubleObjectPanel = String.raw`
 let __lrTarget = null;
 let __powerSettings = null;
+function __objectHasResult(operation) {
+  const field = { lr: 'lastDecomposition', kostka: 'lastKostka', kronecker: 'lastKronecker', plethysm: 'lastPlethysm',
+    schur: 'lastSchurFunctor', grassmannian: 'lastGrassmannian', polynomials: 'lastSymmetricPolynomial' }[operation];
+  return !field || !!state[field] && (operation !== 'polynomials' || !state[field].failed);
+}
 const __renderPlethysmDecomposition = renderCoefficientDecomposition;
 renderCoefficientDecomposition = function(outputId, left, terms, options) {
   if(outputId==='plethysm-out' && __powerSettings && __powerSettings.mode!=='advanced') left=(__powerSettings.mode==='symmetric'?'Sym':'∧')+'<sup>'+__powerSettings.degree+'</sup>(S<sub>'+partitionToString(state.mu.rows)+'</sub>)';
@@ -396,9 +444,6 @@ function __objectProject(objects, binding) {
     __objectSync(slot + '-partition', partitions[index].join(', '));
   });
   if (binding.mode === 'property') {
-    for (const id of ['schur-out','kostka-out','kronecker-out','plethysm-out','schur-functor-out','grassmannian-out']) {
-      const output = $(id); output.textContent = 'Inputs changed — press Compute.';
-    }
     updateStats({ force: true }); updateInvariants(); renderSymmetricPolynomialProduct();
     if (binding.operation === 'slice') {
       updateSliceCard();

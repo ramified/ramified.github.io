@@ -314,9 +314,15 @@ async function build(){
   output.set(bundle,'if(!globalThis.MathWorkspaceSheafModel){'+modelCode+'}\n'+result.outputFiles[0].text);
   const htmlFile='math_workspace.html';
   const html=await fs.readFile(path.join(root,htmlFile),'utf8');
+  const pageScriptUrl = (file, previous) => {
+    const url = scriptUrl(file, output.get(file));
+    const version = previous.match(/\?v=([^&]+)&(?:amp;)?build=/)?.[1];
+    const separator = file === manifest ? '&amp;' : '&';
+    return version ? `${file}?v=${version}${separator}build=${url.split('?v=')[1]}` : url;
+  };
   const nextHtml=html
-    .replace(/js\/math_workspace_native_editors_v8\.js(?:\?[^" ]*)?/g,scriptUrl(bundle,output.get(bundle)))
-    .replace(/js\/math_workspace_native_manifest\.js(?:\?[^" ]*)?/g,scriptUrl(manifest,output.get(manifest)));
+    .replace(/js\/math_workspace_native_editors_v8\.js(?:\?[^" ]*)?/g, previous => pageScriptUrl(bundle, previous))
+    .replace(/js\/math_workspace_native_manifest\.js(?:\?[^" ]*)?/g, previous => pageScriptUrl(manifest, previous));
   output.set(htmlFile,nextHtml);
   for(const [file,contents] of output){
     const destination=path.join(root,file);

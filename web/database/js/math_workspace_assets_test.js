@@ -9,7 +9,8 @@ const html = fs.readFileSync(path.join(root, 'math_workspace.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'css', 'math_workspace.css'), 'utf8');
 const historicalSheafSource = fs.readFileSync(path.join(__dirname, 'sheaf_complex_calculator.js'), 'utf8');
 const nativeBundle = fs.readFileSync(path.join(__dirname, 'math_workspace_native_editors_v8.js'));
-const nativeBuilder = fs.readFileSync(path.join(root, 'archive/math_workspace_version1', 'js', 'math_workspace', 'build.mjs'), 'utf8');
+const nativeBuildRoot = path.join(__dirname, 'math_workspace', 'build');
+const nativeBuilder = fs.readFileSync(path.join(nativeBuildRoot, 'build.mjs'), 'utf8');
 const calculatorPages = [
   'young_diagrams.html',
   'double_young_diagram.html',
@@ -560,7 +561,7 @@ assert(!api.assetsCardState.slots.has('input'), 'the targetless Input slot has b
 assert(source.includes('function createDefaultAsset'), 'New Assets commands must create a visible default object immediately');
 assert(source.includes('function uniqueDefaultAssetName'), 'default Assets must retain globally unique names');
 assert(source.includes('promoteInspectorCard'), 'requested Assets editing and property cards must lead the Inspector');
-assert(source.includes('panelCatalog.suggest(selected.map(assetKey)'), 'Add panel must derive its options from selected mathematical assets');
+assert(source.includes('selectedKeys = selected.map(assetKey)') && source.includes('panelCatalog.suggest(selectedKeys'), 'Add panel must derive its options from selected mathematical assets');
 assert(source.includes('More inputs needed') && source.includes('Existing panels ('), 'partial suggestions and existing panels must remain accessible');
 assert(!source.includes('cardPickerSourceId'), 'Add panel must not require a separate source selector');
 assert(source.includes('installWorkspaceOwnedCardChrome'), 'Assets-owned cards must receive the standard calculator-card header controls');
@@ -606,15 +607,16 @@ assert(nativeBundle.includes(Buffer.from('prioritizeCard')), 'native property ca
 assert(!nativeBundle.includes(Buffer.from('workspace-view-area')), 'native calculators must not wrap main canvases in a workspace view area');
 assert(!nativeBundle.includes(Buffer.from('workspace-view-heading')), 'native calculators must not add a duplicate Main canvas heading');
 assert(!nativeBundle.includes(Buffer.from('--workspace-inspector-offset')), 'native calculators must not use a coordinate-based Inspector portal');
-assert(fs.readFileSync(path.join(root,'archive/math_workspace_version1/js/math_workspace/editors/dock.mjs'),'utf8').includes("body.querySelectorAll('footer')"), 'native calculators must remove standalone footer chrome inside the workspace');
+assert(fs.readFileSync(path.join(nativeBuildRoot, 'editors', 'dock.mjs'), 'utf8').includes("body.querySelectorAll('footer')"), 'native calculators must remove standalone footer chrome inside the workspace');
 assert(nativeBundle.includes(Buffer.from(':host{display:block;min-width:0;height:100%;overflow:hidden;isolation:isolate}')), 'native calculator hosts must fill their allocated workspace height');
 assert(nativeBundle.includes(Buffer.from('[id$="-wide-host"]:not(:has(.card)){display:none!important}')), 'empty wide-card hosts must not reserve native canvas space');
 assert(nativeBundle.includes(Buffer.from('.workspace-editor-layout .workspace-view-card{min-width:0;width:100%;height:100%')), 'nested calculator canvas panels must fill their allocated workspace height');
-assert(/math_workspace_native_editors_v8\.js\?v=[a-f0-9]{16}/.test(html), 'native editor cache query must be derived from the reproducible bundle hash');
+const bundleHash = require('node:crypto').createHash('sha256').update(nativeBundle.toString('utf8').replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
+assert.match(html, new RegExp(`math_workspace_native_editors_v8\\.js\\?v=(?:${bundleHash}|[^"&]+&build=${bundleHash})"`), 'native editor cache query must include the reproducible bundle hash');
 assert(/css\/math_workspace\.css\?v=\d{8}-[\w-]+/.test(html), 'workspace stylesheet must have a versioned cache query');
 assert(/js\/math_workspace\.js\?v=\d{8}-[\w-]+/.test(html), 'workspace controller changes need a versioned cache query');
 assert(html.includes('js/calculator_cards.js?v=20260903-1'), 'workspace-owned Assets cards must reuse the shared calculator card chrome');
-assert(nativeBuilder.includes('math_workspace_native_editors_v8.js') && nativeBuilder.includes('Stale live native editor bundle'), 'the source builder must publish and verify the live runtime');
+assert(nativeBuilder.includes('math_workspace_native_editors_v8.js') && nativeBuilder.includes('Stale native editor output'), 'the source builder must publish and verify the live runtime');
 assert(!source.includes("closeCardPicker(); const picker = assetState.referencePicker"), 'native source selection must not be closed by the global outside-pointer handler');
 assert(html.includes('id="workspace-io-head"') && html.includes('drag-handle'), 'Assets Import / Export must expose the same drag grip as other cards');
 ['young', 'double-young', 'slice', 'dynkin', 'strand', 'matrix', 'complex', 'mosaic', 'category', 'ramification'].forEach((nativeId) => {

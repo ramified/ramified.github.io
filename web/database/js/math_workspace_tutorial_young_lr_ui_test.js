@@ -17,6 +17,9 @@ async function run() {
   const note = '#workspace-tutorial-note';
   const guide = '#workspace-tutorial-guide';
   const nextButton = `${guide} .workspace-tutorial-actions button:nth-child(2)`;
+  const detourText = 'Sneaky! 🕵️ We locked this menu before you got here — tap outside to back out.';
+  const assetsView = '.workspace-assets-view';
+  const assetsBackground = '[data-assets-content]';
   const tile = key => `[data-asset-key="${key}"]`;
   const exportTab = '[data-workspace-io-tab="export"]';
   const importTab = '[data-workspace-io-tab="import"]';
@@ -124,7 +127,8 @@ async function run() {
             pointerEvents: getComputedStyle(ring).pointerEvents,
             dim: getComputedStyle(document.querySelector('.workspace-tutorial-dim > rect')).fill,
             transition: getComputedStyle(ring).transitionProperty,
-            side: bar.dataset.side, arrow: getComputedStyle(bar, '::before').content };
+            side: bar.dataset.side, arrow: getComputedStyle(bar, '::before').content,
+            tabs: document.querySelector('#workspace-canvas-tabs')?.getBoundingClientRect().toJSON() };
         });
         observed = { frame };
         if (!frame || frame.step !== step || !message.test(frame.text) || !frame.ring) return false;
@@ -136,6 +140,7 @@ async function run() {
         assert.match(frame.dim, /rgba\(0, 0, 0, 0\.45\)/);
         assert.equal(frame.transition, 'none');
         const { bar, ring } = frame;
+        if (frame.tabs?.height && overlaps(bar, frame.tabs)) return false;
         if (selector === nextButton) {
           return ring.left <= rect.left && ring.right >= rect.right && ring.top <= rect.top && ring.bottom >= rect.bottom;
         }
@@ -310,6 +315,7 @@ async function run() {
     assert.deepEqual(await tutorialStorageKeys(), []);
 
     const youngChoice = '#workspace-create-dialog [data-create-group] [data-create-kind="young"]';
+    const typeGrid = '#workspace-create-dialog[open] .workspace-create-results';
     const diagramCanvas = '#yd-canvas';
     const canvasPanes = '#workspace-canvas-panes';
     const lr = '#workspace-card-options > label:has(input[data-panel-type="lr"])';
@@ -324,6 +330,20 @@ async function run() {
       .every(edge => Math.abs(before[edge] - after[edge] - (edge === 'left' || edge === 'right' ? pane[0] : pane[1])) <= 1);
     const paneShift = (before, after) => [before.pane.left - after.pane.left, before.pane.top - after.pane.top];
     const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    function unmasked(selector, shadow, panel) {
+      return read((selector, shadow, type) => {
+        const editor = MathWorkspaceTutorialAPI.panels().find(panel => panel.definition.id === type)?.propertyRenderer?.editor;
+        const bounds = (shadow ? editor[shadow] : document).querySelector(selector).getBoundingClientRect();
+        const left = Math.max(bounds.left, 0), top = Math.max(bounds.top, 0);
+        const right = Math.min(bounds.right, innerWidth), bottom = Math.min(bounds.bottom, innerHeight);
+        return right > left && bottom > top && [...document.querySelectorAll('#workspace-tutorial-mask rect[fill="black"]')].some(hole => {
+          const x = hole.x.baseVal.value, y = hole.y.baseVal.value;
+          return x <= left + 1 && y <= top + 1 && x + hole.width.baseVal.value >= right - 1
+            && y + hole.height.baseVal.value >= bottom - 1;
+        });
+      }, selector, shadow, panel);
+    }
+    const pickerClosed = () => read(() => document.querySelector('#workspace-card-picker').hidden);
     const diagramKeys = () => read(() => MathWorkspaceTutorialAPI.snapshot().assets
       .filter(asset => asset.kind === 'young').map(MathWorkspaceTutorialAPI.assetKey));
     const diagramRows = key => read(key => MathWorkspaceTutorialAPI.snapshot().assets
@@ -334,6 +354,28 @@ async function run() {
 
     async function guideAction(label) {
       await click(`${guide} button`, { label });
+    }
+
+    async function checkCreateOverlay() {
+      for (const width of [1400, 1140]) {
+        await client.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        await navigate(workspace, () => !!window.MathWorkspaceTutorialAPI);
+        const opener = '[data-assets-create]';
+        await click(opener);
+        await waitFor(() => target(typeGrid), 5000, 'ordinary create dialog');
+        const original = await target(typeGrid);
+        await key('Escape', 'Escape', 27);
+        await waitFor(async () => !(await target(typeGrid)));
+        await read(() => MathWorkspaceTutorials.start('young-lr', 'guide'));
+        await cue(1, /Click New object/, assetsView);
+        await click(opener);
+        await waitFor(() => read(() => document.querySelector('#workspace-create-dialog[open]')
+          ?.contains(document.getElementById('workspace-tutorial-guide'))), 5000, 'guide in modal top layer');
+        assert.deepEqual(await target(typeGrid), original, `the ${width}×900 type grid keeps its bounds`);
+        assert(!overlaps(await target(guide), original), `the ${width}×900 guide clears the grid and its scrollbar`);
+        await guideAction('×');
+      }
+      await client.send('Emulation.clearDeviceMetricsOverride');
     }
 
     async function undo(step, checkpoint, done) {
@@ -393,13 +435,125 @@ async function run() {
     const openAssetItem = `${menuButton}:first-child`;
     const newAssetItem = `${menuButton}:first-of-type`;
     const tab = panel => `[data-canvas-tab="${panel}"]`;
+    const rightClickAssets = () => click(assetsBackground, { button: 'right', fractions: [0.5, 0.8] });
+    const noCreateLayer = () => read(() => !document.querySelector(
+      '#workspace-assets-context-menu:not([hidden]), #workspace-create-dialog[open]'));
+    const escape = () => key('Escape', 'Escape', 27);
+
+    const createGeometry = () => read(guide => ({
+      bar: document.querySelector(guide).getBoundingClientRect().toJSON(),
+      rings: [...document.querySelectorAll('.workspace-tutorial-ring:not([hidden])')]
+        .map(ring => ring.getBoundingClientRect().toJSON()),
+      holes: [...document.querySelectorAll('#workspace-tutorial-mask rect[fill="black"]')]
+        .map(hole => ['x', 'y', 'width', 'height'].map(attribute => Number(hole.getAttribute(attribute))))
+    }), guide);
+
+    async function assertAboveSpotlight(selector, action) {
+      assert.deepEqual(await read((selector, action) => {
+        const surface = document.querySelector(selector);
+        const rect = surface.getBoundingClientRect();
+        const layers = document.querySelectorAll('.workspace-tutorial-dim, .workspace-tutorial-ring:not([hidden])');
+        const zIndex = node => Number(getComputedStyle(node).zIndex);
+        const target = action && document.querySelector(action);
+        return {
+          cornerHit: surface.contains(document.elementFromPoint(rect.left + 5, rect.top + 5)),
+          // The mask and rings are pointer-transparent, so hit-testing alone cannot catch reversed paint order.
+          aboveSpotlight: [...layers].every(layer => zIndex(surface) > zIndex(layer)),
+          actionOutlined: !action || surface.contains(target) && target.hasAttribute('data-tutorial-target')
+            && getComputedStyle(target).outlineStyle === 'solid'
+        };
+      }, selector, action), { cornerHit: true, aboveSpotlight: true, actionOutlined: true },
+      `${selector} is above the spotlight and keeps its action cue visible`);
+    }
+
+    async function checkCompletedCreate(step, { beforeCreate, newObjectRect }) {
+      await cue(step, /^Nice.*press Next/i, assetsView);
+      assert(await unmasked(assetsView), `step ${step} keeps all of Assets lit`);
+      assert.equal(await read(next => document.querySelector(next).hasAttribute('data-tutorial-target'), nextButton), true);
+      const progress = await guideProgress();
+      const done = await createGeometry();
+      const { bar, rings, holes } = beforeCreate;
+      const plus = '[data-workspace-add-tab]';
+      const firstAssetsOutline = step === 3 ? 1 : 0;
+      assert.deepEqual(done, { bar, rings: rings.slice(firstAssetsOutline), holes: holes.slice(firstAssetsOutline) },
+        `step ${step} keeps the guide bar and Assets spotlight on completion`);
+      if (step === 3) assert(!(await unmasked(plus)), 'the + spotlight disappears after μ is created');
+      const assetState = () => read(() => ({
+        assets: MathWorkspaceTutorialAPI.snapshot().assets, selected: MathWorkspaceTutorialAPI.selected()
+      }));
+      const created = await assetState();
+      if (newObjectRect) {
+        assert(!(await target('[data-assets-create]')), 'the empty-state New object button is gone');
+        await pointer(newObjectRect.x + newObjectRect.width / 2, newObjectRect.y + newObjectRect.height / 2);
+        assert.equal(await blockedHint(), 'Press Next to continue.');
+        assert(await noCreateLayer(), 'the former New object hit area cannot reopen creation');
+      }
+      await click(plus);
+      assert.equal(await blockedHint(), 'Press Next to continue.');
+      assert(await noCreateLayer(), `step ${step} blocks + after creation`);
+
+      const lockedMenu = '#workspace-assets-context-menu[data-tutorial-menu="locked"]:not([hidden])';
+      async function openDetour() {
+        await rightClickAssets();
+        await waitFor(async () => (await guideProgress())?.[2] === detourText, 5000, 'locked menu copy');
+        assert.deepEqual(await guideProgress(), [step, false, detourText]);
+        assert.deepEqual(await createGeometry(), done, `step ${step} keeps the guide and spotlight with the menu open`);
+        await assertAboveSpotlight(lockedMenu);
+        assert.equal(await read(selector => {
+          const buttons = [...document.querySelectorAll(`${selector} button`)];
+          return buttons.length > 4 && buttons.every(button => button.disabled);
+        }, lockedMenu), true, 'all visible and nested actions are disabled');
+        assert.deepEqual(await read(selector => [...document.querySelectorAll(`${selector} .workspace-assets-menu-arrow`)]
+          .map(arrow => {
+            const label = getComputedStyle(arrow.parentElement);
+            const style = getComputedStyle(arrow);
+            return [arrow.parentElement.firstChild.textContent, style.color === label.color, style.opacity];
+          }), lockedMenu), [['View', true, '1'], ['Sort by', true, '1']], 'disabled arrows inherit the disabled label colour');
+      }
+      async function checkDismissed() {
+        await waitFor(noCreateLayer, 5000, 'only the menu closes');
+        await waitForNext(step, false);
+        assert.deepEqual(await guideProgress(), progress);
+        assert.deepEqual(await createGeometry(), done, `step ${step} keeps the guide and spotlight after dismissal`);
+        assert.deepEqual(await assetState(), created);
+      }
+      await openDetour();
+      const newItem = await read(selector => [...document.querySelectorAll(`${selector} > button`)]
+        .find(button => button.textContent === 'New…').getBoundingClientRect().toJSON(), lockedMenu);
+      await pointer(newItem.x + newItem.width / 2, newItem.y + newItem.height / 2);
+      assert(await target(lockedMenu), 'clicking a disabled item leaves the menu open');
+      assert.equal(await read(() => !!document.querySelector('#workspace-create-dialog[open]')), false);
+      assert.deepEqual(await assetState(), created);
+
+      const outside = await settledTarget(plus, undefined, undefined, [0.5, 0.5]);
+      assert(outside, 'the outside press can reach +');
+      if (step === 1) {
+        await dispatchTouch('touchStart', outside);
+        await dispatchTouch('touchEnd');
+      } else {
+        await pointer(outside.x, outside.y);
+      }
+      await checkDismissed();
+      await openDetour();
+      await escape();
+      await checkDismissed();
+      await openDetour();
+      await click(nextButton);
+      await waitFor(async () => (await guideProgress())?.[0] === step + 1, 5000, 'Next advances from the locked menu');
+      assert(await noCreateLayer());
+      assert.deepEqual(await assetState(), created);
+    }
 
     async function create(step, viaContext = false) {
       const first = step === 1;
       const opener = first ? '[data-assets-create]' : '[data-workspace-add-tab]';
       const alternative = touch ? 'long-press' : 'right-click';
       await cue(step, first ? /^(Click|Tap) New object.*choose Young for λ\.$/
-        : new RegExp(`^(Click|Tap) \\+ next to the tabs, or ${alternative} empty space in Assets, to create μ\\.$`), opener);
+        : new RegExp(`^(Click|Tap) \\+ next to the tabs, or ${alternative} empty space in Assets, to create μ\\.$`),
+        first ? assetsView : opener);
+      // The modal has its own cue. Compare the workspace at its last cue before opening the create path.
+      const beforeCreate = await createGeometry();
+      const newObjectRect = first ? await target(opener) : undefined;
       if (!first) {
         assert.equal(await read(() => document.querySelectorAll('#workspace-tutorial-mask rect[fill="black"]').length), 2);
         assert.equal(await read(opener => [document.querySelector(opener), document.querySelector('[data-assets-content]')]
@@ -434,10 +588,13 @@ async function run() {
         const tile = document.querySelector(youngChoice).closest('.workspace-create-tile').getBoundingClientRect();
         return bar.right <= tile.left || bar.left >= tile.right || bar.bottom <= tile.top || bar.top >= tile.bottom;
       }, guide, youngChoice), true, 'the bar leaves the highlighted grid tile uncovered');
+      assert(!overlaps((await guideRects()).bar, await target('#workspace-create-dialog .workspace-create-results')),
+        'the bar leaves the full type grid uncovered');
       await click(youngChoice);
       await waitForNext(step, false);
       const resultTile = await target(tile((await diagramKeys())[first ? 0 : 1]));
       assert(resultTile && !overlaps((await guideRects()).bar, resultTile), 'the new tile stays outside the bar');
+      return { beforeCreate, newObjectRect };
     }
 
     async function openDraw(step, assetKey, via = 'double') {
@@ -451,9 +608,7 @@ async function run() {
         await click(selector, touch ? { hold: 650 } : { button: 'right' });
         await cue(step, /^Choose Open\.$/, openAssetItem);
         assert.equal(await blockedHint(), '', 'opening a valid menu does not trigger a blocked hint');
-        assert(await read(() => Number(getComputedStyle(document.querySelector('#workspace-tutorial-ring')).zIndex)
-          > Number(getComputedStyle(document.querySelector('#workspace-assets-context-menu')).zIndex)),
-        'the Open ring is visible above the raised menu');
+        await assertAboveSpotlight('#workspace-assets-context-menu', openAssetItem);
         for (const label of ['Modify', 'Rename', 'Delete']) {
           await click(menuButton, { label });
           assert.equal(await blockedHint(), 'Try the highlighted spot.');
@@ -490,10 +645,25 @@ async function run() {
 
     async function splitTip(lambdaView, muView, useTip) {
       const lambda = tab(lambdaView), mu = tab(muView);
+      const positions = () => read((lambda, mu) => [lambda, mu].map(tab => document.querySelector(tab).dataset.shownIn || ''),
+        lambda, mu);
       await cue('tip', /^Drag the λ tab onto the left pane to see both shapes beside the result\.$/, lambda);
       const equation = await resultEquation();
       assert.equal(await computationStatus(), 'current', 'the tip starts with a computed result');
+      await waitFor(() => unmasked('#workspace-canvas-pane-primary'), 5000, 'unmasked left drop pane in the tip');
+      await waitFor(() => unmasked('#schur-out', 'inspectorShadow', 'lr'), 5000, 'unmasked LR result in the tip');
       if (useTip) {
+        assert.deepEqual(await positions(), ['', 'secondary']);
+      }
+      if (useTip === 'click') {
+        // A plain tab click shows the tab in the focused pane, the same as outside
+        // the tutorial (see the normal-tab check). The user last worked in Assets,
+        // so λ lands on the left and the tip is done without a drag.
+        await click(lambda);
+        await cue('tip', /^Nice — both at once!$/, lambda);
+        assert.deepEqual(await positions(), ['primary', 'secondary'], 'a plain click shows λ in the focused left pane');
+        assert.equal(await resultEquation(), equation, 'clicking the tab preserves the equation');
+      } else if (useTip) {
         const start = await waitFor(() => settledTarget(lambda, undefined, undefined, [0.5, 0.5]));
         const end = await read(() => {
           const pane = document.querySelector('#workspace-canvas-pane-primary');
@@ -515,8 +685,7 @@ async function run() {
           await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
         }
         await cue('tip', /^Nice — both at once!$/, lambda);
-        assert.deepEqual(await read((lambda, mu) => [lambda, mu].map(tab => document.querySelector(tab).dataset.shownIn),
-          lambda, mu), ['primary', 'secondary']);
+        assert.deepEqual(await positions(), ['primary', 'secondary']);
         assert.equal(await computationStatus(), 'current', 'dragging the tab keeps the LR result current');
         assert.equal(await resultEquation(), equation, 'dragging the tab preserves the equation');
       }
@@ -524,7 +693,9 @@ async function run() {
     }
 
     async function selectOperands(lambda, mu) {
-      await cue(5, /first diagram/, lambda);
+      await cue(5, /^(Click|Tap) λ to select it\.$/, lambda);
+      const { bar: initialBar } = await guideRects();
+      assert(await unmasked('.workspace-assets-view'), 'step 5 unmasks the full Assets panel');
       await click(lambda);
       if (touch) {
         await cue(5, /Long-press λ/, lambda);
@@ -541,6 +712,15 @@ async function run() {
         await click(mu);
       } else {
         await cue(5, /Ctrl\/Cmd-click or Shift-click/, mu);
+        const before = await guideRects();
+        assert(samePosition(initialBar, before.bar), 'moving the cue from λ to μ keeps the bar in place');
+        assert.equal(await blockedHint(), '');
+        await click(mu);
+        await cue(5, /Ctrl\/Cmd-click or Shift-click/, mu);
+        assert.equal(await blockedHint(), 'Hold Ctrl/Cmd or Shift while clicking μ.');
+        assert.equal(await read(lambda => document.querySelector(lambda).ariaSelected, lambda), 'true');
+        assert.equal(await read(mu => document.querySelector(mu).ariaSelected, mu), 'false');
+        assert(samePosition(before.bar, (await guideRects()).bar), 'the triggered hint keeps the bar in place');
         await click(mu, { modifiers: 2 });
       }
       await nextStep(5);
@@ -580,6 +760,7 @@ async function run() {
         await new Promise(resolve => setTimeout(resolve, 300));
       }
       await cue(6, /Tick Littlewood–Richardson/, lr);
+      await assertAboveSpotlight('#workspace-card-picker', lr);
     }
 
     async function scrollLRPicker() {
@@ -653,6 +834,7 @@ async function run() {
       assert.equal(await read(guide => document.querySelector(`${guide} [aria-live] strong`)?.textContent, guide), 'Next');
       assert.equal(await computationStatus(), 'current');
       assert(!overlaps((await guideRects()).bar, await target('#schur-out', 'inspectorShadow', 'lr')));
+      await waitFor(() => unmasked('#schur-out', 'inspectorShadow', 'lr'), 5000, 'unmasked LR result after Compute');
       assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-note')), false);
       await guideAction('Next');
     }
@@ -830,14 +1012,40 @@ async function run() {
     assert.equal(await computationStatus(), 'current');
 
     await read((key, value) => localStorage.setItem(key, value), createPreferencesKey, createPreferences);
+    await checkCreateOverlay();
+    const normalTabs = await read(() => {
+      const api = MathWorkspaceTutorialAPI;
+      const add = name => api.openPanel('young-view', api.assetKey(api.create('young', name, { rows: [1] })), 'main');
+      const lambda = add('NormalLambda'), mu = add('NormalMu');
+      MathWorkspaceAssetsTest.selectCanvasTab('assets');
+      MathWorkspaceAssetsTest.setSplitView(true);
+      document.querySelector('#workspace-canvas-pane-secondary').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      MathWorkspaceAssetsTest.selectCanvasTab(mu.id);
+      return [lambda.id, mu.id];
+    });
+    await click(tab(normalTabs[0]));
+    assert.deepEqual(await read(ids => ids.map(id => document.querySelector(`[data-canvas-tab="${id}"]`).dataset.shownIn || ''),
+      normalTabs), ['secondary', ''], 'a plain click outside the tutorial replaces the focused right tab');
     await navigate(workspace, () => !!window.MathWorkspaceTutorialAPI);
+    const productNewItem = '#workspace-assets-context-menu:not([hidden]) > button';
+    await rightClickAssets();
+    await click(tab('assets'));
+    assert(await noCreateLayer(), 'outside press dismisses the product menu');
+    await rightClickAssets();
+    await escape();
+    assert(await noCreateLayer(), 'Escape dismisses the product menu');
+    await rightClickAssets();
+    await click(productNewItem, { label: 'New…' });
+    await waitFor(() => target('#workspace-create-dialog[open]'));
+    await escape();
+    await waitFor(noCreateLayer, 5000, 'Escape dismisses the product create dialog');
     // The tab handlers attach after load; make sure the precondition (Import selected) really holds.
     await waitFor(async () => {
       await click(importTab);
       return await read(() => document.querySelector('[data-workspace-io-tab="import"]').ariaSelected === 'true');
     }, 5000, 'Import tab selected before the guide');
     await read(() => MathWorkspaceTutorials.start('young-lr', 'guide'));
-    await cue(1, /Click New object/, '[data-assets-create]');
+    await cue(1, /Click New object/, assetsView);
     await assertGuideBar(1, 7);
     await waitForNext(1, true);
     await click(nextButton);
@@ -848,17 +1056,28 @@ async function run() {
     await key('Enter', 'Enter', 13, 0, '\r');
     assert.deepEqual((await guideProgress()).slice(0, 2), [1, true]);
     assert.equal(await blockedHint(), 'Create the λ diagram first.');
-    await click(importTab);
-    const canvas = await target('[data-assets-content]');
+    const canvas = await target(assetsBackground);
     await pointer(canvas.left + 24, canvas.top + 24);
+    assert.match(await blockedHint(), /^Click New object/);
+    await click(importTab);
     await click(importTab, { button: 'right' });
     assert.deepEqual(await read(() => [document.querySelector('[data-workspace-io-tab="export"]').ariaSelected,
       document.querySelector('#workspace-tutorial-guide').dataset.step,
       !!document.querySelector('dialog[open], #workspace-assets-context-menu:not([hidden])'),
       document.querySelector('#workspace-tutorial-guide [role="status"]').textContent]),
     ['true', '1', false, 'Try the highlighted spot.']);
-    await create(1);
-    await nextStep(1);
+    await rightClickAssets();
+    await cue(1, /^Click New, then choose Young for λ\.$/, newAssetItem);
+    await click('[data-assets-create]');
+    await cue(1, /^Click New object.*choose Young for λ\.$/, assetsView);
+    assert(await noCreateLayer(), 'outside press dismisses the menu without activating New object');
+    assert.deepEqual(await diagramKeys(), []);
+    await rightClickAssets();
+    await cue(1, /^Click New, then choose Young for λ\.$/, newAssetItem);
+    await escape();
+    await cue(1, /^Click New object.*choose Young for λ\.$/, assetsView);
+    assert(await noCreateLayer(), 'Escape closes the context menu and returns to the create cue');
+    await checkCompletedCreate(1, await create(1));
     const [lambdaKey] = await diagramKeys();
     const lambda = tile(lambdaKey);
     const lambdaView = await openDraw(2, lambdaKey, 'context');
@@ -907,8 +1126,7 @@ async function run() {
     assert.deepEqual(await diagramRows(lambdaKey), [3, 1]);
     await nextStep(2, true);
 
-    await create(3, true);
-    await nextStep(3);
+    await checkCompletedCreate(3, await create(3, true));
     const [, muKey] = await diagramKeys();
     const mu = tile(muKey);
     const muView = await openDraw(4, muKey, 'enter');
@@ -926,9 +1144,8 @@ async function run() {
       return [heading.textContent, row.textContent.includes('Needs:')];
     }, lr), ['Properties', false]);
     await click(lr);
+    assert(await pickerClosed(), 'ticking LR closes Add panel');
     await nextStep(6, true);
-    await cue(7, /Close Add panel/, '#workspace-add-card');
-    await click('#workspace-add-card');
     const latePanel = await read(() => MathWorkspaceTutorialAPI.openPanel('statistics').id);
     const lrHead = '[data-panel-type="lr"] > .card-head';
     await read(selector => document.querySelector(selector).closest('.card').classList.add('collapsed'), lrHead);
@@ -938,9 +1155,9 @@ async function run() {
       const panel = MathWorkspaceTutorialAPI.panels().find(item => item.definition.id === 'lr');
       return [panel.computation.status, panel.propertyRenderer.editor.inspectorShadow.getElementById('fixed-rank-mode').checked,
         panel.node.querySelector('[data-object-reference="lie"]').checkVisibility()];
-    }), ['stale', false, false]);
+    }), ['uncomputed', false, false]);
     await computeGuideResult();
-    await splitTip(lambdaView, muView, true);
+    await splitTip(lambdaView, muView, 'click');
     const guided = await result({ guided: true });
     assert.deepEqual(guided.names, ['\\lambda', '\\mu']);
     assert.deepEqual(guided.tabs, ['Assets', 'λ · Young diagram', 'μ · Young diagram']);
@@ -955,7 +1172,7 @@ async function run() {
     await read(id => MathWorkspaceObjectPanels.setVisible(id, false), latePanel);
     await click('#workspace-add-card', { scroll: true });
     assert.equal(await read(() => !!document.querySelector('#workspace-card-options [data-panel-type="young-input"]')), false);
-    await click('.workspace-existing-panels > summary', { scroll: true });
+    await click('.workspace-existing-panels:not([data-individual-properties]) > summary', { scroll: true });
     await click(`.workspace-existing-panels [data-card-key="${latePanel}"]`, { scroll: true });
     assert.equal(await read(id => MathWorkspaceObjectPanels.panels.get(id).node.checkVisibility(), latePanel), true);
     await click('#workspace-add-card', { scroll: true });
@@ -984,7 +1201,8 @@ async function run() {
     assert.deepEqual(await read(() => [lrPanel().computation.settings.fixedRank, lrPanel().computation.status,
       lrLie().checkVisibility(), lrPanel().message.textContent]), [true, 'missing', true, 'Required inputs: Lie type']);
     await read(() => lrPanel().lrModeButtons[0][0].click());
-    assert.deepEqual(await read(() => [lrPanel().computation.status, lrLie().checkVisibility()]), ['stale', false]);
+    assert.deepEqual(await read(() => [lrPanel().computation.status, lrLie().checkVisibility()]), ['stale', false],
+      'returning from missing Fixed rank inputs still requires Compute after the earlier successful result');
     await read(() => lrControl('fixed-rank-mode').click());
     const lieKey = await read(() => {
       const api = MathWorkspaceTutorialAPI;
@@ -992,7 +1210,7 @@ async function run() {
       bindLRLie(key);
       return key;
     });
-    assert.equal(await read(() => lrPanel().computation.status), 'stale');
+    assert.equal(await read(() => lrPanel().computation.status), 'stale', 'binding the Lie type changes the previously computed inputs');
     await read(() => lrControl('compute-schur').click());
     assert.equal(await read(() => lrPanel().computation.status), 'current');
     assert.match(await read(() => lrControl('schur-out').querySelector('.decomp-formula').textContent), /B.?3/);
@@ -1008,11 +1226,13 @@ async function run() {
         const panels = MathWorkspaceObjectPanels, backup = panels.exportText('workspace');
         const saved = JSON.parse(backup).panels.find(panel => panel.type === 'lr');
         await panels.importText('workspace', backup);
-        return saved.computation.settings.fixedRank;
+        return [saved.computation.settings.fixedRank, saved.computation.status];
       });
-      assert.equal(backedUpMode, fixedRank);
+      assert.deepEqual(backedUpMode, [fixedRank, fixedRank ? 'stale' : 'current']);
       assert.deepEqual(await read(() => [lrPanel().computation.settings.fixedRank, lrControl('fixed-rank-mode').checked,
-        lrLie().checkVisibility(), lrLie().value]), [fixedRank, fixedRank, fixedRank, lieKey]);
+        lrLie().checkVisibility(), lrLie().value, lrPanel().computation.status,
+        !!lrControl('schur-out').querySelector('.decomp-formula')]),
+      [fixedRank, fixedRank, fixedRank, lieKey, fixedRank ? 'stale' : 'current', !fixedRank]);
     }
     await roundTrip(false);
     await read(() => lrControl('fixed-rank-mode').click());
@@ -1044,9 +1264,11 @@ async function run() {
     await nextStep(3);
     const [, alternateMu] = await diagramKeys();
     await undo(3, afterLambda, false);
+    await cue(3, /\+ next to the tabs/, '[data-workspace-add-tab]');
+    assert(await unmasked('[data-workspace-add-tab]'), 'Back to step 3 restores the + ring and mask hole');
     await undo(2, afterLambda, true);
     await nextStep(2);
-    await create(3);
+    await create(3, true);
     await nextStep(3);
     const alternateMuView = await openDraw(4, alternateMu);
     await clickCell(alternateMuView, 1, 2);
@@ -1056,20 +1278,18 @@ async function run() {
     const beforeLR = await workspaceCheckpoint();
     await openLRPicker(true);
     await click(lr);
+    assert(await pickerClosed());
     await nextStep(6, true);
     const beforeCompute = await workspaceCheckpoint();
-    await cue(7, /Close Add panel/, '#workspace-add-card');
-    await click('#workspace-add-card');
     await computeGuideResult();
     await undo(7, beforeCompute, false);
-    await cue(7, /Close Add panel/, '#workspace-add-card');
-    await click('#workspace-add-card');
+    assert(await pickerClosed(), 'Back returns to Compute with Add panel closed');
     await computeGuideResult();
     await splitTip(alternateLambdaView, alternateMuView, false);
     await result({ guided: true, rows: [[2, 2], [2]],
       terms: ['(2,2,2)', '(3,2,1)', '(4,2)'].map(partition => [partition, '×1']) });
 
-    await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
+    await navigate(`${workspace}?tutorial=young-lr`, () => !!document.querySelector('#workspace-tutorial-guide'));
     assert.deepEqual(await workspaceCheckpoint(), beforeLambda);
     const checkpoints = [];
     for (let step = 1; step <= 7; step++) {
@@ -1093,10 +1313,13 @@ async function run() {
     assert.deepEqual(afterMu.assets.map(asset => asset.rows), [[2, 2], [2]]);
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
-    await cue(1, /Click New object/, '[data-assets-create]');
+    await cue(1, /Click New object/, assetsView);
     await click('[data-assets-create]');
     await cue(1, /Now choose Young for λ\./, youngChoice);
-    await key('Escape', 'Escape', 27);
+    await escape();
+    await cue(1, /^Click New object.*choose Young for λ\.$/, assetsView);
+    assert(await noCreateLayer(), 'Escape closes the dialog and leaves the tutorial running');
+    await escape();
     assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-create-dialog[open], body[data-tutorial-guide]')), false);
 
     await navigate(path('guide'), () => !!document.querySelector('#workspace-tutorial-guide'));
@@ -1185,7 +1408,7 @@ async function run() {
 
     await navigate(catalog, () => !!document.querySelector('.workspace-tutorial-card'));
     await click('.workspace-tutorial-card a:nth-child(2)');
-    await cue(1, /Click New object/, '[data-assets-create]');
+    await cue(1, /Click New object/, assetsView);
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);
     assert.deepEqual(await tutorialStorageKeys(), []);
     await create(1);
@@ -1197,7 +1420,7 @@ async function run() {
     assert.deepEqual(await tutorialStorageKeys(), []);
 
     await read(() => MathWorkspaceTutorials.start('young-lr', 'guide'));
-    await cue(1, /Click New object/, '[data-assets-create]');
+    await cue(1, /Click New object/, assetsView);
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);
     await create(1);
     await nextStep(1);
@@ -1242,9 +1465,8 @@ async function run() {
     await openLRPicker();
     await scrollLRPicker();
     await click(lr);
+    assert(await pickerClosed(), 'tapping the property closes Add panel');
     await nextStep(6);
-    // On touch, tapping Next outside the picker dismisses it on pointer-down.
-    if (await read(() => !document.querySelector('#workspace-card-picker').hidden)) await click('#workspace-add-card');
     await computeGuideResult();
     await splitTip(touchLambdaView, touchMuView, true);
     assert.deepEqual((await result({ guided: true })).panes.map(pane => pane?.name), ['\\lambda', '\\mu']);

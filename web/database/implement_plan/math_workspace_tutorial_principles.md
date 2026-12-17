@@ -23,7 +23,8 @@ tutorial (`js/math_workspace_tutorial_catalog.js`) or the tutorial engine (`js/m
   `Done` removes the bar and spotlight and leaves the result in the workspace.
 - No visible Skip. Skip is the Alt+Shift+→ shortcut and the API, for tests and debugging.
 - Hints appear only when triggered and disappear after about 2 s. Examples: "Try the highlighted spot." after
-  a blocked click; the step's `waitingHint` after an early Next.
+  a blocked click outside every highlight (a wrong click inside a highlight gets a cue-specific hint, see
+  "Same gesture, same effect"); the step's `waitingHint` after an early Next.
 
 ## Keep the page still
 The user's eye must stay on what they are changing. **When a step becomes done, nothing moves except Next.**
@@ -104,6 +105,95 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   needed `doneText`, `workArea`, `doneSpotlight`, `avoid`.
 - Copy: one short line, friendly, at most one emoji per run. English first. Each done text tells the user what
   they can do next.
+
+## Same gesture, same effect (2026-12-17)
+- **A gesture inside the tutorial does exactly what it does outside.** Before writing a cue or a test for a
+  gesture, reproduce it outside the tutorial and write down the product rule. Example: a canvas tab click shows
+  the tab in the *focused* pane, and swaps panes if the tab is already shown in the other one. It does not
+  always replace the right pane. Cues and tests must follow the rule, not one observed outcome.
+- **Do not assume hidden state.** Which pane is focused, what is selected, and which panel is open depend on
+  what the user did before. Test every state the user can reach at that step, for example click vs drag and
+  left vs right focus.
+- **Match targets by stable identity, not by element.** The product rebuilds buttons such as tabs when the
+  canvas changes. A guard that keeps the old element blocks the new one, so a click is silently eaten and only
+  a focus ring appears. Match by a stable key (`data-canvas-tab`, `data-asset-key`).
+- **A natural wrong action gets an answer, never a silent reset.** If most people will do X first (plain-click
+  μ instead of Ctrl-click, click instead of drag), handle X: either accept it as an equivalent path, or keep
+  the step and show a one-line triggered hint ("Hold Ctrl/Cmd or Shift while clicking μ."). The step must not
+  quietly go back, and the bar must not move between sub-states.
+- **A done create step stops offering create paths, without moving the eye.** Once the object exists, no
+  create path may succeed again. Otherwise the user can loop and create extra objects, and the copy falls back
+  to "Click New…". Keep the spotlight on the work area (removing it was a regression). Remove only the
+  highlight on the used-up invitation (the `+` tab at step 3). That is the one allowed visual change at
+  completion. Back restores it.
+- **Anticipated detours: let them happen, tease, and bring the user back.** Do not silently block a natural
+  exploratory gesture inside the work area, such as right-clicking empty Assets after a create step. Let the
+  product's menu open with every item disabled. The bar says, playfully, that we saw it coming, that the menu
+  is locked, and how to back out: "Sneaky! 🕵️ We locked this menu before you got here — tap outside to back
+  out." Outside click, tap or Escape restores the exact done state, and Next closes the menu and advances.
+  Keep detours to a minimum ("no jailbreaks"): only gestures inside the work area. Blocked controls outside
+  it, such as `+` after done, stay blocked.
+- **Product menus and popovers render above the tutorial's rings and mask,** and disabled items look disabled
+  everywhere, submenu arrows included.
+- **Every menu or dialog the tutorial lets open can be closed with no side effect.** An outside click closes
+  it without activating what lies under it. Escape closes the innermost layer first, and exits the tutorial
+  only when nothing is open.
+- **The blocked-click hint must match where the user clicked.** "Try the highlighted spot." is only for clicks
+  outside every highlight. A wrong click *inside* a highlighted area (for example a non-Young tile in a ringed
+  list) gets the hint for what to do there ("Scroll to find Young first.").
+
+## The tutorial never changes the page (2026-12-17)
+- **The bar is always an overlay.** Never put it in the page flow (`position: static`, margins in a dialog).
+  Doing so pushed the type grid down by 150 px. Avoid targets by choosing a placement only. Test that target
+  rects are identical with and without the guide, at the same viewport.
+- No partial overlaps: the bar must not sit half on a tab bar or a toolbar, even when that is not the target.
+  Half-covered labels look broken.
+- **Spotlight everything the step talks about, not only the click target:**
+  - the item the user just selected (spotlight the whole Assets view, not only the next tile; a dimmed
+    selected tile looks disabled);
+  - the drop pane of a drag;
+  - **the result.** The computed result is the reward. It is never dimmed.
+
+## Product surfaces the tutorial passes through (2026-12-17)
+A first-time user reads every visible state as part of the lesson. Review each screen of the flow as a
+newcomer would, and fix product confusion in the product, outside the tutorial:
+- **Status text must be true for a newcomer.** A panel that has never been computed says "Press Compute.",
+  not "stale / Inputs changed". Use three states: uncomputed, current, stale (stale only after inputs change
+  following a result).
+- **Pickers close after a choice,** so that the result of the choice is visible.
+- **Placeholders must not look like values.** Write "e.g. 4, 2, 1".
+- **Views name their object.** In split view, the user must be able to tell which view is λ and which is μ:
+  show `μ = (2)` in the view toolbar. Render a math label as one unit, all in LaTeX or all in text. Mixing an
+  italic MathJax glyph with text spacing gave "μ= (2)".
+- **Deep links work.** `math_workspace.html?tutorial=<id>` starts the tutorial, with guide mode as the default.
+- Leave product behaviour that is merely unfamiliar (auto split on Open, a shared tab bar) unchanged. Teach it
+  in the copy if it matters.
+
+## Copy (2026-12-17 additions)
+- Name only things that exist on screen. "the first factor" failed because no product was visible yet.
+- Do not assume product concepts that have not been taught yet. "Click Add panel to add the LR decomposition."
+  beats "…to find the decomposition".
+
+## Pre-flight before showing the user a tutorial (2026-12-17)
+These steps would have avoided most of the rework in the 2026-12-16/17 rounds. Do them in order:
+1. **Product-parity pass.** For every gesture the flow uses or that a user might try instead, reproduce it
+   outside the tutorial and record the rule in the spec.
+2. **Simulated first-time-user playtest.** A subagent goes through the tutorial using only screenshots and
+   mouse/keyboard: it reads no DOM or source, waits 1–3 s between actions, and tries the natural wrong thing
+   first (click instead of drag, Next too early, plain click instead of Ctrl-click). It reports a step log and
+   complaints ranked by severity. The first run found 18 issues before the user saw them.
+3. **Triage.** Split findings into three groups: (A) clear fixes, (B) product decisions for the user, each with
+   a screenshot and 2–3 options, (C) no change, with the reason. Ask all B questions in one round, then
+   implement A+B in one round.
+4. **Viewport sweep.** Run 1400×900, ~1140×900 (the user's window) and a short one (1140×480), so that scroll
+   cues appear. Check that the bar is an overlay, targets are uncovered and rects are unchanged.
+5. **Stillness across the done transition.** Screenshots must compare spotlight holes, rings and the bar
+   *before vs after* the step completes, and during any detour. A fix once dropped the Assets spotlight at
+   done, and a "no menu opened" check did not catch it.
+6. **Zoom crops for typography.** Correct DOM spacing can still render wrong (italic glyphs, mixed fonts).
+   Check labels at 4× crops.
+7. **When an implementer says "the test was wrong",** read the test diff and check it against the written
+   product rule (for example the stale/current/uncomputed semantics) before you accept it.
 
 ## Verification
 - UI tests use real CDP input, not synthetic `.click()`. GPT's sandbox cannot run Edge, so run browser tests

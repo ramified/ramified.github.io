@@ -7,6 +7,9 @@ const guide = '#workspace-tutorial-guide';
 const next = { selector: `${guide} .workspace-tutorial-actions button:nth-child(2)` };
 const back = { selector: `${guide} .workspace-tutorial-actions button:first-child` };
 const close = { selector: `${guide} .workspace-tutorial-close` };
+const assetsBackground = { selector: '[data-assets-content]' };
+const newObject = { selector: '[data-assets-create]' };
+const young = { selector: '#workspace-create-dialog [data-create-group] [data-create-kind="young"]' };
 const compute = { selector: '#compute-schur', panel: 'lr', shadow: 'inspectorShadow' };
 const fixed = { selector: '.workspace-lr-mode button:nth-child(2)' };
 const stable = { selector: '.workspace-lr-mode button:first-child' };
@@ -110,8 +113,14 @@ async function run(runSeeds) {
       });
     }
 
-    async function press({ x, y }, count = 1) {
+    async function press({ x, y }, count = 1, button = 'left') {
       await mouse(client, 'mouseMoved', x, y, 0);
+      if (button === 'right') {
+        const fields = { x, y, button, clickCount: 1, pointerType: 'mouse' };
+        await client.send('Input.dispatchMouseEvent', { ...fields, type: 'mousePressed', buttons: 2 });
+        await client.send('Input.dispatchMouseEvent', { ...fields, type: 'mouseReleased', buttons: 0 });
+        return;
+      }
       await mouse(client, 'mousePressed', x, y, 1);
       await mouse(client, 'mouseReleased', x, y, 0);
       if (count === 2) {
@@ -121,7 +130,7 @@ async function run(runSeeds) {
       }
     }
 
-    async function click(control, { fractions, count, activation } = {}) {
+    async function click(control, { fractions, count, activation, button } = {}) {
       const observed = activation !== undefined;
       const point = await waitFor(() => read(async (control, fractions, observed) => {
         const probe = tutorialProbe, element = probe.find(control);
@@ -140,7 +149,7 @@ async function run(runSeeds) {
         }
         return position;
       }, control, fractions, observed), 5000, `real click target ${control.selector}`);
-      await press(point, count);
+      await press(point, count, button);
       if (observed) {
         const fired = await read(() => {
           tutorialProbe.observer.abort();
@@ -383,10 +392,12 @@ async function run(runSeeds) {
       await calculate();
       await growOversized();
       assert.equal((await expect(2, false)).message, tooBig);
+      assert.equal(await read(() => tutorialProbe.panel('lr').computation.status), 'stale');
       await click(compute, { activation: true });
       await waitFor(async () => (await frame())?.capped, 5000, 'stable LR engine cap warning');
       assert.equal((await alive('Compute cap recovery')).message, tooBig);
-      assert.equal(await read(() => tutorialProbe.panel('lr').computation.status), 'current');
+      assert.equal(await read(() => tutorialProbe.panel('lr').computation.status), 'stale',
+        'Compute rejected the edited operands, so there is still no current result');
       await finishAction(2);
       assert.equal((await frame()).capped, false);
       await click(back);
@@ -508,9 +519,48 @@ async function run(runSeeds) {
       }
     }
 
+    async function monkeyCreate(random) {
+      await reset();
+      await read(() => MathWorkspaceTutorials.start('young-lr', 'guide'));
+      await expect(1, false);
+      const menuOpen = () => read(() => !document.querySelector('#workspace-assets-context-menu').hidden);
+      const rightClick = () => click(assetsBackground, { button: 'right', fractions: [0.5, 0.8] });
+      const escape = async () => {
+        const key = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 };
+        await client.send('Input.dispatchKeyEvent', { ...key, type: 'keyDown' });
+        await client.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+      };
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const open = await menuOpen();
+        const actions = open ? [escape, () => click(newObject)] : [rightClick];
+        await actions[Math.floor(random() * actions.length)]();
+        assert.equal(await menuOpen(), !open);
+        assert(!(await frame()).done, 'dismissing the menu leaves the create step incomplete');
+      }
+      if (await menuOpen()) await escape();
+      await click(newObject);
+      await click(young);
+      await expect(1, true);
+      const { assets } = await state();
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const open = await menuOpen();
+        const actions = open ? [escape, () => click({ selector: '[data-workspace-add-tab]' })] : [rightClick];
+        await actions[Math.floor(random() * actions.length)]();
+        assert.equal(await menuOpen(), !open);
+        const current = await alive('after creating λ');
+        assert.equal(current.step, 1);
+        assert(current.done);
+        assert.deepEqual((await state()).assets, assets);
+      }
+      if (await menuOpen()) await escape();
+      await escape();
+      assert.equal(await frame(), null, 'Escape exits with no layer open');
+    }
+
     async function monkey(seed) {
       console.log(`Tutorial monkey seed ${seed}`);
       const random = randomSource(seed);
+      await monkeyCreate(randomSource(seed));
       await openWalkthrough();
       for (let step = 1; step <= 2; step++) {
         async function returnToStep(where) {

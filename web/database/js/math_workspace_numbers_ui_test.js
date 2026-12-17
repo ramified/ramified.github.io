@@ -151,10 +151,15 @@ async function run() {
     assert.match(await read(()=>finalDisplay.computation.result.text),/= 4/);
     await read(()=>{
       window.inlineCurve=api.createObjectAsset('variety',{type:'curve',name:'D',data:{genus:'5'}});openAssetInput(inlineCurve);
-      inputQuery('[data-scalar-promote="genus"]').click();
+      window.sharedFive=api.createObjectAsset('number',{data:{hasValue:true,value:'5',replaceWithValue:true}});
     });
-    await waitFor(()=>read(()=>get(inlineCurve).data.genus.kind==='reference'));
-    assert.equal(await read(()=>api.localAssetSnapshot().assets.find(a=>key(a)===get(inlineCurve).data.genus.ref).data.value),'5','Save as Number promotes the current literal genus');
+    assert.equal(await read(()=>!!inputQuery('[data-scalar-promote]')),false);
+    await read(()=>{
+      mode('reference');
+      inputQuery('[data-assets-reference="genus"]').click();
+      [...document.querySelectorAll('.workspace-reference-option')].find(node=>node.dataset.assetKey===key(sharedFive)).click();
+    });
+    await waitFor(()=>read(()=>get(inlineCurve).data.genus.ref===key(sharedFive)));
     await read(()=>{mode('literal');});
     assert.deepEqual(await read(()=>get(inlineCurve).data.genus),{kind:'literal',value:'5'},'detaching copies the current known value');
     await read(()=>inputQuery('[data-scalar-value="genus"]').focus());
@@ -167,6 +172,7 @@ async function run() {
     assert.equal(await read(()=>get(inlineCurve).data.genus.value),'6');
     await read(()=>{openAssetInput(sheaf);const mode=inputQuery('[data-scalar-mode="rank"]');mode.value='literal';mode.dispatchEvent(new Event('change',{bubbles:true}));});
     assert.deepEqual(await read(()=>get(sheaf).data.rank),{kind:'literal',value:'4'},'rank uses the same source control');
+    assert.equal(await read(()=>!!inputQuery('[data-scalar-promote]')),false);
     await read(()=>inputQuery('[data-scalar-value="rank"]').focus());
     await key('a','KeyA',2);await type('0');await read(()=>api.flushAssetInputInstance(inputInstance()));
     assert.equal(await read(()=>get(sheaf).data.rank.value),'0','rank zero is supported by the original calculator');

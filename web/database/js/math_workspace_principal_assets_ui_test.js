@@ -63,6 +63,7 @@ async function run(){
     await read(()=>select(young,lie));
     assert.equal(await read(()=>!!option('weight')),true);
     await read(()=>option('weight').click());
+    await read(()=>document.querySelector('#workspace-add-card').click());
     assert.deepEqual(await read(()=>[...panels.panels.values()].find(panel=>panel.definition.id==='weight').computation.refs),await read(()=>({lambda:key(young),lie:key(lie)})),'supporting inputs continue to bind');
     await read(()=>{window.weight=[...panels.panels.values()].find(panel=>panel.definition.id==='weight');select(lie);});
     assert.equal(await read(()=>option('weight')),null);
@@ -90,7 +91,10 @@ async function run(){
     assert.deepEqual((await read(()=>[...api.assetsCardState.instances.values()].filter(instance=>instance.cardType.startsWith('homology-')).map(instance=>instance.targetRef.kind))).sort(),['map','sheaf','variety'],'the three interfaces retain independent bound instances');
     assert.equal(await read(()=>new Set(['variety','sheaf','map'].map(kind=>api.assetsCardState.slots.get('homology-'+kind).rendererSession)).size),3);
     assert(await read(()=>['variety','sheaf','map'].every(kind=>api.assetsCardState.slots.get('homology-'+kind).visible)),'all three interfaces stay open together');
-    await read(()=>select(x,sheaf,map));
+    await read(()=>{
+      if (document.querySelector('#workspace-card-picker').hidden) document.querySelector('#workspace-add-card').click();
+      select(x,sheaf,map);
+    });
     assert.deepEqual((await read(()=>[...document.querySelectorAll('#workspace-card-options > .workspace-card-option input')].filter(input=>input.dataset.panelType?.startsWith('asset:homology-')).map(input=>input.dataset.panelType))).sort(),['asset:homology-map','asset:homology-sheaf','asset:homology-variety']);
     await read(()=>option('asset:homology-sheaf').click());
     assert.deepEqual(await read(()=>['variety','sheaf','map'].map(kind=>api.assetsCardState.slots.get('homology-'+kind).visible)),[true,false,true],'each panel can be hidden independently');

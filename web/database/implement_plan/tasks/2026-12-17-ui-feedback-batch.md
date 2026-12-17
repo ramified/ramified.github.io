@@ -101,3 +101,25 @@ Known failures on HEAD: repair_inputs_ui, tensor_geometry_ui and asset_views_ui.
 - per item: what changed, and a removal-pass list;
 - for item 2: the root cause you confirmed;
 - test results.
+
+## Round 1 local acceptance (main session)
+
+The Codex sandbox could not run the browser tests, so the main session ran them locally. All browser suites pass:
+- drag_regression, objects, numbers, sheaf_options, variety naming/subtype, ci_naming, complete_intersection, tensor_editor, autosave, io, creation_groups, panel_picker, touch;
+- calculator drafts (+ui);
+- tutorial input;
+- monkey test with the default seed, 777 and 31337;
+- young_lr, 6 out of 6.
+
+Fixes made by the main session (tests only):
+- `math_workspace_assets_test.js`: the source-string assertion now matches the new `selectedKeys` expression.
+- `math_workspace_tutorial_young_lr_ui_test.js`: Codex's new item-2 case assumed the right pane had focus.
+  - Reproduced outside the tutorial: a tab click shows the tab in the *focused* pane, and swaps panes if the tab is already shown in the other pane.
+  - In the tip the left pane has focus, because the user last worked in Assets. A plain λ click therefore produces λ | μ and completes the tip.
+  - The mouse flow now tests that plain-click path; the touch flow keeps testing the drag.
+
+Codex's product fix for item 2: the tutorial guard compared against a stale tab button after the product rebuilt the tab bar, and swallowed the click. It now matches by `data-canvas-tab` id.
+
+Screenshots: scratchpad `fbshots/` (before/after for items 1, 3+4 and 5).
+
+Open for the user: "Individual properties" is collapsed by default; a new panel goes below pinned panels; a pinned panel has no visual mark other than its pin icon.

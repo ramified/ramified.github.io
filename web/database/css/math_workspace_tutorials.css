@@ -66,6 +66,10 @@ body[data-tutorial-guide] #workspace-create-dialog [data-create-shortcuts] { dis
 .workspace-tutorial-guide p,
 .workspace-tutorial-note p { margin: 4px 0 8px; font-size: var(--ws-text-sm, 13px); line-height: 1.5; }
 .workspace-tutorial-guide > p { min-height: 3em; overflow-wrap: anywhere; }
+/* Reserve space for the detour copy before it replaces the instruction. */
+.workspace-tutorial-guide:has(> .workspace-tutorial-detour-size:not([hidden])) { display: grid; }
+.workspace-tutorial-guide:has(> .workspace-tutorial-detour-size:not([hidden])) > p { grid-area: 2 / 1; }
+.workspace-tutorial-detour-size { visibility: hidden; }
 .workspace-tutorial-guide .workspace-tutorial-actions {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -142,7 +146,13 @@ body[data-tutorial-guide] #workspace-create-dialog [data-create-shortcuts] { dis
 
 .workspace-tutorial-guide [data-tutorial-target] { outline: 3px solid var(--accent); }
 dialog:has(> .workspace-tutorial-dim)::backdrop { background: transparent; }
-body[data-tutorial-guide] #workspace-assets-context-menu[data-tutorial-menu] { z-index: 10040; }
+body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-picker) { z-index: 10040; }
+body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-picker) [data-tutorial-target] {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+#workspace-assets-context-menu[data-tutorial-menu="locked"] { cursor: not-allowed; }
+#workspace-assets-context-menu[data-tutorial-menu="locked"] button:disabled { pointer-events: none; }
 
 .workspace-tutorial-dim {
   position: fixed;
@@ -156,7 +166,7 @@ body[data-tutorial-guide] #workspace-assets-context-menu[data-tutorial-menu] { z
 
 .workspace-tutorial-ring {
   position: fixed;
-  z-index: 10041;
+  z-index: 10039;
   box-sizing: border-box;
   border: 3px solid var(--accent);
   border-radius: 7px;

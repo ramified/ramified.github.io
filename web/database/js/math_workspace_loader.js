@@ -34,6 +34,10 @@
       : linkFailure || (mathPhase === 'error' ? t('mathFailed') : mathPhase === 'loading' ? t('math') : '');
     retryButton.textContent = t('retry');
     retryButton.hidden = current ? !current.failed : mathPhase !== 'error';
+    const formatting = !current && !linkFailure && mathPhase === 'loading';
+    Object.assign(box.style, { position: formatting ? 'fixed' : '', left: formatting ? '12px' : '',
+      bottom: formatting ? '12px' : '', background: formatting ? 'var(--surface)' : '',
+      pointerEvents: formatting ? 'none' : '' });
     box.hidden = !message.textContent;
   }
   function cancel(key) {

@@ -96,6 +96,15 @@ async function run() {
     await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:m.x,y:m.y,button:'right',buttons:0,clickCount:1});
     assert(await menu());
     assert.equal(await read(() => document.querySelector('#workspace-assets-context-menu').classList.contains('workspace-touch-menu')),false);
+    await tap({x:10,y:10});
+    await read(() => { window.deletedInput = api.modifyAsset(a); });
+    await hold(await position(item(ids[0])));
+    await menuAction('Delete');
+    const confirm = '#workspace-assets-delete-dialog[open] [value="confirm"]';
+    await waitFor(() => read(selector => !!document.querySelector(selector),confirm));
+    await tap(await position(confirm));
+    await waitFor(() => read(selector => !document.querySelector(selector) && !deletedInput.node.isConnected,item(ids[0])));
+    console.log('PASS touch long-press deletion closes the deleted object’s Input panel');
     console.log('PASS touch menus/cascades, multi selection, swipe/cancel, asset drop into native canvas, resize, double tap, panel drag/cancel, and mouse menu regression');
   } finally {
     if(session){session.client.close();await stopBrowser(session.browser,session.profile);}

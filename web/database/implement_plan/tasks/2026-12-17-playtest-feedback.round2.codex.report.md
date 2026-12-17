@@ -1,0 +1,5 @@
+Implemented round 2 items R1–R6 on top of the uncommitted round 1 work. The guide now overlays the picker without resizing its grid, clears the canvas tabs, leaves the split tip’s drop pane visible, and gives action-specific hints. The Young toolbar spacing and LR restore handling were also corrected. No commit was made.
+
+- **Files changed** Tutorial placement and cues, Young toolbar adapter and generated assets, shared computation restore, workspace cache queries, and four test files. [Full file list and findings](C:/Users/bbh8149/xiaoxiang_zhou/structured/github/ramified.github.io/web/database/implement_plan/tasks/2026-12-17-playtest-feedback.round2.codex.report.md)
+- **Passed** Five Node test suites, the standalone LR cap check, the native editor build and build check, JavaScript syntax checks, and `git diff --check`.
+- **Pending in the main session** Six Young LR browser runs, the monkey suite with default seeds plus 777 and 31337, the relevant product browser tests, and before/after screenshots.

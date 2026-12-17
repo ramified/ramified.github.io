@@ -154,7 +154,7 @@ async function run() {
     assert.equal(await read(() => panels.exportText('dynkin:' + d.id)), exported);
     await read(() => { document.querySelector('#workspace-add-card').click(); document.querySelector('#workspace-card-options input[data-card-key="' + calc.id + '"]').click(); });
     assert.equal(await read(() => calc.closed), true);
-    await read(() => { document.querySelector('#workspace-card-options input[data-card-key="' + calc.id + '"]').click(); document.querySelector('#workspace-add-card').click(); });
+    await read(() => document.querySelector('#workspace-card-options input[data-card-key="' + calc.id + '"]').click());
     assert.equal(await read(() => calc.closed), false);
     await client.send('Emulation.setDeviceMetricsOverride',{ width:760,height:1000,deviceScaleFactor:1,mobile:false });
     assert.equal(await read(() => document.documentElement.scrollWidth > innerWidth + 1), false);

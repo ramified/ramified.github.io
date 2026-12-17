@@ -24,7 +24,7 @@ async function run() {
     assert.equal(await read(() => document.getElementById('workspace-open-canvas')), null);
     await read(() => {
       const api = window.MathWorkspaceAssetsTest;
-      const a = api.createObjectAsset('young', { name: 'a', data: { partition: '2,1' } });
+      const a = api.createObjectAsset('young', { name: '\\mu', data: { partition: '2,1' } });
       const b = api.createObjectAsset('young', { name: 'b', data: { partition: '1' } });
       const g = api.createObjectAsset('lie', { name: 'g', data: { family: 'A', rank: 3 } });
       const x = api.createObjectAsset('variety', { name: 'X', type: 'grassmannian', data: { r: 2, n: 4 } });
@@ -36,7 +36,8 @@ async function run() {
       select.value = 'young:' + testAssets.a; select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     assert.equal(await read(() => !!testInput.activeRenderer), false, 'Modify does not mount a diagram');
-    assert.equal(await read(() => document.querySelector('#workspace-card-picker').hidden), false, 'checkbox selection keeps the picker open');
+    assert.equal(await read(() => testInput.rows.placeholder), 'e.g. 4, 2, 1');
+    assert.equal(await read(() => document.querySelector('#workspace-card-picker').hidden), false, 'opening Modify elsewhere leaves the picker open');
     assert.equal(await read(() => document.querySelector('#workspace-card-options button')), null);
     assert.equal(await read(() => document.querySelector('#workspace-card-options input[data-card-key="' + testInput.id + '"]')), null, 'Inputs stay out of Add panel');
     await read(() => {
@@ -67,12 +68,25 @@ async function run() {
     await read(() => { window.testView = MathWorkspaceObjectPanels.open('young-view', 'young:' + testAssets.a, 'side'); });
     await waitFor(() => read(() => !!testView.propertyRenderer));
     assert.deepEqual(await read(() => testView.propertyRenderer.editor.collectAssets().rows), [2, 1]);
+    assert.deepEqual(await read(() => {
+      const { shadow } = testView.propertyRenderer.editor;
+      const name = shadow.querySelector('[data-young-view-name]');
+      const equals = name.nextElementSibling;
+      const shape = shadow.getElementById('shape-badge');
+      const sizes = [...shadow.querySelectorAll('.workspace-native-toolbar .canvas-size-inline label > span')];
+      const typography = element => {
+        const style = getComputedStyle(element);
+        return [style.fontFamily, style.fontSize, style.fontStyle, style.fontWeight].join(' ');
+      };
+      return [name.parentElement.textContent, getComputedStyle(equals).whiteSpace, sizes.length,
+        [...sizes, equals, shape].every(element => typography(element) === typography(name))];
+    }), ['μ = (2,1)', 'pre', 2, true]);
     assert.equal(await read(() => ['grid-rows','grid-cols'].every(id => Number(testView.propertyRenderer.editor.shadow.getElementById(id).value) >= 3)), true, 'the native view contains the entire diagram');
     assert.equal(await read(() => testInput.renderArea.hidden), true);
     console.log('PASS separate Modify and native Open, independent Assets and canvas sizing');
 
     const key = async (key, code, options = {}) => {
-      const windowsVirtualKeyCode = key === 'Backspace' ? 8 : key === 'a' ? 65 : 0;
+      const windowsVirtualKeyCode = key === 'Backspace' ? 8 : key === 'a' ? 65 : key === 'Enter' ? 13 : 0;
       await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, ...options });
       await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, ...options });
     };
@@ -187,6 +201,8 @@ async function run() {
       lrPanel.node.querySelector('[data-object-reference="mu"]').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
     });
     await waitFor(() => read(() => !!lrPanel.propertyRenderer));
+    assert.deepEqual(await read(() => [lrPanel.computation.status, lrPanel.node.classList.contains('is-stale'),
+      lrPanel.propertyRenderer.editor.inspectorShadow.getElementById('schur-out').textContent]), ['uncomputed', false, 'Press Compute.']);
     await read(() => lrPanel.propertyRenderer.editor.inspectorShadow.getElementById('fixed-rank-mode').click());
     await choose('lrPanel', 'lie', 'lie', 'g');
     await read(() => lrPanel.propertyRenderer.editor.inspectorShadow.getElementById('compute-schur').click()); await delay(200);
@@ -204,6 +220,8 @@ async function run() {
     assert.equal(await read(() => lrPanel.computation.status), 'current');
     await type('4');
     assert.equal(await read(() => lrPanel.computation.status), 'stale');
+    assert.deepEqual(await read(() => [lrPanel.node.classList.contains('is-stale'),
+      lrPanel.propertyRenderer.editor.inspectorShadow.getElementById('schur-out').textContent]), [true, 'Inputs changed — press Compute.']);
     assert.equal(await read(() => lrPanel.propertyRenderer.editor.shadow.getElementById('lie-rank').value), '4');
     assert.equal(await read(() => statsPanel.propertyRenderer.editor.inspectorShadow.getElementById('out-size').textContent.trim()), '1');
     await read(() => {
@@ -240,10 +258,18 @@ async function run() {
           const select = panel.node.querySelector('[data-object-reference="' + role + '"]');
           if (select) { select.value = key; select.dispatchEvent(new Event('change', { bubbles: true })); }
         }
-        const compute = panel.propertyRenderer?.editor.inspectorShadow.querySelector('.workspace-object-content [data-shortcut-primary]');
-        compute?.click();
       }, id);
       assert.equal(await read(id => !!otherPanels[id].propertyRenderer, id), true, id);
+      await read(id => {
+        const panel = otherPanels[id], { inspectorShadow } = panel.propertyRenderer.editor;
+        if (!panel.definition.light) {
+          const output = inspectorShadow.getElementById(panel.definition.marker);
+          if (panel.computation.status !== 'uncomputed' || panel.node.classList.contains('is-stale') || output.textContent !== 'Press Compute.') {
+            throw new Error(`Unexpected initial compute state for ${id}: ${panel.computation.status}, ${output.textContent}`);
+          }
+        }
+        inspectorShadow.querySelector('.workspace-object-content [data-shortcut-primary]')?.click();
+      }, id);
     }
     await delay(250);
     assert.equal(await read(() => otherPanels.slice.propertyRenderer.editor.inspectorShadow.getElementById('open-slice-btn').disabled), true, 'collinear inputs show an inline explanation');
@@ -298,6 +324,82 @@ async function run() {
     assert.equal(await read(() => document.documentElement.scrollWidth > innerWidth + 1), false);
     assert.deepEqual(errors, []);
     assert.deepEqual(await read(() => [...MathWorkspaceObjectPanels.panels.values()].filter(panel => panel.message.dataset.state === 'error').map(panel => panel.message.textContent)), []);
+
+    await client.send('Emulation.clearDeviceMetricsOverride');
+    await read(() => {
+      const api = MathWorkspaceAssetsTest;
+      window.first = api.modifyAsset(api.state.snapshot.assets.find(asset => asset.id === testAssets.x));
+      window.alternate = api.createObjectAsset('variety', { name: 'Alternate' });
+      window.sideOrder = () => [...document.querySelector('#workspace-cards').children].map(node => node.dataset.objectPanel || node.id);
+      window.originalOrder = sideOrder();
+      first.name.focus();
+      first.name.select();
+    });
+    assert.equal(await read(() => first.node.querySelector('[data-assets-save],[data-assets-delete]') === null), true);
+    await type('XCommitted');
+    await key('Enter', 'Enter');
+    assert.equal(await read(() => MathWorkspaceAssetsTest.state.snapshot.assets.find(asset => asset.id === testAssets.x).name), 'XCommitted');
+    await read(() => { first.name.select(); });
+    await type('X_{');
+    await read(() => { window.replacement = MathWorkspaceAssetsTest.modifyAsset(alternate); });
+    assert.deepEqual(await read(() => sideOrder()),await read(() => originalOrder.map(id => id === first.id ? replacement.id : id)));
+    assert.equal(await read(() => first.closed && first.assetInput.dirty && !first.assetInput.validation.valid), true);
+    assert.equal(await read(() => MathWorkspaceAssetsTest.state.snapshot.assets.find(asset => asset.id === testAssets.x).name), 'XCommitted');
+    await read(() => {
+      const panels = MathWorkspaceObjectPanels;
+      panels.setVisible(first.id, true);
+      first.head.querySelector('.card-pin-btn').click();
+      panels.setVisible(replacement.id, true);
+    });
+    assert.equal(await read(() => first.name.value), 'X_{','reopening restores the raw draft');
+    assert.equal(await read(() => sideOrder().indexOf(first.id) < sideOrder().indexOf(replacement.id)), true);
+    await read(() => { first.head.querySelector('.card-pin-btn').click(); });
+    assert.equal(await read(() => first.closed || !replacement.closed), false,'unpinning keeps one open input');
+    await read(() => {
+      const panels = MathWorkspaceObjectPanels;
+      window.previousView = panels.open('young-view', 'young:' + testAssets.a, 'side');
+      window.viewOrder = sideOrder();
+      window.newView = panels.open('young-view', 'young:' + testAssets.b, 'side');
+    });
+    assert.deepEqual(await read(() => sideOrder()),await read(() => viewOrder.map(id => id === previousView.id ? newView.id : id)));
+    assert.equal(await read(() => previousView.closed && !first.closed && !statsPanel.closed),true);
+    await read(() => {
+      newView.moveButton.click();
+      first.moveButton.click();
+      MathWorkspaceObjectPanels.setVisible(previousView.id, true);
+      MathWorkspaceObjectPanels.setVisible(replacement.id, true);
+    });
+    assert.deepEqual(await read(() => [newView.location, first.location, previousView.location, replacement.location]),
+      ['main', 'main', 'side', 'side']);
+    console.log('PASS side replacement, panel order, independent panel groups, pins, main tabs and commit boundaries');
+
+    const capped = await read(() => {
+      const assets = MathWorkspaceAssetsTest;
+      const large = assets.createObjectAsset('young', { name: 'Large', data: { partition: '5,5,5,5' } });
+      const panel = MathWorkspaceObjectPanels.open('lr', '', 'side', {
+        refs: { lambda: 'young:' + large.id, mu: 'young:' + testAssets.b, nu: '', lie: '' }
+      });
+      panel.propertyRenderer.editor.inspectorShadow.getElementById('compute-schur').click();
+      return panel.id;
+    });
+    const cappedState = () => read(id => {
+      const panel = MathWorkspaceObjectPanels.panels.get(id);
+      return [panel.computation.status, panel.computation.hasComputed, panel.node.classList.contains('is-stale'),
+        panel.propertyRenderer.editor.inspectorShadow.getElementById('schur-out').textContent];
+    }, capped);
+    const rejected = await cappedState();
+    assert.deepEqual(rejected.slice(0, 3), ['uncomputed', false, false]);
+    assert.match(rejected[3], /Stable type A decomposition capped at 15 total boxes/);
+    await read(async id => {
+      const panels = MathWorkspaceObjectPanels;
+      const backup = JSON.parse(panels.exportText('workspace'));
+      const saved = backup.panels.find(panel => panel.id === id).computation;
+      saved.status = 'current';
+      delete saved.hasComputed;
+      await panels.importText('workspace', JSON.stringify(backup));
+    }, capped);
+    assert.deepEqual(await cappedState(), ['uncomputed', false, false, 'Press Compute.']);
+    console.log('PASS rejected first LR computation and legacy restore without a result');
     console.log('math_workspace_objects_ui_test: all object/panel integration checks passed');
   } finally {
     if (session) { session.client.close(); await stopBrowser(session.browser, session.profile); }

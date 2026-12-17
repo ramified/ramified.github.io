@@ -17,8 +17,8 @@
   const contextMenu = '#workspace-assets-context-menu:not([hidden])';
   const addPanel = () => $('#workspace-add-card');
   const picker = () => $('#workspace-card-picker:not([hidden])');
-  const pickerList = () => $('#workspace-card-options', picker());
   const assetsContent = () => $('[data-assets-content]');
+  const assetsView = () => assetsContent()?.closest('.workspace-assets-view');
   const addTab = () => $('[data-workspace-add-tab]');
   const assetTile = key => $(`[data-asset-key="${CSS.escape(key || '')}"]`);
   const canvasTab = id => $(`[data-canvas-tab="${CSS.escape(id)}"]`);
@@ -31,6 +31,14 @@
   const activate = () => coarse() ? 'Tap' : 'Click';
   const assetsBackground = path => path.includes(assetsContent())
     && !path.some(node => node.matches?.('[data-asset-key], input, select, button, a'));
+  const createDetour = {
+    context: assetsBackground,
+    menu: () => {
+      const menu = $(contextMenu);
+      return menu?.dataset.menuOwner === 'asset-background' ? menu : null;
+    },
+    text: 'Sneaky! 🕵️ We locked this menu before you got here — tap outside to back out.'
+  };
   const shown = element => element?.checkVisibility({ visibilityProperty: true }) && !element.closest('[inert]');
   const cue = (element, text, emphasis, allow) => ({ element, text, emphasis, allow });
   const menuCue = (item, text, ...alsoAllow) =>
@@ -116,11 +124,29 @@
       recover ? 'Stable (GL)' : 'Compute');
   }
 
-  function createCue(part) {
+  function createCue(part, created) {
+    const view = assetsView();
+    const plus = addTab();
+    const first = part === parts[0];
+    // The empty-state button disappears on creation. Keep its surrounding work area outlined.
+    const placementAnchor = first && shown(view) ? view : plus;
+    const outline = placementAnchor === view || (created && !first) ? [view] : [plus, view];
+    const workspaceCue = { outline, placementAnchor };
+    if (created) return { ...workspaceCue, blockedHint: 'Press Next to continue.' };
+
     const dialog = $('#workspace-create-dialog[open]');
     if (dialog) {
       const young = $('[data-create-group] [data-create-kind="young"]', dialog);
-      if (shown(young)) return cue(young, `Now choose Young for ${part.symbol}.`);
+      const list = $('.workspace-create-results', dialog);
+      if (shown(young)) {
+        const bounds = list.getBoundingClientRect(), row = young.getBoundingClientRect();
+        const middle = (row.top + row.bottom) / 2;
+        const inView = middle >= bounds.top && middle <= bounds.bottom;
+        const scroll = coarse() ? 'Swipe' : 'Scroll';
+        return { ...cue(inView ? young : list, inView ? `Now choose Young for ${part.symbol}.`
+          : `${scroll} the list to find Young.`, undefined, inView ? [young] : []), scrollArea: list,
+          areaHint: inView ? undefined : `${scroll} to find Young first.` };
+      }
       const search = $('[data-create-search]', dialog);
       return shown(search) ? cue(search, 'Clear the search or filters to find Young.')
         : cue($('.workspace-create-filter-details > summary', dialog), 'Open Filters to find Young.');
@@ -130,13 +156,12 @@
     if (newObject) return menuCue(newObject, newObject.textContent === 'New…'
       ? `${activate()} New, then choose Young for ${part.symbol}.` : instruction);
     const button = [...document.querySelectorAll('[data-assets-create], [data-canvas-empty-action="new-object"]')].find(shown);
-    const plus = addTab();
-    const background = assetsContent();
-    const alternative = !button && shown(background) ? `, or ${coarse() ? 'long-press' : 'right-click'} empty space in Assets,` : '';
+    const alternative = !button && shown(assetsContent()) ? `, or ${coarse() ? 'long-press' : 'right-click'} empty space in Assets,` : '';
     const primary = button || plus;
     const text = button ? instruction : `${activate()} + next to the tabs${alternative} to create ${part.symbol}.`;
     return { ...cue(primary, text, undefined, [button, plus]),
-      highlights: alternative ? [background] : [],
+      ...workspaceCue,
+      areaHint: alternative ? `${coarse() ? 'Long-press' : 'Right-click'} empty space in Assets.` : undefined,
       context: assetsBackground };
   }
 
@@ -151,16 +176,18 @@
   function diagramSteps(part) {
     const [lambda] = parts;
     const drawingLambda = part === lambda;
+    const created = state => !!asset(state, part);
     const limitHint = drawingLambda ? lambdaTooBig : tooBig;
     const tooBigToDraw = drawingLambda ? state => boxCount(state, [lambda]) > MAX_LAMBDA_BOXES : overBoxLimit;
     const mustShrinkLambda = state => !drawingLambda && boxCount(state, [lambda]) > MAX_LAMBDA_BOXES;
     const shrinkLambdaHint = 'Leave room for μ — go back and make λ smaller.';
     return [
       {
-        done: state => !!asset(state, part),
-        avoid: () => [assetsContent()],
+        done: created,
+        detour: createDetour,
+        avoid: () => [assetsView()],
         waitingHint: `Create the ${part.symbol} diagram first.`,
-        target: () => createCue(part),
+        target: state => createCue(part, created(state)),
         perform(state) {
           createYoung(state, part);
           $('#workspace-create-dialog[open]')?.close();
@@ -225,6 +252,7 @@
     tip: true,
     done: sideBySide,
     doneText: 'Nice — both at once!',
+    unmasked: state => [lrOutput(state)],
     workArea: state => operandTabs(state).filter(Boolean),
     target(state) {
       const [lambda, mu] = operandTabs(state);
@@ -234,7 +262,9 @@
       const pane = $(restoreMu ? '#workspace-canvas-pane-secondary' : '#workspace-canvas-pane-primary');
       const text = restoreMu ? 'Drag the μ tab onto the right pane to bring it back.'
         : 'Drag the λ tab onto the left pane to see both shapes beside the result.';
-      return { ...cue(tab, text, undefined, []), dropPane: pane, focusPane: pane, avoid: [canvasPanes(), lrOutput(state)].filter(Boolean) };
+      return { ...cue(tab, text, undefined, []), dropPane: pane, focusPane: pane,
+        areaHint: `Drag the ${restoreMu ? 'μ' : 'λ'} tab onto the ${restoreMu ? 'right' : 'left'} pane.`,
+        avoid: [canvasPanes(), lrOutput(state)].filter(Boolean) };
     }
   };
 
@@ -246,33 +276,38 @@
     const multiple = first.closest('.workspace-assets-view').dataset.touchMultiselect === 'true';
     const menu = menuItem(multiple ? 'Finish multiple selection' : 'Select multiple', 'asset-item');
     if (menu) return menuCue(menu, multiple ? 'Tap Finish multiple selection.' : 'Tap Select multiple.', first, second);
-    if (!addSecond) return cue(first, `${activate()} the first diagram to select λ as the first factor.`);
+    if (!addSecond) return cue(first, `${activate()} λ to select it.`);
     if (coarse()) {
       if (!multiple) return cue(first, 'Long-press λ to find Select multiple.');
       return cue(second, 'Tap μ to select both factors.', undefined, [first, second]);
     }
-    return cue(second, 'Ctrl/Cmd-click or Shift-click μ to select both factors.', undefined, [first, second]);
+    return { ...cue(second, 'Ctrl/Cmd-click or Shift-click μ to select both factors.', undefined, [first, second]),
+      clickHint: (event, path) => path.includes(second) && !event.ctrlKey && !event.metaKey && !event.shiftKey
+        && 'Hold Ctrl/Cmd or Shift while clicking μ.' };
   }
 
   function addLRCue() {
-    const list = pickerList();
+    const popover = picker();
+    const list = $('#workspace-card-options', popover);
     const choice = $('#workspace-card-options > label input[data-panel-type="lr"]')?.closest('label');
     if (list && choice) {
       const bounds = list.getBoundingClientRect(), row = choice.getBoundingClientRect();
       // Clickable counts as in view: the row's centre is inside the list's visible part.
       const middle = (row.top + row.bottom) / 2;
       const inView = middle >= Math.max(0, bounds.top) && middle <= Math.min(innerHeight, bounds.bottom);
+      const scroll = coarse() ? 'Swipe' : 'Scroll';
       return {
         ...cue(inView ? choice : list, inView ? 'Tick Littlewood–Richardson Decomposition.'
-          : `${coarse() ? 'Swipe' : 'Scroll'} the list to find Littlewood–Richardson.`, undefined, [inView ? choice : null, addPanel()]),
-        scrollArea: list, avoid: [picker(), addPanel()], placementAnchor: picker()
+          : `${scroll} the list to find Littlewood–Richardson.`, undefined, [inView ? choice : null, addPanel()]),
+        areaHint: inView ? undefined : `${scroll} to find Littlewood–Richardson first.`,
+        scrollArea: list, avoid: [popover, addPanel()], placementAnchor: popover, popover
       };
     }
     const entry = menuItem('Add panel…', 'add-tab');
-    if (entry) return menuCue(entry, `${activate()} Add panel to find the decomposition.`);
+    const text = `${activate()} Add panel to add the LR decomposition.`;
+    if (entry) return menuCue(entry, text);
     const plus = addTab(), button = addPanel();
-    return { ...cue(button, `${activate()} Add panel, or + then Add panel, to find the decomposition.`, undefined, [button, plus]),
-      highlights: [plus] };
+    return cue(button, text, undefined, [button, plus]);
   }
 
   const reshapeControl = state => {
@@ -344,9 +379,12 @@
       ...parts.flatMap(diagramSteps),
       {
         done: operandsSelected,
-        avoid: state => operandKeys(state).map(assetTile),
+        placementAnchor: assetsView,
+        avoid: () => [assetsView()],
+        unmasked: () => [assetsView()],
         waitingHint: 'Select both diagrams first.',
         target: selectCue,
+        doneSpotlight: state => assetTile(state.keys.mu),
         doneText: 'Nice — both selected! Press Next.',
         perform: selectBoth
       },
@@ -359,12 +397,13 @@
       },
       {
         done: computed,
-        avoid: state => [picker(), lrOutput(state)],
+        avoid: state => [lrOutput(state)],
         growingOutput: state => lrPanel(state)?.node,
+        doneSpotlight: state => computeControl(lrPanel(state)),
+        unmasked: state => computed(state) ? [lrOutput(state)] : [],
         doneText: 'These are the LR coefficients — how often each shape appears. Press Next.',
         waitingHint: state => needsSmallerDiagrams(state) ? goBack : 'Compute the Littlewood–Richardson product first.',
         target(state, back) {
-          if (picker()) return cue(addPanel(), 'Close Add panel to reach Compute.');
           if (needsSmallerDiagrams(state)) return cue(back, goBack);
           return computeCue(lrPanel(state), `${activate()} Compute to see which summands appear.`);
         },

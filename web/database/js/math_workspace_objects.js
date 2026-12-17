@@ -434,6 +434,14 @@
     const listen = (node, handler) => window.CalculatorInputSettings.listenEditable(node, 'input', handler);
     const refOf = asset => asset ? { kind: asset.kind, id: asset.id } : null;
     function feedback(panel, text = '', error = false) { panel.message.textContent = text; panel.message.dataset.state = error ? 'error' : ''; panel.node.classList.toggle('is-stale', panel.computation?.status === 'stale'); }
+    function computeFeedback(panel, text = '') {
+      const { status } = panel.computation;
+      if (status === 'pending') return feedback(panel, 'Computing…');
+      if (status !== 'uncomputed' && status !== 'stale') return feedback(panel);
+      const prompt = status === 'uncomputed' ? 'Press Compute.' : text || 'Inputs changed — press Compute.';
+      const nativePrompt = panel.propertyRenderer?.editor.objectIO('compute-prompt', { status, prompt });
+      feedback(panel, nativePrompt ? '' : status === 'uncomputed' ? prompt : text);
+    }
     function field(label, control) {
       const node = element('label', 'workspace-field workspace-field-inline'); node.append(element('span', 'input-label', label), control); return node;
     }
@@ -578,12 +586,18 @@
         panel.computation.options = options;
         panel.computation.result = renderer.editor.readObjectResult();
         if (panel.computation.result?.hasResult === false && (!panel.definition.light || panel.definition.slicing)) {
-          panel.computation.status = panel.definition.slicing ? 'pending' : 'stale'; panel.computation.result = null; feedback(panel, panel.definition.slicing ? 'Computing…' : 'Use compute to update the result.');
+          const status = panel.definition.slicing ? 'pending' : panel.computation.hasComputed ? 'stale' : 'uncomputed';
+          const statusChanged = panel.computation.status !== status;
+          panel.computation.status = status;
+          panel.computation.result = null;
+          if (change?.interaction === 'object-compute') feedback(panel);
+          else if (statusChanged || optionsChanged) computeFeedback(panel, 'Use compute to update the result.');
         } else if (change?.interaction === 'object-compute' || panel.definition.light) {
+          if (!panel.definition.light) panel.computation.hasComputed = true;
           panel.computation.status = 'current'; feedback(panel);
         } else if (optionsChanged && !panel.definition.light) {
-          panel.computation.status = 'stale'; panel.computation.result = null;
-          feedback(panel, 'Options changed. Use compute to update the result.');
+          panel.computation.status = panel.computation.hasComputed ? 'stale' : 'uncomputed'; panel.computation.result = null;
+          computeFeedback(panel, 'Options changed. Use compute to update the result.');
         }
         api.ioChanged();
         if (panel.definition.slicing) panels.forEach(other => { if (other.definition.display && other.computation.refs.view === panel.id) refreshPanel(other); });
@@ -875,7 +889,7 @@
         panel.selectors.filter(entry=>['field','lie'].includes(entry.spec.id)).forEach(entry=>panel.controls.append(entry.row));
       } else if (definition.input === 'young') {
         const type = element('select', 'workspace-control'); type.append(new Option('Young diagram', 'partition'), new Option('Generalized rows', 'generalized')); panel.youngType = type;
-        const rows = element('input', 'workspace-control workspace-code-control'); rows.type = 'text'; rows.placeholder = '4, 2, 1'; rows.setAttribute('aria-label', 'Young diagram rows'); panel.rows = rows;
+        const rows = element('input', 'workspace-control workspace-code-control'); rows.type = 'text'; rows.placeholder = 'e.g. 4, 2, 1'; rows.setAttribute('aria-label', 'Young diagram rows'); panel.rows = rows;
         const commit = () => {
           const asset = get(panel.assetKey); if (!asset) return;
           try { api.update(refOf(asset), { type: type.value, data: normalize('young', type.value, { partition: rows.value }) }); feedback(panel); } catch (error) { feedback(panel, error.message, true); }
@@ -1586,8 +1600,11 @@
               if(legacy){const renderer=panel.propertyRenderer;renderer.applying=true;try{renderer.editor.restore(legacy.engine===renderer.engine?legacy.snapshot:{ui:legacy.snapshot.ui});}finally{renderer.applying=false;}legacyViews.delete(keyOf(bound));}
             }
             const renderer = panel.propertyRenderer;
-            if (computation.signature !== context.signature) {
-              computation.signature = context.signature; computation.result = null; computation.status = panel.definition.light ? 'current' : 'stale';
+            const inputsChanged = computation.signature !== context.signature;
+            if (inputsChanged) {
+              computation.signature = context.signature;
+              computation.result = null;
+              computation.status = panel.definition.light ? 'current' : computation.hasComputed ? 'stale' : 'uncomputed';
               const layout = panel.definition.overview ? new Map(renderer.editor.captureAssetLayout().map(entry => [entry.key, entry.point])) : null;
               const projectedAssets = Object.values(context.objects).map(asset => layout ? {...asset,viewPosition:layout.get(keyOf(asset)) || root.MathWorkspacePresentation.layout(api.viewDefaults?.(asset)?.sheaf)} : asset);
               renderer.applying = true;
@@ -1599,9 +1616,9 @@
               computation.options = renderer.editor.captureAssetProperties();
               if (panel.definition.light) computation.result = renderer.editor.readObjectResult();
               if(panel.definition.slicing&&computation.result?.hasResult===false){computation.result=null;computation.status='pending';}
+              computeFeedback(panel);
             }
             setRendererVisible(renderer, !panel.closed && !panel.collapsed && !panel.node.hidden, true);
-            feedback(panel, computation.status === 'pending' ? 'Computing…' : '');
           }
         }
         if(panel.definition.id==='dynkin-cartan') {
@@ -1719,7 +1736,7 @@
         panel.controls.append(...primary,...dependencies,...rows.filter(row=>!primary.includes(row)&&!dependencies.includes(row)));
         if(panel.derivedLabel)panel.derivedLabel.hidden=true;
       } else {
-        const computation = { id: options.computationId || `computation-${nextId}`, type, refs, options: {}, result: null, status: 'missing', signature: '' };
+        const computation = { id: options.computationId || `computation-${nextId}`, type, refs, options: {}, result: null, status: 'missing', signature: '', hasComputed: false };
         if (type === 'lr') {
           computation.settings = { fixedRank: options.settings?.fixedRank ?? false };
           panel.referenceOperands = element('div', 'workspace-reference-operands');
@@ -1995,7 +2012,7 @@
         comparison:!!panel.comparison,comparisonIndex:panel.comparisonIndex,
         canvasHeight:panel.canvasHeight, canvasHeightMode:panel.canvasHeightMode,
         presentation: { collapsed: panel.node.classList.contains('collapsed'), pinned: panel.node.classList.contains('is-pinned'), displayMode: panel.node.dataset.cardWideState || 'normal' },
-        computation: panel.computation ? { id: panel.computation.id, refs: panel.computation.refs, rule: panel.computation.rule, settings: panel.computation.settings, options: panel.computation.options, status: panel.computation.status } : null,
+        computation: panel.computation ? { id: panel.computation.id, refs: panel.computation.refs, rule: panel.computation.rule, settings: panel.computation.settings, options: panel.computation.options, status: panel.computation.status, hasComputed: panel.computation.hasComputed } : null,
         drafts:panel.definition.assetInput ? [] : [...panel.controls.querySelectorAll('input:not([type="checkbox"]),textarea')].map((control,index)=>({index,value:control.value})),
         legacyView:legacyViews.get(panel.assetKey)||null,
         renderers: [...panel.renderers.entries()].map(([role, renderer]) => ({ role, snapshot: renderer.editor.capture() })).concat(panel.propertyRenderer ? [{ role: 'property', snapshot: panel.propertyRenderer.editor.capture(), ...(panel.definition.overview ? {overviewLayout:panel.propertyRenderer.editor.captureAssetLayout()} : {}) }] : [])
@@ -2062,7 +2079,22 @@
         if(panel.definition.structure||panel.definition.structureScene)panel.propertyRenderer?.editor.objectIO('presentation',item.computation?.options?.presentation);
         if(panel.definition.topology){panel.propertyRenderer?.editor.objectIO('invalidate-projection');panel.computation.signature='';refreshPanel(panel);}
         if(panel.definition.structureScene){panel.computation.signature='';refreshPanel(panel);}
-        if (panel.computation && !obsoleteLRResult) { panel.computation.options = item.computation.options;if(!['missing','invalid'].includes(panel.computation.status)){panel.computation.status = item.computation.status; panel.computation.result = panel.propertyRenderer?.editor.readObjectResult() || panel.computation.result || null;} }
+        if (panel.computation && !obsoleteLRResult) {
+          const computation = panel.computation, saved = item.computation;
+          computation.options = saved.options;
+          const result = panel.propertyRenderer?.editor.readObjectResult();
+          // A legacy Compute click could save "current" even when the calculator rejected the input.
+          const emptyCurrent = !panel.definition.light && !saved.hasComputed
+            && saved.status === 'current' && result?.hasResult === false;
+          computation.hasComputed = saved.hasComputed ?? (!panel.definition.light && saved.status === 'current' && !emptyCurrent);
+          if (!['missing', 'invalid'].includes(computation.status)) {
+            // Older backups also used "stale" for new panels, so that status alone is not a result history.
+            if (saved.hasComputed === undefined && saved.status === 'stale' && result?.hasResult === true) computation.hasComputed = true;
+            computation.status = emptyCurrent || (saved.status === 'stale' && !computation.hasComputed) ? 'uncomputed' : saved.status;
+            computation.result = computation.status === 'current' ? result || computation.result : null;
+            computeFeedback(panel);
+          }
+        }
         const collapsed=panel.location!=='main'&&!!item.presentation.collapsed;
         panel.node.classList.toggle('collapsed', collapsed); panel.node.classList.toggle('is-pinned', !!item.presentation.pinned); panel.node.dataset.cardWideState = item.presentation.displayMode;
         panel.head.setAttribute('aria-expanded', String(!collapsed)); panel.collapsed = collapsed;

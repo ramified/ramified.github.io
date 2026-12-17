@@ -453,9 +453,7 @@
   function handleContextMenuKeydown(event) {
     const menu = event.currentTarget;
     if (event.key === 'Escape') {
-      event.preventDefault(); const owner = menu.dataset.menuOwner; closeAssetsContextMenu();
-      if (owner === 'add-tab') document.querySelector('[data-workspace-add-tab]')?.focus();
-      else if (assetState.view?.isConnected && !assetState.view.closest('[hidden]')) assetState.view.focus({ preventScroll: true });
+      event.preventDefault(); closeAssetsContextMenu({ restoreFocus: true });
     } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !event.target.closest('.workspace-assets-submenu')) {
       const items = [...menu.querySelectorAll(':scope > button:not(:disabled), :scope > .workspace-assets-menu-cascade > button:not(:disabled)')];
       if (!items.length) return;
@@ -494,6 +492,7 @@
         const text=document.createElement('span');text.append(document.createTextNode(label));if(detail)text.append(Object.assign(document.createElement('small'),{textContent:detail}));
         check.addEventListener('change',()=>{
           const visible=check.checked,loader=window.MathWorkspaceLoader,task='panel-option:'+identity;
+          if (visible && closeCardPicker()) $('#workspace-add-card').focus({ preventScroll: true });
           const apply=()=>{action(visible);renderInspector();renderCardPicker();};
           const fail=error=>status(error.message,'error');
           try {
@@ -577,6 +576,8 @@
 
   function closeCardPicker() {
     const picker = $('#workspace-card-picker'); if (picker.hidden) return false;
+    const individual = picker.querySelector('[data-individual-properties]');
+    if (individual) individual.open = false;
     picker.hidden = true; $('#workspace-add-card').setAttribute('aria-expanded', 'false'); return true;
   }
 
@@ -3050,6 +3051,8 @@
       if (assetState.selected.size !== 1) assetState.contextTargetRef = null;
       renderAssets();
       showAssetsContextMenu(event.clientX, event.clientY, 'item');
+    } else if (event.workspaceMenuDisabled) {
+      showAssetsContextMenu(event.clientX, event.clientY, 'background', { disabled: true });
     } else {
       assetState.contextTargetRef = null; if (!assetState.touchMenu || !assetState.touchMultiSelect) { assetState.selected.clear(); assetState.anchor = ''; } renderAssets(); showAssetsContextMenu(event.clientX, event.clientY, 'background');
     }
@@ -3093,7 +3096,7 @@
     submenu.addEventListener('keydown', (event) => { if (event.key === 'ArrowLeft') { event.preventDefault(); setOpen(false); trigger.focus(); } });
     wrapper.append(trigger, submenu); return wrapper;
   }
-  function showAssetsContextMenu(x, y, kind) {
+  function showAssetsContextMenu(x, y, kind, { disabled = false } = {}) {
     closeAssetsContextMenu(); const menu = $('#workspace-assets-context-menu'); menu.replaceChildren(); menu.style.maxHeight = ''; menu.classList.toggle('workspace-touch-menu', !!assetState.touchMenu);
     menu.dataset.menuOwner = kind === 'item' ? 'asset-item' : 'asset-background';
     if (kind === 'item') {
@@ -3122,15 +3125,21 @@
       menu.append(menuButton(assetState.touchMultiSelect ? 'Finish multiple selection' : 'Select multiple', () => { assetState.touchMultiSelect = !assetState.touchMultiSelect; assetState.view.dataset.touchMultiselect = String(assetState.touchMultiSelect); syncAssetSelectionDom(); }));
       menu.append(menuButton('Select all', () => { assetState.touchMultiSelect = true; assetState.view.dataset.touchMultiselect = 'true'; assetState.selected = new Set(orderedAssets().map(assetKey)); syncAssetSelectionDom(); }));
     }
+    if (disabled) menu.querySelectorAll('button').forEach(button => { button.disabled = true; });
     menu.hidden = false; menu.classList.toggle('workspace-assets-menu-left', x > window.innerWidth - 460); menu.style.left = '0px'; menu.style.top = '0px';
     const rect = menu.getBoundingClientRect(); menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - rect.width - 6))}px`; menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - rect.height - 6))}px`;
     if (assetState.touchMenu) menu.style.maxHeight = `${window.innerHeight - parseFloat(menu.style.top) - 6}px`;
     menu.querySelector('button:not(:disabled)')?.focus();
   }
-  function closeAssetsContextMenu() {
+  function closeAssetsContextMenu({ restoreFocus = false } = {}) {
     const menu = $('#workspace-assets-context-menu'); if (menu.hidden) return false;
+    const owner = menu.dataset.menuOwner;
     menu.hidden = true; menu.replaceChildren();
-    if (menu.dataset.menuOwner) { delete menu.dataset.menuOwner; menu.removeAttribute('aria-label'); document.querySelector('[data-workspace-add-tab]')?.setAttribute('aria-expanded', 'false'); }
+    if (owner) { delete menu.dataset.menuOwner; menu.removeAttribute('aria-label'); document.querySelector('[data-workspace-add-tab]')?.setAttribute('aria-expanded', 'false'); }
+    if (restoreFocus) {
+      if (owner === 'add-tab') document.querySelector('[data-workspace-add-tab]')?.focus();
+      else if (assetState.view?.isConnected && !assetState.view.closest('[hidden]')) assetState.view.focus({ preventScroll: true });
+    }
     return true;
   }
 
@@ -3512,16 +3521,6 @@
       async restoreWorkspace(checkpoint) {
         await restoreWorkspace(JSON.stringify(checkpoint.workspace));
         restoreTutorialSelectionMode(checkpoint.multiple);
-        for (const panel of objectWorkspace.panels.values()) {
-          if (panel.definition.id !== 'lr' || panel.computation.status !== 'current') continue;
-          const editor = panel.propertyRenderer?.editor;
-          const output = editor?.inspectorShadow?.getElementById('schur-out') || editor?.shadow?.getElementById('schur-out');
-          if (!output?.querySelector('.decomp-formula')) {
-            panel.computation.status = 'stale';
-            panel.computation.result = null;
-            panel.node.classList.add('is-stale');
-          }
-        }
         if (checkpoint.pickerOpen) openCardPicker();
       },
       selected: () => [...assetState.selected],
@@ -3560,7 +3559,8 @@
         return $('#workspace-io-download');
       },
       openPicker: openCardPicker,
-      closePicker: closeCardPicker
+      closePicker: closeCardPicker,
+      closeContextMenu: closeAssetsContextMenu
     });
     if (window.MathJax?.typesetPromise) Promise.resolve(window.MathJax.startup?.promise).then(typesetWorkspaceWhenReady);
   });

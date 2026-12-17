@@ -36,7 +36,7 @@ async function run() {
       document.querySelector('#workspace-card-options input[data-card-key="' + op.id + '"]').click();
     });
     assert.equal(await read(() => op.closed), true);
-    await read(() => { document.querySelector('#workspace-card-options input[data-card-key="' + op.id + '"]').click(); document.querySelector('#workspace-add-card').click(); });
+    await read(() => document.querySelector('#workspace-card-options input[data-card-key="' + op.id + '"]').click());
     assert.equal(await read(() => op.computation.refs.matrix), 'matrix:' + await read(() => a.id));
     assert.equal(await read(() => document.getElementById('workspace-open-canvas')), null);
     assert.match(await read(() => inv.propertyRenderer.editor.readObjectResult().text), /-2/);

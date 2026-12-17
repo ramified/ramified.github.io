@@ -67,6 +67,16 @@ When creating or changing a workspace tutorial (`js/math_workspace_tutorial_cata
      Extras, such as export or layout tips, are optional and unnumbered. Teach a skill at the moment the user
      needs it.
    - Tutorials run in their own tab from a blank workspace. There is no save or restore.
+   - A gesture does exactly what it does outside the tutorial. Reproduce it outside first, and never assume
+     hidden state such as which pane is focused.
+   - A natural wrong action gets a triggered one-line hint, never a silent reset. The blocked-click hint
+     matches where the user clicked: inside a highlight it says what to do there.
+   - The bar is always an overlay and never takes layout space. Spotlight the selected item, the drop target
+     and the result. The result is never dimmed.
+   - Fix product states that confuse a newcomer in the product itself, for example a "stale" badge on a
+     never-computed panel, a picker that stays open, or a placeholder that looks like a value.
+   - Before showing the user, run the pre-flight in the principles file: a product-parity pass, a simulated
+     first-time-user playtest, A/B/C triage, a viewport sweep and zoom crops.
 2. Run `node js/math_workspace_tutorial_input_test.js`, then run
    `node js/math_workspace_tutorial_young_lr_ui_test.js` locally 6 times in a row, then run
    `node js/math_workspace_tutorial_monkey_ui_test.js` (also with extra `--seed` values).

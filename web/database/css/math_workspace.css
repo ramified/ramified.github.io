@@ -526,6 +526,8 @@ html { scrollbar-gutter: stable; }
 .workspace-assets-menu-cascade { position: relative; display: grid; }
 .workspace-assets-menu-cascade > button { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
 .workspace-assets-menu-arrow { position: absolute; right: 9px; color: var(--muted); font-size: 1rem; line-height: 1; }
+.workspace-assets-context-menu button:disabled .workspace-assets-menu-arrow,
+.workspace-assets-context-menu button:disabled[data-checked='true']::after { color: inherit; }
 .workspace-assets-submenu { position: absolute; top: -5px; left: calc(100% - 3px); z-index: 1; display: none; min-width: 190px; padding: 5px; overflow: visible; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); box-shadow: 0 9px 30px rgba(0, 0, 0, .2); }
 .workspace-assets-menu-cascade:hover > .workspace-assets-submenu,
 .workspace-assets-menu-cascade[data-open='true'] > .workspace-assets-submenu { display: grid; }
