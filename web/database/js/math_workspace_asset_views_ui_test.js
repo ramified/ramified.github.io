@@ -33,10 +33,11 @@ async function run(){
    const api=MathWorkspaceAssetsTest,base=api.createObjectAsset('variety',{name:'CleanupX'}),other=api.createObjectAsset('variety',{name:'CleanupY'});
    const assets=[base,api.createObjectAsset('sheaf',{name:'CleanupE',data:{base:'variety:'+base.id}}),api.createObjectAsset('map',{name:'CleanupF',data:{domain:'variety:'+base.id,codomain:'variety:'+other.id}})];
    const result=[];
-   for(const asset of assets){await api.assetRequest('select-for-modify',{ref:{kind:asset.kind,id:asset.id}});const form=document.querySelector('[data-assets-editor]');result.push({kind:asset.kind,mode:!!form.querySelector('[data-assets-mode]'),objectHidden:form.querySelector('[data-assets-kind-row]').hidden,name:form.querySelector('[data-assets-name]').value,expected:asset.name});}
+   for(const asset of assets){openAssetInput(asset);const panel=inputPanel(),form=inputQuery('[data-assets-editor]');result.push({kind:asset.kind,mode:!!form.querySelector('[data-assets-mode]'),objectHidden:!form.querySelector('[data-assets-kind]'),panelType:panel.definition.id,bound:panel.assetKey===api.assetKey(asset),name:form.querySelector('[data-assets-name]').value,expected:asset.name});}
    return result;
   });
-  for(const form of modifyForms){assert.equal(form.mode,false,form.kind+' has no legacy Mode selector');assert(form.objectHidden,form.kind+' does not repeat its fixed Object selector');assert.equal(form.name,form.expected);}
+  assert.deepEqual(modifyForms.map(form=>form.panelType),['variety-input','sheaf-object-input','map-input']);
+  for(const form of modifyForms){assert(form.bound);assert.equal(form.mode,false,form.kind+' has no legacy Mode selector');assert(form.objectHidden,form.kind+' does not repeat its fixed Object selector');assert.equal(form.name,form.expected);}
   await read(()=>{
    window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;
    window.young=api.createObjectAsset('young',{data:{partition:'3,2'}});window.modify=panels.open('young-input',key(young),'side');window.view=panels.open('young-view',key(young),'main');

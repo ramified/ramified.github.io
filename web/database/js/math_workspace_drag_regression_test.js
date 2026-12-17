@@ -127,12 +127,31 @@ async function launchBrowser(url) {
     }, 15000, 'workspace page target');
     const client = new CdpClient(target.webSocketDebuggerUrl);
     await client.open();
+    const source = '(' + installAssetInputHelpers.toString() + ')()';
+    await client.send('Page.addScriptToEvaluateOnNewDocument', { source });
     return { browser, client, profile };
   } catch (error) {
     browser.kill();
     try { fs.rmSync(profile, { recursive: true, force: true }); } catch (_) {}
     throw error;
   }
+}
+
+function installAssetInputHelpers() {
+  window.inputPanel = (ref = window.inputAssetRef) =>
+    [...MathWorkspaceObjectPanels.panels.values()].find(panel => panel.definition.assetInput && panel.assetKey === MathWorkspaceAssetsTest.assetKey(ref));
+  window.openAssetInput = ref => {
+    window.inputAssetRef = { kind: ref.kind, id: ref.id };
+    MathWorkspaceAssetsTest.modifyAsset(ref);
+  };
+  window.newAssetInput = kind => {
+    const api = MathWorkspaceAssetsTest;
+    api.createAsset(kind);
+    window.inputAssetRef = api.state.snapshot.assets.find(asset => api.assetKey(asset) === api.state.anchor);
+  };
+  window.inputInstance = () => MathWorkspaceAssetsTest.assetInputInstanceForRef(window.inputAssetRef);
+  window.inputQuery = selector => inputPanel()?.node.querySelector(selector);
+  window.inputQueryAll = selector => inputPanel()?.node.querySelectorAll(selector) || [];
 }
 
 async function stopBrowser(browser, profile) {
@@ -150,7 +169,10 @@ async function stopBrowser(browser, profile) {
   }
 }
 
+const helperSource = '(' + installAssetInputHelpers.toString() + ')()';
 async function evaluate(client, expression) {
+  // Install the input-panel helpers in whatever document is current (also after reloads).
+  await client.send('Runtime.evaluate', { expression: 'window.openAssetInput || ' + helperSource });
   const result = await client.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
   return result.result.value;
@@ -183,17 +205,19 @@ async function main() {
       window.addEventListener('error', (event) => window.__mathWorkspaceEarlyErrors.push(event.message || 'window error'));
       window.addEventListener('unhandledrejection', (event) => window.__mathWorkspaceEarlyErrors.push(String(event.reason?.message || event.reason || 'unhandled rejection')));
     })()`);
+    assert.deepStrictEqual(await evaluate(client, `(() => {
+      const add = document.querySelector('#workspace-add-card');
+      add.click();
+      const offered = [...document.querySelectorAll('#workspace-card-picker .workspace-card-option')].map(row => row.textContent.trim());
+      add.click();
+      return { form: !!document.querySelector('[data-assets-editor]'), input: offered.includes('Input'), io: offered.includes('Import / Export') };
+    })()`), { form: false, input: false, io: true }, 'blank workspace has no Input card or picker option and retains Import / Export');
     await evaluate(client, "MathWorkspaceLoader.ensure(['complex'])");
     const autosaveBefore = await evaluate(client, `(() => {
-      const setSelect = (selector, value) => {
-        const node = document.querySelector(selector);
-        node.value = value;
-        node.dispatchEvent(new Event('change', { bubbles: true }));
-      };
       const create = (kind, name, references = {}) => {
         const api = window.MathWorkspaceAssetsTest;
         const asset = api.createObjectAsset(kind, { name, data: references });
-        api.assetRequest('select-for-modify', { ref: { kind: asset.kind, id: asset.id } });
+        openAssetInput(asset);
       };
       create('variety', 'X');
       create('variety', 'Y');
@@ -202,12 +226,12 @@ async function main() {
       const api = window.MathWorkspaceAssetsTest;
       const revision = api.state.snapshot.revision;
       const refreshes = api.assetsCardState.outerRefreshCount;
-      const name = document.querySelector('[data-assets-name]');
+      const name = inputQuery('[data-assets-name]');
       for (const value of ['f_1', 'f_2', 'f_3']) {
         name.value = value;
         name.dispatchEvent(new Event('input', { bubbles: true }));
       }
-      const instance = api.activeAssetInputInstance();
+      const instance = inputInstance();
       return { revision, refreshes, committedName: api.state.snapshot.assets.find((asset) => asset.kind === 'map').name, draftName: instance.draft.name, status: instance.autosaveStatus };
     })()`);
     assert.strictEqual(autosaveBefore.committedName, 'f', 'keypress hot path must leave the committed map unchanged before debounce');
@@ -220,7 +244,7 @@ async function main() {
         const api = window.MathWorkspaceAssetsTest;
         const map = api.state.snapshot.assets.find((asset) => asset.kind === 'map');
         const instance = api.assetInputInstanceForRef({ kind: map.kind, id: map.id });
-        return { committed: map.name, revision: api.state.snapshot.revision, activeKey: api.state.activeInputInstanceKey, slotKey: api.assetsCardState.slots.get('input').activeInstanceKey, draft: instance?.draft, dirty: instance?.dirty, validation: instance?.validation, status: instance?.autosaveStatus, generation: instance?.taskGeneration, epoch: instance?.rendererEpoch, baseRevision: instance?.baseRevision, debouncePending: instance?.debounceTimer != null, maxWaitPending: instance?.maxWaitTimer != null, queueLength: api.assetsCardState.inputTaskQueue.length, running: api.assetsCardState.inputTaskRunning, errors: window.__mathWorkspaceEarlyErrors };
+        return { committed: map.name, revision: api.state.snapshot.revision, draft: instance?.draft, dirty: instance?.dirty, validation: instance?.validation, status: instance?.autosaveStatus, generation: instance?.taskGeneration, epoch: instance?.rendererEpoch, baseRevision: instance?.baseRevision, debouncePending: instance?.debounceTimer != null, maxWaitPending: instance?.maxWaitTimer != null, queueLength: api.assetsCardState.inputTaskQueue.length, running: api.assetsCardState.inputTaskRunning, errors: window.__mathWorkspaceEarlyErrors };
       })()`);
       throw new Error(`${error.message}: ${JSON.stringify(diagnostics)}`);
     }
@@ -247,45 +271,47 @@ async function main() {
         upDisabled: card.querySelector('[data-workspace-card-action="move-up"]')?.disabled,
         downDisabled: card.querySelector('[data-workspace-card-action="move-down"]')?.disabled
       });
-      const inputCard = document.querySelector('.workspace-assets-input-card');
+      const inputCard = inputPanel().node;
       const utilityCard = document.querySelector('#workspace-io-card');
       const boundMap = api.state.snapshot.assets.find((asset) => asset.kind === 'map');
       const firstVariety = api.state.snapshot.assets.find((asset) => asset.kind === 'variety');
       const secondVariety = api.state.snapshot.assets.filter((asset) => asset.kind === 'variety')[1];
       const sheaf = api.state.snapshot.assets.find((asset) => asset.kind === 'sheaf');
-      const initialKey = api.activeAssetInputInstance().key;
       const initialTitle = inputCard.querySelector('.card-head').getAttribute('aria-label');
 
-      api.state.selected = new Set(['variety:' + secondVariety.id]);
+      api.selectAssetKey('variety:' + secondVariety.id);
       const selectionIndependentTitle = inputCard.querySelector('.card-head').getAttribute('aria-label');
 
-      await api.assetRequest('select-for-modify', { ref: { kind: 'variety', id: firstVariety.id } });
-      const firstInstance = api.activeAssetInputInstance();
+      openAssetInput(firstVariety);
+      const firstPanel = inputPanel();
+      const firstInstance = inputInstance();
       const firstKey = firstInstance.key;
-      const name = document.querySelector('[data-assets-name]');
+      const name = inputQuery('[data-assets-name]');
       name.value = 'X_{';
       name.dispatchEvent(new Event('input', { bubbles: true }));
-      await api.assetRequest('select-for-modify', { ref: { kind: 'variety', id: secondVariety.id } });
-      const secondTitle = inputCard.querySelector('.card-head').getAttribute('aria-label');
-      await api.assetRequest('select-for-modify', { ref: { kind: 'variety', id: firstVariety.id } });
-      const restoredTitle = inputCard.querySelector('.card-head').getAttribute('aria-label');
-      const restoredDraft = api.activeAssetInputInstance().draft.name;
+      api.flushAssetInputInstance(firstInstance);
+      MathWorkspaceObjectPanels.setVisible(firstPanel.id, false);
+      openAssetInput(secondVariety);
+      const secondTitle = inputPanel().head.getAttribute('aria-label');
+      const tile = document.querySelector('[data-asset-key="' + api.assetKey(firstVariety) + '"]');
+      tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 150 }));
+      [...document.querySelectorAll('#workspace-assets-context-menu button')].find(button => button.textContent === 'Modify').click();
+      window.inputAssetRef = firstVariety;
+      const restoredTitle = inputPanel().head.getAttribute('aria-label');
+      const restoredDraft = inputQuery('[data-assets-name]').value;
+      const restoredPanel = inputPanel() === firstPanel;
 
-      await api.assetRequest('rename', { ref: { kind: 'variety', id: firstVariety.id }, name: 'X_{renamed}' });
-      const renamedTitle = inputCard.querySelector('.card-head').getAttribute('aria-label');
-      const renamedKey = api.activeAssetInputInstance().key;
+      api.updateObjectAsset(firstVariety, { name: 'X_{renamed}' });
+      const renamedTitle = inputPanel().head.getAttribute('aria-label');
+      const renamedKey = inputInstance().key;
 
       const createTitles = {};
       for (const kind of ['variety', 'sheaf', 'map']) {
-        await api.assetRequest('prepare-create', { kind });
-        createTitles[kind] = inputCard.querySelector('.card-head').getAttribute('aria-label');
+        newAssetInput(kind);
+        const panel = inputPanel();
+        createTitles[kind] = [panel.head.getAttribute('aria-label'), panel.name.value, panel.location];
       }
-      api.state.editorMode = 'modify';
-      api.state.activeInputInstanceKey = null;
-      api.assetsCardState.slots.get('input').activeInstanceKey = null;
-      api.renderAssetsEditor();
-      const emptyTitle = inputCard.querySelector('.card-head').getAttribute('aria-label');
-      await api.assetRequest('select-for-modify', { ref: { kind: boundMap.kind, id: boundMap.id } });
+      openAssetInput(boundMap);
 
       api.bindAssetPropertySlot('hodge', { kind: 'variety', id: firstVariety.id }, { focus: false });
       api.bindAssetPropertySlot('betti', { kind: 'variety', id: firstVariety.id }, { focus: false });
@@ -314,7 +340,7 @@ async function main() {
       const afterRetarget = { collapsed: homologySlot.collapsed, pinned: homologySlot.pinned, displayMode: homologySlot.displayMode };
 
       const revisionBeforeChrome = api.state.snapshot.revision;
-      const statusBeforeChrome = api.activeAssetInputInstance().autosaveStatus;
+      const statusBeforeChrome = inputInstance().autosaveStatus;
       inputCard.querySelector('.card-pin-btn').click();
       inputCard.querySelector('.card-head').click();
       inputCard.querySelector('.card-head').click();
@@ -324,7 +350,7 @@ async function main() {
         revisionBefore: revisionBeforeChrome,
         revisionAfter: api.state.snapshot.revision,
         statusBefore: statusBeforeChrome,
-        statusAfter: api.activeAssetInputInstance().autosaveStatus
+        statusAfter: inputInstance().autosaveStatus
       };
 
       utilityCard.querySelector('[data-workspace-card-action="hide"]').click();
@@ -337,17 +363,16 @@ async function main() {
       return {
         rootShells: { input: shell(inputCard), utility: shell(utilityCard) },
         utilityHasTarget: utilityCard.hasAttribute('data-input-instance-key') || utilityCard.hasAttribute('data-target-ref'),
-        initialKey,
         initialTitle,
         selectionIndependentTitle,
         firstKey,
         secondTitle,
         restoredTitle,
         restoredDraft,
+        restoredPanel,
         renamedTitle,
         renamedKey,
         createTitles,
-        emptyTitle,
         propertyShells,
         beforeRetarget,
         afterRetarget,
@@ -358,15 +383,19 @@ async function main() {
     for (const [name, shell] of Object.entries({ ...cardIdentity.rootShells, ...cardIdentity.propertyShells })) {
       assert(shell.handle && shell.pin && shell.moveUp && shell.moveDown && shell.hide, `${name} must expose the standard Card controls: ${JSON.stringify(shell)}`);
     }
-    assert.strictEqual(cardIdentity.initialTitle, 'f 3 · Input', 'bound Input title must use the committed map name and plain fallback');
+    assert.strictEqual(cardIdentity.initialTitle, 'f₃ · Input', 'bound Input title must use the committed map name and plain fallback');
     assert.strictEqual(cardIdentity.selectionIndependentTitle, cardIdentity.initialTitle, 'Explorer selection must not retarget the Input title');
     assert.strictEqual(cardIdentity.secondTitle, 'Y · Input');
     assert.strictEqual(cardIdentity.restoredTitle, 'X · Input');
     assert.strictEqual(cardIdentity.restoredDraft, 'X_{', 'A → B → A must restore the invalid draft with its title owner');
     assert.strictEqual(cardIdentity.renamedTitle, 'X renamed · Input');
     assert.strictEqual(cardIdentity.renamedKey, cardIdentity.firstKey, 'rename must preserve stable Input Instance identity');
-    assert.deepStrictEqual(cardIdentity.createTitles, { variety: 'New Variety · Input', sheaf: 'New Sheaf · Input', map: 'New Map · Input' });
-    assert.strictEqual(cardIdentity.emptyTitle, 'Assets · Input', 'an unbound Input Card must clear the previous object title');
+    assert(cardIdentity.restoredPanel, 'Modify reopens the existing panel for A');
+    assert.deepStrictEqual(cardIdentity.createTitles, {
+      variety: ['X · Input', 'X', 'side'],
+      sheaf: ['E₂ · Input', '\\mathcal{E}_{2}', 'side'],
+      map: ['f · Input', 'f', 'side']
+    });
     assert.strictEqual(cardIdentity.propertyShells.hodge.title, 'X renamed · Hodge Numbers');
     assert.deepStrictEqual(cardIdentity.afterRetarget, cardIdentity.beforeRetarget, 'Property Slot chrome presentation must survive retarget');
     assert.strictEqual(cardIdentity.chromeResult.revisionAfter, cardIdentity.chromeResult.revisionBefore, 'Card chrome must not increment Asset revision');

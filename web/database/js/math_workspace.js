@@ -21,11 +21,11 @@
   const ASSET_KINDS = ['variety', 'sheaf', 'map', ...OBJECT_INPUT_KINDS];
   const INPUT_AUTOSAVE_DEBOUNCE_MS = 450, INPUT_AUTOSAVE_MAX_WAIT_MS = 1500;
   const assetState = {
-    ready: true, editorCard: null, editorRecord: null, editorMode: 'create', activeInputInstanceKey: null, view: null,
+    ready: true, view: null,
     snapshot: { revision: 0, assets: [], capabilities: { variety: true, sheaf: true, map: true } },
     layout: 'icons', sort: 'creation', direction: 'asc', showDefaults: false, selected: new Set(), anchor: '', metadata: new Map(),
     creationCounter: 0, nextObjectId: 0, renameKey: '', marquee: null, canvasHeight: DEFAULT_CANVAS_HEIGHT,
-    cards: { input: true, importExport: true },
+    cards: { importExport: true },
     // Deprecated CARD-003 compatibility observations only.  New Property Card
     // renderers, commands, and callbacks must use their Slot/Instance binding.
     propertySession: null, propertyRef: null,
@@ -36,7 +36,6 @@
   const assetRef = (asset) => ({ kind: asset.kind, id: asset.id });
 
   const ASSET_CARD_REGISTRY = Object.freeze({
-    input: Object.freeze({ cardType: 'input', label: 'Input', nativeCardKey: null, supportedKinds: Object.freeze(['variety', 'sheaf', 'map', 'young', 'lie']) }),
     hodge: Object.freeze({ cardType: 'hodge', label: 'Hodge Numbers', nativeCardKey: 'hodge-card', supportedKinds: Object.freeze(['variety']) }),
     betti: Object.freeze({ cardType: 'betti', label: 'Betti Table', nativeCardKey: 'betti-card', supportedKinds: Object.freeze(['variety']) }),
     'homology-variety': Object.freeze({ cardType: 'homology-variety', label: 'Variety Homology Classes', nativeCardKey: 'homology-card', supportedKinds: Object.freeze(['variety']) }),
@@ -51,7 +50,7 @@
   const cardSupportsAsset = (cardType, assetKind) => ASSET_CARD_REGISTRY[propertyCardType(cardType,assetKind)]?.supportedKinds.includes(assetKind) === true;
   const assetCardInstanceKey = (targetRef, cardType) => `asset:${targetRef?.kind || ''}:${targetRef?.id || ''}:${propertyCardType(cardType,targetRef?.kind)}`;
   const createAssetCardSlot = (cardType) => ({
-    cardType, visible: cardType === 'input', activeInstanceKey: null, recentInstanceKeys: [],
+    cardType, visible: false, activeInstanceKey: null, recentInstanceKeys: [],
     order: null, collapsed: false, pinned: false, displayMode: 'normal',
     rendererSession: null, bindingEpoch: 0, retargeting: false
   });
@@ -73,7 +72,7 @@
   importExportSlot.visible = true;
   const assetsUtilitySlots = new Map([['importExport', importExportSlot]]);
   const cloneAssetRef = (ref) => ref ? { kind: ref.kind, id: ref.id } : null;
-  const workspaceOwnedCardSlot = (key) => key === 'input' ? assetsCardState.slots.get('input') : assetsUtilitySlots.get(key) || null;
+  const workspaceOwnedCardSlot = (key) => assetsUtilitySlots.get(key) || null;
   function createAssetCardInstance(targetRef, cardType) {
     cardType=propertyCardType(cardType,targetRef?.kind);
     const stableRef = Object.freeze(cloneAssetRef(targetRef));
@@ -195,7 +194,6 @@
       session.editor?.setInspectorActive?.(!!slot.visible && !!instance && (!!hasVisibleCard || !!session.dependencyInvalid));
     });
     $('#workspace-io-card').hidden = !workspaceOwnedCardSlot('importExport').visible;
-    if (assetState.editorCard) assetState.editorCard.hidden = !workspaceOwnedCardSlot('input').visible;
     for (const record of dockedPanels.values()) {
       const active = record.location === 'side' || record.location === 'main' && visibleCanvasIds().includes(record.id);
       if (record.source === 'canvas') record.node.hidden = record.location !== 'side';
@@ -211,7 +209,6 @@
     if (id !== 'assets') return;
     if (!canvases.has(id)) {
       canvases.set(id, {kind: 'assets', definition: assetsDefinition, node: ensureAssetsView()});
-      ensureAssetsEditor(false);
     }
     selectCanvasTab(id);
   }
@@ -474,17 +471,19 @@
     try {
       const focusedOption = options.contains(document.activeElement) ? document.activeElement.dataset.optionIdentity : '';
       const selected = [...assetState.selected].map(key => assetByKey(key)).filter(Boolean);
+      const selectedKeys = selected.map(assetKey);
+      const individualOpen = options.querySelector('[data-individual-properties]')?.open;
       const name = key => assetByKey(key)?.plainName || assetByKey(key)?.name || 'Missing asset';
       const bindings = refs => [...new Set(Object.entries(refs || {}).filter(([role]) => role !== 'view').flatMap(([,value]) => Array.isArray(value) ? value : [value]).filter(Boolean))];
       const allPanels = [...(objectWorkspace?.panels.values() || [])];
-      const panelLabel = panel => panel.definition.label + (bindings(panel.computation?.refs).length ? ' · ' + bindings(panel.computation.refs).map(name).join(', ') : '');
+      const panelLabel = panel => panel.node.dataset.workspaceLabel || panel.definition.label + (bindings(panel.computation?.refs).length ? ' · ' + bindings(panel.computation.refs).map(name).join(', ') : '');
       const views = allPanels.map((panel,index) => ({ id: panel.id, type: panel.definition.id, closed: panel.closed, active: panel.id === activeCanvasId, assetKeys: panel.assetKey ? [panel.assetKey] : bindings(panel.computation?.refs), label: (panel.assetKey ? name(panel.assetKey) : panelLabel(panel)) + ' · View ' + (index+1) }));
       const matchingPanel = (type, suggestedRefs, key) => allPanels.filter(panel=>{
         if(!panel.computation || panel.definition.id!==type)return false;
         const refs=type==='plethysm'&&!suggestedRefs.lambda&&panel.computation.settings?.mode!=='advanced'?{mu:panel.computation.refs.mu}:panel.computation.refs;
         return panelCatalog.bindingKey(type,refs,panel.computation.rule)===key;
       }).sort((a,b)=>Number(a.closed)-Number(b.closed))[0];
-      const suggestions = panelCatalog.suggest(selected.map(assetKey),assetState.snapshot.assets,views,
+      const suggestions = panelCatalog.suggest(selectedKeys,assetState.snapshot.assets,views,
         (type, refs, key) => matchingPanel(type, refs, key)?.computation.settings), represented = new Set();
       $('#workspace-card-context').textContent = selected.length ? 'Selected: ' + selected.map(asset => asset.plainName || asset.name).join(', ') : 'Select one or more assets to see matching panels.';
       options.replaceChildren();
@@ -504,14 +503,14 @@
         });
         row.append(check,text);parent.append(row);
       };
-      const appendSuggestion = suggestion => {
+      const appendSuggestion = (suggestion, parent = options) => {
         const panel = suggestion.route==='objects' ? matchingPanel(suggestion.id, suggestion.refs, suggestion.key) : null;
         const slot = suggestion.route==='assets' ? assetsCardState.slots.get(suggestion.cardType) : null;
         const target = suggestion.refs.asset, instanceKey = target && assetCardInstanceKey(assetRefFromKey(target),suggestion.cardType);
         const isBound = !!slot && !!instanceKey && slot.activeInstanceKey===instanceKey;
         if(panel)represented.add(panel.id);if(isBound)represented.add(suggestion.id);
         const context = suggestion.viewLabel || bindings(suggestion.refs).map(name).join(', ');
-        append(options,{key:panel?.id || 'suggest:'+suggestion.key,identity:suggestion.key,type:suggestion.id,label:suggestion.label,detail:[context,suggestion.missing.length?'Needs: '+suggestion.missing.join(', '):''].filter(Boolean).join(' · '),checked:panel ? !panel.closed : isBound&&slot.visible,resources:suggestion.route==='assets'?['complex']:[],action:visible=>{
+        append(parent,{key:panel?.id || 'suggest:'+suggestion.key,identity:suggestion.key,type:suggestion.id,label:suggestion.label,detail:[context,suggestion.missing.length?'Needs: '+suggestion.missing.join(', '):''].filter(Boolean).join(' · '),checked:panel ? !panel.closed : isBound&&slot.visible,resources:suggestion.route==='assets'?['complex']:[],action:visible=>{
           if(suggestion.route==='objects') {
             if(panel)objectWorkspace.setVisible(panel.id,visible);
             else if(visible)objectWorkspace.open(suggestion.id,'','side',{keepPickerOpen:true,refs:suggestion.refs,rule:suggestion.rule});
@@ -519,8 +518,38 @@
           else if(isBound)slot.visible=false;
         }});
       };
-      for(const [label,items] of [['Properties',suggestions.filter(s=>s.ready&&s.role==='property')],['More inputs needed',suggestions.filter(s=>!s.ready&&s.role==='property')],['Open / display',suggestions.filter(s=>s.role==='display')],['View settings',suggestions.filter(s=>s.role==='view')]]) {
-        if(items.length){heading(label);items.forEach(appendSuggestion);}
+      const properties = suggestions.filter(s => s.ready && s.role === 'property');
+      if (properties.length) {
+        heading('Properties');
+        if (selectedKeys.length < 2) properties.forEach(s => appendSuggestion(s));
+        else {
+          const byAsset = new Map(selectedKeys.map(key => [key, []]));
+          const other = [];
+          for (const suggestion of properties) {
+            const refs = bindings(suggestion.refs);
+            const used = selectedKeys.filter(key => refs.includes(key));
+            if (used.length === selectedKeys.length) appendSuggestion(suggestion);
+            else if (used.length === 1) byAsset.get(used[0]).push(suggestion);
+            else other.push(suggestion);
+          }
+          other.forEach(s => appendSuggestion(s));
+          if ([...byAsset.values()].some(items => items.length)) {
+            const details = document.createElement('details');
+            details.className = 'workspace-existing-panels';
+            details.dataset.individualProperties = '';
+            details.open = !!individualOpen;
+            details.append(Object.assign(document.createElement('summary'), { textContent: 'Individual properties' }));
+            for (const [key, items] of byAsset) {
+              if (!items.length) continue;
+              heading(name(key), details);
+              items.forEach(s => appendSuggestion(s, details));
+            }
+            options.append(details);
+          }
+        }
+      }
+      for(const [label,items] of [['More inputs needed',suggestions.filter(s=>!s.ready&&s.role==='property')],['Open / display',suggestions.filter(s=>s.role==='display')],['View settings',suggestions.filter(s=>s.role==='view')]]) {
+        if(items.length){heading(label);items.forEach(s => appendSuggestion(s));}
       }
       if(selected.length&&!suggestions.length)options.appendChild(Object.assign(document.createElement('p'),{className:'workspace-card-context',textContent:'No additional panels for this selection.'}));
       const existing=allPanels.filter(panel=>!panel.definition.input&&!represented.has(panel.id));
@@ -767,10 +796,11 @@
               if(drag.target==='tabs')reorderCanvasTabs(id,drag.beforeTab);
             } else if (drag.target === 'side') {
               let node;
-              if(panel){if(panel.location!=='side')objectWorkspace.move(panel,'side');node=panel.node;}
+              if(panel && panel.location!=='side')objectWorkspace.move(panel,'side',{before:drag.placeholder});
+              else if(panel)node=panel.node;
               else if(!tab&&spec.source==='sidebar'&&!dockedPanels.has(id))node=card;
               else{const record=createDockedPanel(spec);placeDockedPanel(record,'side');node=record.node;}
-              container.insertBefore(node, drag.placeholder);
+              if(node)container.insertBefore(node, drag.placeholder);
             }
           }
           drag.placeholder.remove();
@@ -829,71 +859,78 @@
     return view;
   }
 
-  function ensureAssetsEditor(visible) {
-    if (assetState.editorCard) { if (visible) assetState.editorCard.hidden = false; return assetState.editorRecord; }
-    const identity = 'assets::input', card = document.createElement('section');
-    card.className = 'card workspace-live-card workspace-assets-input-card workspace-assets-inspector-card'; card.dataset.workspaceCard = identity; card.dataset.workspaceLabel = 'Assets · Input'; card.hidden = !visible;
-    card.innerHTML = `<div class="card-head" role="button" tabindex="0" aria-expanded="true"><span class="drag-handle" aria-hidden="true">⋮⋮</span><span class="card-head-label">Assets · Input</span><span class="workspace-autosave-status" data-assets-autosave-status>Saved</span><em class="toggle-icon">▾</em></div>
-      <form class="card-body workspace-card-form" data-assets-editor novalidate>
-        <label class="workspace-field workspace-field-inline" data-assets-kind-row><span class="input-label">Object</span><select class="workspace-control" data-assets-kind><option value="variety">Variety</option><option value="sheaf">Sheaf</option><option value="map">Map</option><option value="young">Young diagram</option><option value="lie">Lie type</option></select></label>
-        <label class="workspace-field workspace-field-inline"><span class="input-label">Name</span><input class="workspace-control workspace-code-control" data-assets-name type="text" value="X" maxlength="80" spellcheck="false"></label>
+  function mountAssetInput(panel, record) {
+    const instance = ensureAssetInputInstance(assetRef(record));
+    const form = document.createElement('form');
+    form.className = 'workspace-card-form';
+    form.dataset.assetsEditor = '';
+    form.noValidate = true;
+    form.innerHTML = `
+        <label class="workspace-field workspace-field-inline"><span class="input-label">Name</span><input class="workspace-control workspace-code-control" data-assets-name type="text" maxlength="80" spellcheck="false"></label>
         <label class="workspace-field workspace-field-inline"><span class="input-label">Type</span><select class="workspace-control" data-assets-subtype></select></label>
         <div class="workspace-form-fields" data-assets-fields></div>
-        <div class="workspace-form-actions"><button class="btn" type="submit" data-assets-save>save now</button><button class="btn btn-ghost" type="button" data-assets-delete hidden>delete</button></div>
         <p class="workspace-status" data-assets-editor-status role="status" aria-live="polite"></p>
         <div class="workspace-io-actions" data-assets-conflict-actions hidden><button type="button" class="btn btn-ghost" data-assets-resolve="draft">Save my version</button><button type="button" class="btn btn-ghost" data-assets-resolve="saved">Load saved version</button></div>
-      </form>`;
-    const form = card.querySelector('[data-assets-editor]');
-    form.querySelectorAll('[data-assets-resolve]').forEach(button=>button.addEventListener('click',()=>{
-      const instance=activeAssetInputInstance();if(!instance)return;
-      if(button.dataset.assetsResolve==='draft')captureAssetInputDraftFromForm(instance.key,instance.rendererEpoch,{schedule:false});
-      resolveAssetInputConflict(instance,button.dataset.assetsResolve);
+    `;
+    const name = form.querySelector('[data-assets-name]'), subtype = form.querySelector('[data-assets-subtype]');
+    subtype.replaceChildren(...ASSET_SUBTYPES[record.kind].map(([value, label]) => new Option(label, value)));
+    const autosave = Object.assign(document.createElement('span'), { className: 'workspace-autosave-status' });
+    autosave.dataset.assetsAutosaveStatus = '';
+    panel.title.after(autosave);
+    panel.controls.append(form);
+    panel.name = name;
+    panel.assetInput = instance;
+    Object.assign(instance, { form, autosave });
+    instance.rendererEpoch += 1;
+
+    const capture = options => captureAssetInputDraftFromForm(instance, options);
+    const commit = () => {
+      capture({ schedule: false });
+      flushAssetInputInstance(instance);
+    };
+    form.querySelectorAll('[data-assets-resolve]').forEach(button => button.addEventListener('click', () => {
+      if (button.dataset.assetsResolve === 'draft') capture({ schedule: false });
+      resolveAssetInputConflict(instance, button.dataset.assetsResolve);
     }));
-    form.querySelector('[data-assets-kind]').addEventListener('change', () => { if (!activeAssetInputInstance()) renderAssetsEditor(); });
-    window.CalculatorInputSettings.listenEditable(form.querySelector('[data-assets-name]'), 'input', () => {
-      if (!activeAssetInputInstance() && form.querySelector('[data-assets-name]').value !== form.dataset.autoName) form.dataset.autoName = '';
-      captureAssetInputDraftFromForm(form.dataset.inputInstanceKey, Number(form.dataset.rendererEpoch), { immediate: false });
-    }, { commitHandled: true });
-    form.addEventListener('change', (event) => {
-      if (event.target.matches('[data-assets-subtype]')) {
-        const select=event.target,kind=form.querySelector('[data-assets-kind]').value,type=select.value;
-        const loader=window.MathWorkspaceLoader,resources=window.MathWorkspaceObjects.assetResources({kind,type});
-        const task='asset-subtype',target=form.dataset.inputInstanceKey;
-        if(loader?.needs(resources)){
-          loader.perform(task,resources,select.selectedOptions[0].textContent,()=>{
-            if(select.isConnected&&select.value===type&&form.dataset.inputInstanceKey===target)select.dispatchEvent(new Event('change',{bubbles:true}));
-          },error=>status(error.message,'error'));
+    window.CalculatorInputSettings.listenEditable(name, 'input', () => capture({ immediate: false }), { commitHandled: true });
+    form.addEventListener('change', event => {
+      if (event.target === subtype) {
+        const type = subtype.value, loader = window.MathWorkspaceLoader;
+        const resources = window.MathWorkspaceObjects.assetResources({ kind: record.kind, type });
+        const task = 'asset-subtype:' + panel.id;
+        if (loader?.needs(resources)) {
+          const epoch = instance.rendererEpoch;
+          loader.perform(task, resources, subtype.selectedOptions[0].textContent, () => {
+            acceptAssetInputAsyncResult(instance.key, epoch, instance.taskGeneration, () => {
+              if (form.isConnected && subtype.value === type) subtype.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+          }, error => status(error.message, 'error'));
           return;
         }
         loader?.cancel(task);
-        if (!activeAssetInputInstance() && form.querySelector('[data-assets-kind]').value === 'variety') {
-          const name = form.querySelector('[data-assets-name]');
-          if (name.value === form.dataset.autoName) {
-            const data = normalizedAssetData('variety', event.target.value);
-            form.dataset.autoName = uniqueDefaultAssetName('variety', event.target.value, '', data);
-            window.CalculatorInputSettings.syncEditableValue(name, form.dataset.autoName);
-          }
-        }
-        captureAssetInputDraftFromForm(form.dataset.inputInstanceKey, Number(form.dataset.rendererEpoch), { immediate: true, type: event.target.value });
-        renderAssetsEditorFields();
+        capture({ immediate: true, type });
+        renderAssetInputFields(instance);
+        renderAssetInputStatus(instance);
       } else if (event.target.matches('select[data-assets-field],input[type="checkbox"][data-assets-field],input[type="radio"][data-assets-field]')) {
-        if(!activeAssetInputInstance()&&form.querySelector('[data-assets-kind]').value==='sheaf'){saveAssetsEditor({preventDefault(){}});return;}
-        captureAssetInputDraftFromForm(form.dataset.inputInstanceKey, Number(form.dataset.rendererEpoch), { immediate: true });
-        if (['operation','differentialWedge'].includes(event.target.dataset.assetsField)) renderAssetsEditorFields();
+        capture({ immediate: true });
+        if (['operation','differentialWedge'].includes(event.target.dataset.assetsField)) renderAssetInputFields(instance);
       }
     });
-    form.addEventListener('focusout', (event) => {
+    form.addEventListener('focusout', event => {
       if (!event.target.matches('[data-assets-name],[data-assets-field],[data-assets-reference],[data-assets-tensor-exponent],[data-assets-divisor-class]')) return;
-      const instance = activeAssetInputInstance();
-      if (instance) { captureAssetInputDraftFromForm(form.dataset.inputInstanceKey, Number(form.dataset.rendererEpoch), { schedule: false }); flushAssetInputInstance(instance); }
+      commit();
     });
-    form.addEventListener('submit', saveAssetsEditor);
-    form.querySelector('[data-assets-delete]').addEventListener('click', () => { const instance = activeAssetInputInstance(); if (instance) deleteAssets([instance.targetRef]); });
-    installWorkspaceOwnedCardChrome(card, 'input'); $('#workspace-cards').appendChild(card);
-    assetState.editorCard = card; assetState.editorRecord = { card };
-    initialiseWorkspaceOwnedCardShells();
-    renderAssetsEditor();
-    return assetState.editorRecord;
+    form.addEventListener('keydown', event => {
+      // Without a submit button, forms with several text inputs do not submit implicitly.
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229
+          || !event.target.matches('input:not([readonly]):is([type="text"],[type="number"])')) return;
+      event.preventDefault();
+      commit();
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      commit();
+    });
   }
 
   const ASSET_SUBTYPES = {
@@ -1033,17 +1070,9 @@
     delete properties.homology;
     return properties;
   }
-  const editorForm = () => assetState.editorCard?.querySelector('[data-assets-editor]');
-  function captureAssetInputDraftFromForm(instanceKey, rendererEpoch, options = {}) {
-    const instance = assetsCardState.instances.get(instanceKey), form = editorForm();
-    if(form?.querySelector('[data-assets-fields]')?.dataset.rebuilding==='true')return false;
-    // The initial Create form has no asset yet, but its CI controls still
-    // project the same draft that will be submitted at the commit boundary.
-    if (!instance && !activeAssetInputInstance()) {
-      syncCompleteIntersectionInput();
-      return false;
-    }
-    if (!instance || instance !== activeAssetInputInstance() || instance.rendererEpoch !== rendererEpoch || form?.dataset.inputInstanceKey !== instanceKey || Number(form.dataset.rendererEpoch) !== rendererEpoch) return false;
+  function captureAssetInputDraftFromForm(instance, options = {}) {
+    const { form } = instance;
+    if (instance.deleted || form.querySelector('[data-assets-fields]').dataset.rebuilding === 'true') return false;
     const data = assetEditorData(instance);
     if (options.type && options.type !== instance.draft.type) {
       if (instance.draft.kind === 'sheaf' && GEOMETRIC_HYPOTHESES[options.type]) data.confirmed = false;
@@ -1061,7 +1090,7 @@
     const draft = cloneInputDraft({
       ...instance.draft,
       name: form.querySelector('[data-assets-name]').value,
-      type: options.type || form.querySelector('[data-assets-subtype]').value,
+      type: options.type || instance.draft.type,
       data
     });
     if (JSON.stringify(draft) === JSON.stringify(instance.draft)) return true;
@@ -1095,8 +1124,8 @@
     if (dimension == null || dimension > 15) throw new Error('Dimension must be an integer from 0 to 15.');
     return { degrees, ambientDimension: dimension + degrees.length };
   }
-  function changeCompleteIntersectionSlider(control) {
-    const form = editorForm(), degreesField = form?.querySelector('[data-assets-field="degrees"]');
+  function changeCompleteIntersectionSlider(control, instance) {
+    const form = instance.form, degreesField = form?.querySelector('[data-assets-field="degrees"]');
     if (!degreesField) return;
     let degrees;
     try { degrees = degreeList(degreesField.value); } catch (_) { return; }
@@ -1105,10 +1134,10 @@
       degrees = Array.from({ length: count }, (_, i) => degrees[i] ?? 2);
     } else degrees[Number(control.dataset.assetsCiDegree)] = Number(control.value);
     window.CalculatorInputSettings.syncEditableValue(degreesField, degrees.join(', '));
-    captureAssetInputDraftFromForm(form.dataset.inputInstanceKey, Number(form.dataset.rendererEpoch), { immediate: false });
+    captureAssetInputDraftFromForm(instance, { immediate: false });
   }
-  function syncCompleteIntersectionInput(data) {
-    const form = editorForm(), count = form?.querySelector('[data-assets-ci-count]');
+  function syncCompleteIntersectionInput(instance, data) {
+    const form = instance.form, count = form?.querySelector('[data-assets-ci-count]');
     if (!count) return;
     const degreesField = form.querySelector('[data-assets-field="degrees"]');
     data = data || { dimension: form.querySelector('[data-assets-field="dimension"]').value, degrees: degreesField.value };
@@ -1130,8 +1159,8 @@
       row.className = 'workspace-field workspace-field-inline';
       row.innerHTML = `<span class="input-label">Degree ${index + 1}</span><span class="workspace-ci-slider"><input class="workspace-control" type="range" min="1" step="1" data-assets-ci-degree="${index}" aria-label="Degree ${index + 1}"><output data-assets-ci-degree-value></output></span>`;
       const slider = row.querySelector('input');
-      slider.addEventListener('input', () => changeCompleteIntersectionSlider(slider));
-      slider.addEventListener('change', () => changeCompleteIntersectionSlider(slider));
+      slider.addEventListener('input', () => changeCompleteIntersectionSlider(slider, instance));
+      slider.addEventListener('change', () => changeCompleteIntersectionSlider(slider, instance));
       rows.append(row);
     }
     degrees.forEach((degree, index) => {
@@ -1143,13 +1172,6 @@
     let ambient = '';
     try { ambient = completeIntersectionInputParameters(data).ambientDimension; } catch (_) {}
     window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-field="ambientDimension"]'), ambient);
-    if (!activeAssetInputInstance() && ambient !== '') {
-      const name = form.querySelector('[data-assets-name]');
-      if (form.dataset.autoName && name.value === form.dataset.autoName) {
-        form.dataset.autoName = uniqueDefaultAssetName('variety', 'complete-intersection', '', { ...data, ambientDimension: ambient });
-        window.CalculatorInputSettings.syncEditableValue(name, form.dataset.autoName);
-      }
-    }
   }
   const DERIVED_VARIETY_DIMENSIONS = new Set(['point', 'curve', 'symmetric-product-curve', 'ppav-moduli', 'grassmannian', 'complete-intersection', 'product', 'toric']);
   const GROUPED_VARIETY_COPY_NAMES = new Set(['complete-intersection', 'ppav-moduli', 'product']);
@@ -1320,10 +1342,9 @@
   function eligibleReferenceAssets(spec, context) {
     return assetState.snapshot.assets.filter((asset) => referenceEligibility(spec, assetKey(asset), context).allowed);
   }
-  function referenceContext(form) {
-    const kind = form.querySelector('[data-assets-kind]').value, type = form.querySelector('[data-assets-subtype]').value;
-    const instance = activeAssetInputInstance(), record = instance ? assetByKey(assetKey(instance.targetRef)) : null;
-    return { kind, type, currentKey: record ? assetKey(record) : '', data: { ...(instance?.draft?.data || {}), ...assetEditorData(instance) } };
+  function referenceContext(instance) {
+    const { kind, type, data } = instance.draft;
+    return { kind, type, currentKey: assetKey(instance.targetRef), data: { ...data, ...assetEditorData(instance) } };
   }
   function referenceFieldHtml(spec, context, controlOnly = false) {
     const selected = assetByKey(assetReferenceKey(context.data, spec),spec.expectedKind);
@@ -1336,41 +1357,28 @@
   function scalarFieldHtml(spec, context) {
     const parameter = window.MathWorkspaceNumbers.input(context.data, spec), literal = parameter.kind !== 'reference';
     const control = literal ? `<input class="workspace-control" type="text" inputmode="numeric" data-scalar-value="${spec.field}" aria-label="${spec.label}" value="${escapeHtml(parameter.value)}" placeholder="Enter an integer">` : referenceFieldHtml(spec, context, true);
-    const action = literal ? `<button type="button" class="btn btn-ghost" data-scalar-promote="${spec.field}" aria-label="Save ${spec.label.toLowerCase()} as a Number asset" title="Save this value as a reusable Number asset">Save as Number</button>`
-      : `<button type="button" class="btn btn-ghost" data-scalar-edit="${spec.field}" aria-label="Edit ${spec.label.toLowerCase()} Number asset"${parameter.ref ? '' : ' disabled'}>Edit</button>`;
-    return `<div class="workspace-field workspace-field-inline workspace-scalar-field" role="group" aria-label="${spec.label}"><span class="input-label">${spec.label}</span><div class="workspace-scalar-controls"><select class="workspace-control" data-scalar-mode="${spec.field}" aria-label="${spec.label} input source"><option value="literal"${parameter.kind==='literal'?' selected':''}>Value</option><option value="expression"${parameter.kind==='expression'?' selected':''}>Expression</option><option value="reference"${literal ? '' : ' selected'}>Asset</option></select>${control}${parameter.kind==='expression'?'':action}</div></div>`;
+    const action = literal ? '' : `<button type="button" class="btn btn-ghost" data-scalar-edit="${spec.field}" aria-label="Edit ${spec.label.toLowerCase()} Number asset"${parameter.ref ? '' : ' disabled'}>Edit</button>`;
+    return `<div class="workspace-field workspace-field-inline workspace-scalar-field" role="group" aria-label="${spec.label}"><span class="input-label">${spec.label}</span><div class="workspace-scalar-controls"><select class="workspace-control" data-scalar-mode="${spec.field}" aria-label="${spec.label} input source"><option value="literal"${parameter.kind==='literal'?' selected':''}>Value</option><option value="expression"${parameter.kind==='expression'?' selected':''}>Expression</option><option value="reference"${literal ? '' : ' selected'}>Asset</option></select>${control}${action}</div></div>`;
   }
   function bindScalarField(group, spec, instance) {
     const numbers = window.MathWorkspaceNumbers, mode = group.querySelector('[data-scalar-mode]');
     mode.addEventListener('change', () => {
       const requested=mode.value;mode.value=numbers.input(instance.draft.data,spec).kind;
-      captureAssetInputDraftFromForm(instance.key, instance.rendererEpoch, { schedule: false });
+      captureAssetInputDraftFromForm(instance, { schedule: false });
       mode.value=requested;
       const current = numbers.input(instance.draft.data, spec), saved = numbers.input(assetByKey(assetKey(instance.targetRef)).data, spec);
       const parameter = mode.value !== 'reference' ? { kind: mode.value, value: numbers.literalValue(instance.draft, spec, assetState.snapshot.assets) }
         : saved.kind === 'reference' ? saved : { kind: 'reference', ref: '' };
       if (current.kind === 'reference' && !current.ref && saved.kind === 'literal' && mode.value === 'literal') parameter.value = saved.value;
       updateAssetInputDraft(instance, { data: { [spec.field]: parameter } }, { immediate: true });
-      renderAssetsEditorFields(); renderAssetInputStatus(instance);
-      editorForm().querySelector(`[data-scalar-mode="${spec.field}"]`)?.focus();
+      renderAssetInputFields(instance); renderAssetInputStatus(instance);
+      instance.form.querySelector(`[data-scalar-mode="${spec.field}"]`)?.focus();
     });
     const value = group.querySelector('[data-scalar-value]');
     if (value) {
-      window.CalculatorInputSettings.listenEditable(value, 'input', () => captureAssetInputDraftFromForm(instance.key, instance.rendererEpoch, { immediate: false }), { commitHandled: true });
-      value.addEventListener('blur', () => { captureAssetInputDraftFromForm(instance.key, instance.rendererEpoch, { schedule: false }); flushAssetInputInstance(instance); });
+      window.CalculatorInputSettings.listenEditable(value, 'input', () => captureAssetInputDraftFromForm(instance, { immediate: false }), { commitHandled: true });
+      value.addEventListener('blur', () => { captureAssetInputDraftFromForm(instance, { schedule: false }); flushAssetInputInstance(instance); });
     }
-    group.querySelector('[data-scalar-promote]')?.addEventListener('click', () => {
-      captureAssetInputDraftFromForm(instance.key, instance.rendererEpoch, { schedule: false });
-      const validation = validateAssetInputDraft(instance);
-      if (!validation.valid) { instance.validation = validation; renderAssetInputStatus(instance); return; }
-      const parameter = numbers.normalizeInput(numbers.input(instance.draft.data, spec), spec);
-      flushAssetInputInstance(instance);
-      if (instance.dirty) return;
-      const number = createObjectAsset('number', { data: { hasValue: true, value: parameter.value, replaceWithValue: true }, bindInput: false });
-      updateAssetInputDraft(instance, { data: dataWithReference(instance.draft.data, spec, assetKey(number)) }, { immediate: true });
-      renderAssetsEditorFields(); renderAssetInputStatus(instance);
-      objectWorkspace.open('number-input', assetKey(number), 'side');
-    });
     group.querySelector('[data-scalar-edit]')?.addEventListener('click', () => objectWorkspace.open('number-input', numbers.referenceKey(instance.draft.data, spec), 'side'));
   }
   function inferredBaseFieldHtml(type, data) {
@@ -1379,76 +1387,53 @@
     const label = base ? `Base variety inferred from this construction: ${base.plainName || base.name}` : 'Base variety is inferred from this construction';
     return `<label class="workspace-field workspace-field-inline"><span class="input-label">Base variety</span><span class="workspace-control workspace-reference-control workspace-reference-derived" role="status" aria-label="${escapeHtml(label)}"><span class="workspace-reference-value${base ? ' workspace-reference-math' : ''}">${text}</span></span></label>`;
   }
-  function assetInputCardTitleState(coordinator = assetsCardState, options = {}) {
-    const instanceKey = coordinator.slots.get('input')?.activeInstanceKey || '';
-    const instance = instanceKey ? coordinator.instances.get(instanceKey) : null;
-    const record = instance ? assetByKey(assetKey(instance.targetRef)) : null;
-    if (record) return {
-      rendered: `\\(${record.name}\\) · Input`,
-      plain: `${record.plainName || plainAssetName(record.name) || record.name} · Input`,
-      instanceKey
-    };
-    const mode = options.mode || assetState.editorMode;
-    if (mode === 'create') {
-      const kind = options.createKind || 'variety';
-      const label = kind === 'young' ? 'Young diagram' : kind === 'lie' ? 'Lie type' : kind === 'sheaf' ? 'Sheaf' : kind === 'map' ? 'Map' : 'Variety';
-      return { rendered: `New ${label} · Input`, plain: `New ${label} · Input`, instanceKey: '' };
-    }
-    return { rendered: 'Assets · Input', plain: 'Assets · Input', instanceKey: '' };
+  function assetInputPanelTitle(record) {
+    return { rendered: `\\(${record.name}\\) · Input`, plain: `${record.plainName || plainAssetName(record.name) || record.name} · Input` };
   }
-  function updateAssetsInputCardTitle(instance, kind) {
-    const card = assetState.editorCard, label = card?.querySelector('.card-head-label');
-    if (!card || !label) return;
-    const title = assetInputCardTitleState(assetsCardState, { mode: assetState.editorMode, createKind: kind });
-    window.MathJax?.typesetClear?.([label]);
-    label.textContent = title.rendered;
-    card.dataset.workspaceLabel = title.plain;
-    card.dataset.inputInstanceKey = title.instanceKey;
-    card.querySelector('.card-head')?.setAttribute('aria-label', title.plain);
-    if (instance && window.MathJax?.typesetPromise) {
-      const instanceKey = instance.key, rendererEpoch = instance.rendererEpoch, taskGeneration = instance.taskGeneration;
-      window.MathJax.typesetPromise([label]).then(() => acceptAssetInputAsyncResult(instanceKey, rendererEpoch, taskGeneration), () => {});
+  function refreshAssetInput(panel, record) {
+    if (!record) return;
+    if (!panel.assetInput) mountAssetInput(panel, record);
+    const instance = panel.assetInput, title = assetInputPanelTitle(record);
+    if (panel.node.dataset.workspaceLabel !== title.plain || panel.inputTitle !== title.rendered) {
+      window.MathJax?.typesetClear?.([panel.title]);
+      panel.title.textContent = panel.inputTitle = title.rendered;
+      panel.node.dataset.workspaceLabel = title.plain;
+      panel.head.setAttribute('aria-label', title.plain);
+      window.MathJax?.typesetPromise?.([panel.title]).catch(() => {});
     }
-  }
-  function renderAssetsEditor() {
-    scheduleDefaultCleanup();
-    const form = editorForm(); if (!form) return;
-    const instance = activeAssetInputInstance(), record = instance ? assetByKey(assetKey(instance.targetRef)) : null;
-    if (record) assetState.editorMode = 'modify';
-    const draft = instance?.draft || cloneInputDraft({ name: '', kind: form.querySelector('[data-assets-kind]').value || 'variety', type: '', data: {} });
-    const kind = record?.kind || draft.kind || 'variety';
-    const subtype = draft.type || record?.type || ASSET_SUBTYPES[kind][0][0];
-    if (instance) instance.rendererEpoch += 1;
-    form.dataset.inputInstanceKey = instance?.key || '';
-    form.dataset.rendererEpoch = String(instance?.rendererEpoch || 0);
-    form.querySelector('[data-assets-kind-row]').hidden = !!record;
-    form.querySelector('[data-assets-kind]').value = kind; form.querySelector('[data-assets-kind]').disabled = !!record;
-    updateAssetsInputCardTitle(instance, kind);
-    const name = instance ? draft.name : uniqueDefaultAssetName(kind, subtype);
-    form.dataset.autoName = instance ? draft.autoName : name;
-    window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-name]'), name);
-    const subtypeSelect = form.querySelector('[data-assets-subtype]'); subtypeSelect.replaceChildren(...ASSET_SUBTYPES[kind].map(([value, label]) => new Option(label, value))); subtypeSelect.value = subtype;
-    form.querySelector('[data-assets-save]').textContent = record ? 'save now' : 'add'; form.querySelector('[data-assets-delete]').hidden = !record;
-    renderAssetsEditorFields();
-    if (instance) {
+    const fields = instance.form.querySelector('[data-assets-fields]');
+    if (instance.projectedDraft !== instance.draft && !fields.contains(document.activeElement)) {
+      renderAssetInput(instance);
+    } else {
       renderAssetInputStatus(instance);
-      if (instance.dirty && ['Editing', 'Saving…'].includes(instance.autosaveStatus)) scheduleAssetInputAutosave(instance);
     }
-    else { form.querySelector('[data-assets-editor-status]').textContent = ''; assetState.editorCard.querySelector('[data-assets-autosave-status]').textContent = 'Editing'; }
   }
-  function renderAssetsEditorFields() {
-    const form = editorForm(); if (!form) return;
-    closeReferencePicker();
-    const kind = form.querySelector('[data-assets-kind]').value, type = form.querySelector('[data-assets-subtype]').value;
-    const instance = activeAssetInputInstance(), record = instance ? assetByKey(assetKey(instance.targetRef)) : null;
-    const currentKey = record ? assetKey(record) : '', rawData = { ...(instance?.draft?.data || {}) }, data = ['young', 'lie'].includes(kind) ? rawData : { ...normalizedAssetData(kind, type, record?.type === type ? record.data : {}), ...window.MathWorkspaceNumbers.migrateInputs(kind, type, rawData) }, fields = form.querySelector('[data-assets-fields]'); let html = '';
-    const context = { kind, type, currentKey, data };
-    if (kind === 'young') {
-      html += fieldHtml('Rows', 'partition', data.partition ?? (data.rows || []).join(', '));
-    } else if (kind === 'lie') {
-      html += `<label class="workspace-field workspace-field-inline"><span class="input-label">Lie type</span><select class="workspace-control" data-assets-field="family">${['A','B','C','D','E6','E7','E8','F4','G2'].map(family => `<option value="${family}"${family === (data.family || 'A') ? ' selected' : ''}>${family}</option>`).join('')}</select></label>`;
-      html += fieldHtml('Rank', 'rank', data.rank ?? 3, 'number');
-    } else if (kind === 'variety') {
+  function unmountAssetInput(panel) {
+    const instance = panel.assetInput;
+    window.MathWorkspaceLoader?.cancel('asset-subtype:' + panel.id);
+    if (!instance) return;
+    if (instance.form.contains(assetState.referencePicker?.control)) closeReferencePicker();
+    instance.rendererEpoch += 1;
+    instance.form = instance.autosave = instance.projectedDraft = null;
+  }
+  function renderAssetInput(instance) {
+    const { form, draft } = instance;
+    if (!form || instance.deleted) return;
+    window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-name]'), draft.name);
+    form.querySelector('[data-assets-subtype]').value = draft.type;
+    renderAssetInputFields(instance);
+    renderAssetInputStatus(instance);
+  }
+  function renderAssetInputFields(instance) {
+    const { form, draft } = instance;
+    if (!form || instance.deleted) return;
+    if (form.contains(assetState.referencePicker?.control)) closeReferencePicker();
+    const { kind, type, data: rawData } = draft, currentKey = assetKey(instance.targetRef), record = assetByKey(currentKey);
+    const data = { ...normalizedAssetData(kind, type, record?.type === type ? record.data : {}), ...window.MathWorkspaceNumbers.migrateInputs(kind, type, rawData) };
+    const fields = form.querySelector('[data-assets-fields]'), context = { kind, type, currentKey, data };
+    let html = '';
+    instance.projectedDraft = draft;
+    if (kind === 'variety') {
       const derivedDimension = DERIVED_VARIETY_DIMENSIONS.has(type);
       const dimension = type === 'complete-intersection' ? data.dimension ?? derivedVarietyDimension(type, data) ?? ''
         : derivedDimension ? derivedVarietyDimension(type, data) ?? '' : data.dimension ?? 3;
@@ -1504,41 +1489,38 @@
       referenceFieldSpecs(kind, type).forEach((spec) => { html += referenceFieldHtml(spec, context); });
     }
     fields.dataset.rebuilding='true';fields.innerHTML = html;delete fields.dataset.rebuilding;
-    fields.querySelectorAll('[data-point-name]').forEach(button=>button.addEventListener('click',()=>{const name=form.querySelector('[data-assets-name]');window.CalculatorInputSettings.syncEditableValue(name,button.dataset.pointName,{force:true});captureAssetInputDraftFromForm(instance.key,instance.rendererEpoch,{immediate:true});}));
+    fields.querySelectorAll('[data-point-name]').forEach(button=>button.addEventListener('click',()=>{const name=form.querySelector('[data-assets-name]');window.CalculatorInputSettings.syncEditableValue(name,button.dataset.pointName,{force:true});captureAssetInputDraftFromForm(instance,{immediate:true});}));
     fields.querySelectorAll('input[data-assets-field]:not([readonly]),input[data-assets-tensor-exponent],input[data-assets-divisor-class]').forEach(field => {
-      window.CalculatorInputSettings.listenEditable(field, 'input', () => captureAssetInputDraftFromForm(form.dataset.inputInstanceKey, Number(form.dataset.rendererEpoch), { immediate: false }), { commitHandled: true });
+      window.CalculatorInputSettings.listenEditable(field, 'input', () => captureAssetInputDraftFromForm(instance, { immediate: false }), { commitHandled: true });
     });
-    fields.querySelectorAll('[data-assets-reference]').forEach(bindReferenceField);
-    fields.querySelector('[data-assets-tensor-add]')?.addEventListener('click', () => changeTensorFactors());
-    fields.querySelectorAll('[data-assets-tensor-remove]').forEach(button => button.addEventListener('click', () => changeTensorFactors(Number(button.dataset.assetsTensorRemove))));
+    fields.querySelectorAll('[data-assets-reference]').forEach(control => bindReferenceField(control, instance));
+    fields.querySelector('[data-assets-tensor-add]')?.addEventListener('click', () => changeTensorFactors(instance));
+    fields.querySelectorAll('[data-assets-tensor-remove]').forEach(button => button.addEventListener('click', () => changeTensorFactors(instance, Number(button.dataset.assetsTensorRemove))));
     const ciCount = fields.querySelector('[data-assets-ci-count]');
     if (ciCount) {
-      ciCount.addEventListener('input', () => changeCompleteIntersectionSlider(ciCount));
-      ciCount.addEventListener('change', () => changeCompleteIntersectionSlider(ciCount));
-      syncCompleteIntersectionInput();
+      ciCount.addEventListener('input', () => changeCompleteIntersectionSlider(ciCount, instance));
+      ciCount.addEventListener('change', () => changeCompleteIntersectionSlider(ciCount, instance));
+      syncCompleteIntersectionInput(instance);
     }
-    if (instance) fields.querySelectorAll('.workspace-scalar-field').forEach(group => bindScalarField(group, referenceFieldSpecs(kind, type).find(spec => spec.field === group.querySelector('[data-scalar-mode]').dataset.scalarMode), instance));
-    if (window.MathJax?.typesetPromise) {
-      const instanceKey = instance?.key || '', rendererEpoch = instance?.rendererEpoch || 0, taskGeneration = instance?.taskGeneration || 0;
-      window.MathJax.typesetClear?.([fields]);
-      window.MathJax.typesetPromise([fields]).then(() => acceptAssetInputAsyncResult(instanceKey, rendererEpoch, taskGeneration), () => {});
-    }
+    fields.querySelectorAll('.workspace-scalar-field').forEach(group => bindScalarField(group, referenceFieldSpecs(kind, type).find(spec => spec.field === group.querySelector('[data-scalar-mode]').dataset.scalarMode), instance));
+    window.MathJax?.typesetClear?.([fields]);
+    window.MathJax?.typesetPromise?.([fields]).catch(() => {});
   }
-  function assetEditorData(instance = activeAssetInputInstance()) {
-    const form = editorForm(), data = {};
-    if (form.querySelector('[data-assets-kind]').value === 'sheaf' && form.querySelector('[data-assets-subtype]').value === 'tensor' && form.querySelector('[data-assets-tensor-add]')) {
+  function assetEditorData(instance) {
+    const { form, draft } = instance, data = {};
+    if (draft.kind === 'sheaf' && draft.type === 'tensor' && form.querySelector('[data-assets-tensor-add]')) {
       const previous = window.MathWorkspaceSheafModel.tensorParents(instance?.draft.data || {});
       data.parents = [...form.querySelectorAll('[data-assets-tensor-index]')].map(field => field.dataset.assetsReferenceValue || previous[Number(field.dataset.assetsTensorIndex)] || '');
       data.exponents = [...form.querySelectorAll('[data-assets-tensor-exponent]')].map(field => field.value);
       syncTensorAliases('sheaf', 'tensor', data);
     }
     form.querySelectorAll('[data-assets-field]').forEach((field) => { if (!field.readOnly) data[field.dataset.assetsField] = field.type === 'checkbox' ? field.checked : field.dataset.assetsField==='exact' ? field.value==='true' : field.value; });
-    if (form.querySelector('[data-assets-subtype]').value==='divisor-line' && form.querySelector('[data-assets-divisor-class]')) {
+    if (draft.type==='divisor-line' && form.querySelector('[data-assets-divisor-class]')) {
       data.divisorCoefficients={...(instance?.draft.data.divisorCoefficients||{})};
       form.querySelectorAll('[data-assets-divisor-class]').forEach(field=>{data.divisorCoefficients[field.dataset.assetsDivisorClass]=field.value;});
     }
     form.querySelectorAll('[data-scalar-value]').forEach(field => { data[field.dataset.scalarValue] = { kind: field.closest('.workspace-scalar-field').querySelector('[data-scalar-mode]').value, value: field.value }; });
-    if(form.querySelector('[data-assets-kind]').value==='variety'&&form.querySelector('[data-assets-subtype]').value==='complete-intersection'&&(!instance||instance.draft.type==='complete-intersection')){
+    if(draft.kind==='variety'&&draft.type==='complete-intersection'){
       try { data.ambientDimension = String(completeIntersectionInputParameters(data).ambientDimension); } catch (_) {}
     }
     form.querySelectorAll('[data-assets-reference]').forEach((field) => {
@@ -1627,10 +1609,6 @@
       autosaveStatus: 'Saved', taskGeneration: 0, rendererEpoch: 0, baseRevision: revision,
       conflictState: null, debounceTimer: null, maxWaitTimer: null, maxWaitStartedAt: null, deleted: false
     };
-  }
-  function activeAssetInputInstance(coordinator = assetsCardState) {
-    const key = coordinator === assetsCardState ? assetState.activeInputInstanceKey : coordinator.slots.get('input')?.activeInstanceKey;
-    return key ? coordinator.instances.get(key) || null : null;
   }
   function assetInputInstanceForRef(targetRef, coordinator = assetsCardState) {
     return coordinator.instances.get(assetCardInstanceKey(targetRef, 'input')) || null;
@@ -1780,7 +1758,6 @@
     assetState.snapshot.capabilities = localAssetSnapshot().capabilities;
     instance.dirty = false; instance.autosaveStatus = 'Saved'; instance.conflictState = null; instance.baseRevision = assetState.snapshot.revision;instance.baseDefinition=assetInputDefinition(record);
     rebaseCleanAssetInputInstances(assetState.snapshot.revision, coordinator);
-    if (coordinator === assetsCardState && assetsCardState.slots.get('input').activeInstanceKey === instance.key) updateAssetsInputCardTitle(instance, staged.kind);
     refresh(localAssetSnapshot(), command.targetRef, affectedAssetKeys);
     return { committed: true, revision: assetState.snapshot.revision };
   }
@@ -1791,7 +1768,7 @@
     if(choice==='saved'){
       instance.draft=inputDraftFromRecord(record);instance.dirty=false;instance.validation={valid:true,message:'',field:''};instance.autosaveStatus='Saved';
     }else{instance.autosaveStatus='Editing';flushAssetInputInstance(instance,options);}
-    if(!options.coordinator||options.coordinator===assetsCardState){renderAssetsEditor();renderAssets();}
+    if(!options.coordinator||options.coordinator===assetsCardState){renderAssetInput(instance);renderAssets();}
     return true;
   }
   function clearAssetInputTimers(instance, coordinator = assetsCardState) {
@@ -1806,12 +1783,11 @@
   function renderAssetInputStatus(instance) {
     const record=instance&&assetByKey(assetKey(instance.targetRef)),item=record&&document.querySelector(`[data-asset-key="${assetKey(record)}"]`);
     if(item)syncAssetWarning(record,item);
-    if (!instance || activeAssetInputInstance() !== instance) return;
-    const card = assetState.editorCard, form = editorForm(); if (!card || !form) return;
+    const form = instance?.form; if (!form || instance.deleted) return;
     syncAssetInputDerivedFields(instance);
-    const compact = card.querySelector('[data-assets-autosave-status]'), message = form.querySelector('[data-assets-editor-status]');
+    const message = form.querySelector('[data-assets-editor-status]');
     const diagnosticMessages=record?window.MathWorkspaceDiagnostics?.messages(assetDiagnostics()[assetKey(record)],assetState.snapshot.assets)||[]:[];
-    if (compact) compact.textContent = instance.autosaveStatus;
+    instance.autosave.textContent = instance.autosaveStatus;
     if (message) message.textContent = instance.validation?.message || (diagnosticMessages.length?'⚠ Needs repair: '+diagnosticMessages.join(' '):'');
     form.querySelector('[data-assets-conflict-actions]').hidden=!instance.conflictState;
     form.dataset.autosaveState = instance.autosaveStatus.toLowerCase().replace(/[^a-z]+/g, '-');
@@ -1856,6 +1832,7 @@
     const data = { ...instance.draft.data, ...(patch.data || {}) };
     if (instance.draft.kind === 'sheaf' && instance.draft.type === 'tensor' && patch.type && patch.type !== 'tensor') { delete data.parents; delete data.exponents; }
     instance.draft = cloneInputDraft({ ...instance.draft, ...patch, data });
+    instance.projectedDraft = instance.draft;
     if (instance.draft.name !== instance.draft.autoName) instance.draft.autoName = '';
     if (instance.draft.kind === 'variety' && instance.draft.autoName) {
       const validation = validateAssetInputDraft(instance);
@@ -1869,36 +1846,29 @@
     renderAssetInputStatus(instance);
     return options.schedule === false ? true : scheduleAssetInputAutosave(instance, options);
   }
-  function syncAssetInputDerivedFields(instance = activeAssetInputInstance()) {
-    const form = editorForm();
-    if (!form || !instance || instance !== activeAssetInputInstance() || instance.draft.kind !== 'variety') return;
+  function syncAssetInputDerivedFields(instance) {
+    const { form } = instance;
+    if (instance.draft.kind !== 'variety') return;
     const { type, data, name, autoName } = instance.draft;
-    if(type==='complete-intersection')syncCompleteIntersectionInput(data);
+    if(type==='complete-intersection')syncCompleteIntersectionInput(instance, data);
     if (DERIVED_VARIETY_DIMENSIONS.has(type)) {
       const field = form.querySelector('[data-assets-field="dimension"]');
       if (field?.readOnly) window.CalculatorInputSettings.syncEditableValue(field, derivedVarietyDimension(type, data) ?? '');
     }
     if (autoName && name === autoName) {
       window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-name]'), name);
-      const record = assetByKey(assetKey(instance.targetRef));
-      if (record && !instance.dirty && assetState.editorCard?.dataset.workspaceLabel !== `${record.plainName || record.name} · Input`) updateAssetsInputCardTitle(instance, 'variety');
     }
   }
   function flushAssetInputInstance(instance, options = {}) {
     if (!instance?.dirty || instance.deleted) return false;
     return scheduleAssetInputAutosave(instance, { ...options, immediate: true });
   }
-  function bindAssetInputInstance(targetRef, options = {}) {
+  function ensureAssetInputInstance(targetRef, options = {}) {
     const coordinator = options.coordinator || assetsCardState, target = assetByKey(assetKey(targetRef));
     if (!target) throw new Error('The selected asset no longer exists.');
-    const slot = coordinator.slots.get('input'), previous = activeAssetInputInstance(coordinator);
-    if (previous && previous.key !== assetCardInstanceKey(targetRef, 'input') && options.flush !== false) flushAssetInputInstance(previous, { coordinator, refresh: options.refresh });
     const key = assetCardInstanceKey(targetRef, 'input');
     let instance = coordinator.instances.get(key);
     if (!instance) { instance = createAssetInputInstance(targetRef, target); coordinator.instances.set(key, instance); }
-    slot.activeInstanceKey = key; slot.visible = true;
-    if (coordinator === assetsCardState) assetState.activeInputInstanceKey = key;
-    if (options.render !== false) renderAssetsEditor();
     return instance;
   }
   function acceptAssetInputAsyncResult(instanceKey, rendererEpoch, taskGeneration, callback, coordinator = assetsCardState) {
@@ -1912,14 +1882,10 @@
   function referenceSpecForControl(control, context) {
     return referenceFieldSpecs(context.kind, context.type, context.data).find((spec) => spec.field === control.dataset.assetsReference) || null;
   }
-  function ensureSheafInputInstance() {
-    if (!activeAssetInputInstance()) saveAssetsEditor({ preventDefault() {} });
-    return activeAssetInputInstance();
-  }
-  function changeTensorFactors(removeIndex = null) {
-    const instance = ensureSheafInputInstance(), form = editorForm();
-    if (!instance || instance.draft.kind !== 'sheaf' || instance.draft.type !== 'tensor') return;
-    captureAssetInputDraftFromForm(instance.key, instance.rendererEpoch, { schedule: false });
+  function changeTensorFactors(instance, removeIndex = null) {
+    const { form } = instance;
+    if (instance.deleted || instance.draft.kind !== 'sheaf' || instance.draft.type !== 'tensor') return;
+    captureAssetInputDraftFromForm(instance, { schedule: false });
     const data = { ...instance.draft.data }, parents = window.MathWorkspaceSheafModel.tensorParents(data);
     const exponents = parents.map((_,index)=>data.exponents?.[index] ?? '1');
     data.base = inferredSheafBase('tensor', data) || data.base;
@@ -1931,7 +1897,7 @@
       parents.splice(removeIndex, 1); exponents.splice(removeIndex, 1);
     }
     updateAssetInputDraft(instance, { data: { ...data, parents, exponents } }, { immediate: true });
-    renderAssetsEditorFields(); renderAssetInputStatus(instance);
+    renderAssetInputFields(instance); renderAssetInputStatus(instance);
     const selector = removeIndex == null ? `[data-assets-tensor-index="${parents.length-1}"]` : parents.length ? `[data-assets-tensor-remove="${Math.min(removeIndex,parents.length-1)}"]` : '[data-assets-reference="base"]';
     form.querySelector(selector)?.focus();
   }
@@ -1955,43 +1921,31 @@
     picker.node.remove(); assetState.referencePicker = null;
     return true;
   }
-  function chooseAssetReference(control, spec, key, instanceKey = control.closest?.('form')?.dataset.inputInstanceKey, rendererEpoch = Number(control.closest?.('form')?.dataset.rendererEpoch)) {
-    if (!activeAssetInputInstance() && referenceContext(editorForm()).kind === 'sheaf') {
-      ensureSheafInputInstance();
-      return chooseAssetReference(editorForm().querySelector(`[data-assets-reference="${CSS.escape(spec.field)}"]`), spec, key);
-    }
-    const boundInstance = assetsCardState.instances.get(instanceKey);
-    if (!boundInstance || boundInstance !== activeAssetInputInstance() || boundInstance.rendererEpoch !== rendererEpoch) return;
-    const context = referenceContext(editorForm());
+  function chooseAssetReference(control, spec, key, instance) {
+    if (instance.deleted || !instance.form.contains(control)) return;
+    const context = referenceContext(instance);
     if (!referenceEligibility(spec, key, context).allowed) return;
     // `context.data` includes every current reference.  Rebuilding from the
     // clicked control's transient DOM snapshot can omit its sibling (for
     // example, a map's Domain while choosing its Codomain).
-    const instance = boundInstance;
     updateAssetInputDraft(instance, { data: dataWithReference(context.data, spec, key) }, { immediate: true });
-    closeReferencePicker(); renderAssetsEditorFields(); renderAssetInputStatus(instance);
-    const taskGeneration = instance.taskGeneration;
-    setTimeout(() => acceptAssetInputAsyncResult(instance.key, instance.rendererEpoch, taskGeneration, () => editorForm()?.querySelector(`[data-assets-reference="${CSS.escape(spec.field)}"]`)?.focus()), 0);
+    closeReferencePicker(); renderAssetInputFields(instance); renderAssetInputStatus(instance);
+    instance.form.querySelector(`[data-assets-reference="${CSS.escape(spec.field)}"]`)?.focus();
   }
-  function openReferencePicker(control) {
-    const form = editorForm(); if (!form || control.disabled) return;
-    if (!activeAssetInputInstance() && form.querySelector('[data-assets-kind]').value === 'sheaf') {
-      const field = control.dataset.assetsReference; ensureSheafInputInstance();
-      return openReferencePicker(form.querySelector(`[data-assets-reference="${CSS.escape(field)}"]`));
-    }
+  function openReferencePicker(control, instance) {
+    if (instance.deleted || control.disabled) return;
     if (assetState.referencePicker?.control === control) { closeReferencePicker(); return; }
     closeReferencePicker();
-    const context = referenceContext(form), spec = referenceSpecForControl(control, context);
+    const context = referenceContext(instance), spec = referenceSpecForControl(control, context);
     if (!spec) return;
     const entries = eligibleReferenceAssets(spec, context), picker = document.createElement('div');
-    const boundInstance = activeAssetInputInstance(), instanceKey = boundInstance?.key || '', rendererEpoch = boundInstance?.rendererEpoch || 0;
     picker.className = 'workspace-reference-picker'; picker.setAttribute('role', 'listbox'); picker.setAttribute('aria-label', `${spec.label} choices`);
     if (!entries.length) picker.appendChild(Object.assign(document.createElement('p'), { className: 'workspace-reference-picker-empty', textContent: `No compatible ${spec.expectedKind} is available.` }));
     entries.forEach((asset) => {
       const option = document.createElement('button'); option.type = 'button'; option.className = 'workspace-reference-option'; option.setAttribute('role', 'option'); option.dataset.assetKey = assetKey(asset); option.setAttribute('aria-selected', String(assetKey(asset) === control.dataset.assetsReferenceValue));
       option.setAttribute('aria-label', `${asset.plainName || asset.name}, ${asset.typeLabel}`);
       option.innerHTML = `<span class="workspace-reference-option-name">\\(${escapeHtml(asset.name)}\\)</span><small>${escapeHtml(asset.typeLabel)}</small>`;
-      option.addEventListener('click', () => chooseAssetReference(control, spec, assetKey(asset), instanceKey, rendererEpoch));
+      option.addEventListener('click', () => chooseAssetReference(control, spec, assetKey(asset), instance));
       picker.appendChild(option);
     });
     picker.addEventListener('keydown', (event) => {
@@ -2007,24 +1961,23 @@
     const controlRect = control.getBoundingClientRect(), pickerRect = picker.getBoundingClientRect();
     picker.style.left = `${Math.max(6, Math.min(controlRect.left, window.innerWidth - pickerRect.width - 6))}px`;
     picker.style.top = `${Math.max(6, Math.min(controlRect.bottom + 4, window.innerHeight - pickerRect.height - 6))}px`;
-    const taskGeneration = boundInstance?.taskGeneration || 0;
-    window.MathJax?.typesetPromise?.([picker]).then(() => acceptAssetInputAsyncResult(instanceKey, rendererEpoch, taskGeneration), () => {});
+    window.MathJax?.typesetPromise?.([picker]).catch(() => {});
     picker.querySelector('.workspace-reference-option[aria-selected="true"], .workspace-reference-option')?.focus();
   }
-  function bindReferenceField(control) {
-    control.addEventListener('click', () => openReferencePicker(control));
+  function bindReferenceField(control, instance) {
+    control.addEventListener('click', () => openReferencePicker(control, instance));
     control.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && closeReferencePicker()) { event.preventDefault(); return; }
-      if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); openReferencePicker(control); }
+      if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); openReferencePicker(control, instance); }
     });
     const dragResult = (event) => {
-      const context = referenceContext(editorForm()), spec = referenceSpecForControl(control, context), key = referenceDragKey(event.dataTransfer);
+      const context = referenceContext(instance), spec = referenceSpecForControl(control, context), key = referenceDragKey(event.dataTransfer);
       return { spec, key, result: spec ? referenceEligibility(spec, key, context) : { allowed: false } };
     };
     control.addEventListener('dragenter', (event) => { const { result } = dragResult(event); markReferenceDrop(control, result.allowed ? 'valid' : 'invalid'); });
     control.addEventListener('dragover', (event) => { const { result } = dragResult(event); markReferenceDrop(control, result.allowed ? 'valid' : 'invalid'); if (result.allowed) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } });
     control.addEventListener('dragleave', () => markReferenceDrop(control, ''));
-    control.addEventListener('drop', (event) => { const { spec, key, result } = dragResult(event); if (!result.allowed) { markReferenceDrop(control, 'invalid'); return; } event.preventDefault(); markReferenceDrop(control, ''); chooseAssetReference(control, spec, key); });
+    control.addEventListener('drop', (event) => { const { spec, key, result } = dragResult(event); if (!result.allowed) { markReferenceDrop(control, 'invalid'); return; } event.preventDefault(); markReferenceDrop(control, ''); chooseAssetReference(control, spec, key, instance); });
   }
   function assetDefinitionFor(kind, type, data, { scripts = false } = {}) {
     const referenceName = key => {
@@ -2071,36 +2024,9 @@
     }
     return definition || typeLabel;
   }
-  function saveAssetsEditor(event) {
-    event.preventDefault(); const form = editorForm();
-    try {
-      let instance = activeAssetInputInstance();
-      if (!instance) {
-        const pending = cloneInputDraft({ name: form.querySelector('[data-assets-name]').value, autoName: form.dataset.autoName, kind: form.querySelector('[data-assets-kind]').value, type: form.querySelector('[data-assets-subtype]').value, data: assetEditorData(null) });
-        if (pending.kind === 'variety' && pending.type === 'complete-intersection') {
-          // Validate before allocating an asset: an unfinished CI draft must
-          // not leave a default abstract variety behind after a failed Add.
-          completeIntersectionInputParameters(pending.data);
-          validateAssetData(pending.kind, pending.type, normalizedAssetData(pending.kind, pending.type, pending.data), '');
-        }
-        const record = createDefaultAsset(pending.kind);
-        applyAssetSnapshot(localAssetSnapshot(), assetRef(record), { affectedAssetKeys: new Set([assetKey(record)]) });
-        instance = bindAssetInputInstance(assetRef(record), { render: false });
-        updateAssetInputDraft(instance, pending, { schedule: false });
-      } else {
-        captureAssetInputDraftFromForm(instance.key, instance.rendererEpoch, { schedule: false });
-      }
-      flushAssetInputInstance(instance);
-      renderAssetsEditor();
-      renderAssetInputStatus(instance);
-    } catch (error) { form.querySelector('[data-assets-editor-status]').textContent = error.message; status(error.message, 'error'); }
-  }
-
   async function assetRequest(action, payload = {}) {
     if (action === 'snapshot') return localAssetSnapshot();
-    if (action === 'prepare-create') { ensureAssetsEditor(false); flushAssetInputInstance(activeAssetInputInstance()); assetState.editorMode = 'create'; assetState.activeInputInstanceKey = null; assetsCardState.slots.get('input').activeInstanceKey = null; editorForm().querySelector('[data-assets-kind]').value = payload.kind; renderAssetsEditor(); return localAssetSnapshot(); }
-    if (action === 'select-for-modify') { ensureAssetsEditor(false); const record = assetState.snapshot.assets.find((asset) => assetKey(asset) === assetKey(payload.ref)); if (!record) throw new Error('The selected asset no longer exists.'); bindAssetInputInstance(assetRef(record)); return localAssetSnapshot(); }
-    if (action === 'rename') { const record = assetState.snapshot.assets.find((asset) => assetKey(asset) === assetKey(payload.ref)); const name = String(payload.name || '').trim(); if (!record) throw new Error('The selected asset no longer exists.'); if (!name) throw new Error('An asset name cannot be empty.'); if (assetState.snapshot.assets.some((asset) => asset !== record && canonicalAssetName(asset.name) === canonicalAssetName(name))) throw new Error('Another asset already has that name.'); record.name = name; record.plainName = plainAssetName(name); record.fingerprint = JSON.stringify({ name, type: record.type, data: record.data, dependencies: record.dependencies }); assetState.snapshot.revision += 1; const instance = assetInputInstanceForRef(assetRef(record)); if (instance && !instance.dirty) { instance.draft.name = name; instance.baseRevision = assetState.snapshot.revision; instance.autosaveStatus = 'Saved'; } rebaseCleanAssetInputInstances(assetState.snapshot.revision); if (activeAssetInputInstance() === instance) renderAssetsEditor(); return localAssetSnapshot(); }
+    if (action === 'rename') { const record = assetState.snapshot.assets.find((asset) => assetKey(asset) === assetKey(payload.ref)); const name = String(payload.name || '').trim(); if (!record) throw new Error('The selected asset no longer exists.'); if (!name) throw new Error('An asset name cannot be empty.'); if (assetState.snapshot.assets.some((asset) => asset !== record && canonicalAssetName(asset.name) === canonicalAssetName(name))) throw new Error('Another asset already has that name.'); record.name = name; record.plainName = plainAssetName(name); record.fingerprint = JSON.stringify({ name, type: record.type, data: record.data, dependencies: record.dependencies }); assetState.snapshot.revision += 1; const instance = assetInputInstanceForRef(assetRef(record)); if (instance && !instance.dirty) { instance.draft = { ...instance.draft, name }; instance.baseRevision = assetState.snapshot.revision; instance.autosaveStatus = 'Saved'; } rebaseCleanAssetInputInstances(assetState.snapshot.revision); return localAssetSnapshot(); }
     if (action === 'plan-delete') {
       const selectedKeys = new Set((payload.refs || []).map(assetKey)), deleting = new Set(selectedKeys); let changed = true;
       while (changed) { changed = false; assetState.snapshot.assets.forEach((asset) => { if (!deleting.has(assetKey(asset)) && (asset.dependencies || []).some((ref) => deleting.has(assetKey(ref)))) { deleting.add(assetKey(asset)); changed = true; } }); }
@@ -2114,7 +2040,6 @@
       assetState.snapshot.revision += 1;
       removeAssetInputInstances(deleting);
       rebaseCleanAssetInputInstances(assetState.snapshot.revision);
-      renderAssetsEditor();
       return localAssetSnapshot();
     }
     throw new Error('Unknown Assets operation.');
@@ -2382,9 +2307,6 @@
         assetsCardState.instances.delete(key);
       }
     }
-    if (assetState.activeInputInstanceKey && !assetsCardState.instances.has(assetState.activeInputInstanceKey)) {
-      assetState.activeInputInstanceKey = null; assetsCardState.slots.get('input').activeInstanceKey = null; assetState.editorMode = 'modify';
-    }
     NATIVE_ASSET_CARD_TYPES.forEach((cardType) => {
       const slot = assetsCardState.slots.get(cardType);
       slot.recentInstanceKeys = slot.recentInstanceKeys.filter((key) => assetsCardState.instances.has(key));
@@ -2406,11 +2328,6 @@
     for (const [key, instance] of coordinator.instances) {
       if (instance.cardType !== 'input' || !keys.has(assetKey(instance.targetRef))) continue;
       instance.deleted = true; cancelAssetInputAutosave(instance, coordinator); coordinator.instances.delete(key);
-    }
-    const slot = coordinator.slots.get('input');
-    if (slot?.activeInstanceKey && !coordinator.instances.has(slot.activeInstanceKey)) slot.activeInstanceKey = null;
-    if (coordinator === assetsCardState && assetState.activeInputInstanceKey && !coordinator.instances.has(assetState.activeInputInstanceKey)) {
-      assetState.activeInputInstanceKey = null; assetState.editorMode = 'modify';
     }
   }
 
@@ -2434,7 +2351,6 @@
     markAffectedAssetPropertyInstances(options.affectedAssetKeys);
     reprojectActiveAssetPropertySlots(localAssetSnapshot(), { onlyStale: !!options.affectedAssetKeys?.size });
     renderAssets(); renderInspector();
-    syncAssetInputDerivedFields();
     objectWorkspace?.refresh(localAssetSnapshot());
     scheduleDefaultCleanup();
   }
@@ -2617,15 +2533,6 @@
   }
   const selectedAssetRecords = () => orderedAssets().filter((asset) => assetState.selected.has(assetKey(asset)));
 
-  function revealAssetsEditor() {
-    assetState.cards.input = true;
-    const record = ensureAssetsEditor(true);
-    promoteInspectorCard(record.card);
-    renderInspector(); updateImportExport(); renderCardPicker();
-    record.card.scrollIntoView?.({ block: 'nearest' });
-    return record;
-  }
-
   // The card requested by an Assets action should be the first thing the
   // user sees in the independent workspace Inspector.  Keep this ownership
   // local to the workspace instead of changing historical calculator cards.
@@ -2657,20 +2564,16 @@
     closeAssetsContextMenu();
     return modifyAsset(selected[0]);
   }
-  async function modifyAsset(asset) {
-    if (!asset) return;
-    const modifyType=window.MathWorkspaceObjects.capabilityFor(asset)?.modify;
-    if (modifyType) {
-      const existing = objectWorkspace?.find(modifyType, assetKey(asset));
-      const location = existing?.closed ? existing.lastLocation : existing?.location;
-      if (!existing || location === 'main') focusPaneBesideAssets();
-      return existing ? objectWorkspace.reveal(existing) : objectWorkspace?.open(modifyType, assetKey(asset), 'main');
-    }
-    revealAssetsEditor();
-    try {
-      await assetRequest('select-for-modify', { ref: assetRef(asset) });
-      status(`Editing ${asset.plainName || asset.name}.`, 'success');
-    } catch (error) { status(error.message, 'error'); }
+  function modifyAsset(asset) {
+    asset = asset && assetByKey(assetKey(asset));
+    if (!asset || !objectWorkspace) return;
+    const modifyType = window.MathWorkspaceObjects.capabilityFor(asset)?.modify;
+    if (!modifyType) return;
+    const existing = objectWorkspace.find(modifyType, assetKey(asset));
+    const location = existing?.closed ? existing.lastLocation : existing?.location;
+    const side = window.MathWorkspaceObjects.definitions.some(definition => definition.id === modifyType && definition.assetInput);
+    if (location === 'main' || !existing && !side) focusPaneBesideAssets();
+    return existing ? objectWorkspace.reveal(existing) : objectWorkspace.open(modifyType, assetKey(asset), side ? 'side' : 'main');
   }
 
   function openAssetProperty(cardType, contextTargetRef = assetState.contextTargetRef) {
@@ -2756,7 +2659,6 @@
       assetState.selected = new Set([assetKey(record)]);
       assetState.anchor = assetKey(record);
     }
-    if (options.bindInput !== false) bindAssetInputInstance(assetRef(record), { flush: false, render: false });
     rebaseCleanAssetInputInstances(assetState.snapshot.revision);
     return record;
   }
@@ -2766,7 +2668,7 @@
     const source = window.MathWorkspaceDefaults.assetData(kind, type, options.data || {}, ensureDefaultDependency);
     const data = normalizedAssetData(kind, type, source);
     const existing = assetState.snapshot.assets.find(asset => asset.kind === kind && asset.type === type && JSON.stringify(normalizedAssetData(kind, type, asset.data)) === JSON.stringify(data));
-    return existing || createDefaultAsset(kind, { type, data, defaults: false, isDefault: true, select: false, bindInput: false });
+    return existing || createDefaultAsset(kind, { type, data, defaults: false, isDefault: true, select: false });
   }
   function creationDependencies(kind) {
     const type = ASSET_SUBTYPES[kind][0][0], requested = [];
@@ -2795,23 +2697,16 @@
     });
   }
   function prepareAssetCreation(kind) {
-    const loader=window.MathWorkspaceLoader, ids=window.MathWorkspaceObjects.panelResources(kind+'-input');
-    return loader?.needs(ids)?loader.ensure(ids):null;
+    const objects = window.MathWorkspaceObjects, loader = window.MathWorkspaceLoader;
+    const ids = objects.panelResources(objects.capabilityFor({ kind })?.modify);
+    return loader?.needs(ids) ? loader.ensure(ids) : null;
   }
-  async function createAsset(kind, options = {}) {
-    if (OBJECT_INPUT_KINDS.includes(kind)) {
-      closeAssetsContextMenu(); const record = createObjectAsset(kind, options); const panel=objectWorkspace?.open(`${kind}-input`, assetKey(record), 'side'); return ()=>panel?.name?.focus();
-    }
-    closeAssetsContextMenu(); revealAssetsEditor();
-    try {
-      flushAssetInputInstance(activeAssetInputInstance());
-      const record = createObjectAsset(kind, options);
-      bindAssetInputInstance(assetRef(record), { flush: false, render: false });
-      renderAssetsEditor();
-      editorForm()?.querySelector('[data-assets-name]')?.focus();
-      status(`Created ${record.plainName || record.name}. Edit it in the Input card.`, 'success');
-      return ()=>editorForm()?.querySelector('[data-assets-name]')?.focus();
-    } catch (error) { status(error.message, 'error'); return null; }
+  function createAsset(kind, options = {}) {
+    closeAssetsContextMenu();
+    const record = createObjectAsset(kind, options);
+    const type = window.MathWorkspaceObjects.capabilityFor(record).modify;
+    const panel = objectWorkspace?.open(type, assetKey(record), 'side');
+    return () => panel?.name?.focus();
   }
   function updateObjectAsset(ref, patch = {}) {
     const record = assetByKey(assetKey(ref));
@@ -2849,7 +2744,7 @@
     const previous = { snapshot: { ...assetState.snapshot, assets: assetState.snapshot.assets.slice() }, nextObjectId: assetState.nextObjectId, selected: assetState.selected, anchor: assetState.anchor };
     let record;
     if (options.name) reservedAssetNames.add(canonicalAssetName(options.name));
-    try { record = createDefaultAsset(kind, { ...options, bindInput: false }); }
+    try { record = createDefaultAsset(kind, options); }
     catch (error) { Object.assign(assetState, previous); rebaseCleanAssetInputInstances(assetState.snapshot.revision); throw error; }
     finally { if (options.name) reservedAssetNames.delete(canonicalAssetName(options.name)); }
     applyAssetSnapshot(localAssetSnapshot(), assetRef(record), { affectedAssetKeys: new Set([assetKey(record)]) });
@@ -2860,7 +2755,7 @@
     for (const item of [...graph.categories, ...graph.functors]) if (!item.name.trim() || !balancedLatex(item.name)) throw new Error('The preset contains an incomplete object name.');
     // Validate the whole graph before allocating any Asset IDs or changing the store.
     const add = (kind, item, data) => {
-      const record = createDefaultAsset(kind, { bindInput: false, defaults: false });
+      const record = createDefaultAsset(kind, { defaults: false });
       let name = item.name.trim(), serial = 2;
       while (assetState.snapshot.assets.some(asset => asset !== record && canonicalAssetName(asset.name) === canonicalAssetName(name))) name = item.name.trim() + '_{' + serial++ + '}';
       Object.assign(record, { name, plainName: plainAssetName(name), data, dependencies: assetDependencies(kind, kind, data), definition: assetDefinitionFor(kind, kind, data) });
@@ -2940,7 +2835,7 @@
     const parent=existing||{kind:'field',id:'import-number-field',name:'R',type:'field',data:fieldData};
     const candidate={...record,data:{...data,field:assetKey(parent)}};
     window.MathWorkspaceNumbers.evaluate(candidate,[...assetState.snapshot.assets.filter(asset=>assetKey(asset)!==assetKey(ref)),...(!existing?[parent]:[]),candidate]);
-    const target=existing||createDefaultAsset('field',{data:fieldData,select:false,bindInput:false});
+    const target=existing||createDefaultAsset('field',{data:fieldData,select:false});
     return updateObjectAsset(ref,{data:{...data,field:assetKey(target)}});
   }
   function commitSheafGraph(graph,managedKeys=[]) {
@@ -3046,15 +2941,20 @@
         panel.moveButton.setAttribute('aria-label', panel.moveButton.title);
         const sync = card => { if (card.dataset.objectPanel) objectWorkspace.syncPresentation(card.dataset.objectPanel); };
         window.CalculatorCards?.init?.({ root: panel.node.parentElement, side: [], enforceInitial: false, onOpen: sync, onCollapse: sync });
+        if (!panel.pinButton) {
+          panel.pinButton = panel.head.querySelector('.card-pin-btn');
+          panel.pinButton?.addEventListener('click', () => objectWorkspace.syncSidePin(panel));
+        }
         const state = workspaceOwnedCardActionState(panel.node);
         panel.head.querySelector('[data-workspace-card-action="move-up"]').disabled = !state.canMoveUp;
         panel.head.querySelector('[data-workspace-card-action="move-down"]').disabled = !state.canMoveDown;
         refreshWorkspaceOwnedCardChrome();
       },
       side: $('#workspace-cards'), parking: $('#workspace-canvas-parking'), split: () => splitView,
+      refreshAssetInput, unmountAssetInput, flushAssetInput: flushAssetInputInstance,
       edit: ref => modifyAsset(assetByKey(assetKey(ref))),
       placeMain: panel => {
-        const definition = { id: panel.id, label: panel.title.textContent, kind: 'object-panel' };
+        const definition = { id: panel.id, label: panel.node.dataset.workspaceLabel || panel.title.textContent, kind: 'object-panel' };
         byId.set(panel.id, definition);
         canvases.set(panel.id, { kind: 'object-panel', definition, node: panel.node, editor: { setCanvasActive: active => { panel.node.hidden = !active; } } });
         selectCanvasTab(panel.id);
@@ -3279,7 +3179,7 @@
       assets: localAssetSnapshot().assets.map(asset => ({ ...asset, plainName: plainAssetName(asset.name, { fraktur: false }) })),
       panels: objectWorkspace.capturePanels(),
       calculators: legacyCalculatorSnapshots,
-      assetCards: { slots, instances, activeInputInstanceKey: assetState.activeInputInstanceKey, editorMode: assetState.editorMode,
+      assetCards: { slots, instances,
         importExport: { visible: importExportSlot.visible, collapsed: importExportSlot.collapsed, pinned: importExportSlot.pinned, displayMode: importExportSlot.displayMode } },
       workspace: { tabs, panes, split: savedSplit, focusedPane: savedSplit ? focusedPane : 'primary', inspectorSourceId: 'assets',
         viewDefaults:[...viewDefaults].filter(([key])=>assetByKey(key)),
@@ -3293,6 +3193,7 @@
     const io = window.MathWorkspaceIO, raw = io.parse(text);
     window.MathWorkspaceTopology.migrateWorkspace(raw);
     io.migrateHomologyCards(raw);
+    io.retireAssetsInputLayout(raw);
     presentation.migrateWorkspace(raw);
     window.MathWorkspaceSettings?.validate(raw.workspace.settings);
     for(const panel of raw.panels)if(panel.type==='asset-view'){
@@ -3318,7 +3219,7 @@
     const types = new Set(Object.keys(ASSET_CARD_REGISTRY));
     for (const slot of prepared.assetCards.slots) if (!types.has(slot.cardType) || !Array.isArray(slot.recentInstanceKeys)) throw new Error('Invalid saved Assets card.');
     for (const instance of prepared.assetCards.instances) {
-      if (!types.has(instance.cardType) || !prepared.assets.some(a => assetKey(a) === assetKey(instance.targetRef)) || instance.cardType === 'input' && (!instance.draft || typeof instance.draft.name !== 'string' || !instance.draft.data)) throw new Error('Invalid saved Assets input.');
+      if (instance.cardType !== 'input' && !types.has(instance.cardType) || !prepared.assets.some(a => assetKey(a) === assetKey(instance.targetRef)) || instance.cardType === 'input' && (!instance.draft || typeof instance.draft.name !== 'string' || !instance.draft.data)) throw new Error('Invalid saved Assets input.');
       if (instance.cardType === 'input') instance.draft = cloneInputDraft(instance.draft);
       if(instance.cardType!=='input'&&!cardSupportsAsset(instance.cardType,instance.targetRef.kind))throw new Error('Incompatible saved Assets property target.');
     }
@@ -3338,7 +3239,7 @@
     for (const [id, definition] of byId) if (definition.kind === 'object-panel') byId.delete(id);
     if (assetState.view) { $('#workspace-canvas-parking').append(assetState.view); assetState.view.hidden = true; }
     canvases.clear(); paneCanvases.primary = ''; paneCanvases.secondary = ''; splitView = false; focusedPane = 'primary'; activeCanvasId = '';
-    assetState.activeInputInstanceKey = null; assetState.propertyRef = null; assetState.propertySession = null;
+    assetState.propertyRef = null; assetState.propertySession = null;
     const revision = assetState.snapshot.revision + 1;
     const assets = saved.assets.map(asset => {
       if(asset.kind==='place') asset={...asset,data:slicing.placeSource(asset,saved.assets).data};
@@ -3375,7 +3276,7 @@
       const slot = assetsCardState.slots.get(item.cardType);
       Object.assign(slot,{visible:!!item.visible,activeInstanceKey:item.activeInstanceKey,recentInstanceKeys:item.recentInstanceKeys,collapsed:!!item.collapsed,pinned:!!item.pinned,displayMode:item.displayMode});
       const instance = assetsCardState.instances.get(slot.activeInstanceKey);
-      if (instance && item.cardType !== 'input') {
+      if (instance) {
         slot.activeInstanceKey = null; // This renderer is new; it has no previous presentation to capture.
         bindAssetPropertySlot(item.cardType,instance.targetRef,{render:false,focus:false,promote:false});
         if (item.snapshot&&!slot.rendererSession.dependencyInvalid) { slot.rendererSession.applyingAssets = true; try { slot.rendererSession.editor.restore(item.snapshot); } finally { slot.rendererSession.applyingAssets = false; } }
@@ -3386,7 +3287,6 @@
         if(slot.rendererSession.dependencyInvalid)slot.rendererSession.editor.listCards().forEach(card=>slot.rendererSession.editor.setCardVisible(card.key,false));
       }
     }
-    assetState.activeInputInstanceKey = saved.assetCards.activeInputInstanceKey; assetState.editorMode = saved.assetCards.editorMode;
     Object.assign(importExportSlot,saved.assetCards.importExport); applyWorkspaceOwnedSlotPresentation($('#workspace-io-card'),'importExport');
     legacyCalculatorSnapshots = saved.calculators;
     objectWorkspace.restorePanels(saved.panels);
@@ -3399,15 +3299,15 @@
     }
     Object.assign(paneCanvases,saved.workspace.panes); splitView = !!saved.workspace.split; focusedPane = saved.workspace.focusedPane; activeCanvasId = paneCanvases[focusedPane] || '';
     const nodes = new Map([...$('#workspace-cards').children].map(node => [inspectorNodeKey(node),node]));
-    for (const key of saved.workspace.inspectorOrder) if (nodes.has(key||'assets::input')) $('#workspace-cards').append(nodes.get(key||'assets::input'));
-    renderAssets(); renderAssetsEditor(); renderCanvasView(); renderInspector();
+    for (const key of saved.workspace.inspectorOrder) if (key && nodes.has(key)) $('#workspace-cards').append(nodes.get(key));
+    renderAssets(); renderCanvasView(); renderInspector();
   }
   function restoreWorkspace(text) {
     const saved=prepareWorkspace(text),loader=window.MathWorkspaceLoader,objects=window.MathWorkspaceObjects;
     const resources=[...new Set([
       ...saved.assets.flatMap(objects.assetResources),
       ...saved.panels.flatMap(panel=>objects.panelResources(panel.type)),
-      ...(saved.assetCards.slots.some(slot=>slot.cardType!=='input'&&slot.activeInstanceKey)?['complex']:[])
+      ...(saved.assetCards.slots.some(slot=>slot.activeInstanceKey)?['complex']:[])
     ])];
     const restore=()=>{
       for (const asset of saved.assets) if (['formula','tropical'].includes(asset.kind) && asset.data.ambientDimension <= 8) slicing.math('validate',{asset,assets:saved.assets});
@@ -3528,8 +3428,8 @@
     });
   }
 
-  window.MathWorkspaceAssetsTest = { assetKey, layouts: ASSET_LAYOUTS.slice(), selectAssetKey, orderedAssets, state: assetState, assetRequest, renderAssetsEditor, canonicalAssetName, normalizedAssetData, validateAssetData, referenceFieldSpecs, referenceEligibility, referenceWouldCreateCycle, referenceDragKey, isDirectSheafType, inferredSheafBase, assetMathSignature, invalidateDerivedAssetProperties, createAssetPropertyCommand, commitAssetPropertyCommand, captureAndCommitAssetPropertyCommand, cardSupportsAsset, assetCardInstanceKey, ASSET_CARD_REGISTRY, NATIVE_ASSET_CARD_TYPES, assetsCardState, assetsUtilitySlots, assetInputCardTitleState, createAssetsCardCoordinator, planAssetPropertySlotBinding, bindAssetPropertySlot, handleAssetPropertySessionChange, createAssetInputInstance, bindAssetInputInstance, activeAssetInputInstance, assetInputInstanceForRef, validateAssetInputDraft, createAssetInputCommitCommand, commitAssetInputCommand, resolveAssetInputConflict, updateAssetInputDraft, scheduleAssetInputAutosave, flushAssetInputInstance, cancelAssetInputAutosave, queueAssetInputAutosave, drainAssetInputQueue, removeAssetInputInstances, acceptAssetInputAsyncResult, markAffectedAssetPropertyInstances, reprojectActiveAssetPropertySlots, INPUT_AUTOSAVE_DEBOUNCE_MS, INPUT_AUTOSAVE_MAX_WAIT_MS, DEFAULT_CANVAS_HEIGHT, MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT, canvasHeightFor };
-  Object.assign(window.MathWorkspaceAssetsTest, { createObjectAsset, updateObjectAsset, localAssetSnapshot, applyAssetSnapshot, openCanvas, closeCanvas, setSplitView, selectCanvasTab });
+  window.MathWorkspaceAssetsTest = { assetKey, layouts: ASSET_LAYOUTS.slice(), selectAssetKey, orderedAssets, state: assetState, assetRequest, canonicalAssetName, normalizedAssetData, validateAssetData, referenceFieldSpecs, referenceEligibility, referenceWouldCreateCycle, referenceDragKey, isDirectSheafType, inferredSheafBase, assetMathSignature, invalidateDerivedAssetProperties, createAssetPropertyCommand, commitAssetPropertyCommand, captureAndCommitAssetPropertyCommand, cardSupportsAsset, assetCardInstanceKey, ASSET_CARD_REGISTRY, NATIVE_ASSET_CARD_TYPES, assetsCardState, assetsUtilitySlots, assetInputPanelTitle, createAssetsCardCoordinator, planAssetPropertySlotBinding, bindAssetPropertySlot, handleAssetPropertySessionChange, createAssetInputInstance, ensureAssetInputInstance, assetInputInstanceForRef, validateAssetInputDraft, createAssetInputCommitCommand, commitAssetInputCommand, resolveAssetInputConflict, updateAssetInputDraft, scheduleAssetInputAutosave, flushAssetInputInstance, cancelAssetInputAutosave, queueAssetInputAutosave, drainAssetInputQueue, removeAssetInputInstances, acceptAssetInputAsyncResult, markAffectedAssetPropertyInstances, reprojectActiveAssetPropertySlots, INPUT_AUTOSAVE_DEBOUNCE_MS, INPUT_AUTOSAVE_MAX_WAIT_MS, DEFAULT_CANVAS_HEIGHT, MIN_CANVAS_HEIGHT, MAX_CANVAS_HEIGHT, canvasHeightFor };
+  Object.assign(window.MathWorkspaceAssetsTest, { createObjectAsset, updateObjectAsset, localAssetSnapshot, applyAssetSnapshot, openCanvas, closeCanvas, setSplitView, selectCanvasTab, createAsset, modifyAsset, renderAssetInput });
   function typesetWorkspaceWhenReady() {
     if (!window.MathJax?.typesetPromise) return;
     window.MathJax.typesetPromise([document.body]).then(() => window.MathWorkspaceAssetIcons.typeset(document.body)).catch(() => {});
@@ -3555,7 +3455,6 @@
       if (record.location !== 'hidden' && record.node !== ioCard) placeDockedPanel(record, 'hidden');
     }
     for (const slot of assetsCardState.slots.values()) slot.visible = false;
-    assetState.cards.input = false;
     if (!canvases.has('assets')) openCanvas('assets');
     renderInspector();
     renderCardPicker();

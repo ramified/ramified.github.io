@@ -273,7 +273,8 @@ async function run() {
         api.openPanel('young-input');
         api.openPanel('young-view', api.assetKey(user), 'main');
         api.openPanel('statistics', api.assetKey(user));
-        document.querySelector('.workspace-assets-input-card').hidden = false;
+        const variety = MathWorkspaceAssetsTest.createObjectAsset('variety');
+        api.openPanel('variety-input', api.assetKey(variety));
       }});` });
     await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await navigate(`${path('result')}&source=test#test`, () => !!document.querySelector('#workspace-tutorial-note'));

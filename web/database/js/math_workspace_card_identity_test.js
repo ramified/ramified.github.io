@@ -8,7 +8,11 @@ const document = {
   addEventListener() {},
   querySelector() { return null; }
 };
-const window = { addEventListener() {},MathWorkspaceNumbers:require('./math_workspace_numbers.js') };
+const window = {
+  addEventListener() {},
+  MathWorkspaceNumbers: require('./math_workspace_numbers.js'),
+  MathWorkspaceSlicing: require('./math_workspace_slicing.js')
+};
 
 vm.runInNewContext(source, {
   console,
@@ -27,7 +31,6 @@ vm.runInNewContext(source, {
 
 const api = window.MathWorkspaceAssetsTest;
 assert(api, 'workspace must expose Assets test hooks');
-assert.strictEqual(typeof api.assetInputCardTitleState, 'function', 'B1.1 needs a testable binding-title derivation');
 
 const assets = [
   { kind: 'variety', id: 'X1', name: 'X', plainName: 'X', type: 'abstract', data: {}, dependencies: [], properties: {} },
@@ -37,40 +40,72 @@ const assets = [
 api.state.snapshot = { revision: 10, assets, capabilities: { variety: true, sheaf: true, map: false } };
 const coordinator = api.createAssetsCardCoordinator();
 
-const bindInput = (ref) => api.bindAssetInputInstance(ref, { coordinator, render: false, flush: false });
+const bindInput = ref => api.ensureAssetInputInstance(ref, { coordinator });
+const title = instance => api.assetInputPanelTitle(assets.find(asset => api.assetKey(asset) === api.assetKey(instance.targetRef)));
 const x = bindInput({ kind: 'variety', id: 'X1' });
 const xKey = x.key;
 api.state.selected = new Set(['variety:X2']);
 assert.deepStrictEqual(
-  { ...api.assetInputCardTitleState(coordinator) },
-  { rendered: '\\(X\\) · Input', plain: 'X · Input', instanceKey: xKey },
-  'Input title must use the active Input Instance rather than Explorer selection'
+  { ...title(x) },
+  { rendered: '\\(X\\) · Input', plain: 'X · Input' },
+  'Input title uses its bound object when Explorer selection changes'
 );
 
-x.draft.name = 'unsaved-X';
+x.draft.name = 'X_{';
 const y = bindInput({ kind: 'variety', id: 'X2' });
-assert.strictEqual(api.assetInputCardTitleState(coordinator).plain, 'Y · Input');
-bindInput({ kind: 'variety', id: 'X1' });
-assert.strictEqual(api.assetInputCardTitleState(coordinator).plain, 'X · Input');
-assert.strictEqual(coordinator.instances.get(xKey).draft.name, 'unsaved-X', 'A → B → A must restore the same title owner and draft');
+assert.strictEqual(title(y).plain, 'Y · Input');
+const reopened = bindInput({ kind: 'variety', id: 'X1' });
+assert.strictEqual(title(reopened).plain, 'X · Input');
+assert.strictEqual(reopened.draft.name, 'X_{', 'A → B → A must restore the same title owner and invalid draft');
 
 assets[0].name = 'X_{renamed}';
 assets[0].plainName = 'X renamed';
-assert.strictEqual(api.assetInputCardTitleState(coordinator).plain, 'X renamed · Input');
-assert.strictEqual(api.assetInputCardTitleState(coordinator).instanceKey, xKey, 'rename must not replace Input Instance identity');
+assert.strictEqual(title(reopened).plain, 'X renamed · Input');
+assert.strictEqual(bindInput(assets[0]).key, xKey, 'rename must not replace Input Instance identity');
 
-bindInput({ kind: 'sheaf', id: 'E3' });
 assert.deepStrictEqual(
-  { ...api.assetInputCardTitleState(coordinator) },
-  { rendered: '\\(\\mathcal{E}\\) · Input', plain: 'E · Input', instanceKey: 'asset:sheaf:E3:input' },
+  { ...title(bindInput({ kind: 'sheaf', id: 'E3' })) },
+  { rendered: '\\(\\mathcal{E}\\) · Input', plain: 'E · Input' },
   'LaTeX names need a MathJax-ready title and plain fallback'
 );
 
-coordinator.slots.get('input').activeInstanceKey = null;
-assert.strictEqual(api.assetInputCardTitleState(coordinator, { mode: 'modify' }).plain, 'Assets · Input');
-assert.strictEqual(api.assetInputCardTitleState(coordinator, { mode: 'create', createKind: 'variety' }).plain, 'New Variety · Input');
-assert.strictEqual(api.assetInputCardTitleState(coordinator, { mode: 'create', createKind: 'sheaf' }).plain, 'New Sheaf · Input');
-assert.strictEqual(api.assetInputCardTitleState(coordinator, { mode: 'create', createKind: 'map' }).plain, 'New Map · Input');
+assert(!coordinator.slots.has('input'), 'blank workspaces have no workspace-owned Input slot');
+const objects = require('./math_workspace_objects.js');
+for (const [kind, type, panelType] of [
+  ['variety', 'abstract', 'variety-input'],
+  ['variety', 'toric', 'toric-variety-input'],
+  ['sheaf', 'abstract', 'sheaf-object-input'],
+  ['map', 'ordinary', 'map-input']
+]) {
+  assert.strictEqual(objects.capabilityFor({ kind, type }).modify, panelType);
+  assert.strictEqual(objects.definitions.find(definition => definition.id === panelType).input, kind);
+}
+assert(objects.definitions.find(definition => definition.id === 'sheaf-input').sheafInput);
+for (const [kind, name] of [['variety', 'X'], ['sheaf', 'ℰ'], ['map', 'f']]) {
+  assert.strictEqual(api.assetInputPanelTitle({ kind, name, plainName: name }).plain, name + ' · Input');
+}
+
+{
+  const { retireAssetsInputLayout } = require('./math_workspace_io.js');
+  const draft = { cardType: 'input', targetRef: { kind: 'variety', id: 'X1' }, draft: x.draft };
+  const dock = 'dock:assets::input';
+  const saved = {
+    assetCards: { slots: [{ cardType: 'input' }, { cardType: 'hodge' }], instances: [draft] },
+    workspace: {
+      tabs: ['assets', dock],
+      panes: { primary: 'assets', secondary: dock },
+      split: true, focusedPane: 'secondary', inspectorSourceId: dock,
+      inspectorOrder: ['assets::input', 'workspace-io-card'],
+      dockedPanels: [{ id: dock, source: 'sidebar', key: 'assets::input', location: 'main' }]
+    }
+  };
+  retireAssetsInputLayout(saved);
+  assert.deepStrictEqual(saved.assetCards, { slots: [{ cardType: 'hodge' }], instances: [draft] });
+  assert.deepStrictEqual(saved.workspace, {
+    tabs: ['assets'], panes: { primary: 'assets', secondary: '' }, split: false,
+    focusedPane: 'primary', inspectorSourceId: 'assets', inspectorOrder: ['workspace-io-card'], dockedPanels: []
+  });
+}
 
 assert(api.assetsUtilitySlots instanceof Map, 'utility cards need Slot-owned chrome state');
 const utility = api.assetsUtilitySlots.get('importExport');

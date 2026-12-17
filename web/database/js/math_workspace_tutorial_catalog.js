@@ -225,6 +225,7 @@
     tip: true,
     done: sideBySide,
     doneText: 'Nice — both at once!',
+    workArea: state => operandTabs(state).filter(Boolean),
     target(state) {
       const [lambda, mu] = operandTabs(state);
       if (!lambda || !mu) return cue(null, 'Your result is ready.');
@@ -233,7 +234,7 @@
       const pane = $(restoreMu ? '#workspace-canvas-pane-secondary' : '#workspace-canvas-pane-primary');
       const text = restoreMu ? 'Drag the μ tab onto the right pane to bring it back.'
         : 'Drag the λ tab onto the left pane to see both shapes beside the result.';
-      return { ...cue(tab, text), dropPane: pane, focusPane: pane, avoid: [tab, canvasPanes(), lrOutput(state)].filter(Boolean) };
+      return { ...cue(tab, text, undefined, []), dropPane: pane, focusPane: pane, avoid: [canvasPanes(), lrOutput(state)].filter(Boolean) };
     }
   };
 

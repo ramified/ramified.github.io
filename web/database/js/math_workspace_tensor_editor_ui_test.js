@@ -18,7 +18,7 @@ async function run() {
         return panel.propertyRenderer.editor.objectIO('input-graph').entries.find(e => e.assetKey === k(tensor)).data.workspaceSheafComplex.payload;
       };
       window.choose = (index, ref) => {
-        document.querySelector('[data-assets-tensor-index="' + index + '"]').click();
+        inputQuery('[data-assets-tensor-index="' + index + '"]').click();
         const option = [...document.querySelectorAll('.workspace-reference-option')].find(n => n.dataset.assetKey === k(ref));
         if (!option) throw Error('Missing reference ' + k(ref)); option.click();
       };
@@ -32,14 +32,15 @@ async function run() {
       window.G = api.createObjectAsset('sheaf', { name: 'G', type: 'locally-free', data: { base: k(P), rank: '4' } });
       window.H = api.createObjectAsset('sheaf', { name: 'H', type: 'locally-free', data: { base: k(Q), rank: '5' } });
       window.tensor = api.createObjectAsset('sheaf', { name: 'B', type: 'tensor', data: { parents: [k(E), k(F), k(G)], exponents: ['1','1','1'], exact: true } });
-      api.assetRequest('select-for-modify', { ref: tensor });
+      openAssetInput(tensor);
     });
-    assert.equal(await read(() => document.querySelectorAll('[data-assets-tensor-row]').length), 3, 'TENSOR-002: expose every factor, not only the first two');
+    await waitFor(() => read(() => inputQueryAll('[data-assets-tensor-row]').length > 0), 10000);
+    assert.equal(await read(() => inputQueryAll('[data-assets-tensor-row]').length), 3, 'TENSOR-002: expose every factor, not only the first two');
     await read(harness);
-    const save = () => read(() => document.querySelector('[data-assets-editor]').requestSubmit());
+    const save = () => read(() => inputQuery('[data-assets-editor]').requestSubmit());
     const exponent = index => '[data-assets-tensor-exponent="' + index + '"]';
     const replace = async (index, text) => {
-      await read(selector => { const input = document.querySelector(selector); input.focus(); input.select(); }, exponent(index));
+      await read(selector => { const input = inputQuery(selector); input.focus(); input.select(); }, exponent(index));
       if (text) await client.send('Input.insertText', { text });
       else for (const type of ['keyDown', 'keyUp']) await client.send('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
     };
@@ -51,14 +52,14 @@ async function run() {
     assert.equal(await read(() => payload().rank), '24');
     assert.equal(await read(() => get(tensor).data.exact), true);
     await replace(0, '');
-    await read(() => { window.exponentNode = document.querySelector('[data-assets-tensor-exponent="0"]'); });
+    await read(() => { window.exponentNode = inputQuery('[data-assets-tensor-exponent="0"]'); });
     await read(() => new Promise(resolve => setTimeout(resolve, 650)));
     assert.equal(await read(() => exponentNode.value), '');
     assert.equal(await read(() => get(tensor).data.exponents[0]), '1', 'empty draft retains the previous model');
     await client.send('Input.insertText', { text: '1' });
     await client.send('Input.insertText', { text: '2' });
     await read(() => new Promise(resolve => setTimeout(resolve, 650)));
-    assert.deepEqual(await read(() => [document.activeElement === exponentNode, document.querySelector('[data-assets-tensor-exponent="0"]') === exponentNode, exponentNode.value, exponentNode.selectionStart]), [true,true,'12',2]);
+    assert.deepEqual(await read(() => [document.activeElement === exponentNode, inputQuery('[data-assets-tensor-exponent="0"]') === exponentNode, exponentNode.value, exponentNode.selectionStart]), [true,true,'12',2]);
     assert.equal(await read(() => payload().rank), '49152', 'sequential exponent editing reaches 12');
     await read(() => { exponentNode.focus(); exponentNode.select(); exponentNode.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); });
     await client.send('Input.insertText', { text: 'n' });
@@ -85,34 +86,34 @@ async function run() {
     }); await save(); await save();
     assert.deepEqual(await read(() => MathWorkspaceSheafModel.issues(get(tensor),api.localAssetSnapshot().assets)), [], 'expanded normal forms remain valid on repeated saves');
     const legacyLength = await read(() => {
-      const input = document.querySelector('[data-assets-tensor-exponent="0"]'); input.focus(); input.setSelectionRange(input.value.length,input.value.length); return input.value.length;
+      const input = inputQuery('[data-assets-tensor-exponent="0"]'); input.focus(); input.setSelectionRange(input.value.length,input.value.length); return input.value.length;
     });
     await client.send('Input.insertText', { text: '+1' });
-    assert.equal(await read(() => document.querySelector('[data-assets-tensor-exponent="0"]').value.length), legacyLength+2, 'long legacy exponents remain fully editable');
+    assert.equal(await read(() => inputQuery('[data-assets-tensor-exponent="0"]').value.length), legacyLength+2, 'long legacy exponents remain fully editable');
     await blur(); await save();
     await replace(0, '1/0'); await save();
     assert.notEqual(await read(() => get(tensor).data.exponents[0]), '1/0', 'invalid expressions are rejected, never silently converted to 1');
     await replace(0, '1'); await blur(); await save();
-    await read(() => document.querySelector('[data-assets-tensor-add]').click());
-    assert.equal(await read(() => document.querySelectorAll('[data-assets-tensor-row]').length), 4);
+    await read(() => inputQuery('[data-assets-tensor-add]').click());
+    assert.equal(await read(() => inputQueryAll('[data-assets-tensor-row]').length), 4);
     assert.equal(await read(() => get(tensor).data.parents.length), 3, 'an unselected new factor stays a draft');
     await read(() => choose(3, G)); await save();
     assert.equal(await read(() => payload().rank), '96');
     await replace(1, '0'); await blur(); await save();
     assert.equal(await read(() => payload().rank), '32', 'a zero exponent contributes the tensor unit');
-    await read(() => document.querySelector('[data-assets-tensor-remove="1"]').click()); await save();
+    await read(() => inputQuery('[data-assets-tensor-remove="1"]').click()); await save();
     assert.deepEqual(await read(() => get(tensor).data.exponents), ['1','2','1'], 'removal keeps factors paired with their own exponents');
     assert.equal(await read(() => get(tensor).dependencies.some(ref => k(ref) === k(F))), false, 'removed factors no longer remain as hidden dependencies');
     assert.equal(await read(() => payload().rank), '32');
     await read(() => choose(2, H)); await save();
     assert.equal(await read(() => get(tensor).data.parents[2]), await read(() => k(G)), 'mixed base varieties cannot replace a valid tensor');
     await read(() => choose(2, G)); await save();
-    while (await read(() => document.querySelectorAll('[data-assets-tensor-row]').length) < 6) {
-      const index = await read(() => document.querySelectorAll('[data-assets-tensor-row]').length);
-      await read(() => document.querySelector('[data-assets-tensor-add]').click());
+    while (await read(() => inputQueryAll('[data-assets-tensor-row]').length) < 6) {
+      const index = await read(() => inputQueryAll('[data-assets-tensor-row]').length);
+      await read(() => inputQuery('[data-assets-tensor-add]').click());
       await read(index => choose(index, E), index);
     }
-    assert.equal(await read(() => document.querySelector('[data-assets-tensor-add]').disabled), true, 'match the engine limit of six factors');
+    assert.equal(await read(() => inputQuery('[data-assets-tensor-add]').disabled), true, 'match the engine limit of six factors');
     assert.equal(await read(() => payload().rank), '256');
     await read(() => {
       const graph = panel.propertyRenderer.editor.objectIO('input-graph'), ids = new Map(graph.entries.map(e => [e.nativeId,e.assetKey]));
@@ -127,13 +128,15 @@ async function run() {
     const expected = await read(() => ({ parents: get(tensor).data.parents, exponents: get(tensor).data.exponents, exact: get(tensor).data.exact }));
     await client.send('Page.reload');
     await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
-    await read(text => { MathWorkspaceObjectPanels.importText('workspace', text); }, backup);
+    await read(text => MathWorkspaceObjectPanels.importText('workspace', text), backup);
     await read(refs => { Object.assign(window, refs); }, refs); await read(harness);
     assert.deepEqual(await read(() => ({ parents: get(tensor).data.parents, exponents: get(tensor).data.exponents, exact: get(tensor).data.exact })), expected);
     assert.equal(await read(() => payload().rank), '512');
-    assert.equal(await read(() => document.querySelector('[data-assets-tensor-exponent="5"]').value), 'n +', 'backup restores incomplete exponent drafts alongside the last valid model');
-    while (await read(() => document.querySelectorAll('[data-assets-tensor-row]').length)) {
-      await read(() => document.querySelector('[data-assets-tensor-remove="0"]').click());
+    await read(() => openAssetInput(tensor));
+    await waitFor(() => read(() => !!inputQuery('[data-assets-tensor-exponent="5"]')), 10000);
+    assert.equal(await read(() => inputQuery('[data-assets-tensor-exponent="5"]').value), 'n +', 'backup restores incomplete exponent drafts alongside the last valid model');
+    while (await read(() => inputQueryAll('[data-assets-tensor-row]').length)) {
+      await read(() => inputQuery('[data-assets-tensor-remove="0"]').click());
     }
     await save();
     assert.deepEqual(await read(() => get(tensor).data.parents), []);
@@ -141,11 +144,11 @@ async function run() {
     assert.deepEqual(await read(() => get(tensor).dependencies.map(k)), await read(() => [k(P)]), 'an empty tensor depends only on its chosen base');
     assert.equal(await read(() => payload().rank), '1', 'empty tensor is the structure sheaf on its selected base');
     await read(() => {
-      document.querySelector('[data-assets-reference="base"]').click();
+      inputQuery('[data-assets-reference="base"]').click();
       [...document.querySelectorAll('.workspace-reference-option')].find(n => n.dataset.assetKey === k(Q)).click();
     }); await save();
     assert.equal(await read(() => get(tensor).data.base), await read(() => k(Q)));
-    await read(() => document.querySelector('[data-assets-tensor-add]').click());
+    await read(() => inputQuery('[data-assets-tensor-add]').click());
     await read(() => choose(0, H)); await save();
     assert.equal(await read(() => payload().rank), '5', 'one-factor tensors work without a second reference');
     await replace(0, '-'); await read(() => new Promise(resolve => setTimeout(resolve, 650)));
@@ -154,26 +157,26 @@ async function run() {
     assert.equal(await read(() => get(tensor).data.exponents[0]), '-1', 'signed symbolic exponents retain the native formal-power semantics');
     await blur();
     await read(() => {
-      api.assetRequest('prepare-create', { kind: 'sheaf' });
-      const type = document.querySelector('[data-assets-subtype]'); type.value = 'tensor'; type.dispatchEvent(new Event('change', { bubbles: true }));
-      document.querySelector('[data-assets-tensor-add]').click();
-      window.tensor = api.activeAssetInputInstance().targetRef;
+      newAssetInput('sheaf');
+      const type = inputQuery('[data-assets-subtype]'); type.value = 'tensor'; type.dispatchEvent(new Event('change', { bubbles: true }));
+      inputQuery('[data-assets-tensor-add]').click();
+      window.tensor = inputInstance().targetRef;
       choose(0,E); choose(1,F); choose(2,G);
     }); await save();
     assert.equal(await read(() => payload().rank), '24', 'the unbound Create form supports adding and selecting factors');
     await read(() => {
-      const type = document.querySelector('[data-assets-subtype]'); type.value = 'direct-sum'; type.dispatchEvent(new Event('change', { bubbles: true }));
+      const type = inputQuery('[data-assets-subtype]'); type.value = 'direct-sum'; type.dispatchEvent(new Event('change', { bubbles: true }));
     }); await save();
     assert.equal(await read(() => get(tensor).data.parents), undefined, 'switching to a binary operation cannot retain hidden tensor factors');
     assert.equal(await read(() => payload().rank), '5');
     await read(() => {
-      const type = document.querySelector('[data-assets-subtype]'); type.value = 'tensor'; type.dispatchEvent(new Event('change', { bubbles: true }));
-      document.querySelector('[data-assets-tensor-add]').click(); choose(2,G);
+      const type = inputQuery('[data-assets-subtype]'); type.value = 'tensor'; type.dispatchEvent(new Event('change', { bubbles: true }));
+      inputQuery('[data-assets-tensor-add]').click(); choose(2,G);
       api.openCanvas('assets');
     }); await save();
     await client.send('Emulation.setDeviceMetricsOverride', { width:390,height:844,deviceScaleFactor:1,mobile:false });
-    await read(() => document.querySelector('[data-assets-editor]').scrollIntoView({ block:'center' }));
-    assert.equal(await read(() => [...document.querySelectorAll('[data-assets-tensor-row]')].every(row => row.scrollWidth <= row.clientWidth + 1)), true, 'factor rows fit a narrow viewport');
+    await read(() => inputQuery('[data-assets-editor]').scrollIntoView({ block:'center' }));
+    assert.equal(await read(() => [...inputQueryAll('[data-assets-tensor-row]')].every(row => row.scrollWidth <= row.clientWidth + 1)), true, 'factor rows fit a narrow viewport');
     const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
     const screenshot = await client.send('Page.captureScreenshot', { format:'png' });
     const screenshotPath = path.join(os.tmpdir(),'math-workspace-tensor-editor.png');

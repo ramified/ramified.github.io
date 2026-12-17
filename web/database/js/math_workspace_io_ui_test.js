@@ -29,8 +29,8 @@ async function run() {
       scene.propertyRenderer.editor.objectIO('view',{viewport:{...scene.propertyRenderer.editor.objectIO('view').viewport,zoom:1.7},layers:[]});
       window.display=panels.open('slicing-display','','side');display.computation.refs.view=scene.id;panels.refresh();
       mi.node.classList.add('collapsed','is-pinned');panels.syncPresentation(mi.id);
-      api.bindAssetInputInstance({kind:'variety',id:v.id});
-      api.updateAssetInputDraft(api.activeAssetInputInstance(),{name:'unfinished ',data:{dimension:''}},{schedule:false});
+      openAssetInput({kind:'variety',id:v.id});
+      api.updateAssetInputDraft(inputInstance(),{name:'unfinished ',data:{dimension:''}},{schedule:false});
       api.bindAssetPropertySlot('hodge',{kind:'variety',id:v.id},{focus:false,promote:false});
       api.selectCanvasTab(yp.id);api.setSplitView(true);api.selectCanvasTab(scene.id);
       window.saved=panels.exportText('workspace');window.savedData=JSON.parse(saved);
@@ -74,8 +74,8 @@ async function run() {
     assert.equal(await read(()=>panels.panels.get(display.id).computation.refs.view),await read(()=>scene.id));
     assert.equal(await read(()=>panels.panels.get(hiddenInput.id).location),'hidden');
     assert.deepEqual(await read(()=>{const point=panels.panels.get(diagram.id).propertyRenderer.editor.captureAssetLayout().find(item=>item.key===key(c)).point;return {x:point.x,y:point.y};}),{x:.3,y:.7});
-    assert.equal(await read(()=>api.activeAssetInputInstance().draft.name),'unfinished ');
-    assert.equal(await read(()=>api.activeAssetInputInstance().draft.data.dimension),'');
+    assert.equal(await read(()=>inputInstance().draft.name),'unfinished ');
+    assert.equal(await read(()=>inputInstance().draft.data.dimension),'');
     assert.equal(await read(()=>api.assetsCardState.slots.get('hodge').visible),true);
     assert.deepEqual(await read(()=>JSON.parse(panels.exportText('workspace')).workspace.panes),await read(()=>savedData.workspace.panes));
     assert.deepEqual(await read(()=>JSON.parse(panels.exportText('workspace')).workspace.inspectorOrder),await read(()=>savedData.workspace.inspectorOrder));
@@ -106,6 +106,7 @@ async function run() {
     });
     await client.send('Page.reload');await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
     await read(text=>MathWorkspaceObjectPanels.importText('workspace',text),portable);
+    await read(id=>openAssetInput({kind:'variety',id}),JSON.parse(portable).assets.find(asset=>asset.kind==='variety').id);
     const restored=await read(()=>JSON.parse(MathWorkspaceObjectPanels.exportText('workspace')));
     assert.deepEqual(restored.calculators,JSON.parse(portable).calculators,'old session data survives re-export');
     assert.deepEqual(restored.workspace.tabs,JSON.parse(portable).workspace.tabs.slice(0,-2));
@@ -113,9 +114,9 @@ async function run() {
     assert(restored.workspace.tabs.includes(restored.workspace.panes.primary));
     assert.equal(await read(()=>MathWorkspaceAssetsTest.localAssetSnapshot().assets.length),9);
     assert.equal(await read(()=>[...MathWorkspaceObjectPanels.panels.values()].find(p=>p.definition.slicingScene).propertyRenderer.editor.objectIO('view').viewport.zoom),1.7);
-    assert.equal(await read(()=>MathWorkspaceAssetsTest.activeAssetInputInstance().draft.data.dimension),'');
+    assert.equal(await read(()=>inputInstance().draft.data.dimension),'');
     await read(()=>new Promise(resolve=>setTimeout(resolve,600)));
-    assert.equal(await read(()=>MathWorkspaceAssetsTest.activeAssetInputInstance().draft.data.dimension),'','restored drafts remain separate from model values after the autosave delay');
+    assert.equal(await read(()=>inputInstance().draft.data.dimension),'','restored drafts remain separate from model values after the autosave delay');
     console.log('math_workspace_io_ui_test: complete workspace replacement, references, panels, view state, drafts, native sessions, rollback and CAS formats passed');
   } finally { if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve)); }
 }

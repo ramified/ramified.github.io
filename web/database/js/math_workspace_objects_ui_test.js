@@ -20,7 +20,7 @@ async function run() {
         client.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
       }
     });
-    await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels && !!document.querySelector('[data-assets-editor]')), 20000);
+    await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
     assert.equal(await read(() => document.getElementById('workspace-open-canvas')), null);
     await read(() => {
       const api = window.MathWorkspaceAssetsTest;

@@ -22,25 +22,25 @@ const {startServer,launchBrowser,stopBrowser,waitFor,evaluate}=require('./math_w
     assert.deepEqual(initial.moduli,['\\mathcal{A}_{2}','(\\mathcal{A}_{2})_{2}','(\\mathcal{A}_{2})_{3}'],'NAME-001: index the whole moduli expression');
     assert.deepEqual(initial.products,['Q\\times Y_{1}','(Q\\times Y_{1})_{2}','(Q\\times Y_{1})_{3}'],'NAME-001: index the whole product');
     const replace=async(selector,text)=>{
-      await read(selector=>{const input=document.querySelector(selector);input.focus();input.select();},selector);
+      await read(selector=>{const input=inputQuery(selector);input.focus();input.select();},selector);
       await client.send('Input.insertText',{text});
     };
-    const save=()=>read(()=>document.querySelector('[data-assets-editor]').requestSubmit());
-    await read(()=>api.assetRequest('select-for-modify',{ref:moduli[1]}));
+    const save=()=>read(()=>inputQuery('[data-assets-editor]').requestSubmit());
+    await read(()=>openAssetInput(moduli[1]));
     await replace('[data-assets-field="genus"]','3');await save();
     assert.equal(await read(()=>get(moduli[1]).name),'\\mathcal{A}_{3}');
     assert.equal(await read(()=>get(moduli[2]).name),'(\\mathcal{A}_{2})_{3}','a gap keeps the existing copy number');
     await replace('[data-assets-field="genus"]','2');await save();
     assert.equal(await read(()=>get(moduli[1]).name),'(\\mathcal{A}_{2})_{2}');
 
-    await read(()=>api.assetRequest('prepare-create',{kind:'variety'}));
-    await read(()=>{const type=document.querySelector('[data-assets-subtype]');type.value='ppav-moduli';type.dispatchEvent(new Event('change',{bubbles:true}));});
+    await read(()=>newAssetInput('variety'));
+    await read(()=>{const type=inputQuery('[data-assets-subtype]');type.value='ppav-moduli';type.dispatchEvent(new Event('change',{bubbles:true}));});
     await replace('[data-assets-field="genus"]','2');
-    assert.equal(await read(()=>document.querySelector('[data-assets-name]').value),'(\\mathcal{A}_{2})_{4}','unbound Input previews the legal unique name');
+    assert.equal(await read(()=>inputQuery('[data-assets-name]').value),'(\\mathcal{A}_{2})_{4}','new object panel previews the legal unique name');
     await save();
-    assert.equal(await read(()=>get(api.activeAssetInputInstance().targetRef).name),'(\\mathcal{A}_{2})_{4}');
+    assert.equal(await read(()=>get(inputInstance().targetRef).name),'(\\mathcal{A}_{2})_{4}');
 
-    await read(()=>api.assetRequest('select-for-modify',{ref:Y}));
+    await read(()=>openAssetInput(Y));
     await replace('[data-assets-name]','Y_{2}');await save();
     assert.deepEqual(await read(()=>products.map(a=>get(a).name)),['Q\\times Y_{2}','(Q\\times Y_{2})_{2}','(Q\\times Y_{2})_{3}'],'factor renaming updates automatic product names');
     assert.deepEqual(await read(()=>[get(manual).name,get(manual).autoName]),['Z_{own}',''],'factor renaming preserves a manual product name');
@@ -48,8 +48,8 @@ const {startServer,launchBrowser,stopBrowser,waitFor,evaluate}=require('./math_w
     assert.deepEqual(nested,['Q\\times Q\\times Y_{2}','(Q\\times Q\\times Y_{2})_{2}']);
 
     // Both clean Input drafts must follow a legacy automatic-name repair.
-    await read(()=>api.assetRequest('select-for-modify',{ref:moduli[2]}));
-    await read(()=>api.assetRequest('select-for-modify',{ref:products[2]}));
+    await read(()=>openAssetInput(moduli[2]));
+    await read(()=>openAssetInput(products[2]));
     const backup=await read(()=>MathWorkspaceObjectPanels.exportText('workspace'));
     const expected=await read(()=>api.localAssetSnapshot().assets.map(a=>[a.id,a.name,a.autoName]));
     await client.send('Page.reload');await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
@@ -64,15 +64,17 @@ const {startServer,launchBrowser,stopBrowser,waitFor,evaluate}=require('./math_w
         const definition=JSON.parse(input.baseDefinition);definition.name=definition.autoName=asset.name;input.baseDefinition=JSON.stringify(definition);
       }
     }
-    const importedNames=()=>read(()=>({assets:MathWorkspaceAssetsTest.localAssetSnapshot().assets.map(a=>[a.id,a.name,a.autoName]),input:document.querySelector('[data-assets-name]').value}));
+    const importedNames=()=>read(()=>({assets:MathWorkspaceAssetsTest.localAssetSnapshot().assets.map(a=>[a.id,a.name,a.autoName]),input:inputQuery('[data-assets-name]').value}));
     await read(text=>MathWorkspaceObjectPanels.importText('workspace',text),JSON.stringify(legacy));
+    await read(id=>openAssetInput({kind:'variety',id}),targets.find(a=>a.type==='product').id);
     assert.deepEqual((await importedNames()).assets,expected,'legacy automatic copy numbers are repaired without renumbering');
     assert.equal((await importedNames()).input,'(Q\\times Y_{2})_{3}','active clean product draft follows the repair');
-    await read(id=>MathWorkspaceAssetsTest.assetRequest('select-for-modify',{ref:{kind:'variety',id}}),targets.find(a=>a.type==='ppav-moduli').id);
+    await read(id=>openAssetInput({kind:'variety',id}),targets.find(a=>a.type==='ppav-moduli').id);
     assert.equal((await importedNames()).input,'(\\mathcal{A}_{2})_{3}','clean moduli draft also follows the repair');
     const dirty=JSON.parse(JSON.stringify(legacy)),active=dirty.assetCards.instances.find(i=>i.cardType==='input'&&i.targetRef.id===targets.find(a=>a.type==='product').id);
     active.dirty=true;active.draft.name='\\mathcal{unfinished';active.draft.autoName='';
     await read(text=>MathWorkspaceObjectPanels.importText('workspace',text),JSON.stringify(dirty));
+    await read(id=>openAssetInput({kind:'variety',id}),targets.find(a=>a.type==='product').id);
     assert.equal((await importedNames()).input,'\\mathcal{unfinished','legacy repair preserves an unsaved custom draft');
     assert.deepEqual((await importedNames()).assets,expected);
     await read(text=>MathWorkspaceObjectPanels.importText('workspace',text),backup);

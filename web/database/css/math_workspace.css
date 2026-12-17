@@ -164,7 +164,7 @@ html { scrollbar-gutter: stable; }
 .workspace-status[data-state='error'] { color: var(--accent2); }
 .workspace-status[data-state='success'] { color: var(--accent); }
 .workspace-autosave-status { margin-left: auto; color: var(--muted); font-size: var(--ws-text-xs); font-style: normal; font-weight: 600; white-space: nowrap; }
-.workspace-card-form[data-autosave-state='saving-'] .workspace-autosave-status { color: var(--accent); }
+.workspace-object-panel:has([data-autosave-state='saving-']) .workspace-autosave-status { color: var(--accent); }
 .workspace-card-form[data-autosave-state='invalid-draft'] [aria-invalid='true'], .workspace-card-form[data-autosave-state='conflict'] [aria-invalid='true'] { border-color: var(--accent2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent2) 18%, transparent); }
 
 /*

@@ -60,6 +60,23 @@
   }
   const legacyCalculatorIds = ['sheaf-complexes', 'mosaic', 'places'];
 
+  function retireAssetsInputLayout(value) {
+    const workspace = value.workspace, key = 'assets::input', dock = 'dock:' + key;
+    if (Array.isArray(value.assetCards?.slots)) value.assetCards.slots = value.assetCards.slots.filter(slot => slot?.cardType !== 'input');
+    if (Array.isArray(workspace.inspectorOrder)) workspace.inspectorOrder = workspace.inspectorOrder.filter(id => id !== key);
+    if (Array.isArray(workspace.dockedPanels)) workspace.dockedPanels = workspace.dockedPanels.filter(panel => panel?.id !== dock);
+    if (Array.isArray(workspace.tabs) && workspace.tabs.includes(dock)) {
+      workspace.tabs = workspace.tabs.filter(id => id !== dock);
+      if (!workspace.tabs.length && !workspace.dockedPanels?.some(panel => panel.id === 'assets')) workspace.tabs.push('assets');
+      if (record(workspace.panes) && Object.values(workspace.panes).includes(dock)) {
+        workspace.panes = { primary: [workspace.panes.primary, workspace.panes.secondary].find(id => workspace.tabs.includes(id)) || workspace.tabs[0] || '', secondary: '' };
+        workspace.split = false;
+        workspace.focusedPane = 'primary';
+      }
+    }
+    if (workspace.inspectorSourceId === dock) workspace.inspectorSourceId = 'assets';
+  }
+
   // Old backups can contain work saved only inside a standalone calculator.
   // Keep those snapshots in the backup, but remove their retired UI surfaces.
   function retireCalculatorLayout(value) {
@@ -190,7 +207,7 @@
     n /= a; d /= a;
     return d === 1n ? String(n) : '(' + n + '/' + d + ')';
   }
-  const api = { schema, clone, parse, validate, migrateHomologyCards, retireCalculatorLayout, casFormats, casExport };
+  const api = { schema, clone, parse, validate, migrateHomologyCards, retireAssetsInputLayout, retireCalculatorLayout, casFormats, casExport };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MathWorkspaceIO = api;
 }(typeof window !== 'undefined' ? window : globalThis));

@@ -213,8 +213,10 @@
     if (!['symmetric','exterior'].includes(mode) || !Number.isInteger(degree) || degree < 0 || degree > 12) throw new Error('Power degree must be an integer from 0 to 12.');
     return degree === 0 ? [] : mode === 'symmetric' ? [degree] : Array(degree).fill(1);
   }
+  const assetInputs = { variety: 'variety-input', sheaf: 'sheaf-object-input', map: 'map-input' };
   const definitions = [
     {id:'sheaf-input',label:'Input',engine:'complex',sheafInput:true,light:true,legacy:true,slots:[slot('asset','Modify object',null,{kinds:['variety','sheaf','map'],optional:true,emptyLabel:'Create / construct…'})]},
+    ...Object.entries(assetInputs).map(([kind, id]) => ({ id, label: kindLabels[kind] + ' Input', input: kind, assetInput: true })),
     {id:'complex-diagrams',label:'Complexes & Filtrations',engine:'complex',assetView:true,readOnly:true,structureScene:true,light:true,slots:[]},
     ...structures.kinds.map(kind=>({id:kind+'-input',label:structures.labels[kind]+' Input',input:kind})),
     {id:'complex-view',label:'Complex Display',engine:'complex',assetView:true,readOnly:true,viewRole:'asset',light:true,structure:true,slots:[slot('asset','Complex','complex')]},
@@ -285,7 +287,7 @@
   ];
   const capabilities=Object.fromEntries(['variety','sheaf','map',...inputKinds].map(kind=>[kind,{
     open:kind==='number'?'number-view':kind==='lie'?'lie-view':kind==='young'?'young-view':kind==='dynkin'?'dynkin-view':kind==='strands'?'strands-view':kind==='matrix'?'matrix-view':kind==='field'?'field-view':['category','functor'].includes(kind)?'category-diagram':['variety','sheaf','map'].includes(kind)?'sheaf-view':slicing.kinds.includes(kind)?'geometry-view':'asset-view',
-    modify:inputKinds.includes(kind)?kind+'-input':null,
+    modify:assetInputs[kind] || (inputKinds.includes(kind) ? kind+'-input' : null),
     directEdit:['young','dynkin','strands','matrix'].includes(kind),
     properties:definitions.filter(d=>!d.input&&!d.assetView&&!d.objectView&&!d.display&&!d.scene&&!d.slicingScene&&d.id!=='matrix-view'&&(d.slots||[]).some(s=>(s.kinds||[s.kind]).includes(kind))).map(d=>d.id)
   }]));
@@ -296,6 +298,9 @@
   for(const kind of structures.kinds)capabilities[kind].open=kind+'-view';
   for(const kind of ['complex','filtration']){capabilities[kind].open='complex-diagrams';capabilities[kind].properties=capabilities[kind].properties.filter(id=>!id.endsWith('-operations'));}
   for(const definition of definitions)if(['complex-view','filtration-view','complex-operations','filtration-operations'].includes(definition.id))definition.legacy=true;
+  const openPanelTypes = new Set([...Object.values(capabilities).map(capability => capability.open), 'complex-view', 'filtration-view']);
+  const sideGroup = ({ definition }) => definition.input || definition.sheafInput ? 'input'
+    : openPanelTypes.has(definition.id) ? 'open' : '';
   const byType = new Map(definitions.map(definition => [definition.id, definition]));
   function panelResources(type, asset) {
     const definition=byType.get(type),engine=definition?.engine||(definition?.sheafInput?'complex':null);
@@ -303,6 +308,7 @@
     if(type==='category-diagram')resources.push('category'); // The overview exports through the category editor.
     if(type==='knot-info')resources.push('knot','link');
     if(asset?.kind==='matrix'&&asset.data.construction)resources.push('slice');
+    if(definition?.assetInput)resources.push(...assetResources(asset));
     return resources;
   }
   function assetResources(asset) {
@@ -1511,7 +1517,9 @@
           panel.powerMode.value=settings.mode;sync(panel.powerDegree,settings.degree);panel.powerDegreeRow.hidden=settings.mode==='advanced';
         }
         refreshReferenceSelectors(panel);
-        if (panel.definition.input) {
+        if (panel.definition.assetInput) {
+          api.refreshAssetInput(panel, get(panel.assetKey));
+        } else if (panel.definition.input) {
           const asset = get(panel.assetKey);
           panel.controls.querySelectorAll('input,select,button').forEach(node => { node.disabled = !asset; });
           if (asset) {
@@ -1609,21 +1617,45 @@
         if(!panel.diagnosticBadge){panel.diagnosticBadge=element('span','workspace-panel-warning','⚠');panel.diagnosticBadge.setAttribute('role','img');panel.title.after(panel.diagnosticBadge);}
         panel.diagnosticBadge.hidden=!messages.length;panel.diagnosticBadge.title=messages.join(' ');panel.diagnosticBadge.setAttribute('aria-label','Needs repair: '+messages.join(' '));
         panel.node.dataset.validation=messages.length?'invalid':'valid';
-        if(panel.definition.input&&messages.length)feedback(panel,'⚠ Needs repair: '+messages.join(' '),true);
+        if(panel.definition.input&&!panel.definition.assetInput&&messages.length)feedback(panel,'⚠ Needs repair: '+messages.join(' '),true);
         registry.register(panel);
         if(panel.comparison)panel.title.textContent=panel.title.textContent.replace(/ · (?:Comparison|Saved copy) \d+$/,'')+' · '+(panel.definition.input?'Saved copy ':'Comparison ')+(panel.comparisonIndex||2);
-        api.title(panel.id, panel.title.textContent);
+        api.title(panel.id, panel.node.dataset.workspaceLabel || panel.title.textContent);
       } finally { panel.refreshing = false; }
       api.ioChanged(); api.pickerChanged();
     }
-    function move(panel, location) {
+    function unpinnedSidePeers(panel) {
+      const group = sideGroup(panel);
+      if (!group || panel.node.classList.contains('is-pinned')) return [];
+      return [...api.side.children].map(node => panels.get(node.dataset.objectPanel))
+        .filter(other => other && other !== panel && other.location === 'side'
+          && sideGroup(other) === group && !other.node.classList.contains('is-pinned'));
+    }
+    function move(panel, location, { before, restoring = false } = {}) {
+      if (panel.location === 'side' && location === 'side') return;
+      if (location === 'hidden' && panel.location !== 'hidden' && sideGroup(panel) === 'input') {
+        // Blur the innermost editor control before parking its panel.
+        let focused = document.activeElement;
+        if (panel.node.contains(focused)) {
+          while (focused.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+          focused.blur();
+        }
+        if (panel.assetInput) api.flushAssetInput(panel.assetInput);
+      }
       if (panel.location !== 'hidden') panel.lastLocation = panel.location;
       if (panel.location === 'main') api.removeMain(panel.id);
       panel.location = location; panel.closed = location === 'hidden'; panel.node.hidden = panel.closed;
       panel.node.dataset.location = location;
       if(location==='main'){panel.collapsed=false;panel.node.classList.remove('collapsed');panel.head.setAttribute('aria-expanded','true');}
       if (location === 'main') api.placeMain(panel);
-      else if (location === 'side') api.side.prepend(panel.node);
+      else if (location === 'side') {
+        const peers = restoring ? [] : unpinnedSidePeers(panel);
+        const lastPinned = restoring || !sideGroup(panel) ? null
+          : [...api.side.children].findLast(node => !node.hidden && node.classList.contains('is-pinned'));
+        const position = peers[0]?.node || (lastPinned ? lastPinned.nextSibling : before || api.side.firstChild);
+        api.side.insertBefore(panel.node, position);
+        for (const other of peers) move(other, 'hidden');
+      }
       else api.parking.append(panel.node);
       if (location !== 'hidden') api.installChrome(panel);
       refreshPanel(panel); requestAnimationFrame(() => updateDensity(panel)); api.pickerChanged();
@@ -1678,7 +1710,9 @@
         panel.dynkinRepair.hidden=true;body.insertBefore(panel.dynkinRepair,renderArea);
       }
       if(definition.slicingScene) body.append(references,controls,message);
-      if (definition.input) {
+      if (definition.assetInput) {
+        references.hidden = renderArea.hidden = true;
+      } else if (definition.input) {
         referenceControl(panel, slot('asset', kindLabels[definition.input], definition.input, {subtype:definition.subtype}), definition, () => panel.assetKey, value => { panel.assetKey = value; if(definition.input==='matrix')ensureMatrixField(value); });
         inputFields(panel);
         const rows=[...panel.controls.children],primary=rows.filter(row=>['Name','Type','Construction'].includes(row.querySelector('.input-label')?.textContent)),dependencies=panel.selectors.filter(entry=>entry.spec.id!=='asset').map(entry=>entry.row);
@@ -1727,7 +1761,7 @@
         definition.slots.forEach(spec => referenceControl(panel, spec, definition, () => computation.refs[spec.id] || '', value => { computation.refs[spec.id] = value; }));
         if (panel.referenceAdditions) (panel.referenceOperands || panel.references).append(panel.referenceAdditions);
       }
-      move(panel, location); if (!options.keepPickerOpen) api.closePicker();
+      move(panel, location, { restoring: !!options.id }); if (!options.keepPickerOpen) api.closePicker();
       panel.observer = new ResizeObserver(() => updateDensity(panel)); panel.observer.observe(node);
       return panel;
     }
@@ -1907,7 +1941,20 @@
       refreshNumberFieldLookups();
       refreshSUnitSearches();
       loadPlaceEmbeddings();
-      for (const panel of panels.values()) {
+      for (const panel of [...panels.values()]) {
+        const asset = panel.definition.assetInput && get(panel.assetKey);
+        const modify = capabilityFor(asset)?.modify;
+        if (panel.definition.assetInput && modify !== panel.definition.id) {
+          const { location, assetKey } = panel;
+          panels.delete(panel.id);
+          if (panel.location === 'main') api.removeMain(panel.id);
+          api.unmountAssetInput(panel);
+          panel.observer?.disconnect();
+          panel.node.remove();
+          if (modify && location !== 'hidden') open(modify, assetKey, location, { keepPickerOpen: true });
+          api.pickerChanged();
+          continue;
+        }
         if (panel.definition.overview) {
           const refs = panel.computation.refs;
           if (refs.nodes) refs.nodes = refs.nodes.filter(key=>get(key));
@@ -1938,6 +1985,10 @@
       const panel = panels.get(id); if (!panel) return;
       panel.collapsed = panel.node.classList.contains('collapsed'); updateDensity(panel);
     }
+    function syncSidePin(panel) {
+      if (panel.location !== 'side') return;
+      for (const other of unpinnedSidePeers(panel)) move(other, 'hidden');
+    }
     function capturePanels() {
       return [...panels.values()].map(panel => ({
         id: panel.id, type: panel.definition.id, assetKey: panel.assetKey, location: panel.location, lastLocation: panel.lastLocation,
@@ -1945,7 +1996,7 @@
         canvasHeight:panel.canvasHeight, canvasHeightMode:panel.canvasHeightMode,
         presentation: { collapsed: panel.node.classList.contains('collapsed'), pinned: panel.node.classList.contains('is-pinned'), displayMode: panel.node.dataset.cardWideState || 'normal' },
         computation: panel.computation ? { id: panel.computation.id, refs: panel.computation.refs, rule: panel.computation.rule, settings: panel.computation.settings, options: panel.computation.options, status: panel.computation.status } : null,
-        drafts:[...panel.controls.querySelectorAll('input:not([type="checkbox"]),textarea')].map((control,index)=>({index,value:control.value})),
+        drafts:panel.definition.assetInput ? [] : [...panel.controls.querySelectorAll('input:not([type="checkbox"]),textarea')].map((control,index)=>({index,value:control.value})),
         legacyView:legacyViews.get(panel.assetKey)||null,
         renderers: [...panel.renderers.entries()].map(([role, renderer]) => ({ role, snapshot: renderer.editor.capture() })).concat(panel.propertyRenderer ? [{ role: 'property', snapshot: panel.propertyRenderer.editor.capture(), ...(panel.definition.overview ? {overviewLayout:panel.propertyRenderer.editor.captureAssetLayout()} : {}) }] : [])
       }));
@@ -1954,6 +2005,7 @@
       root.MathWorkspaceKnotEditing?.clear();
       for (const panel of panels.values()) {
         panel.observer?.disconnect();
+        if (panel.definition.assetInput) api.unmountAssetInput(panel);
         for (const renderer of new Set([...panel.renderers.values(), panel.propertyRenderer].filter(Boolean))) renderer.editor.dispose();
         panel.node.remove();
       }
@@ -2071,7 +2123,7 @@
       if(!editor) { const host=element('section'),inspectorHost=element('section'); api.parking.append(host,inspectorHost); editor=window.MathWorkspaceNativeEditors.factories.slice.mount(host,{id:'slicing-mathematics',inspectorHost}); editor.listCards().forEach(card=>editor.setCardVisible(card.key,false)); editor.configureObjectPanel({mode:'kernel'}); editor.setCanvasActive(false); editor.setInspectorActive(false); ioRenderers.set('slice-kernel',editor); }
       return editor.objectIO(action,value);
     });
-    return { panels, computations, registry,find,reveal,compare,open, openOverview, selectAsset, move, refresh, listCards, setVisible, syncPresentation, capturePanels, clearPanels, restorePanels, ioEntries, exportFormats, exportText, importText, resize: () => panels.forEach(updateDensity), closed: id => { const panel = panels.get(id); if (panel) { panel.lastLocation = 'main'; panel.location = 'hidden'; panel.closed = true; refreshPanel(panel); api.pickerChanged(); } } };
+    return { panels, computations, registry,find,reveal,compare,open, openOverview, selectAsset, move, refresh, listCards, setVisible, syncPresentation, syncSidePin, capturePanels, clearPanels, restorePanels, ioEntries, exportFormats, exportText, importText, resize: () => panels.forEach(updateDensity), closed: id => { const panel = panels.get(id); if (panel) { panel.lastLocation = 'main'; panel.location = 'hidden'; panel.closed = true; refreshPanel(panel); api.pickerChanged(); } } };
   }
   const api = { normalize, kindLabels, powerRows, fieldLabel, definitions, capabilities, capabilityFor, contextFor, compatible, keyOf, mount, inputKinds, prepareCategoryGraph, strandContext, dynkinEdges, rootObjectIssues, lieEngineIssues, prepareRootImport, panelResources, assetResources };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

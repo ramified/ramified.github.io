@@ -12,21 +12,21 @@ async function run() {
     await read(async () => {
       window.api = MathWorkspaceAssetsTest;
       window.asset = api.createObjectAsset('variety');
-      await api.assetRequest('select-for-modify', { ref: asset });
+      await openAssetInput(asset);
       window.changeType = type => {
-        const select = document.querySelector('[data-assets-subtype]');
+        const select = inputQuery('[data-assets-subtype]');
         select.value = type; select.dispatchEvent(new Event('change', { bubbles: true }));
       };
       window.values = () => {
         const record = api.localAssetSnapshot().assets.find(item => item.id === asset.id);
-        return [document.querySelector('[data-assets-name]').value,
-          document.querySelector('[data-assets-field="dimension"]').value, record.name, record.data.dimension];
+        return [inputQuery('[data-assets-name]').value,
+          inputQuery('[data-assets-field="dimension"]').value, record.name, record.data.dimension];
       };
       changeType('curve');
     });
     assert.deepEqual(await read(() => values()), ['C', '1', 'C', '1'], 'switching to Curve updates both controls and saved data');
-    assert.equal(await read(() => document.querySelector('[data-assets-field="dimension"]').readOnly), true);
-    await read(() => api.renderAssetsEditor());
+    assert.equal(await read(() => inputQuery('[data-assets-field="dimension"]').readOnly), true);
+    await read(() => api.renderAssetInput(inputInstance()));
     assert.deepEqual(await read(() => values()), ['C', '1', 'C', '1'], 'rerender must not restore the old dimension');
     await read(() => changeType('point'));
     assert.equal(await read(() => values()[1]), '0', 'Point also discards the old dimension');
@@ -35,7 +35,7 @@ async function run() {
     const press = async (key, code, modifiers = 0) => {
       for (const type of ['keyDown', 'keyUp']) await client.send('Input.dispatchKeyEvent', { type, key, code, modifiers, windowsVirtualKeyCode: key === 'a' ? 65 : key === 'Backspace' ? 8 : 0 });
     };
-    await read(() => document.querySelector('[data-assets-name]').focus());
+    await read(() => inputQuery('[data-assets-name]').focus());
     await press('a', 'KeyA', 2); await press('Backspace', 'Backspace');
     assert.equal(await read(() => values()[0]), '');
     for (const text of ['D', ' ', 'custom']) await client.send('Input.insertText', { text });
@@ -49,14 +49,14 @@ async function run() {
     }), ['C', '1', 'C_{2}', '1'], 'direct curve creation uses unique C names');
     await read(async () => {
       asset = api.createObjectAsset('variety');
-      await api.assetRequest('select-for-modify', { ref: asset }); changeType('curve');
+      await openAssetInput(asset); changeType('curve');
     });
     assert.deepEqual(await read(() => values()), ['C_{3}', '1', 'C_{3}', '1'], 'subtype changes avoid name collisions too');
-    await read(async () => { await api.assetRequest('prepare-create', { kind: 'variety' }); changeType('curve'); });
-    assert.deepEqual(await read(() => [document.querySelector('[data-assets-name]').value, document.querySelector('[data-assets-field="dimension"]').value]), ['C_{4}', '1'], 'unbound creation form also supplies curve defaults');
+    await read(async () => { await newAssetInput('variety'); changeType('curve'); });
+    assert.deepEqual(await read(() => [inputQuery('[data-assets-name]').value, inputQuery('[data-assets-field="dimension"]').value]), ['C_{4}', '1'], 'new object panel also supplies curve defaults');
     await read(() => {
-      document.querySelector('[data-assets-editor]').requestSubmit();
-      asset = api.localAssetSnapshot().assets.find(a => a.id === api.activeAssetInputInstance().targetRef.id);
+      inputQuery('[data-assets-editor]').requestSubmit();
+      asset = api.localAssetSnapshot().assets.find(a => a.id === inputInstance().targetRef.id);
     });
     assert.deepEqual(await read(() => values()), ['C_{4}', '1', 'C_{4}', '1'], 'submitting the creation form keeps its defaults');
     await read(() => changeType('abelian'));
@@ -64,9 +64,9 @@ async function run() {
     await read(() => api.updateObjectAsset(asset, { name: 'SubmittedVariety' }));
     await read(async () => {
       asset = api.createObjectAsset('variety');
-      await api.assetRequest('select-for-modify', { ref: asset });
+      await openAssetInput(asset);
       window.chooseFactor = (field, factor) => {
-        document.querySelector('[data-assets-reference="' + field + '"]').click();
+        inputQuery('[data-assets-reference="' + field + '"]').click();
         document.querySelector('.workspace-reference-option[data-asset-key="variety:' + factor.id + '"]').click();
       };
       window.left = api.createObjectAsset('variety', { type: 'projective', name: 'L', data: { dimension: '2' } });
@@ -87,7 +87,7 @@ async function run() {
     assert.deepEqual(await read(() => { const item = api.localAssetSnapshot().assets.find(a => a.id === asset.id); return [item.name, item.data.dimension]; }), ['CustomProduct', '5'], 'custom product names survive factor changes');
     await read(async () => {
       asset = api.createObjectAsset('variety');
-      await api.assetRequest('select-for-modify', { ref: asset });
+      await openAssetInput(asset);
     });
     for (const [type, dimension, name] of [
       ['symmetric-product-curve', '3', '\\operatorname{Sym}^{3}(C)'],
@@ -103,7 +103,7 @@ async function run() {
       assert.deepEqual(await read(() => values()), [name, dimension, name, dimension], type + ' derives its own name and dimension');
     }
     await read(() => changeType('grassmannian'));
-    await read(() => { window.nField = document.querySelector('[data-assets-field="n"]'); nField.focus(); });
+    await read(() => { window.nField = inputQuery('[data-assets-field="n"]'); nField.focus(); });
     await press('a', 'KeyA', 2); await press('Backspace', 'Backspace');
     assert.equal(await read(() => nField.value), '', 'an empty parameter stays editable');
     await client.send('Input.insertText', { text: '1' });
@@ -111,30 +111,30 @@ async function run() {
     assert.equal(await read(() => nField.value), '1', 'a parameter prefix is retained even while invalid for this construction');
     assert.equal(await read(() => values()[3]), '4', 'invalid construction parameters do not replace the last valid model');
     await client.send('Input.insertText', { text: '2' });
-    await read(() => { nField.blur(); api.flushAssetInputInstance(api.activeAssetInputInstance()); });
+    await read(() => { nField.blur(); api.flushAssetInputInstance(inputInstance()); });
     assert.equal(await read(() => values()[3]), '4', 'dimension 20 is rejected instead of silently clamped');
     await read(() => { nField.focus(); nField.select(); });
     await client.send('Input.insertText', { text: '9' });
-    assert.equal(await read(() => document.querySelector('[data-assets-field="n"]') === nField), true, 'live derivation never replaces the focused control');
+    assert.equal(await read(() => inputQuery('[data-assets-field="n"]') === nField), true, 'live derivation never replaces the focused control');
     assert.deepEqual(await read(() => values().slice(0, 2)), ['\\operatorname{Gr}(2,9)', '14'], 'dependent fields update during valid parameter entry');
-    await read(() => { nField.blur(); api.flushAssetInputInstance(api.activeAssetInputInstance()); });
+    await read(() => { nField.blur(); api.flushAssetInputInstance(inputInstance()); });
     assert.deepEqual(await read(() => values()), ['\\operatorname{Gr}(2,9)', '14', '\\operatorname{Gr}(2,9)', '14']);
     await read(() => { const backup = MathWorkspaceObjectPanels.exportText('workspace'); MathWorkspaceObjectPanels.importText('workspace', backup); });
     assert.equal(await read(() => api.localAssetSnapshot().assets.find(a => a.id === asset.id).autoName), '\\operatorname{Gr}(2,9)', 'automatic naming survives backup restoration');
     await read(async () => {
       asset = api.createObjectAsset('variety', { name: 'X' });
-      await api.assetRequest('select-for-modify', { ref: asset }); changeType('curve');
+      await openAssetInput(asset); changeType('curve');
     });
     assert.deepEqual(await read(() => values()), ['X', '1', 'X', '1'], 'an explicitly chosen default-looking name is still a custom name');
     await read(async () => {
       asset = api.createObjectAsset('variety');
       delete api.state.snapshot.assets.find(a => a.id === asset.id).autoName;
-      await api.assetRequest('select-for-modify', { ref: asset }); changeType('curve');
+      await openAssetInput(asset); changeType('curve');
     });
     assert.match(await read(() => values()[0]), /^C(?:_\{\d+\})?$/, 'legacy generic defaults adopt the new subtype name when edited');
     assert.equal(await read(() => values()[1]), '1');
     const chosenName = await read(() => values()[0]);
-    await read(() => document.querySelector('[data-assets-name]').focus());
+    await read(() => inputQuery('[data-assets-name]').focus());
     await press('a', 'KeyA', 2); await press('Backspace', 'Backspace');
     await client.send('Input.insertText', { text: chosenName });
     await read(() => { document.activeElement.blur(); changeType('point'); });

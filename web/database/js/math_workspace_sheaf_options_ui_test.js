@@ -38,14 +38,14 @@ async function run(){
         if(result.classComputationLimited)throw Error('Characteristic-class computation must complete');
         return [...result.bundle.chComps[degree].terms.values()].map(v=>String(v.num)+'/'+String(v.den)).sort();
       };
-      window.select=ref=>api.assetRequest('select-for-modify',{ref});
-      window.choose=(field,ref)=>{document.querySelector('[data-assets-reference="'+field+'"]').click();[...document.querySelectorAll('.workspace-reference-option')].find(n=>n.dataset.assetKey===k(ref)).click();};
+      window.select=ref=>openAssetInput(ref);
+      window.choose=(field,ref)=>{inputQuery('[data-assets-reference="'+field+'"]').click();[...document.querySelectorAll('.workspace-reference-option')].find(n=>n.dataset.assetKey===k(ref)).click();};
     });
     const mode=process.argv[2];
-    const save=()=>read(()=>document.querySelector('[data-assets-editor]').requestSubmit());
-    const set=async(field,value)=>read(({field,value})=>{const input=document.querySelector('[data-assets-field="'+field+'"]');input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}));},{field,value});
+    const save=()=>read(()=>inputQuery('[data-assets-editor]').requestSubmit());
+    const set=async(field,value)=>read(({field,value})=>{const input=inputQuery('[data-assets-field="'+field+'"]');input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}));},{field,value});
     const replaceCoefficient=async(index,text)=>{
-      await read(index=>{const input=document.querySelectorAll('[data-assets-divisor-class]')[index];input.focus();input.select();},index);
+      await read(index=>{const input=inputQueryAll('[data-assets-divisor-class]')[index];input.focus();input.select();},index);
       if(text)await client.send('Input.insertText',{text});else for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8});
     };
     const blur=async()=>{for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9});};
@@ -76,34 +76,34 @@ async function run(){
       assert.deepEqual(high.character,['-195/1'],'Newton character of wedge^13 Omega_P14 has c1=-195H');
       console.log('PASS structural Schur recognition, Bott dimensions and high exterior character');
       await read(()=>{select(Omega);});
-      assert.equal(await read(()=>!!document.querySelector('[data-assets-field="differentialWedge"]')),true,'exterior-power shortcut must be editable');
-      await read(()=>document.querySelector('[data-assets-field="differentialWedge"]').click());
+      assert.equal(await read(()=>!!inputQuery('[data-assets-field="differentialWedge"]')),true,'exterior-power shortcut must be editable');
+      await read(()=>inputQuery('[data-assets-field="differentialWedge"]').click());
       for(const [degree,expected] of [['2',['0','0','1','0']],['0',['1','0','0','0']],['3',['0','0','0','1']],['1',['0','1','0','0']]]){
         await set('wedgeDegree',degree);await save();
         assert.deepEqual(await read(()=>cohom(Omega).dimensions),expected,'cotangent shortcut degree '+degree);
         assert.equal(await read(()=>get(Omega).data.wedgeDegree),degree);
       }
-      await read(()=>document.querySelector('[data-assets-field="differentialWedge"]').click());await save();
+      await read(()=>inputQuery('[data-assets-field="differentialWedge"]').click());await save();
       assert.equal(await read(()=>native(Omega).payload.rank),'3','disabling the shortcut restores ordinary cotangent rank');
       await read(()=>{window.TP=api.createObjectAsset('sheaf',{name:'TP',type:'tangent',data:{base:k(P)}});select(TP);});
-      await read(()=>document.querySelector('[data-assets-field="differentialWedge"]').click());await set('wedgeDegree','3');await save();
+      await read(()=>inputQuery('[data-assets-field="differentialWedge"]').click());await set('wedgeDegree','3');await save();
       assert.deepEqual(await read(()=>cohom(TP).dimensions),['35','0','0','0'],'top tangent wedge is anticanonical');
     }
     if(!mode||mode==='--divisor-only'){
       await read(()=>{select(D);});
-      assert.equal(await read(()=>document.querySelectorAll('[data-assets-divisor-class]').length),2,'DIV-001: product divisor basis must expose both factors');
+      assert.equal(await read(()=>inputQueryAll('[data-assets-divisor-class]').length),2,'DIV-001: product divisor basis must expose both factors');
       await replaceCoefficient(0,'2');await replaceCoefficient(1,'3');await blur();await save();
       assert.deepEqual(await read(()=>Object.values(get(D).data.divisorCoefficients)),['2','3']);
       assert.deepEqual(await read(()=>native(D).payload.divisorCoefficients),await read(()=>get(D).data.divisorCoefficients),'actual native construction uses both edited coefficients');
       assert.deepEqual(await read(()=>classCoefficients(D,1)),['2/1','3/1']);
       assert.ok((await read(()=>classCoefficients(D,2))).includes('6/1'),'ch_2 includes the cross coefficient 2*3');
-      await replaceCoefficient(0,'');await read(()=>{window.coefficientNode=document.querySelector('[data-assets-divisor-class]');});
+      await replaceCoefficient(0,'');await read(()=>{window.coefficientNode=inputQuery('[data-assets-divisor-class]');});
       await read(()=>new Promise(resolve=>setTimeout(resolve,650)));
       assert.equal(await read(()=>coefficientNode.value),'');
       assert.equal(await read(()=>Object.values(get(D).data.divisorCoefficients)[0]),'2');
       await client.send('Input.insertText',{text:'1'});await client.send('Input.insertText',{text:'2'});
       await read(()=>new Promise(resolve=>setTimeout(resolve,650)));
-      assert.deepEqual(await read(()=>[document.activeElement===coefficientNode,document.querySelector('[data-assets-divisor-class]')===coefficientNode,coefficientNode.value,coefficientNode.selectionStart]),[true,true,'12',2]);
+      assert.deepEqual(await read(()=>[document.activeElement===coefficientNode,inputQuery('[data-assets-divisor-class]')===coefficientNode,coefficientNode.value,coefficientNode.selectionStart]),[true,true,'12',2]);
       await read(()=>{coefficientNode.focus();coefficientNode.select();coefficientNode.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));});
       await client.send('Input.insertText',{text:'-1'});await read(()=>new Promise(resolve=>setTimeout(resolve,650)));
       assert.equal(await read(()=>Object.values(get(D).data.divisorCoefficients)[0]),'12','IME composition cannot publish early');
@@ -118,7 +118,7 @@ async function run(){
       await replaceCoefficient(0,'2');await blur();await save();
       await read(()=>choose('base',P));
       assert.equal(await read(()=>get(D).data.base),await read(()=>k(X)),'unmapped nonzero divisor classes keep the previous valid model');
-      assert.equal(await read(()=>document.querySelectorAll('[data-assets-divisor-class]').length),3,'unavailable legacy classes remain visible for repair');
+      assert.equal(await read(()=>inputQueryAll('[data-assets-divisor-class]').length),3,'unavailable legacy classes remain visible for repair');
       await replaceCoefficient(0,'2');await replaceCoefficient(1,'0');await replaceCoefficient(2,'0');await blur();await save();
       assert.equal(await read(()=>get(D).data.base),await read(()=>k(P)));
       assert.deepEqual(await read(()=>get(D).data.divisorCoefficients),{hyperplane:'2'});
@@ -126,7 +126,7 @@ async function run(){
     }
     if(!mode||mode==='--ops-only'){
       await read(()=>{select(B);});
-      assert.equal(await read(()=>!!document.querySelector('[data-assets-field="exact"]')),true,'OPS-001: expose ordinary/derived selection');
+      assert.equal(await read(()=>!!inputQuery('[data-assets-field="exact"]')),true,'OPS-001: expose ordinary/derived selection');
       for(const value of ['true','false','true']){
         await set('exact',value);await save();await save();
         assert.equal(await read(()=>native(B).payload.construction.derived),value!=='true');
@@ -143,20 +143,20 @@ async function run(){
       });await set('exact','true');await save();
       assert.equal(await read(()=>native(op).payload.construction.derived),false);
       await set('operation','pushforward');
-      await read(()=>{document.querySelector('[data-assets-field="proper"]').click();choose('parent',EL);});await save();
+      await read(()=>{inputQuery('[data-assets-field="proper"]').click();choose('parent',EL);});await save();
       assert.deepEqual(await read(()=>[get(op).data.proper,native(op).payload.construction.proper,native(op).payload.construction.derived]),[false,false,false]);
-      await read(()=>document.querySelector('[data-assets-field="proper"]').click());await save();
+      await read(()=>inputQuery('[data-assets-field="proper"]').click());await save();
       assert.equal(await read(()=>native(op).payload.construction.proper),true);
       console.log('PASS ordinary/derived modes and proper pushforward');
     }
     if(!mode){
       await read(()=>{
-        api.assetRequest('prepare-create',{kind:'sheaf'});const type=document.querySelector('[data-assets-subtype]');type.value='cotangent';type.dispatchEvent(new Event('change',{bubbles:true}));
-        document.querySelector('[data-assets-field="differentialWedge"]').click();choose('base',P);window.newWedge=api.activeAssetInputInstance().targetRef;
+        newAssetInput('sheaf');const type=inputQuery('[data-assets-subtype]');type.value='cotangent';type.dispatchEvent(new Event('change',{bubbles:true}));
+        inputQuery('[data-assets-field="differentialWedge"]').click();choose('base',P);window.newWedge=inputInstance().targetRef;
       });await set('wedgeDegree','2');await save();
       assert.deepEqual(await read(()=>cohom(newWedge).dimensions),['0','0','1','0'],'unbound Create form preserves exterior-power choices');
       await read(()=>{
-        api.assetRequest('prepare-create',{kind:'sheaf'});const type=document.querySelector('[data-assets-subtype]');type.value='divisor-line';type.dispatchEvent(new Event('change',{bubbles:true}));choose('base',X);window.newDivisor=api.activeAssetInputInstance().targetRef;
+        newAssetInput('sheaf');const type=inputQuery('[data-assets-subtype]');type.value='divisor-line';type.dispatchEvent(new Event('change',{bubbles:true}));choose('base',X);window.newDivisor=inputInstance().targetRef;
       });await replaceCoefficient(0,'2');await replaceCoefficient(1,'3');await blur();await save();
       assert.deepEqual(await read(()=>Object.values(get(newDivisor).data.divisorCoefficients)),['2','3']);
       const backup=await read(()=>MathWorkspaceObjectPanels.exportText('workspace'));
@@ -174,9 +174,9 @@ async function run(){
         },ref);
         assert.deepEqual(actual,['0','0','1','0'],'actual Schur and shortcut computations agree after restore');
       }
-      await read(ref=>{MathWorkspaceAssetsTest.assetRequest('select-for-modify',{ref});MathWorkspaceAssetsTest.openCanvas('assets');document.querySelector('[data-assets-editor]').scrollIntoView({block:'center'});},divisorRef);
+      await read(ref=>{openAssetInput(ref);MathWorkspaceAssetsTest.openCanvas('assets');inputQuery('[data-assets-editor]').scrollIntoView({block:'center'});},divisorRef);
       await client.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
-      await read(async()=>{await new Promise(requestAnimationFrame);document.querySelector('[data-assets-editor]').scrollIntoView({block:'center'});});
+      await read(async()=>{await new Promise(requestAnimationFrame);inputQuery('[data-assets-editor]').scrollIntoView({block:'center'});});
       await read(()=>new Promise(resolve=>setTimeout(resolve,200)));
       assert.doesNotMatch(await read(()=>document.querySelector('#workspace-status').textContent),/Asset property command owner/,'restoring and resizing the inspector must not submit unrelated owners');
       const guard=await read(({source,other})=>{
@@ -186,7 +186,7 @@ async function run(){
       },{source:divisorRef,other:cohomRefs[0]});
       assert.match(guard.message,/outside the source dependency graph/,'the controller must still reject an explicitly unauthorized property owner');
       assert.equal(guard.unchanged,true);
-      assert.equal(await read(()=>[...document.querySelectorAll('[data-assets-divisor-class]')].every(n=>n.scrollWidth<=n.clientWidth+1)),true,'coefficient controls fit the narrow inspector');
+      assert.equal(await read(()=>[...inputQueryAll('[data-assets-divisor-class]')].every(n=>n.scrollWidth<=n.clientWidth+1)),true,'coefficient controls fit the narrow inspector');
       const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
       const shot=await client.send('Page.captureScreenshot',{format:'png'}),file=path.join(os.tmpdir(),'math-workspace-divisor-options.png');fs.writeFileSync(file,Buffer.from(shot.data,'base64'));console.log('Screenshot: '+file);
     }

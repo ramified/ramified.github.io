@@ -9,6 +9,7 @@ const document = { addEventListener() {}, querySelector() { return null; } };
 // model is caught as an invalid dimension, disguising fixture drift as a save failure.
 const window = {
   addEventListener() {},
+  MathWorkspaceSlicing: require('./math_workspace_slicing.js'),
   MathWorkspaceMosaic: require('./math_workspace_mosaic.js'),
   MathWorkspaceNumbers: require('./math_workspace_numbers.js'),
   MathWorkspacePresentation: require('./math_workspace_presentation.js'),
@@ -47,7 +48,12 @@ function fixture() {
   const coordinator = api.createAssetsCardCoordinator({ setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now });
   let refreshes = 0;
   const refresh = (snapshot) => { refreshes += 1; api.state.snapshot = snapshot; };
-  const bind = (ref, options = {}) => api.bindAssetInputInstance(ref, { coordinator, render: false, refresh, ...options });
+  let current;
+  const bind = (ref, options = {}) => {
+    const next = api.ensureAssetInputInstance(ref, { coordinator });
+    if (current && current !== next && options.flush !== false) api.flushAssetInputInstance(current, { coordinator, refresh });
+    return current = next;
+  };
   const edit = (instance, patch, options = {}) => api.updateAssetInputDraft(instance, patch, { coordinator, refresh, ...options });
   return { assets, clock, coordinator, refresh, bind, edit, refreshes: () => refreshes };
 }

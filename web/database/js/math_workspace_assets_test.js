@@ -31,6 +31,7 @@ const document = {
 };
 const window = {
   MathWorkspacePresentation: require('./math_workspace_presentation.js'),
+  MathWorkspaceSlicing: require('./math_workspace_slicing.js'),
   MathWorkspaceMosaic: require('./math_workspace_mosaic.js'),
   MathWorkspaceNumbers: require('./math_workspace_numbers.js'),
   MathWorkspaceSheafModel: require('./math_workspace_sheaf_model.js'),
@@ -343,7 +344,12 @@ const makeAutosaveFixture = () => {
     api.markAffectedAssetPropertyInstances(affectedKeys, coordinator);
     api.reprojectActiveAssetPropertySlots(snapshot, { onlyStale: true }, coordinator);
   };
-  const bind = (ref, options = {}) => api.bindAssetInputInstance(ref, { coordinator, render: false, refresh, ...options });
+  let current;
+  const bind = (ref, options = {}) => {
+    const next = api.ensureAssetInputInstance(ref, { coordinator });
+    if (current && current !== next && options.flush !== false) api.flushAssetInputInstance(current, { coordinator, refresh });
+    return current = next;
+  };
   const edit = (instance, patch, options = {}) => api.updateAssetInputDraft(instance, patch, { coordinator, refresh, ...options });
   return { assets, clock, coordinator, refresh, bind, edit, propertyApplies, refreshes: () => refreshes };
 };
@@ -548,7 +554,9 @@ assert(source.includes('captureAssetProperties'), 'property-card edits must rema
 assert(source.includes('if (!session || session.applyingAssets) return false;'), 'native projection and Card opening must not be mistaken for a mathematical Card command');
 assert(source.includes('boundInstanceKey') && source.includes('bindingToken'), 'a Property Card callback must be tied to its stable Slot/Instance binding');
 assert(source.includes("This property card could not be displayed."), 'opening a property Card must fail visibly instead of silently doing nothing');
-assert(source.includes('function revealAssetsEditor'), 'New and Open must restore the shared Assets Input card');
+assert(source.includes("objectWorkspace?.open(type, assetKey(record), 'side')"), 'New opens a side Input panel for the newly created object');
+assert(source.includes('objectWorkspace.find(modifyType, assetKey(asset))'), 'Modify reuses the Input panel bound to the object');
+assert(!api.assetsCardState.slots.has('input'), 'the targetless Input slot has been retired');
 assert(source.includes('function createDefaultAsset'), 'New Assets commands must create a visible default object immediately');
 assert(source.includes('function uniqueDefaultAssetName'), 'default Assets must retain globally unique names');
 assert(source.includes('promoteInspectorCard'), 'requested Assets editing and property cards must lead the Inspector');
@@ -621,7 +629,7 @@ assert(html.includes('id="workspace-assets-context-menu"'));
 assert(html.includes('id="workspace-assets-delete-dialog"'));
 assert(html.includes('id="workspace-add-card"'), 'the outer Inspector must own Add card');
 assert(!html.includes('id="workspace-card-source"') && html.includes('id="workspace-card-context"'), 'Add panel must show selection context instead of a source selector');
-assert(html.includes('js/math_workspace_panel_catalog.js?v=20261027-diagram-display-1'), 'the shared asset/panel relationship catalog must load');
+assert.match(html, /src="js\/math_workspace_panel_catalog\.js\?v=[^"]+"/, 'the shared asset/panel relationship catalog must load');
 assert(html.includes('tex-chtml.js'), 'Assets names need MathJax rendering');
 ['icons', 'list', 'details', 'tiles', 'content'].forEach((layout) => {
   assert(css.includes(`[data-layout='${layout}']`), `${layout} layout needs dedicated CSS`);
@@ -640,7 +648,7 @@ assert(source.includes("openCanvas('assets')"), 'Assets must open as the initial
 assert(html.includes('id="workspace-canvas-resizer"'), 'the View must expose the focused-session resize handle');
 assert(css.includes('overflow: visible'), 'The compact shortcut menu must not show a spurious scrollbar');
 assert(!css.includes('min-width: 920px'), 'calculator views must not force a desktop-only minimum width');
-assert(!css.includes('visibility: hidden; pointer-events: none'), 'the outer Inspector must remain the visible Inspector');
+assert.doesNotMatch(css, /\.workspace-inspector\s*\{[^}]*visibility:\s*hidden/, 'the outer Inspector must remain the visible Inspector');
 
 entries[1].dependencies = [{ kind: 'variety', id: 'X1' }];
 entries[2].dependencies = [{ kind: 'sheaf', id: 'E2' }];

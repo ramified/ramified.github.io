@@ -25,7 +25,7 @@ async function run() {
         return { actualMap: construction?.[field], expectedMap: map?.nativeId, relativeType: construction?.relativeSheafType, savedType: get(ref).type };
       };
       window.choose = (field, ref) => {
-        document.querySelector('[data-assets-reference="' + field + '"]').click();
+        inputQuery('[data-assets-reference="' + field + '"]').click();
         const option = [...document.querySelectorAll('.workspace-reference-option')].find(n => n.dataset.assetKey === k(ref));
         if (!option) throw Error('Missing compatible reference ' + k(ref));
         option.click();
@@ -42,10 +42,10 @@ async function run() {
       };
     };
     const space = async () => {
-      await read(() => document.querySelector('[data-assets-field="confirmed"]').focus());
+      await read(() => inputQuery('[data-assets-field="confirmed"]').focus());
       for (const type of ['keyDown', 'keyUp']) await client.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
     };
-    const save = () => read(() => document.querySelector('[data-assets-editor]').requestSubmit());
+    const save = () => read(() => inputQuery('[data-assets-editor]').requestSubmit());
     const assertGeometry = async (name = 'geo', index = null) => {
       const result = await read(({ name, index }) => geometryEvidence(index == null ? window[name] : window[name][index]), { name, index });
       assert.ok(result.actualMap, result.savedType + ' must materialize its geometric construction');
@@ -70,18 +70,18 @@ async function run() {
     });
     await read(installHarness);
     await read(() => {
-      api.assetRequest('select-for-modify', { ref: tensor });
+      openAssetInput(tensor);
     });
     if (!process.argv.includes('--geometry-only')) {
       assert.equal(await read(() => payload(tensor).rank), '24');
-      await read(() => { choose('first', G); document.querySelector('[data-assets-editor]').requestSubmit(); });
+      await read(() => { choose('first', G); inputQuery('[data-assets-editor]').requestSubmit(); });
       assert.deepEqual(await read(() => get(tensor).data.parents), await read(() => [k(G), k(F), k(G)]), 'TENSOR-001: First sheaf edit must update the canonical factor list');
       assert.equal(await read(() => payload(tensor).rank), '48', 'the result must use the edited factor');
       await read(() => {
         cacheNativeGraph();
         const data = JSON.parse(JSON.stringify(get(tensor).data)); data.workspaceSheafComplex.payload.id = 'legacy-tensor-test';
         window.tensor = api.createObjectAsset('sheaf', { name: 'B_{cached}', type: 'tensor', data });
-        api.assetRequest('select-for-modify', { ref: tensor });
+        openAssetInput(tensor);
       });
       assert.ok(await read(() => get(tensor).data.workspaceSheafComplex.payload.construction), 'exercise an actual saved native construction');
       await read(() => choose('second', E)); await save();
@@ -94,13 +94,13 @@ async function run() {
           first: k(E), second: k(F), parents: [k(E), k(F), k(G)], exponents: ['2','1','1'], exact: true
         } });
         window.binary = api.createObjectAsset('sheaf', { name: 'B_{binary}', type: 'tensor', data: { first: k(E), second: k(F) } });
-        api.assetRequest('select-for-modify', { ref: powered });
+        openAssetInput(powered);
       });
       assert.equal(await read(() => payload(powered).rank), '48');
       await read(() => choose('first', G)); await save();
       assert.equal(await read(() => payload(powered).rank), '192');
       assert.deepEqual(await read(() => [get(powered).data.exponents, get(powered).data.exact, get(powered).data.parents[2]]), await read(() => [['2','1','1'], true, k(G)]), 'retain every exponent, extra factor, and exactness setting');
-      await read(() => { api.assetRequest('select-for-modify', { ref: binary }); choose('second', G); }); await save();
+      await read(() => { openAssetInput(binary); choose('second', G); }); await save();
       assert.equal(await read(() => payload(binary).rank), '8', 'two-factor products without a parents array remain editable');
     }
     const types = ['ideal-sheaf', 'normal-bundle', 'conormal-bundle', 'relative-tangent', 'relative-cotangent'];
@@ -108,47 +108,47 @@ async function run() {
       await read(({ index, type }) => {
         window.geo = api.createObjectAsset('sheaf', { name: 'N_{' + index + '}', data: { base: k(P) } });
         geos.push(geo);
-        api.assetRequest('select-for-modify', { ref: geo });
-        const select = document.querySelector('[data-assets-subtype]'); select.value = type; select.dispatchEvent(new Event('change', { bubbles: true }));
+        openAssetInput(geo);
+        const select = inputQuery('[data-assets-subtype]'); select.value = type; select.dispatchEvent(new Event('change', { bubbles: true }));
         choose('map', type.startsWith('relative-') ? h : i);
       }, { index, type });
-      assert.equal(await read(() => !!document.querySelector('input[type="checkbox"][data-assets-field="confirmed"]')), true, 'GEO-001: ' + type + ' must expose a geometric-hypothesis confirmation');
+      assert.equal(await read(() => !!inputQuery('input[type="checkbox"][data-assets-field="confirmed"]')), true, 'GEO-001: ' + type + ' must expose a geometric-hypothesis confirmation');
       await save();
       assert.equal(await read(() => get(geo).type), 'abstract', 'unconfirmed drafts do not replace the saved object');
-      assert.match(await read(() => api.activeAssetInputInstance().validation.message), /Confirm the geometric hypotheses/);
-      assert.equal(await read(() => document.querySelector('[data-assets-field="confirmed"]').checked), false);
+      assert.match(await read(() => inputInstance().validation.message), /Confirm the geometric hypotheses/);
+      assert.equal(await read(() => inputQuery('[data-assets-field="confirmed"]').checked), false);
       await space();
       assert.equal(await read(() => get(geo).type), type);
       assert.equal(await read(() => get(geo).data.confirmed), true, 'confirmation is saved as a boolean');
       assert.ok(await read(() => payload(geo).construction), type + ' constructs successfully');
       await assertGeometry();
-      await read(() => { api.assetRequest('select-for-modify', { ref: tensor }); api.assetRequest('select-for-modify', { ref: geo }); });
-      assert.equal(await read(() => document.querySelector('[data-assets-field="confirmed"]').checked), true, 'reopening preserves confirmation');
+      await read(() => { openAssetInput(tensor); openAssetInput(geo); });
+      assert.equal(await read(() => inputQuery('[data-assets-field="confirmed"]').checked), true, 'reopening preserves confirmation');
     }
     await read(() => cacheNativeGraph());
     await space(); await save();
     assert.equal(await read(() => get(geo).data.confirmed), true, 'unchecking cannot overwrite a valid cached saved construction');
-    assert.match(await read(() => api.activeAssetInputInstance().validation.message), /Confirm the geometric hypotheses/);
+    assert.match(await read(() => inputInstance().validation.message), /Confirm the geometric hypotheses/);
     await space();
     await read(() => {
       choose('map', h);
       window.h2 = api.createObjectAsset('map', { name: 'h_{2}', data: { domain: k(P), codomain: k(Q) } });
     });
-    assert.equal(await read(() => document.querySelector('[data-assets-field="confirmed"]').checked), true, 'reselecting the same map keeps confirmation');
+    assert.equal(await read(() => inputQuery('[data-assets-field="confirmed"]').checked), true, 'reselecting the same map keeps confirmation');
     await read(() => choose('map', h2));
-    assert.equal(await read(() => document.querySelector('[data-assets-field="confirmed"]').checked), false, 'a new map requires new confirmation');
+    assert.equal(await read(() => inputQuery('[data-assets-field="confirmed"]').checked), false, 'a new map requires new confirmation');
     assert.equal(await read(() => get(geo).data.map), await read(() => k(h)));
     await space();
     assert.equal(await read(() => get(geo).data.map), await read(() => k(h2)));
     await assertGeometry();
     await read(() => {
-      const select = document.querySelector('[data-assets-subtype]'); select.value = 'relative-tangent'; select.dispatchEvent(new Event('change', { bubbles: true }));
+      const select = inputQuery('[data-assets-subtype]'); select.value = 'relative-tangent'; select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    assert.equal(await read(() => document.querySelector('[data-assets-field="confirmed"]').checked), false, 'a different construction requires confirmation');
+    assert.equal(await read(() => inputQuery('[data-assets-field="confirmed"]').checked), false, 'a different construction requires confirmation');
     assert.equal(await read(() => get(geo).type), 'relative-cotangent');
     await space();
     assert.equal(await read(() => get(geo).type), 'relative-tangent');
-    await read(() => { const name = document.querySelector('[data-assets-name]'); name.focus(); name.select(); });
+    await read(() => { const name = inputQuery('[data-assets-name]'); name.focus(); name.select(); });
     await client.send('Input.insertText', { text: 'N_{renamed}' });
     for (const type of ['keyDown', 'keyUp']) await client.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     await save();
@@ -157,11 +157,11 @@ async function run() {
       payload(geo); cacheNativeGraph();
       const data = JSON.parse(JSON.stringify(get(geo).data)); delete data.confirmed; data.workspaceSheafComplex.payload.id = 'legacy-geometry-test';
       window.legacy = api.createObjectAsset('sheaf', { name: 'N_{legacy}', type: get(geo).type, data });
-      api.assetRequest('select-for-modify', { ref: legacy });
+      openAssetInput(legacy);
     });
-    assert.equal(await read(() => document.querySelector('[data-assets-field="confirmed"]').checked), true, 'legacy saved geometry opens as confirmed');
+    assert.equal(await read(() => inputQuery('[data-assets-field="confirmed"]').checked), true, 'legacy saved geometry opens as confirmed');
     await space(); await save();
-    assert.match(await read(() => api.activeAssetInputInstance().validation.message), /Confirm the geometric hypotheses/);
+    assert.match(await read(() => inputInstance().validation.message), /Confirm the geometric hypotheses/);
     await space();
     assert.equal(await read(() => get(legacy).data.confirmed), true);
     await assertGeometry('legacy');
@@ -176,8 +176,8 @@ async function run() {
     assert.deepEqual(await read(() => [tensor, ...geos, legacy].map(ref => ({ id: ref.id, type: get(ref).type, data: get(ref).data }))), expected, 'workspace backup preserves the edited factors and confirmations');
     assert.equal(await read(() => payload(tensor).rank), process.argv.includes('--geometry-only') ? '24' : '32');
     for (const index of types.keys()) {
-      await read(index => { api.assetRequest('select-for-modify', { ref: geos[index] }); }, index);
-      assert.equal(await read(() => document.querySelector('[data-assets-field="confirmed"]').checked), true);
+      await read(index => { openAssetInput(geos[index]); }, index);
+      assert.equal(await read(() => inputQuery('[data-assets-field="confirmed"]').checked), true);
       await assertGeometry('geos', index);
     }
     const fs = require('node:fs'), path = require('node:path'), os = require('node:os');

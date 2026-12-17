@@ -460,7 +460,12 @@
       const asset = path.some(node => node.dataset?.assetKey);
       const assetShortcut = asset && (event.type === 'dragstart' || event.type === 'keydown'
         && !['Enter', 'ContextMenu'].includes(event.key) && !(event.shiftKey && event.key === 'F10'));
-      const allowed = !assetShortcut && (targets.some(target => path.includes(target)) || context || scroll || paneBackground);
+      // The product rebuilds its tab buttons when the canvas changes. The guide's
+      // allow-list may still hold the previous button for the same panel.
+      const tabId = path.find(node => node.dataset?.canvasTab)?.dataset.canvasTab;
+      const targetAllowed = targets.some(target => path.includes(target)
+        || tabId && target.dataset?.canvasTab === tabId);
+      const allowed = !assetShortcut && (targetAllowed || context || scroll || paneBackground);
       if (event.type === 'pointerdown' && event.isPrimary) {
         clearPress();
         if (allowed && !scroll) press = { id: event.pointerId, type: event.pointerType };

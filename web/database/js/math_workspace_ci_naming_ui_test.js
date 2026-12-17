@@ -18,31 +18,31 @@ async function run() {
     });
     assert.deepEqual(names, ['X_{2,3}', '(X_{2,3})_{2}', '(X_{2,3})_{3}'], 'CI-004: number the complete expression, avoiding a double subscript');
     const replace = async (selector, text) => {
-      await read(selector => { const input = document.querySelector(selector); input.focus(); input.select(); }, selector);
+      await read(selector => { const input = inputQuery(selector); input.focus(); input.select(); }, selector);
       await client.send('Input.insertText', { text });
     };
-    const save = () => read(() => document.querySelector('[data-assets-editor]').requestSubmit());
+    const save = () => read(() => inputQuery('[data-assets-editor]').requestSubmit());
     const degrees = '[data-assets-field="degrees"]';
-    await read(() => api.assetRequest('prepare-create', { kind: 'variety' }));
+    await read(() => newAssetInput('variety'));
     await read(() => {
-      const type = document.querySelector('[data-assets-subtype]'); type.value = 'complete-intersection'; type.dispatchEvent(new Event('change', { bubbles: true }));
-      document.querySelector('[data-assets-field="degrees"]').focus();
+      const type = inputQuery('[data-assets-subtype]'); type.value = 'complete-intersection'; type.dispatchEvent(new Event('change', { bubbles: true }));
+      inputQuery('[data-assets-field="degrees"]').focus();
     });
     for (const text of ['2', ',', ' ', '3']) await client.send('Input.insertText', { text });
-    assert.equal(await read(() => document.querySelector('[data-assets-name]').value), '(X_{2,3})_{4}', 'unbound form previews a unique legal name');
+    assert.equal(await read(() => inputQuery('[data-assets-name]').value), '(X_{2,3})_{4}', 'new object panel previews a unique legal name');
     await save();
-    await read(() => { window.fourth = api.activeAssetInputInstance().targetRef; });
+    await read(() => { window.fourth = inputInstance().targetRef; });
     assert.equal(await read(() => get(fourth).name), '(X_{2,3})_{4}');
 
-    await read(() => api.assetRequest('select-for-modify', { ref: copies[1] }));
+    await read(() => openAssetInput(copies[1]));
     await replace(degrees, '2, 2'); await save();
     assert.equal(await read(() => get(copies[1]).name), 'X_{2,2}');
     assert.equal(await read(() => get(copies[2]).name), '(X_{2,3})_{3}', 'existing copy number survives a gap');
-    await read(() => api.assetRequest('select-for-modify', { ref: copies[0] }));
+    await read(() => openAssetInput(copies[0]));
     await replace(degrees, '2, 2'); await save();
     assert.equal(await read(() => get(copies[0]).name), '(X_{2,2})_{2}', 'parameter changes avoid an existing name');
 
-    await read(() => api.assetRequest('select-for-modify', { ref: fourth }));
+    await read(() => openAssetInput(fourth));
     await replace('[data-assets-name]', 'Q_{custom}'); await save();
     await replace(degrees, '4, 5'); await save();
     assert.deepEqual(await read(() => [get(fourth).name, get(fourth).autoName]), ['Q_{custom}', ''], 'user name survives degree changes');
@@ -60,8 +60,8 @@ async function run() {
     const emptyNames = await read(() => [0, 1].map(() => api.createObjectAsset('variety', { type: 'complete-intersection', data: { dimension: '3', ambientDimension: '3', degrees: '' } }).name));
     assert.deepEqual(emptyNames, ['\\mathbb{P}^{3}', '(\\mathbb{P}^{3})_{2}'], 'empty-equation CI names use the same grouped copy index');
 
-    await read(() => api.assetRequest('select-for-modify', { ref: copies[2] }));
-    assert.equal(await read(() => document.querySelector('[data-assets-name]').value), '(X_{2,3})_{3}');
+    await read(() => openAssetInput(copies[2]));
+    assert.equal(await read(() => inputQuery('[data-assets-name]').value), '(X_{2,3})_{3}');
     const settle = () => read(async () => {
       await MathJax.startup.promise;
       const content = document.querySelector('[data-assets-content]');
@@ -76,8 +76,9 @@ async function run() {
     await client.send('Page.reload');
     await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
     await read(text => MathWorkspaceObjectPanels.importText('workspace', text), backup);
+    await read(id => openAssetInput({ kind: 'variety', id }), JSON.parse(backup).assets.find(asset => asset.name === '(X_{2,3})_{3}').id);
     assert.deepEqual(await read(() => MathWorkspaceAssetsTest.localAssetSnapshot().assets.map(a => [a.id, a.name, a.autoName])), expected, 'portable backup preserves names and automatic/custom ownership');
-    assert.equal(await read(() => document.querySelector('[data-assets-name]').value), '(X_{2,3})_{3}');
+    assert.equal(await read(() => inputQuery('[data-assets-name]').value), '(X_{2,3})_{3}');
     await waitFor(() => read(() => !!window.MathJax?.typesetPromise), 20000); await settle();
     assert.equal(await read(() => !!document.querySelector('[data-assets-content] mjx-merror,[data-assets-content] [data-mjx-error]')), false);
     const legacyBackup = JSON.parse(backup), legacyAsset = legacyBackup.assets.find(a => a.name === '(X_{2,3})_{3}');
@@ -88,12 +89,12 @@ async function run() {
       instance.baseDefinition = JSON.stringify(base);
     }
     await read(text => MathWorkspaceObjectPanels.importText('workspace', text), JSON.stringify(legacyBackup));
-    assert.equal(await read(() => document.querySelector('[data-assets-name]').value), '(X_{2,3})_{3}', 'legacy backup repairs both the asset and its clean Input draft');
+    assert.equal(await read(() => inputQuery('[data-assets-name]').value), '(X_{2,3})_{3}', 'legacy backup repairs both the asset and its clean Input draft');
     const dirtyBackup = JSON.parse(JSON.stringify(legacyBackup));
     const dirtyInput = dirtyBackup.assetCards.instances.find(i => i.cardType === 'input' && i.targetRef.id === legacyAsset.id);
     dirtyInput.dirty = true; dirtyInput.draft.name = '\\mathcal{unfinished'; dirtyInput.draft.autoName = '';
     await read(text => MathWorkspaceObjectPanels.importText('workspace', text), JSON.stringify(dirtyBackup));
-    assert.equal(await read(() => document.querySelector('[data-assets-name]').value), '\\mathcal{unfinished', 'legacy-name repair must preserve an unsaved custom draft');
+    assert.equal(await read(() => inputQuery('[data-assets-name]').value), '\\mathcal{unfinished', 'legacy-name repair must preserve an unsaved custom draft');
     assert.equal(await read(id => MathWorkspaceAssetsTest.localAssetSnapshot().assets.find(a => a.id === id).name, legacyAsset.id), '(X_{2,3})_{3}');
     await read(text => MathWorkspaceObjectPanels.importText('workspace', text), JSON.stringify(legacyBackup));
     await settle();
