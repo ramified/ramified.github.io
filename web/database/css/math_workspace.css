@@ -183,6 +183,7 @@ html { scrollbar-gutter: stable; }
 .workspace-field-aligned { margin-left: calc(var(--ws-label-col) + var(--ws-inline-gap)); }
 .workspace-field-inline > .input-label { white-space: normal; overflow-wrap: anywhere; }
 .workspace-ci-slider { display: grid; grid-template-columns: minmax(0, 1fr) 3ch; align-items: center; gap: 8px; min-width: 0; }
+.workspace-ci-dimension { grid-template-columns: minmax(0, 1fr) auto; }
 .workspace-ci-slider input[type='range'] { padding: 0; accent-color: var(--accent); }
 .workspace-ci-slider output { text-align: right; font-variant-numeric: tabular-nums; }
 [data-assets-ci-degrees]:empty { display: none; }

@@ -225,7 +225,7 @@
       shell.className='card workspace-assets-inspector-card workspace-docked-canvas';head.className='card-head';head.tabIndex=0;head.setAttribute('role','button');head.setAttribute('aria-expanded','true');title.className='card-head-label';title.textContent=definition.label;body.className='card-body';head.append(title,Object.assign(document.createElement('em'),{className:'toggle-icon',textContent:'▾'}));shell.append(head,body);record.node=shell;record.body=body;
       const toggle=event=>{if(!shouldToggleWorkspaceOwnedCard(event,shell))return;shell.classList.toggle('collapsed');head.setAttribute('aria-expanded',String(!shell.classList.contains('collapsed')));};
       head.addEventListener('click',toggle);head.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();toggle(event);}});
-      installWorkspaceOwnedCardChrome(shell,spec.id,{hide:()=>placeDockedPanel(record,'hidden'),actions:[['move-area','Move to main area','↗',()=>placeDockedPanel(record,'main')]]});
+      installWorkspaceOwnedCardChrome(shell,spec.id,{hide:()=>placeDockedPanel(record,'hidden'),actions:[['move-area','Move to main area','↗',()=>moveDockedToMain(record)]]});
     }else{
       record.node=[...$('#workspace-cards').children].find(node=>inspectorNodeKey(node)===spec.key);
       if(!record.node)throw new Error('The sidebar panel no longer exists.');
@@ -252,6 +252,10 @@
       record.node.hidden=location==='hidden';record.entry.node.hidden=location==='hidden';record.entry.editor?.setCanvasActive?.(location==='side');
       renderCanvasView();updateImportExport();
     }
+  }
+  function moveDockedToMain(record) {
+    focusPaneForMove(record.id);
+    placeDockedPanel(record, 'main');
   }
   function reorderCanvasTabs(id,before){
     const entry=canvases.get(id);if(!entry)return;
@@ -314,12 +318,37 @@
     renderCanvasView(); updateImportExport();
   }
 
+  // Typeset synchronously. Keep the plain name as hidden text, or show it when typesetting is unavailable.
+  function inlineAssetMath(name, plain) {
+    const content = document.createDocumentFragment(), text = Object.assign(document.createElement('span'), { textContent: plain });
+    content.append(text);
+    try {
+      const math = window.MathJax?.tex2chtml?.(name, { display: false });
+      if (math) {
+        math.querySelector('mjx-assistive-mml')?.remove();
+        math.setAttribute('aria-hidden', 'true');
+        text.hidden = true;
+        content.append(math);
+      }
+    } catch (_) { /* The plain name stays visible. */ }
+    return content;
+  }
+
   function renderCanvasTabs() {
     const host = $('#workspace-canvas-tabs'); host.replaceChildren();
     if (splitView) host.setAttribute('aria-multiselectable', 'true');
     else host.removeAttribute('aria-multiselectable');
     canvases.forEach((entry, id) => {
       const button = Object.assign(document.createElement('button'), { type: 'button', className: `workspace-canvas-tab${id === activeCanvasId ? ' active' : ''}`, textContent: entry.definition.label });
+      button.setAttribute('aria-label', entry.definition.label);
+      const panel = objectWorkspace?.panels.get(id);
+      const asset = [panel?.assetKey, ...Object.values(panel?.computation?.refs || {})]
+        .map(key => typeof key === 'string' && assetByKey(key))
+        .find(record => record && entry.definition.label.startsWith((record.plainName || record.name) + ' · '));
+      const plain = asset?.plainName || asset?.name;
+      if (plain && entry.definition.label.startsWith(plain + ' · ')) {
+        button.replaceChildren(inlineAssetMath(asset.name, plain), entry.definition.label.slice(plain.length));
+      }
       const shownIn = splitView ? (id === paneCanvases.primary ? 'primary' : id === paneCanvases.secondary ? 'secondary' : '') : '';
       button.dataset.canvasTab = id; button.setAttribute('role', 'tab'); button.setAttribute('aria-selected', String(splitView ? !!shownIn : id === activeCanvasId));
       if (shownIn) button.dataset.shownIn = shownIn;
@@ -955,6 +984,7 @@
   const texPlainName = (value) => String(value || '').replace(/\\(?:mathcal|mathfrak|mathbf|mathrm|operatorname)\s*\{([^}]*)\}/g, '$1').replace(/[{}$\\]/g, '').replace(/[_^]/g, ' ').replace(/\s+/g, ' ').trim();
   // Display text for titles and menus: TeX Greek letters become the glyphs MathJax shows in Assets ("\Delta" → "Δ").
   const TEX_GREEK = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ', varrho: 'ϱ', sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'ϕ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω', ell: 'ℓ' };
+  const DOUBLE_STRUCK_EXCEPTIONS = { C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ' };
   const FRAKTUR_EXCEPTIONS = { C: 'ℭ', H: 'ℌ', I: 'ℑ', R: 'ℜ', Z: 'ℨ' };
   const SUBSCRIPT_NAME_CHARACTERS = {
     '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
@@ -995,6 +1025,8 @@
 
   function plainAssetName(value, { fraktur = true, scripts = fraktur } = {}) {
     let text = String(value || '').replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, command) => TEX_GREEK[command] || match);
+    text = text.replace(/\\mathbb\s*\{([^{}]*)\}/g, (_, letters) => letters.replace(/[A-Z]/g, letter =>
+      DOUBLE_STRUCK_EXCEPTIONS[letter] || String.fromCodePoint(0x1d538 + letter.charCodeAt(0) - 65)));
     if (fraktur) {
       text = text.replace(/\\mathfrak\s*\{([^{}]*)\}/g, (_, letters) => letters.replace(/[A-Za-z]/g, letter => {
         const code = letter.charCodeAt(0);
@@ -1134,8 +1166,16 @@
       const count = Number(control.value);
       degrees = Array.from({ length: count }, (_, i) => degrees[i] ?? 2);
     } else degrees[Number(control.dataset.assetsCiDegree)] = Number(control.value);
-    window.CalculatorInputSettings.syncEditableValue(degreesField, degrees.join(', '));
+    // A touch drag leaves focus in the Degrees text. Moving a slider is explicit, so it replaces that draft.
+    window.CalculatorInputSettings.syncEditableValue(degreesField, degrees.join(', '), { force: true });
     captureAssetInputDraftFromForm(instance, { immediate: false });
+  }
+  function syncCompleteIntersectionAmbient(form, ambient) {
+    const output = form.querySelector('[data-assets-ci-ambient]');
+    output.dataset.assetsCiAmbient = ambient;
+    if (ambient === '') { output.replaceChildren(); return; }
+    const name = `\\mathbb{P}^{${ambient}}`;
+    output.replaceChildren('in ', inlineAssetMath(name, plainAssetName(name)));
   }
   function syncCompleteIntersectionInput(instance, data) {
     const form = instance.form, count = form?.querySelector('[data-assets-ci-count]');
@@ -1147,7 +1187,7 @@
     try { degrees = degreeList(data.degrees); } catch (_) {
       count.disabled = true;
       rows.querySelectorAll('input').forEach(control => { control.disabled = true; });
-      window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-field="ambientDimension"]'), '');
+      syncCompleteIntersectionAmbient(form, '');
       return;
     }
     count.disabled = false;
@@ -1172,7 +1212,7 @@
     });
     let ambient = '';
     try { ambient = completeIntersectionInputParameters(data).ambientDimension; } catch (_) {}
-    window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-field="ambientDimension"]'), ambient);
+    syncCompleteIntersectionAmbient(form, ambient);
   }
   const DERIVED_VARIETY_DIMENSIONS = new Set(['point', 'curve', 'symmetric-product-curve', 'ppav-moduli', 'grassmannian', 'complete-intersection', 'product', 'toric']);
   const GROUPED_VARIETY_COPY_NAMES = new Set(['complete-intersection', 'ppav-moduli', 'product']);
@@ -1438,14 +1478,17 @@
       const derivedDimension = DERIVED_VARIETY_DIMENSIONS.has(type);
       const dimension = type === 'complete-intersection' ? data.dimension ?? derivedVarietyDimension(type, data) ?? ''
         : derivedDimension ? derivedVarietyDimension(type, data) ?? '' : data.dimension ?? 3;
-      html += fieldHtml('Dimension', 'dimension', dimension, 'number', { readOnly: derivedDimension&&type!=='complete-intersection' });
+      const dimensionField = fieldHtml('Dimension', 'dimension', dimension, 'number', { readOnly: derivedDimension&&type!=='complete-intersection' });
+      // The ambient projective space is derived, so it reads as a suffix instead of taking its own row.
+      html += type === 'complete-intersection'
+        ? dimensionField.replace(/<input[^>]*>/, '<span class="workspace-ci-slider workspace-ci-dimension">$&<output data-assets-ci-ambient></output></span>')
+        : dimensionField;
       if (type === 'ppav-moduli') html += fieldHtml('Genus', 'genus', data.genus ?? 2, 'number');
       if (type === 'symmetric-product-curve') html += fieldHtml('Symmetric power m', 'power', data.power ?? 3, 'number');
       if (type === 'grassmannian') html += fieldHtml('r', 'r', data.r ?? 2, 'number') + fieldHtml('n', 'n', data.n ?? 4, 'number');
-      if (type === 'complete-intersection') html += fieldHtml('Ambient dimension', 'ambientDimension', data.ambientDimension ?? 3, 'number',{readOnly:true})
-        + `<label class="workspace-field workspace-field-inline"><span class="input-label">Equations</span><span class="workspace-ci-slider"><input class="workspace-control" type="range" min="0" max="8" step="1" value="0" data-assets-ci-count aria-label="Equations"><output data-assets-ci-count-value>0</output></span></label>`
+      if (type === 'complete-intersection') html += `<label class="workspace-field workspace-field-inline"><span class="input-label">Equations</span><span class="workspace-ci-slider"><input class="workspace-control" type="range" min="0" max="8" step="1" value="0" data-assets-ci-count aria-label="Equations"><output data-assets-ci-count-value>0</output></span></label>`
         + fieldHtml('Degrees', 'degrees', data.degrees ?? '')
-        + `<div class="workspace-form-fields" data-assets-ci-degrees></div><p class="workspace-card-context">Ambient dimension = dimension + number of equations. Leave Degrees empty for projective space. For degrees above 12, use the Degrees list (maximum 99).</p>`;
+        + `<div class="workspace-form-fields" data-assets-ci-degrees></div><p class="workspace-card-context">Leave Degrees empty for projective space. For degrees above 12, use the Degrees list (maximum 99).</p>`;
       if(type==='point')html+=`<div class="workspace-form-actions">${['\\{*\\}','pt','p','\\{p\\}'].map(name=>`<button type="button" class="btn btn-ghost" data-point-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`).join('')}</div>`;
       referenceFieldSpecs(kind, type).forEach((spec) => { html += spec.scalar ? scalarFieldHtml(spec, context) : referenceFieldHtml(spec, context); });
     } else if (kind === 'sheaf') {
@@ -1739,6 +1782,7 @@
       instance.dirty = false; instance.autosaveStatus = 'Saved'; instance.conflictState = null; instance.baseRevision = assetState.snapshot.revision;instance.baseDefinition=assetInputDefinition(record);
       return { committed: false, unchanged: true };
     }
+    recordTutorialVarietyEdit(record, next);
     const affectedAssetKeys = updateSlicingDimensions(record, next);
     const staged = {
       ...record, name: next.name, autoName: next.autoName, plainName: plainAssetName(next.name), kind: next.kind, type: next.type,
@@ -2546,6 +2590,11 @@
     const assetsPane = ['primary','secondary'].find(name => paneCanvases[name] === 'assets' && (splitView || name === 'primary'));
     if (assetsPane) { splitView = true; focusedPane = otherPane(assetsPane); }
   }
+  // ↗ lands where Open would, beside Assets. In any other single view it splits, so the current canvas stays visible.
+  function focusPaneForMove(id) {
+    focusPaneBesideAssets();
+    if (!splitView && paneCanvases.primary && paneCanvases.primary !== id) { splitView = true; focusedPane = 'secondary'; }
+  }
   async function openSelectedAsset() {
     const selected=selectedAssetRecords();if(selected.length!==1)return;
     const asset=selected[0],type=window.MathWorkspaceObjects.capabilityFor(asset).open;
@@ -2724,6 +2773,7 @@
       const key = assetKey(record);
       tutorialYoungEdits.set(key, (tutorialYoungEdits.get(key) || 0) + 1);
     }
+    recordTutorialVarietyEdit(record, next);
     const affectedAssetKeys = updateSlicingDimensions(record, next);
     Object.assign(record, next, {
       plainName: plainAssetName(name), typeLabel: ASSET_SUBTYPES[record.kind].find(entry => entry[0] === type)?.[1] || type,
@@ -2934,7 +2984,10 @@
       installChrome: panel => {
         installWorkspaceOwnedCardChrome(panel.node, panel.id, {
           hide: () => objectWorkspace.move(panel, 'hidden'),
-          actions: [['move-area', 'Move to main area', '↗', () => objectWorkspace.move(panel, panel.location === 'main' ? 'side' : 'main')]]
+          actions: [['move-area', 'Move to main area', '↗', () => {
+            if (panel.location !== 'main') focusPaneForMove(panel.id);
+            objectWorkspace.move(panel, panel.location === 'main' ? 'side' : 'main');
+          }]]
         });
         panel.moveButton = panel.head.querySelector('[data-workspace-card-action="move-area"]');
         panel.moveButton.textContent = panel.location === 'main' ? '↙' : '↗';
@@ -3427,7 +3480,7 @@
         $('#workspace-cards').prepend(node);
         createDockedPanel({id:DESIGN_LAB_ID,key:node.id,source:'sidebar'});
         const current = () => dockedPanels.get(DESIGN_LAB_ID) || createDockedPanel({id:DESIGN_LAB_ID,key:node.id,source:'sidebar'});
-        installWorkspaceOwnedCardChrome(node,'design-lab',{hide:()=>placeDockedPanel(current(),'hidden'),actions:[['move-area','Move to main area','↗',()=>placeDockedPanel(current(),'main')]]});
+        installWorkspaceOwnedCardChrome(node,'design-lab',{hide:()=>placeDockedPanel(current(),'hidden'),actions:[['move-area','Move to main area','↗',()=>moveDockedToMain(current())]]});
         const head=node.querySelector('.card-head');
         const toggle=event=>{if(!shouldToggleWorkspaceOwnedCard(event,node))return;node.classList.toggle('collapsed');head.setAttribute('aria-expanded',String(!node.classList.contains('collapsed')));};
         head.addEventListener('click',toggle);head.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();toggle(event);}});
@@ -3441,6 +3494,7 @@
   Object.assign(window.MathWorkspaceAssetsTest, { createObjectAsset, updateObjectAsset, localAssetSnapshot, applyAssetSnapshot, openCanvas, closeCanvas, setSplitView, selectCanvasTab, createAsset, modifyAsset, renderAssetInput });
   function typesetWorkspaceWhenReady() {
     if (!window.MathJax?.typesetPromise) return;
+    renderCanvasTabs();
     window.MathJax.typesetPromise([document.body]).then(() => window.MathWorkspaceAssetIcons.typeset(document.body)).catch(() => {});
   }
 
@@ -3480,6 +3534,15 @@
   }
 
   let tutorialYoungEdits;
+  let tutorialVarietyEdits;
+  function recordTutorialVarietyEdit(record, next) {
+    if (!tutorialVarietyEdits || record.kind !== 'variety' || record.type !== 'complete-intersection'
+      || next.type !== record.type) return;
+    if (['dimension', 'degrees'].some(field => String(record.data[field]) !== String(next.data[field]))) {
+      const key = assetKey(record);
+      tutorialVarietyEdits.set(key, (tutorialVarietyEdits.get(key) || 0) + 1);
+    }
+  }
   function restoreTutorialSelectionMode(multiple) {
     assetState.touchMultiSelect = multiple;
     if (assetState.view) assetState.view.dataset.touchMultiselect = String(multiple);
@@ -3495,6 +3558,7 @@
     window.MathWorkspaceTutorialAPI = Object.freeze({
       beginSession() {
         tutorialYoungEdits = new Map();
+        tutorialVarietyEdits = new Map();
         restoreTutorialSelectionMode(false);
         restoringWorkspace = true;
         try {
@@ -3510,6 +3574,7 @@
       assetKey,
       revision: () => assetState.snapshot.revision,
       youngRowsRevision: key => tutorialYoungEdits?.get(key) || 0,
+      varietyRevision: key => tutorialVarietyEdits?.get(key) || 0,
       snapshot: localAssetSnapshot,
       captureWorkspace() {
         return {
@@ -3527,6 +3592,18 @@
       select: selectAssetKey,
       create(kind, name, data) {
         return createObjectAsset(kind, { name: tutorialAssetName(name), data });
+      },
+      createVariety(type, data) { return createObjectAsset('variety', { type, data }); },
+      commitInput(panel) { flushAssetInputInstance(panel.assetInput); },
+      openAssetProperty(type, key) { return bindAssetPropertySlot(type, assetRefFromKey(key), { focus: false }); },
+      assetProperty(type, key) {
+        const slot = assetsCardState.slots.get(type);
+        const instance = assetsCardState.instances.get(slot?.activeInstanceKey);
+        return slot?.visible && instance && assetKey(instance.targetRef) === key ? slot.rendererSession : null;
+      },
+      moveToMain(panel) {
+        focusPaneForMove(panel.id);
+        objectWorkspace.move(panel, 'main');
       },
       update: updateObjectAsset,
       openPanel: (...args) => objectWorkspace.open(...args),

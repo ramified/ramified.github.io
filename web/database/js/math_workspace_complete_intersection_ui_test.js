@@ -40,12 +40,12 @@ async function run() {
     const definition = () => read(() => {
       const d = current().data; return [d.dimension, d.ambientDimension, d.degrees];
     });
-    const controls = () => read(() => [field('dimension').value, field('ambientDimension').value,
+    const controls = () => read(() => [field('dimension').value, inputQuery('[data-assets-ci-ambient]').dataset.assetsCiAmbient,
       field('degrees').value, inputQuery('[data-assets-ci-count]').value,
       [...inputQueryAll('[data-assets-ci-degree]')].map(input => input.value)]);
     assert.deepEqual(await controls(), ['3', '5', '2, 3', '2', ['2', '3']], 'CI-002: saved display agrees with model');
     assert.equal(await read(() => !!(inputQuery('[data-assets-ci-count]').compareDocumentPosition(field('degrees')) & Node.DOCUMENT_POSITION_FOLLOWING)), true, 'choose the equation count before entering its degrees');
-    assert.equal(await read(() => field('ambientDimension').readOnly), true);
+    assert.equal(await read(() => inputQuery('[data-assets-ci-ambient]').textContent), 'in ℙ⁵', 'the derived ambient space shares the Dimension row');
     await read(() => { window.ciRef = inputInstance().targetRef; });
 
     // Real sequential numeric editing: empty and multi-digit prefixes survive.
@@ -55,7 +55,7 @@ async function run() {
     assert.deepEqual(await definition(), ['3', '5', '2, 3']);
     for (const text of ['1', '5']) await client.send('Input.insertText', { text });
     assert.equal(await read(() => field('dimension').value), '15');
-    assert.equal(await read(() => field('ambientDimension').value), '17');
+    assert.equal(await read(() => inputQuery('[data-assets-ci-ambient]').dataset.assetsCiAmbient), '17');
     await save();
     assert.deepEqual(await definition(), ['15', '17', '2, 3']);
 
@@ -102,7 +102,7 @@ async function run() {
     assert.deepEqual(await definition(), ['3', '4', '99']);
     await client.send('Input.insertText', { text: '3' });
     assert.equal(await read(() => field('degrees').value), '2, 3');
-    assert.equal(await read(() => field('ambientDimension').value), '5');
+    assert.equal(await read(() => inputQuery('[data-assets-ci-ambient]').dataset.assetsCiAmbient), '5');
     await save();
     assert.deepEqual(await definition(), ['3', '5', '2, 3']);
     await read(() => { window.textControl = field('degrees'); textControl.focus(); textControl.setSelectionRange(0, 1); });
@@ -137,8 +137,8 @@ async function run() {
     await read(text => MathWorkspaceObjectPanels.importText('workspace', text), backup);
     await read(() => { window.inputAssetRef = [...MathWorkspaceObjectPanels.panels.values()].find(panel => panel.definition.assetInput).assetInput.targetRef; });
     assert.deepEqual(await read(() => {
-      const d = inputQuery('[data-assets-field="dimension"]'), n = inputQuery('[data-assets-field="ambientDimension"]');
-      return [d.value, n.value, [...inputQueryAll('[data-assets-ci-degree]')].map(input => input.value)];
+      const d = inputQuery('[data-assets-field="dimension"]'), n = inputQuery('[data-assets-ci-ambient]');
+      return [d.value, n.dataset.assetsCiAmbient, [...inputQueryAll('[data-assets-ci-degree]')].map(input => input.value)];
     }), ['0', '2', ['2', '3']]);
 
     // Directory creation starts with a bound asset and uses the same controls.

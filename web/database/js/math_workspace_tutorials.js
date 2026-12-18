@@ -45,13 +45,13 @@
     const box = element('section', '', 'workspace-tutorial-note');
     box.id = 'workspace-tutorial-note';
     const header = element('div', '', 'workspace-tutorial-guide-header');
-    const heading = element(computedEquation ? 'h2' : 'p', title);
+    const heading = element(showHow ? 'h2' : 'p', title);
     if (!computedEquation) heading.setAttribute('role', 'status');
     header.append(heading, closeButton(removeNote));
     box.append(header);
-    if (computedEquation) {
+    if (showHow) {
       const equation = element('p', '', 'workspace-tutorial-equation');
-      equation.append(...[...computedEquation.childNodes].map(node => node.cloneNode(true)));
+      if (computedEquation) equation.append(...[...computedEquation.childNodes].map(node => node.cloneNode(true)));
       const error = element('p', '');
       error.setAttribute('role', 'status');
       error.hidden = true;
@@ -63,7 +63,8 @@
         }
       });
       control.classList.remove('btn-ghost');
-      box.append(equation, control, error);
+      if (computedEquation) box.append(equation);
+      box.append(control, error);
     }
     document.body.append(box);
     return box;
@@ -72,7 +73,7 @@
   function finishResult(state, definition) {
     definition.showResult(state);
     const { output, equation } = definition.readResult(state);
-    if (!output || !equation) throw new Error(copy.failed);
+    if (!output) throw new Error(copy.failed);
     const showHow = () => {
       readWorkspace(state);
       const hint = definition.prepareWalkthrough(state);
@@ -624,10 +625,11 @@
       const rect = element => (!modal || element && modal.contains(element)) ? visibleRect(element) : null;
       const typeGrid = rect(typeList);
       const outlinedNodes = currentCue.outline ?? [target, ...(currentCue.highlights || [])];
-      const young = typeList && rect(typeList.querySelector('[data-create-group] [data-create-kind="young"]')?.closest('.workspace-create-tile'));
+      const young = typeList && rect(typeList.querySelector(`[data-create-group] [data-create-kind="${definition.createKind || 'young'}"]`)?.closest('.workspace-create-tile'));
       const tabBar = visibleRect(document.getElementById('workspace-canvas-tabs'));
       const modalControl = typeGrid && target && !typeList.contains(target) && !bar.contains(target) && rect(target);
-      const protectedAreas = [tabBar, young, modalControl].filter(Boolean);
+      const step = steps[index];
+      const protectedAreas = [tabBar, young, modalControl, ...(step.protect?.(state) || []).map(rect)].filter(Boolean);
       // Completing a picker step can hide its anchor while leaving the guide in the same host.
       const keepAnchor = completed && placement && placement.anchor === anchor && !isVisible(anchor);
       const anchorRect = typeGrid || (keepAnchor ? placement.rect : rect(anchor));
@@ -636,7 +638,6 @@
       const overlaps = area => overlapArea(box.left, box.top, box.width, box.height, area) > 0;
       if (!placement || (!typeGrid && placement.anchor !== anchor) || !sameRect(placement.bounds, bounds)
         || !sameRect(placement.rect, anchorRect) || !sameRect(placement.menuRect, menuRect) || protectedAreas.some(overlaps)) {
-        const step = steps[index];
         const avoid = new Set([currentCue.menu, ...(step.avoid?.(state) || []), ...(currentCue.avoid || []),
           anchor, target, ...outlinedNodes, ...allowedTargets]);
         const reserved = [...avoid].filter(node => node && !bar.contains(node)).map(rect).filter(Boolean);
@@ -654,7 +655,7 @@
           && reserved.every(area => shifted.left + box.width <= area.left || shifted.left >= area.right
             || shifted.top + box.height <= area.top || shifted.top >= area.bottom);
         if (fits) moveBox(bar, shifted.left, shifted.top);
-        else placeGuide(bar, bounds, anchorRect, reserved, { preferLeft: !typeGrid && !!currentCue.scrollArea,
+        else placeGuide(bar, bounds, anchorRect, reserved, { preferLeft: !typeGrid && !!(currentCue.scrollArea || currentCue.preferLeft),
           protectedAreas, typeGrid });
         placement = { anchor, bounds, rect: anchorRect, menuRect };
       }
@@ -665,7 +666,12 @@
       const outlined = areas(outlinedNodes);
       const unmasked = areas([currentCue.dropPane, ...(steps[index].unmasked?.(state) || [])]);
       highlightedAreas = [...outlined, ...unmasked];
-      spotlight.update(outlined.map(area => area.rect), unmasked.map(area => area.rect));
+      // One padded frame reads better than a ring per row when a cue covers adjacent form rows.
+      const frames = currentCue.frame && outlined.length ? [{
+        left: Math.min(...outlined.map(area => area.rect.left)) - 8, top: Math.min(...outlined.map(area => area.rect.top)) - 4,
+        right: Math.max(...outlined.map(area => area.rect.right)) + 8, bottom: Math.max(...outlined.map(area => area.rect.bottom)) + 4
+      }].map(r => ({ ...r, width: r.right - r.left, height: r.bottom - r.top })) : outlined.map(area => area.rect);
+      spotlight.update(frames, unmasked.map(area => area.rect));
     }
     function refresh() {
       readWorkspace(state);
@@ -675,7 +681,7 @@
       completed = done;
       const ready = step.tip || done;
       const ariaDisabled = ready ? null : 'true';
-      const focusNext = !step.tip && done && next.ariaDisabled === 'true' && !focusInTextField();
+      const focusNext = !step.keepFocus && !step.tip && done && next.ariaDisabled === 'true' && !focusInTextField();
       const primaryLabel = index === steps.length - 1 ? copy.finish : copy.next;
       const number = stepNumbers[index];
       bar.dataset.step = number === null ? 'tip' : String(number);

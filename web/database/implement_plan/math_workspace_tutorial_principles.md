@@ -206,5 +206,6 @@ These steps would have avoided most of the rework in the 2026-12-16/17 rounds. D
 - Run the tutorial test 6 times in a row. All 6 must pass, since flakes usually mean layout shifts.
 - Run `node js/math_workspace_tutorial_monkey_ui_test.js` (state matrix + 3 seeds), plus at least two extra
   `--seed` values. In this tutorial, random clicks found three bugs that the scripted tests missed.
+- Save all verification screenshots in `implement_plan/ui_review_screens/<task>/`. Git ignores that folder; do not create another one.
 - Show before/after screenshots at 1440×1000 and 1280×720 for every visible change. Include a scrolled state
   when the page is taller than the viewport.

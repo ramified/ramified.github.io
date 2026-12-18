@@ -609,7 +609,14 @@ async function run(runSeeds) {
   }
 }
 
-Promise.resolve().then(() => run(seeds(process.argv.slice(2)))).catch(error => {
+Promise.resolve().then(() => {
+  const args = process.argv.slice(2);
+  const index = args.indexOf('--tutorial');
+  const tutorial = index < 0 ? 'young-lr' : args.splice(index, 2)[1];
+  assert(['young-lr', 'hodge-ci'].includes(tutorial), 'Unknown tutorial');
+  const runSeeds = seeds(args);
+  return tutorial === 'hodge-ci' ? require('./math_workspace_tutorial_hodge_ci_ui_test.js').run({ seeds: runSeeds }) : run(runSeeds);
+}).catch(error => {
   console.error(error.stack || error);
   process.exitCode = 1;
 });

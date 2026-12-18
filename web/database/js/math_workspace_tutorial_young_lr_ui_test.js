@@ -264,6 +264,9 @@ async function run() {
       links: [...card.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href'), link.target])
     }))), [{ title: 'Littlewood–Richardson product of Young diagrams', links: [
       ['Show me the result', path('result').slice(1), ''], ['Guide me', path('guide').slice(1), '']
+    ] }, { title: 'Hodge numbers of complete intersections', links: [
+      ['Show me the result', 'math_workspace.html?tutorial=hodge-ci&mode=result', ''],
+      ['Guide me', 'math_workspace.html?tutorial=hodge-ci&mode=guide', '']
     ] }]);
     assert.deepEqual(errors, [], 'catalog console');
     const workspaceMarkup = await (await fetch(origin + workspace)).text();
