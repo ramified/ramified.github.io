@@ -267,6 +267,9 @@ async function run() {
     ] }, { title: 'Hodge numbers of complete intersections', links: [
       ['Show me the result', 'math_workspace.html?tutorial=hodge-ci&mode=result', ''],
       ['Guide me', 'math_workspace.html?tutorial=hodge-ci&mode=guide', '']
+    ] }, { title: 'Two ways to see a cube', links: [
+      ['Show me the result', 'math_workspace.html?tutorial=cube&mode=result', ''],
+      ['Guide me', 'math_workspace.html?tutorial=cube&mode=guide', '']
     ] }]);
     assert.deepEqual(errors, [], 'catalog console');
     const workspaceMarkup = await (await fetch(origin + workspace)).text();
@@ -1061,7 +1064,7 @@ async function run() {
     assert.equal(await blockedHint(), 'Create the λ diagram first.');
     const canvas = await target(assetsBackground);
     await pointer(canvas.left + 24, canvas.top + 24);
-    assert.match(await blockedHint(), /^Click New object/);
+    assert.equal(await blockedHint(), '', 'a blocked click never repeats the instruction');
     await click(importTab);
     await click(importTab, { button: 'right' });
     assert.deepEqual(await read(() => [document.querySelector('[data-workspace-io-tab="export"]').ariaSelected,
@@ -1119,7 +1122,7 @@ async function run() {
     await cue(2, /^That's too big — keep λ to 14 boxes or fewer\.$/, diagramCanvas, 'shadow', lambdaView);
     await waitForNext(2, true);
     await click(nextButton);
-    assert.equal(await blockedHint(), lambdaTooBig);
+    assert.equal(await blockedHint(), '');
     await clickCell(lambdaView, 3, 5);
     assert.deepEqual(await diagramRows(lambdaKey), [5, 5, 4]);
     await waitForNext(2, false);

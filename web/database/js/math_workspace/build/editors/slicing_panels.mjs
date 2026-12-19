@@ -1,12 +1,181 @@
 import {chrome} from './linear_category_panels.mjs';
+import {displayOptionsPopover} from './object_panels.mjs';
 
-export const slicingObjectPanel = chrome + String.raw`
+export const slicingObjectPanel = chrome + displayOptionsPopover + String.raw`
 const __sliceModel = () => window.MathWorkspaceSlicing;
 const __copySlice = value => JSON.parse(JSON.stringify(value));
 let __sliceSnapshot = {assets:[]}, __sliceRef = null, __sliceBinding = {}, __sliceFrame = null, __sliceTarget = null;
 let __sliceApplying = false, __sliceRendering = false, __sliceNotifyQueued = false;
 const __sliceLayers = new Map(), __sliceInputModes = new Map();
 let __sliceSceneUI = null;
+let __sceneDrag = null;
+const __sceneCanRotate = () => !!__sliceFrame && state.ambientDim >= 3 && !state.activeVectorTarget;
+function __publishSceneFrame(){
+  // The Asset update refreshes all bound renderers, including this one.
+  // Avoid drawing the expensive slice twice for each animation frame.
+  if(__sliceFrame&&JSON.stringify(__sliceFrameData())!==JSON.stringify(__sliceFrame.data))__sliceNotify();
+  else renderAll();
+}
+function __sceneRotationStart() {
+  const q=orthonormalizeFrameColumns(state.frame,state.ambientDim).frame;
+  const t=dot(state.p,q[2]);
+  return {key:__key(__sliceFrame),q,basis:state.frame.map(v=>v.slice()),t,c:add(state.p,scale(q[2],-t))};
+}
+function __sceneRotate(start,dx,dy,size) {
+  if(!__sceneCanRotate()||start.key!==__key(__sliceFrame))return;
+  const [q1,q2,q3]=start.q,a=Math.PI*dx/size,b=Math.PI*dy/size;
+  const ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b);
+  const r1=add(scale(q1,ca),scale(q3,sa));
+  const horizontal3=add(scale(q1,-sa),scale(q3,ca));
+  const r2=add(scale(q2,cb),scale(horizontal3,-sb));
+  const r3=add(scale(q2,sb),scale(horizontal3,cb));
+  const delta1=add(r1,scale(q1,-1)),delta2=add(r2,scale(q2,-1)),delta3=add(r3,scale(q3,-1));
+  state.frame=start.basis.map(v=>{
+    const horizontal=add(v,scale(delta1,dot(v,q1)));
+    return add(add(horizontal,scale(delta2,dot(v,q2))),scale(delta3,dot(v,q3)));
+  });
+  state.p=add(start.c,scale(r3,start.t));
+  __publishSceneFrame();
+}
+function __bindSceneGestures(canvas) {
+  const pointers=new Map();
+  let start=null,rotation=null,dragged=false,multi=false,queued=null,frame=null,suppress=false;
+  const distance=()=>{const [a,b]=pointers.values();return Math.hypot(a.x-b.x,a.y-b.y);};
+  const flush=()=>{
+    if(frame!==null)cancelAnimationFrame(frame);
+    frame=null;
+    const action=queued;queued=null;action?.();
+  };
+  const schedule=action=>{queued=action;if(frame===null)frame=requestAnimationFrame(flush);};
+  const end=()=>{
+    flush();const ids=[...pointers.keys()];pointers.clear();
+    start=null;rotation=null;__sceneDrag=null;
+    canvas.style.cursor=__sceneCanRotate()?'grab':'default';
+    for(const id of ids)if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+  };
+  canvas.addEventListener('pointerdown',event=>{
+    if(event.button!==0)return;
+    event.preventDefault();
+    if(!pointers.size){
+      start={x:event.clientX,y:event.clientY,threshold:event.pointerType==='mouse'?4:8};
+      const rect=canvas.getBoundingClientRect();start.size=Math.max(1,Math.min(rect.width,rect.height));
+      rotation=null;dragged=false;multi=false;suppress=true;
+    }
+    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    canvas.setPointerCapture(event.pointerId);
+    if(pointers.size>1){
+      // A pinch supersedes the single-finger gesture, including a queued turn.
+      if(!multi&&dragged&&rotation){queued=null;flush();__sceneRotate(rotation,0,0,start.size);}
+      multi=true;__sceneDrag=null;
+    }
+  });
+  function move(event) {
+    const previous=pointers.get(event.pointerId);
+    if(!previous||previous.x===event.clientX&&previous.y===event.clientY)return;
+    const before=pointers.size===2?distance():0;
+    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if(pointers.size===2){
+      const after=distance();
+      if(before>0&&after>0){
+        state.viewport.zoom=clamp(state.viewport.zoom*after/before,0.4,3);
+        schedule(()=>renderAll());
+      }
+    }else if(!multi){
+      const dx=event.clientX-start.x,dy=event.clientY-start.y;
+      if(!dragged&&Math.hypot(dx,dy)<start.threshold)return;
+      // Pressing the canvas may first commit a field in an open Frame panel.
+      if(!dragged&&__sceneCanRotate())rotation=__sceneRotationStart();
+      dragged=true;
+      if(rotation&&__sceneCanRotate()){
+        __sceneDrag=rotation;canvas.style.cursor='grabbing';
+        schedule(()=>__sceneRotate(rotation,dx,dy,start.size));
+      }
+    }
+  }
+  canvas.addEventListener('pointermove',move);
+  canvas.addEventListener('pointerup',event=>{
+    if(!pointers.has(event.pointerId))return;
+    move(event);flush();
+    const tap=!multi&&!dragged;
+    pointers.delete(event.pointerId);
+    if(canvas.hasPointerCapture(event.pointerId))canvas.releasePointerCapture(event.pointerId);
+    if(!pointers.size)end();
+    if(tap)handleCanvasClick(event);
+    if(event.pointerType==='mouse')handleCanvasPointerMove(event);
+  });
+  const cancel=event=>{if(pointers.has(event.pointerId))end();};
+  canvas.addEventListener('pointercancel',cancel);
+  canvas.addEventListener('lostpointercapture',cancel);
+  canvas.addEventListener('click',event=>{
+    if(suppress&&(event.detail!==0||event.pointerType)){suppress=false;event.stopImmediatePropagation();event.preventDefault();}
+  },true);
+  window.addEventListener('blur',end);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)end();});
+}
+const __originalScenePointerMove=handleCanvasPointerMove;
+handleCanvasPointerMove=function(event){
+  if(__sceneDrag)return;
+  __originalScenePointerMove(event);
+  const canvas=$('slice-viewport');
+  if(__sliceSceneUI&&canvas.style.cursor==='default'&&__sceneCanRotate())canvas.style.cursor='grab';
+};
+function __sceneDepthRange(q3,t) {
+  const c=add(state.p,scale(q3,-t));
+  let r=0,finite=false;
+  for(const object of __sceneObjects()){
+    if(!object.visibleProjection&&!object.visibleSlice)continue;
+    const type=objectTypeKey(object);
+    if(['lattice','formula-set','tropical-polynomial','toric-cone','toric-fan','weyl-chambers'].includes(type))continue;
+    if(type==='sphere'){
+      finite=true;r=Math.max(r,norm(add(object.data.center,scale(c,-1)))+object.data.radius);
+    }else{
+      const geometry=drawableData(object);
+      for(const point of geometry.points){finite=true;r=Math.max(r,norm(add(point,scale(c,-1))));}
+      if(['vector','matrix'].includes(type)){
+        for(const ray of geometry.rays){
+          finite=true;r=Math.max(r,norm(add(ray.origin,scale(c,-1))),norm(add(add(ray.origin,ray.direction),scale(c,-1))));
+        }
+      }
+    }
+  }
+  return Math.max(Math.abs(t),finite?Math.min(r,state.viewport.boxRadius):state.viewport.boxRadius,1e-6);
+}
+function __syncSceneDepth() {
+  const {depth,depthRow}=__sliceSceneUI,hidden=state.ambientDim<3;
+  const resized=depthRow.hidden!==hidden;
+  depthRow.hidden=hidden;
+  depth.disabled=hidden||!__sceneObjects().some(o=>o.visibleSlice);
+  if(!hidden&&!__sliceSceneUI.depthHeld){
+    const q3=orthonormalizeFrameColumns(state.frame,state.ambientDim).frame[2],t=dot(state.p,q3);
+    const r=__sceneDepthRange(q3,t);
+    depth.min=String(-r);depth.max=String(r);depth.step=String(r/100);depth.value=String(t);
+  }
+  if(resized)resizeCanvas();
+}
+function __bindSceneDepth(depth) {
+  let pending=null,frame=null;
+  const flush=()=>{
+    if(frame!==null)cancelAnimationFrame(frame);
+    frame=null;
+    if(pending===null)return;
+    const {value,key}=pending;pending=null;
+    if(key!==__key(__sliceFrame)||state.ambientDim<3)return;
+    const q3=orthonormalizeFrameColumns(state.frame,state.ambientDim).frame[2];
+    state.p=add(state.p,scale(q3,value-dot(state.p,q3)));
+    __publishSceneFrame();
+  };
+  depth.addEventListener('pointerdown',()=>{__sliceSceneUI.depthHeld=true;});
+  depth.addEventListener('input',()=>{
+    pending={value:Number(depth.value),key:__key(__sliceFrame)};
+    if(frame===null)frame=requestAnimationFrame(flush);
+  });
+  const finish=()=>{flush();__sliceSceneUI.depthHeld=false;__syncSceneDepth();};
+  depth.addEventListener('change',finish);
+  depth.addEventListener('pointerup',finish);
+  depth.addEventListener('pointercancel',finish);
+  depth.addEventListener('lostpointercapture',finish);
+  depth.addEventListener('blur',finish);
+}
 const __sceneObjects = () => state.objects.filter(object=>object.id!==__key(__sliceFrame)&&(__sliceBinding.references?.nodes||[]).includes(object.id));
 let __sliceSourceSignature = '', __sliceFrameSignature = '', __sliceRawFrame = null;
 const __originalSliceRender = renderAll, __originalReadouts = updateReadouts, __originalDirectFrame = applyDirectFrameRows, __originalSliceDraw = draw;
@@ -14,6 +183,26 @@ const __originalSourceLabel=sourceLabel;
 sourceLabel=function(object) {return objectTypeKey(object)==='workspace-frame'?'frame':__originalSourceLabel(object);};
 function __sliceFrameData() {
   return {ambientDimension:state.ambientDim,position:state.p.slice(),basis:frameRows(state.frame).map(row=>row.slice())};
+}
+function __syncBoundFrameFields(previous) {
+  if(!directInputHasFocus()||!previous?.basis||!previous.position||previous.ambientDimension!==state.ambientDim)return syncDirectInputFields();
+  // A direct matrix is a draft until Apply. Leave any edited cells alone,
+  // while keeping the other coordinates in step with the shared Frame.
+  const active=document.activeElement;
+  const sync=(input,before,after)=>{
+    if(input===active){
+      if(input.dataset.originalValue===before)input.dataset.originalValue=after;
+    }else if(input.value===before)syncInputDraft(input,after);
+  };
+  for(const input of $('direct-position-inputs').querySelectorAll('[data-direct-position-index]')){
+    const i=Number(input.dataset.directPositionIndex);
+    sync(input,formatRationalInputValue(previous.position[i]),formatRationalInputValue(state.p[i]));
+  }
+  for(const input of $('direct-frame-grid').querySelectorAll('[data-direct-frame-row]')){
+    const i=Number(input.dataset.directFrameRow),j=Number(input.dataset.directFrameColumn);
+    sync(input,formatRationalInputValue(previous.basis[i][j]),formatRationalInputValue(state.frame[j][i]));
+  }
+  sync($('direct-frame-import'),matrixRowsText(previous.basis),directFrameRowsText());
 }
 function __withOrthonormalFrame(action) {
   const raw=state.frame, candidate=orthonormalizeFrameColumns(raw,state.ambientDim);
@@ -152,12 +341,15 @@ renderAll = function() {
     const visible=__sceneObjects();
     for(const control of document.querySelectorAll('[data-layer-control]')){const count=visible.filter(object=>!!object[control.dataset.layerControl]).length;control.checked=visible.length>0&&count===visible.length;control.indeterminate=count>0&&count<visible.length;control.disabled=!visible.length;}
     if(__sliceSceneUI) {
+      __sliceSceneUI.depthEffect.checked=state.viewport.showDepthEffect!==false;
+      __sliceSceneUI.depthEffectLabel.hidden=state.ambientDim<3;
       const object=state.objects.find(object=>object.id===__key(__sliceFrame));
-      __sliceSceneUI.frame.textContent=__sliceFrame?(__sliceFrame.plainName||__sliceFrame.name)+' · '+state.ambientDim+'D':'Choose a frame';
-      __sliceSceneUI.count.textContent=visible.length+' displayed';
       for(const control of __sliceSceneUI.frameControls) {control.checked=!!object?.[control.dataset.frameControl];control.disabled=!object;}
       __sliceSceneUI.clear.disabled=!visible.length;
       __sliceSceneUI.collect.disabled=!__sliceFrame;
+      __syncSceneDepth();
+      const canvas=$('slice-viewport');
+      if(!__sceneDrag&&['default','grab',''].includes(canvas.style.cursor))canvas.style.cursor=__sceneCanRotate()?'grab':'default';
     }
     if(__panelConfig.operation==='lattice-character') __renderBoundCharacter();
   } finally { __sliceRendering=false; }
@@ -237,7 +429,7 @@ function __sliceApply(snapshot,ref,binding={}) {
     state.sourceMode='modify';
     if(!unchangedTarget&&nativeTarget&&target?.kind!=='frame') syncObjectPanel();
     if(__panelConfig.operation==='slicing-display') {syncObjectSelect();syncObjectPanel();}
-    if(frame&&JSON.stringify(frame.data)!==__sliceFrameSignature) {syncDirectInputFields();__sliceFrameSignature=JSON.stringify(frame.data);}
+    if(frame&&JSON.stringify(frame.data)!==__sliceFrameSignature) {__syncBoundFrameFields(current?.data);__sliceFrameSignature=JSON.stringify(frame.data);}
     if(!sameTarget) { clearVectorTargetSession();clearWeylInteraction();state.selectedVertex=null;state.activeToricFace=null; }
     renderAll(); return true;
   } finally {__sliceApplying=false;}
@@ -257,7 +449,7 @@ function __sliceView(value) {
       if(__panelConfig.operation==='slicing-display'||__panelConfig.operation==='slicing-debug') {
         __sliceApply(value.context,value.ref,value.binding); __sliceApplying=true;
       }
-      Object.assign(state.viewport,value.viewport||{});
+      Object.assign(state.viewport,{showDepthEffect:true},value.viewport||{});
       for(const [key,layer] of value.layers||[]) {
         __sliceLayers.set(key,__copySlice(layer)); const o=state.objects.find(o=>o.id===key); if(!o) continue;
         Object.assign(o,{style:{...o.style,...layer.style},labels:!!layer.labels});if(!o.__dependency) Object.assign(o,{visibleProjection:!!layer.visibleProjection,visibleSlice:!!layer.visibleSlice});Object.assign(o.data,layer.data||{});
@@ -307,7 +499,7 @@ __editor.setAssetAdapter({
       else if(config.assetKind!=='variety') card=$('object-params').closest('.card');
       // These rows belong to a view. Hide them before the mathematical body
       // moves out of its old card, so visibility never depends on that ancestor.
-      const hiddenRows=['source-mode-controls','source-add-object','object-name','object-select','object-color','object-visible-projection','source-status'];
+      const hiddenRows=['source-mode-controls','source-add-object','object-name','object-select','object-color','object-visible-projection','source-status','slice-touch-mode'];
       // Weyl parameters belong to Display, and Voronoi uses workspace references.
       if(['weyl','voronoi'].includes(config.assetKind)) hiddenRows.push('object-params');
       for(const id of hiddenRows){const row=$(id)?.closest('.slice-row');if(row){row.hidden=true;row.style.setProperty('display','none','important');}}
@@ -333,22 +525,51 @@ __editor.setAssetAdapter({
       }
     }
     if(config.mode==='scene') {
-      const group=(title,key)=>{const node=document.createElement('div');node.className='workspace-scene-control-group';node.dataset.sceneControlGroup=key;node.setAttribute('role','group');node.setAttribute('aria-label',title);const heading=document.createElement('strong');heading.textContent=title;node.append(heading);return node;};
-      const view=group('View','view');
-      for(const node of [$('screen-zoom')?.closest('.slice-control-line'),$('show-axes')?.closest('label')]) if(node)view.append(node);
-      const frame=group('Frame','frame'),name=document.createElement('span');name.className='workspace-scene-frame-name';frame.append(name);
+      const group=(title,key)=>{const node=document.createElement('div');node.className='workspace-scene-control-group';node.dataset.sceneControlGroup=key;node.setAttribute('role','group');node.setAttribute('aria-label',title);return node;};
+      const view=group('View','view'),layers=group('Geometric objects','objects');
+      const zoom=$('screen-zoom'),reset=$('reset-screen'),axes=$('show-axes').closest('label');
+      const zoomLabel=document.createElement('label');zoomLabel.append(document.createTextNode('Zoom'),zoom);
+      const depthEffectLabel=document.createElement('label'),depthEffect=document.createElement('input');
+      depthEffect.type='checkbox';depthEffect.id='show-depth-effect';depthEffect.checked=state.viewport.showDepthEffect!==false;
+      depthEffect.addEventListener('change',()=>{state.viewport.showDepthEffect=depthEffect.checked;renderAll();});
+      depthEffectLabel.append(depthEffect,document.createTextNode('Depth effect'));
+      view.append(zoomLabel,axes,depthEffectLabel);
+      const frame=group('Frame','frame'),frameSlot=document.createElement('slot');frameSlot.name='scene-references';
       const frameControls=[];
-      for(const [text,key]of [['Basis vectors','visibleProjection'],['Labels','labels']]) {
+      for(const [text,key]of [['Basis vectors','visibleProjection'],['Frame labels','labels']]) {
         const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.frameControl=key;check.setAttribute('aria-label','Frame: '+text);
         check.addEventListener('change',()=>{const object=state.objects.find(object=>object.id===__key(__sliceFrame));if(object)object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));frame.append(label);frameControls.push(check);
       }
-      const layers=group('Geometric objects','objects'),count=document.createElement('span');count.className='workspace-scene-object-count';count.setAttribute('aria-live','polite');layers.append(count);
-      for(const [text,key]of [['Projection','visibleProjection'],['2D slice','visibleSlice'],['Labels','labels']]){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.layerControl=key;check.setAttribute('aria-label','Geometric objects: '+text);check.addEventListener('change',()=>{for(const object of __sceneObjects())object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));layers.append(label);}
-      const action=(text,key,title)=>{const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.dataset.sceneAction=key;button.textContent=text;button.title=title;button.setAttribute('aria-label',title);button.addEventListener('click',()=>options.onOverviewAction?.(key));layers.append(button);return button;};
+      const toolbarLayers=group('Geometric objects','layers');
+      for(const [text,key]of [['Projection','visibleProjection'],['2D slice','visibleSlice'],['Object labels','labels']]){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.layerControl=key;check.setAttribute('aria-label','Geometric objects: '+text);check.addEventListener('change',()=>{for(const object of __sceneObjects())object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));(key==='labels'?layers:toolbarLayers).append(label);}
+      const choicesSlot=document.createElement('slot');choicesSlot.name='scene-choices';
+      const actions=group('Geometric object actions','actions');
+      const action=(text,key,title)=>{const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.dataset.sceneAction=key;button.textContent=text;button.title=title;button.setAttribute('aria-label',title);button.addEventListener('click',()=>options.onOverviewAction?.(key));actions.append(button);return button;};
       const clear=action('Clear','clear','Remove geometric objects from this display'),collect=action('Collect','collect','Collect valid objects with the same ambient dimension as the selected frame');
-      __sliceSceneUI={frame:name,count,frameControls,clear,collect};
-      __panelStyle('.workspace-native-surface .workspace-native-toolbar{align-items:flex-start;max-height:48%;gap:6px 16px}.workspace-scene-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-width:0}.workspace-scene-control-group>strong{font-size:.75rem;color:var(--muted);font-weight:600}.workspace-scene-control-group label{display:inline-flex;align-items:center;gap:4px;margin:0}.workspace-scene-control-group input[type="checkbox"]{margin:0}.workspace-scene-control-group .slice-control-line{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:0}.workspace-scene-control-group #screen-zoom{width:110px;min-width:70px;flex:initial}.workspace-scene-frame-name{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.workspace-scene-object-count{font-size:.75rem;color:var(--muted)}.workspace-scene-control-group .btn{padding:3px 8px}');
-      __editor.mountObjectSurfaces({content:[$('slice-viewport').parentElement],toolbar:[view,frame,layers]});
+      const canvas=$('slice-viewport');
+      canvas.dataset.workspaceScene='true';
+      canvas.removeAttribute('aria-describedby');
+      __bindSceneGestures(canvas);
+      const depthRow=document.createElement('label'),depth=document.createElement('input');
+      depthRow.className='slice-control-line workspace-scene-depth';
+      depth.type='range';depth.id='move-slice';depthRow.append(document.createTextNode('Move slice'),depth);
+      __sliceSceneUI={frameControls,clear,collect,depth,depthRow,depthEffect,depthEffectLabel,depthHeld:false};
+      __bindSceneDepth(depth);
+      reset.textContent='Reset view';
+      reset.addEventListener('click',event=>{
+        event.stopImmediatePropagation();
+        state.viewport.zoom=1;
+        if(__sliceFrame){
+          const baseline=__sliceFrame.isDefault?{position:Array(state.ambientDim).fill(0),basis:frameRows(identityFrame(state.ambientDim))}:__sliceFrame.sliceViewBaseline||__sliceFrame.data;
+          state.p=baseline.position.slice();state.frame=columnsFromRows(baseline.basis);
+        }
+        __publishSceneFrame();
+      },true);
+      __panelStyle('.workspace-native-surface .workspace-native-toolbar{justify-content:flex-start;align-items:center;gap:6px 10px}.workspace-scene-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-width:0}.workspace-scene-control-group label:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin:0}.workspace-scene-control-group input[type="checkbox"]{margin:0}.workspace-scene-control-group #screen-zoom{width:110px;min-width:70px;flex:initial}.workspace-scene-control-group .btn{padding:3px 8px}#reset-screen{margin-left:auto}');
+      __panelStyle('.workspace-native-content:has(>.workspace-scene-depth){display:flex;flex-direction:column}.workspace-native-content>.slice-stage-wrap{flex:1;min-height:0!important;height:auto!important}.workspace-scene-depth{flex:none;flex-wrap:nowrap;padding:4px 0}');
+      const surface=__editor.mountObjectSurfaces({content:[canvas.parentElement,depthRow],toolbar:[toolbarLayers,reset]});
+      const details=__mountDisplayOptions(surface.toolbar,surface.shell,[view,frameSlot,frame,layers,choicesSlot,actions]);
+      reset.before(details);
       $('clear-canvas').hidden=true;
     }
     if(config.assetKind==='frame'||config.operation==='frame-details') {const note=document.createElement('p');note.className='workspace-frame-note';note.textContent='Frame: point p and all ordered basis vectors. The slice is p + span(v1, v2); drawing uses an orthonormal basis of that plane.';(__panelCard?.querySelector('.card-body')||__editor.shadow.querySelector('.slice-layout')||__editor.host).append(note);}
@@ -362,7 +583,7 @@ __editor.setAssetAdapter({
     if(action==='view') return __sliceView(value);
     if(action==='number-field-lattice') return __loadNumberFieldLattice(value);
     if(action==='number-field-embeddings') return __numberFieldEmbeddings(value);
-    if(action==='geometry') return {p:state.p.slice(),frame:frameRows(state.frame),picks:state.pickCandidates.map(c=>({objectId:c.objectId,ambient:c.ambient,label:c.label}))};
+    if(action==='geometry') return {p:state.p.slice(),frame:frameRows(state.frame),selection:state.selectedVertex,picks:state.pickCandidates.map(c=>({objectId:c.objectId,ambient:c.ambient,label:c.label,x:c.x,y:c.y,vertexKey:c.vertexKey}))};
     if(action==='lie-matrix') { const previous=state.ambientDim;state.ambientDim=value.lie.rank;try{return dynkinMatrixRows(value.lie.family.charAt(0),value.basis,value.lie.rank);}finally{state.ambientDim=previous;} }
     if(action==='validate') {
       const {asset}=value,n=asset.data.ambientDimension;if(asset.kind==='formula')return compileFormulaRelation(asset.data.formula,n);if(asset.kind==='tropical')return compileTropicalPolynomial(asset.data.tropicalInput,asset.data.tropicalConvention,n);return true;

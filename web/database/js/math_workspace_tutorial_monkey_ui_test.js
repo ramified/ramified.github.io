@@ -374,7 +374,7 @@ async function run(runSeeds) {
       await growOversized();
       assert.equal((await expect(1, false)).message, tooBig);
       await click(next, { activation: true });
-      assert.equal((await expect(1, false)).hint, tooBig);
+      assert.equal((await expect(1, false)).hint, '');
       await shrinkDiagrams();
       await expect(1, true);
       await click(next);
@@ -450,7 +450,7 @@ async function run(runSeeds) {
       assert.deepEqual((await diagram('lambda')).rows, [5, 5, 5]);
       assert.equal((await expect(2, false)).message, lambdaTooBig);
       await click(next, { activation: true });
-      assert.equal((await expect(2, false)).hint, lambdaTooBig);
+      assert.equal((await expect(2, false)).hint, '');
       await cell('lambda', 3, 5);
       assert.deepEqual((await diagram('lambda')).rows, [5, 5, 4]);
       await expect(2, true);
@@ -613,8 +613,9 @@ Promise.resolve().then(() => {
   const args = process.argv.slice(2);
   const index = args.indexOf('--tutorial');
   const tutorial = index < 0 ? 'young-lr' : args.splice(index, 2)[1];
-  assert(['young-lr', 'hodge-ci'].includes(tutorial), 'Unknown tutorial');
+  assert(['young-lr', 'hodge-ci', 'cube'].includes(tutorial), 'Unknown tutorial');
   const runSeeds = seeds(args);
+  if (tutorial === 'cube') return require('./math_workspace_tutorial_cube_ui_test.js').run({ seeds: runSeeds });
   return tutorial === 'hodge-ci' ? require('./math_workspace_tutorial_hodge_ci_ui_test.js').run({ seeds: runSeeds }) : run(runSeeds);
 }).catch(error => {
   console.error(error.stack || error);

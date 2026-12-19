@@ -3,7 +3,7 @@
   "use strict";
 
   window.SliceTouch = {
-    bind(canvas, { onDrag, onPinch, onTap }) {
+    bind(canvas, { onDrag, onPinch, onTap, enabled = () => true }) {
       const pointers = new Map();
       let start = null;
       let dragged = false;
@@ -22,6 +22,7 @@
         });
       };
       canvas.addEventListener("pointerdown", (event) => {
+        if (!enabled()) return;
         if (event.pointerType === "mouse") {
           suppressClick = false;
           return;
@@ -70,7 +71,7 @@
       canvas.addEventListener("lostpointercapture", cancel);
       // Selection already happened on pointerup; ignore the compatibility click.
       canvas.addEventListener("click", (event) => {
-        if (suppressClick && event.detail !== 0) {
+        if (enabled() && suppressClick && event.detail !== 0) {
           event.preventDefault();
           event.stopImmediatePropagation();
         }

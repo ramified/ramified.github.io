@@ -4,6 +4,7 @@
   const presentation = window.MathWorkspacePresentation, viewDefaults = new Map();
   const viewDefaultsFor = ref => viewDefaults.get(assetKey(ref)) || {};
 
+  const PANEL_MIN_WIDTH = { assets: 160, 'young-view': 160, input: 280, other: 240 };
   const assetsDefinition = { id: 'assets', label: 'Assets', kind: 'assets' };
   const byId = new Map([[assetsDefinition.id, assetsDefinition]]);
   const canvases = new Map(), dockedPanels = new Map();
@@ -14,7 +15,7 @@
   let defaultCleanupQueued = false, collectingDefaults = false;
   const DESIGN_LAB_ID = 'dock:workspace-design-lab';
   let objectWorkspace = null, panelCatalog = null, renderingCardPicker = false, panelManagerOpen = false, restoringWorkspace = false;
-  let activeCanvasId = '', focusedPane = 'primary', splitView = false, suppressCanvasClickUntil = 0;
+  let activeCanvasId = '', focusedPane = 'primary', splitView = false, splitShown = false, suppressCanvasClickUntil = 0;
   const DEFAULT_CANVAS_HEIGHT = 680, MIN_CANVAS_HEIGHT = 240, MAX_CANVAS_HEIGHT = 1600;
   const ASSET_LAYOUTS = ['icons', 'list', 'details', 'tiles', 'content'];
   const OBJECT_INPUT_KINDS = ['number', 'young', 'lie', 'field', 'place', 'matrix', 'category', 'functor', 'dynkin', 'strands', ...(slicing?.kinds || []), ...(window.MathWorkspaceMosaic?.kinds||[]), ...(window.MathWorkspaceTopology?.kinds||[]), 'complex','filtration','field-extension'];
@@ -121,8 +122,34 @@
     return clampCanvasHeight((objectWorkspace?.panels.get(id)||dockedPanels.get(id))?.canvasHeight);
   }
   function canvasHeightModeFor(id) { return (id==='assets'?assetState:(objectWorkspace?.panels.get(id)||dockedPanels.get(id)))?.canvasHeightMode; }
+  function panelMinWidth(type) {
+    return PANEL_MIN_WIDTH[type] ?? (window.MathWorkspaceObjects.definitions.find(definition => definition.id === type)?.input
+      ? PANEL_MIN_WIDTH.input : PANEL_MIN_WIDTH.other);
+  }
+  function panelsFit(first, second) {
+    return $('#workspace-canvas-panes').clientWidth / 2 >= Math.max(panelMinWidth(first), panelMinWidth(second));
+  }
+  function canvasType(id) {
+    return objectWorkspace?.panels.get(id)?.definition.id || id;
+  }
+  function requestedPairFits() {
+    const first = paneCanvases[focusedPane];
+    const second = paneCanvases[otherPane(focusedPane)] || openedCanvasIds().find(id => id !== first);
+    return !!first && !!second && panelsFit(canvasType(first), canvasType(second));
+  }
+  function shouldShowSplit() {
+    return splitView && !!paneCanvases.primary && !!paneCanvases.secondary && requestedPairFits();
+  }
   function visibleCanvasIds() {
-    return (splitView ? [paneCanvases.primary, paneCanvases.secondary] : [paneCanvases.primary]).filter(Boolean);
+    return (splitShown ? [paneCanvases.primary, paneCanvases.secondary] : [paneCanvases[focusedPane]]).filter(Boolean);
+  }
+  function updateSplitButton() {
+    const split = $('#workspace-split-view'), tooNarrow = canvases.size >= 2 && !requestedPairFits();
+    split.disabled = canvases.size < 2 || tooNarrow;
+    split.textContent = splitShown ? 'single view' : 'split view';
+    split.setAttribute('aria-pressed', String(splitShown));
+    if (tooNarrow) split.title = 'Not enough width to show these panels side by side';
+    else split.removeAttribute('title');
   }
   function updateCanvasHeightLayout() {
     const view = document.querySelector('.workspace-view-card'), panes = $('#workspace-canvas-panes'), resizer = $('#workspace-canvas-resizer');
@@ -132,7 +159,7 @@
     const outerHeight = ids.some(id=>canvasHeightModeFor(id)==='manual') ? preferred : Math.min(preferred, available);
     view.style.setProperty('--workspace-view-height', `${outerHeight}px`);
     const focusedHeight = outerHeight;
-    resizer.setAttribute('aria-label',splitView?'Resize both canvas panes':'Resize canvas');
+    resizer.setAttribute('aria-label',splitShown?'Resize both canvas panes':'Resize canvas');
     resizer.setAttribute('aria-valuenow', String(focusedHeight));
     resizer.setAttribute('aria-disabled', String(!activeCanvasId));
     resizer.tabIndex = activeCanvasId ? 0 : -1;
@@ -156,7 +183,7 @@
     updateCanvasHeightLayout();
   }
   function resizeVisibleCanvases(height){
-    for(const id of splitView?visibleCanvasIds():[activeCanvasId])if(id)setCanvasHeight(id,height);
+    for(const id of visibleCanvasIds())if(id)setCanvasHeight(id,height);
   }
   function visibleCanvasHeight(){return document.querySelector('.workspace-view-card')?.getBoundingClientRect().height || canvasHeightFor(activeCanvasId);}
   function beginCanvasResize(event) {
@@ -269,11 +296,13 @@
     }
     dockedPanels.clear();
   }
-  function selectCanvasTab(id) {
+  function selectCanvasTab(id, drop = false) {
     if (!canvases.has(id)) return;
     const other = otherPane(focusedPane);
     if (splitView && paneCanvases[other] === id) {
-      const current = paneCanvases[focusedPane]; paneCanvases[focusedPane] = id; paneCanvases[other] = current;
+      if (splitShown || drop) {
+        const current = paneCanvases[focusedPane]; paneCanvases[focusedPane] = id; paneCanvases[other] = current;
+      } else focusedPane = other;
     } else {
       paneCanvases[focusedPane] = id;
       if (!splitView) paneCanvases.secondary = '';
@@ -294,7 +323,10 @@
       const other = otherPane(focusedPane);
       if (!paneCanvases[other] || paneCanvases[other] === paneCanvases[focusedPane]) paneCanvases[other] = ids.find((id) => id !== paneCanvases[focusedPane]) || '';
     } else {
-      paneCanvases.secondary = ''; focusedPane = 'primary'; activeCanvasId = paneCanvases.primary;
+      const kept = paneCanvases[focusedPane], companion = paneCanvases[otherPane(focusedPane)];
+      paneCanvases.primary = kept;
+      // Keep the parked companion for the next Split view action.
+      paneCanvases.secondary = companion; focusedPane = 'primary'; activeCanvasId = kept;
     }
     renderCanvasView(); updateImportExport();
   }
@@ -336,7 +368,8 @@
 
   function renderCanvasTabs() {
     const host = $('#workspace-canvas-tabs'); host.replaceChildren();
-    if (splitView) host.setAttribute('aria-multiselectable', 'true');
+    const visibleIds = visibleCanvasIds();
+    if (splitShown) host.setAttribute('aria-multiselectable', 'true');
     else host.removeAttribute('aria-multiselectable');
     canvases.forEach((entry, id) => {
       const button = Object.assign(document.createElement('button'), { type: 'button', className: `workspace-canvas-tab${id === activeCanvasId ? ' active' : ''}`, textContent: entry.definition.label });
@@ -349,14 +382,14 @@
       if (plain && entry.definition.label.startsWith(plain + ' · ')) {
         button.replaceChildren(inlineAssetMath(asset.name, plain), entry.definition.label.slice(plain.length));
       }
-      const shownIn = splitView ? (id === paneCanvases.primary ? 'primary' : id === paneCanvases.secondary ? 'secondary' : '') : '';
-      button.dataset.canvasTab = id; button.setAttribute('role', 'tab'); button.setAttribute('aria-selected', String(splitView ? !!shownIn : id === activeCanvasId));
+      const shownIn = splitView && visibleIds.includes(id) ? (id === paneCanvases.primary ? 'primary' : 'secondary') : '';
+      button.dataset.canvasTab = id; button.setAttribute('role', 'tab'); button.setAttribute('aria-selected', String(splitShown ? !!shownIn : id === activeCanvasId));
       if (shownIn) button.dataset.shownIn = shownIn;
-      if (splitView && id === activeCanvasId) button.setAttribute('aria-current', 'true');
+      if (splitShown && id === activeCanvasId) button.setAttribute('aria-current', 'true');
       if (shownIn && shownIn !== focusedPane) button.title = 'Shown in the other pane. Click to swap sides.';
       button.addEventListener('click', () => {if(Date.now()>=suppressCanvasClickUntil)selectCanvasTab(id);});
       const close = Object.assign(document.createElement('button'), { type: 'button', className: 'workspace-canvas-tab-close', textContent: '×', title: `Close ${entry.definition.label}` });
-      close.setAttribute('aria-label', close.title); close.addEventListener('click', (event) => { event.stopPropagation(); closeCanvas(id); if (!canvases.size) focusCanvasEmptyAction(); });
+      close.dataset.canvasTabClose = id; close.setAttribute('aria-label', close.title); close.addEventListener('click', (event) => { event.stopPropagation(); closeCanvas(id); if (!canvases.size) focusCanvasEmptyAction(); });
       const tab = Object.assign(document.createElement('div'), { className: 'workspace-canvas-tab-group' }); tab.append(button, close); host.appendChild(tab);
     });
     const add = Object.assign(document.createElement('button'), { type: 'button', className: 'workspace-canvas-add-tab', title: 'Open a panel' });
@@ -381,11 +414,14 @@
 
   function renderCanvasView() {
     const panes = $('#workspace-canvas-panes'), primary = $('#workspace-canvas-pane-primary'), secondary = $('#workspace-canvas-pane-secondary'), parking = $('#workspace-canvas-parking');
-    panes.dataset.split = String(splitView); secondary.hidden = !splitView;
+    splitShown = shouldShowSplit();
+    panes.dataset.split = String(splitShown);
+    primary.hidden = !splitShown && focusedPane !== 'primary';
+    secondary.hidden = !splitShown && focusedPane !== 'secondary';
     updateCanvasPaneTitles();
     [primary, secondary].forEach((pane) => pane.classList.toggle('focused', pane.dataset.pane === focusedPane));
     canvases.forEach((entry, id) => {
-      const paneName = id === paneCanvases.primary ? 'primary' : (splitView && id === paneCanvases.secondary ? 'secondary' : '');
+      const paneName = ['primary', 'secondary'].find(name => paneCanvases[name] === id && (splitShown || name === focusedPane));
       if (paneName) {
         const slot = document.querySelector(`#workspace-canvas-pane-${paneName} .workspace-canvas-pane-slot`);
         slot.querySelector('.workspace-canvas-empty')?.remove();
@@ -405,6 +441,7 @@
       }
     });
     [primary, secondary].forEach((pane) => {
+      if (pane.hidden) return;
       const slot = pane.querySelector('.workspace-canvas-pane-slot'), id = paneCanvases[pane.dataset.pane];
       pane.classList.toggle('workspace-canvas-pane-empty', !id);
       if (id) return;
@@ -413,7 +450,7 @@
       if (current?.dataset.canvasEmpty !== state) slot.replaceChildren(buildCanvasEmpty(state));
     });
     $('#workspace-canvas-name').textContent = activeCanvasId ? byId.get(activeCanvasId).label : 'No open panels';
-    const split = $('#workspace-split-view'); split.disabled = canvases.size < 2; split.textContent = splitView ? 'single view' : 'split view'; split.setAttribute('aria-pressed', String(splitView));
+    updateSplitButton();
     renderCanvasTabs(); renderInspector(); renderCardPicker(); updateCanvasHeightLayout();
     objectWorkspace?.resize();
   }
@@ -467,7 +504,7 @@
   function toggleAddTabMenu(anchor) {
     if (addTabMenuOpen()) { closeAssetsContextMenu(); return; }
     closeAssetsContextMenu(); closeCardPicker();
-    const menu = $('#workspace-assets-context-menu'), assetsShown = paneCanvases.primary === 'assets' || paneCanvases.secondary === 'assets';
+    const menu = $('#workspace-assets-context-menu'), assetsShown = visibleCanvasIds().includes('assets');
     menu.replaceChildren(); menu.style.maxHeight = ''; menu.classList.remove('workspace-touch-menu', 'workspace-assets-menu-left');
     const assets = menuButton('Assets', () => openCanvas('assets'), { disabled: assetsShown, checked: assetsShown });
     if (dockedPanels.get('assets')?.location === 'side') assets.title = 'Move Assets from the side panels to the main area';
@@ -820,8 +857,8 @@
           })))) {
             if (drag.target === 'tabs'||drag.target === 'main' && destination) {
               if(destination)focusedPane=destination.dataset.pane;
-              if(panel){if(panel.location!=='main')objectWorkspace.move(panel,'main');else selectCanvasTab(id);}
-              else if(canvases.has(id))selectCanvasTab(id);
+              if(panel){if(panel.location!=='main')objectWorkspace.move(panel,'main');else selectCanvasTab(id, !!destination);}
+              else if(canvases.has(id))selectCanvasTab(id, !!destination);
               else placeDockedPanel(createDockedPanel(spec),'main');
               if(drag.target==='tabs')reorderCanvasTabs(id,drag.beforeTab);
             } else if (drag.target === 'side') {
@@ -1092,7 +1129,7 @@
     const changed=window.MathWorkspaceTopology?.synchronize(assetState.snapshot.assets)||[];
     if(changed.length){for(const asset of changed){asset.dependencies=assetDependencies(asset.kind,asset.type,asset.data);asset.definition=assetDefinitionFor(asset.kind,asset.type,asset.data);asset.properties={};asset.fingerprint=JSON.stringify({name:asset.name,type:asset.type,data:asset.data,dependencies:asset.dependencies});}assetState.snapshot.revision++;}
   }
-  const localAssetSnapshot = () => {synchronizeTopologyAssets();synchronizeVarietyAssets();return { revision: assetState.snapshot.revision, diagnostics: assetDiagnostics(), assets: assetState.snapshot.assets.map((asset) => ({ ...asset, ...(asset.kind === 'matrix' && asset.data.field ? {definition:assetDefinitionFor(asset.kind,asset.type,asset.data)} : {}), dependencies: (asset.dependencies || []).map((ref) => ({ ...ref })), data: cloneAssetProperties(asset.data), properties: cloneAssetProperties(asset.properties) })), capabilities: { variety: true, young: true, lie: true, sheaf: true, map: true } };};
+  const localAssetSnapshot = () => {synchronizeTopologyAssets();synchronizeVarietyAssets();return { revision: assetState.snapshot.revision, diagnostics: assetDiagnostics(), assets: assetState.snapshot.assets.map((asset) => ({ ...asset, ...(asset.kind === 'matrix' && asset.data.field ? {definition:assetDefinitionFor(asset.kind,asset.type,asset.data)} : {}), ...(asset.sliceViewBaseline?{sliceViewBaseline:cloneAssetProperties(asset.sliceViewBaseline)}:{}), dependencies: (asset.dependencies || []).map((ref) => ({ ...ref })), data: cloneAssetProperties(asset.data), properties: cloneAssetProperties(asset.properties) })), capabilities: { variety: true, young: true, lie: true, sheaf: true, map: true } };};
   const assetMathSignature = (asset) => JSON.stringify({ kind: asset?.kind, type: asset?.type, data: asset?.data || {}, dependencies: asset?.dependencies || [] });
   function invalidateDerivedAssetProperties(record, next) {
     if (!record || assetMathSignature(record) === assetMathSignature(next)) return cloneAssetProperties(record?.properties);
@@ -1782,6 +1819,7 @@
       instance.dirty = false; instance.autosaveStatus = 'Saved'; instance.conflictState = null; instance.baseRevision = assetState.snapshot.revision;instance.baseDefinition=assetInputDefinition(record);
       return { committed: false, unchanged: true };
     }
+    if(record.kind==='frame'&&JSON.stringify(record.data)!==JSON.stringify(next.data))delete record.sliceViewBaseline;
     recordTutorialVarietyEdit(record, next);
     const affectedAssetKeys = updateSlicingDimensions(record, next);
     const staged = {
@@ -2769,6 +2807,12 @@
     const view=patch.view||presentation.split(record.kind,patch.data||{}).view;if(Object.keys(view).length)viewDefaults.set(assetKey(record),JSON.parse(JSON.stringify(view)));
     const next = { ...record, name, type, data, dependencies: assetDependencies(record.kind, type, data) };
     if (inputSemanticValue(next) === inputSemanticValue(record)) return record;
+    if(record.kind==='frame'&&JSON.stringify(record.data)!==JSON.stringify(data)){
+      // View gestures share one reset point per frame. Mathematical edits
+      // establish a new reset point, including edits made outside its views.
+      if(patch.sliceViewEdit&&!record.isDefault)next.sliceViewBaseline=record.sliceViewBaseline||slicing.clone(record.data);
+      else {delete record.sliceViewBaseline;delete next.sliceViewBaseline;}
+    }
     if (tutorialYoungEdits && record.kind === 'young' && JSON.stringify(data.rows) !== JSON.stringify(record.data.rows)) {
       const key = assetKey(record);
       tutorialYoungEdits.set(key, (tutorialYoungEdits.get(key) || 0) + 1);
@@ -3004,7 +3048,7 @@
         panel.head.querySelector('[data-workspace-card-action="move-down"]').disabled = !state.canMoveDown;
         refreshWorkspaceOwnedCardChrome();
       },
-      side: $('#workspace-cards'), parking: $('#workspace-canvas-parking'), split: () => splitView,
+      side: $('#workspace-cards'), parking: $('#workspace-canvas-parking'), split: () => splitShown,
       refreshAssetInput, unmountAssetInput, flushAssetInput: flushAssetInputInstance,
       edit: ref => modifyAsset(assetByKey(assetKey(ref))),
       placeMain: panel => {
@@ -3278,6 +3322,11 @@
     for(const asset of prepared.assets)if(['complex','filtration'].includes(asset.kind)){
       const issues=window.MathWorkspaceStructures.issues(asset,prepared.assets);if(issues.length)throw new Error(issues.join(' '));
     }
+    for(const asset of prepared.assets)if(asset.kind==='frame'&&asset.sliceViewBaseline){
+      const baseline=slicing.normalize('frame','frame',asset.sliceViewBaseline);
+      if(baseline.ambientDimension!==asset.data.ambientDimension)throw new Error('Invalid saved frame reset baseline.');
+      asset.sliceViewBaseline=baseline;
+    }
     const types = new Set(Object.keys(ASSET_CARD_REGISTRY));
     for (const slot of prepared.assetCards.slots) if (!types.has(slot.cardType) || !Array.isArray(slot.recentInstanceKeys)) throw new Error('Invalid saved Assets card.');
     for (const instance of prepared.assetCards.instances) {
@@ -3472,6 +3521,15 @@
       tab.addEventListener('click', () => showImportExportTab(tab.dataset.workspaceIoTab));
     });
     openCanvas('assets');
+    const canvasPanes = $('#workspace-canvas-panes');
+    let lastPaneWidth = canvasPanes.clientWidth;
+    new ResizeObserver(() => {
+      const width = canvasPanes.clientWidth;
+      if (width === lastPaneWidth) return;
+      lastPaneWidth = width;
+      if (splitShown !== shouldShowSplit()) renderCanvasView();
+      else updateSplitButton();
+    }).observe(canvasPanes);
     const creationEntries=window.MathWorkspaceCreation.catalog(ASSET_SUBTYPES,window.MathWorkspaceObjects.kindLabels);
     creationPicker = window.MathWorkspaceCreation.init({entries:creationEntries,create:createAsset,prepare:prepareAssetCreation,dependencies:creationDependencies,capabilities:()=>assetState.snapshot.capabilities,returnFocus:()=>assetState.view});
     designLab = window.MathWorkspaceDesignLab.init({
@@ -3525,7 +3583,10 @@
 
   function showTutorialSplit(left, right) {
     if (!canvases.has('assets')) openCanvas('assets');
+    if (splitShown) focusCanvasPane('primary');
     setSplitView(false);
+    // Result presets choose their own pair of canvases.
+    paneCanvases.secondary = '';
     objectWorkspace.move(left, 'main');
     setSplitView(true);
     focusCanvasPane('secondary');
@@ -3572,6 +3633,7 @@
         }
       },
       assetKey,
+      panelsFit,
       revision: () => assetState.snapshot.revision,
       youngRowsRevision: key => tutorialYoungEdits?.get(key) || 0,
       varietyRevision: key => tutorialVarietyEdits?.get(key) || 0,

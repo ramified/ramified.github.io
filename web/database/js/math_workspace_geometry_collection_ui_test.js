@@ -27,7 +27,9 @@ async function run(){
       window.assetBefore=JSON.stringify(api.localAssetSnapshot().assets);
     });
     assert.equal(await read(()=>scene.computation.status),'current','frame-only displays have a usable canvas');
-    assert.equal(await read(()=>root.querySelector('[data-scene-control-group="frame"]').textContent.includes(f3.name)),true);
+    await read(()=>root.querySelector('.workspace-young-display-options > summary').click());
+    await waitFor(()=>read(()=>root.querySelector('.workspace-young-display-options-controls').matches(':popover-open')));
+    assert.equal(await read(()=>scene.references.querySelector('[data-object-reference="frame"]').selectedOptions[0].textContent.includes(f3.name)),true);
     assert.equal(await read(()=>root.querySelector('[data-frame-control="visibleProjection"]').checked),true,'the chosen frame has its own visible basis');
     await read(()=>act('collect'));
     assert.equal(await read(()=>scene.computation.refs.nodes.includes(key(s3))),true);
@@ -52,6 +54,7 @@ async function run(){
     await read(()=>act('collect'));
     assert.equal(await read(()=>scene.computation.refs.nodes.includes(key(s4))),true);
     assert.equal(await read(()=>scene.computation.refs.nodes.includes(key(s3))),false);
+    await read(()=>root.querySelector('.workspace-young-display-options > summary').click());
     for(const width of [1440,760]) {
       await client.send('Emulation.setDeviceMetricsOverride',{width,height:960,deviceScaleFactor:1,mobile:false});
       await read(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

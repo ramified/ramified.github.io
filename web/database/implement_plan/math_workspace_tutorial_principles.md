@@ -195,6 +195,11 @@ These steps would have avoided most of the rework in the 2026-12-16/17 rounds. D
 7. **When an implementer says "the test was wrong",** read the test diff and check it against the written
    product rule (for example the stale/current/uncomputed semantics) before you accept it.
 
+## Phones
+- At 620 CSS px or less, dock the overlay 8 px from the viewport edges. It uses its full content height, has no arrow, and starts each step at the bottom unless the top covers less. After that it changes edge only when it covers the current target or an open menu.
+- Filter optional `when(state)` steps at launch, before numbering. Use `api.panelsFit(typeA, typeB)` for optional split actions. Preserve the user's split preference when a pair cannot fit; show the focused pane until both minimum widths fit again.
+- Test real touch at 390×740 and 360×640, including swipes to off-screen targets and the bar's stillness on completion.
+
 ## Verification
 - UI tests use real CDP input, not synthetic `.click()`. GPT's sandbox cannot run Edge, so run browser tests
   locally.

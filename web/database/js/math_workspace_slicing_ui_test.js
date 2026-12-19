@@ -301,8 +301,8 @@ async function run(){
       const derived=['weyl','roots','voronoi'].includes(kind);
       assert.deepEqual(await read(kind=>{
         const p=inputFor(kind);
-        return [p.dimension.value,p.dimension.hidden,p.dimensionApply.hidden,p.dimensionDerived.hidden];
-      },kind),['4',derived,derived,!derived],kind);
+        return [p.dimension.value,p.dimension.hidden,p.dimensionDerived.hidden];
+      },kind),['4',derived,!derived],kind);
     }
     assert.deepEqual(await read(()=>{
       const p=inputFor('weyl');
@@ -343,7 +343,7 @@ async function run(){
       for (const kind of ['weyl','lattice','voronoi','point','vector','sphere']) inputFor(kind).node.style.width='360px';
       const p=inputFor('weyl');
       p.dimension.focus();
-      const hiddenDimension=[p.dimension.getClientRects().length,document.activeElement===p.dimension,p.dimensionApply.getClientRects().length];
+      const hiddenDimension=[p.dimension.getClientRects().length,document.activeElement===p.dimension];
       const padding=kind=>{
         const panel=inputFor(kind),body=panel.body.getBoundingClientRect();
         const inspector=panel.activeRenderer.editor.inspectorShadow;
@@ -358,7 +358,7 @@ async function run(){
       });
       return {hiddenDimension,gaps,padding:Object.fromEntries(['weyl','roots','lattice','voronoi'].map(kind=>[kind,padding(kind)]))};
     });
-    assert.deepEqual(spacing.hiddenDimension,[0,false,0]);
+    assert.deepEqual(spacing.hiddenDimension,[0,false]);
     for (const [kind,[top,bottom]] of Object.entries(spacing.padding)) {
       assert(Math.abs(top-bottom)<=2,kind+' padding: '+top+'px top, '+bottom+'px bottom');
     }
@@ -401,7 +401,6 @@ async function run(){
         ['Polytope params','polytope','[aria-label="Regular polytope family"]'],
         ['Point params','point','[data-vector-input-mode="manual"]'],
         ['Vector params','vector','[aria-label="Vector displayed label"]'],
-        ['Frame Touch drag','frame','#slice-touch-mode'],
         ['Frame direction','frame','#direction-controls button'],
         ['Frame speed','frame','#translation-speed-slider'],
         ['Frame input mode','frame','[data-slide-input-mode="move"]'],
@@ -636,7 +635,7 @@ async function run(){
     for (const [width,expected] of [[300,[2,2]],[360,[2]],[360,[4,1]],[360,[4,2]],[360,[4,3]],[360,[4,4]]]) {
       const dimension=expected.reduce((sum,row)=>sum+row,0);
       await read((width,dimension)=>{
-        const p=inputFor('point');p.node.style.width=width+'px';p.dimension.value=String(dimension);p.dimensionApply.click();
+        const p=inputFor('point');p.node.style.width=width+'px';p.dimension.value=String(dimension);p.dimension.dispatchEvent(new Event('input',{bubbles:true}));
       },width,dimension);
       await checkCoordinates('point','data-position-coordinate',expected);
     }
@@ -712,7 +711,7 @@ async function run(){
     console.log('Frame Modify at 360px: aligned direction families, full-width higher-dimensional matrix, and editable fourth column passed');
 
     await read(()=>{
-      const p=inputFor('point');p.dimension.value='4';p.dimensionApply.click();
+      const p=inputFor('point');p.dimension.value='4';p.dimension.dispatchEvent(new Event('input',{bubbles:true}));
       const shadow=p.activeRenderer.editor.inspectorShadow;
       window.pointCoordinate=shadow.querySelector('[data-position-coordinate="0"]');pointCoordinate.focus();
     });
@@ -742,7 +741,7 @@ async function run(){
     assert.deepEqual(await read(()=>{
       const p=inputFor('lattice'),original=p.dimension;
       const setMode=mode=>{p.latticeMode.value=mode;p.latticeMode.dispatchEvent(new Event('change'));};
-      const state=()=>[original===p.dimension,p.dimension.hidden,p.dimensionApply.hidden,p.dimensionDerived.hidden];
+      const state=()=>[original===p.dimension,p.dimension.hidden,p.dimensionDerived.hidden];
       const derived=state();
       setMode('matrix-input');
       const editable=state();
@@ -753,7 +752,7 @@ async function run(){
       const restored=[...state(),original.value];
       setMode('matrix-object');choose(p,'matrix',key(assets.matrix));
       return [derived,editable,linked,restored];
-    }),[[true,true,true,false],[true,false,false,true],[true,true,true,false],[true,false,false,true,'4']]);
+    }),[[true,true,false],[true,false,true],[true,true,false],[true,false,true,'4']]);
     await read(()=>{for (const kind of ['weyl','lattice','voronoi','point','vector','sphere']) inputFor(kind).node.style.width='';});
     await read(()=>{inputFor('roots').node.style.width='';inputFor('point').dimension.focus();});
     await key('a','KeyA',2);await key('Backspace','Backspace');
@@ -761,17 +760,38 @@ async function run(){
     assert.deepEqual(await read(()=>[inputFor('point').dimension.value,saved(assets.point).data.ambientDimension]),['',4]);
     await client.send('Input.insertText',{text:'1'});
     assert.deepEqual(await read(()=>[inputFor('point').dimension.value,saved(assets.point).data.ambientDimension]),['1',4]);
+    for (const invalid of ['12','3.5']) {
+      await key('a','KeyA',2);await key('Backspace','Backspace');
+      await client.send('Input.insertText',{text:invalid});
+      assert.deepEqual(await read(()=>[inputFor('point').dimension.value,saved(assets.point).data.ambientDimension]),[invalid,4]);
+    }
+    await key('a','KeyA',2);
+    await read(()=>{
+      const p=inputFor('point');p.dimension.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      p.dimension.value='5';p.dimension.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+    });
+    assert.equal(await read(()=>saved(assets.point).data.ambientDimension),4,'IME keeps the stored dimension');
+    await read(()=>inputFor('point').dimension.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+    await waitFor(()=>read(()=>saved(assets.point).data.ambientDimension===5));
+    await key('a','KeyA',2);
+
     await key('Backspace','Backspace');
     await client.send('Input.insertText',{text:'3'});
-    assert.equal(await read(()=>saved(assets.point).data.ambientDimension),4,'only Apply commits the draft');
+    assert.equal(await read(()=>saved(assets.point).data.ambientDimension),3,'a valid dimension saves immediately');
     await key('Backspace','Backspace');
-    await read(()=>{inputFor('point').dimension.blur();inputFor('point').dimensionApply.click();});
-    assert.deepEqual(await read(()=>[inputFor('point').dimension.value,saved(assets.point).data.ambientDimension]),['',4],'Apply rejects an empty draft after a valid prefix');
-    await read(()=>inputFor('point').dimension.focus());
+    await read(()=>inputFor('point').dimension.blur());
+    assert.deepEqual(await read(()=>[inputFor('point').dimension.value,saved(assets.point).data.ambientDimension]),['3',3]);
+    await read(()=>{const p=inputFor('point');p.dimension.value='4';p.dimension.dispatchEvent(new Event('input',{bubbles:true}));});
+    await read(()=>{const point=saved(assets.point);api.updateObjectAsset({kind:'point',id:point.id},{data:{...point.data,position:[0,0,0,2]}});inputFor('point').dimension.focus();});
+    await key('a','KeyA',2);await key('Backspace','Backspace');
     await client.send('Input.insertText',{text:'3'});
-    await read(()=>inputFor('point').dimensionApply.click());
-    assert.equal(await read(()=>saved(assets.point).data.ambientDimension),3);
-    await read(()=>{inputFor('point').dimension.value='4';inputFor('point').dimensionApply.click();});
+    assert.match(await read(()=>inputFor('point').message.textContent),/nonzero coordinates outside the new space/);
+    await read(()=>inputFor('point').dimension.blur());
+    assert.deepEqual(await read(()=>[inputFor('point').dimension.value,saved(assets.point).data.ambientDimension]),['4',4]);
+    assert.match(await read(()=>inputFor('point').message.textContent),/nonzero coordinates outside the new space/);
+    await read(()=>{const p=inputFor('point');p.dimension.value='5';p.dimension.dispatchEvent(new Event('input',{bubbles:true}));});
+    assert.equal(await read(()=>inputFor('point').message.textContent),'');
+    await read(()=>{const point=saved(assets.point);api.updateObjectAsset({kind:'point',id:point.id},{data:{...point.data,ambientDimension:4,position:[0,0,0,0]}});});
     await read(()=>{
       window.rankThree=api.createObjectAsset('lie',{data:{family:'A',rank:3}});
       choose(inputFor('roots'),'lie',key(rankThree));

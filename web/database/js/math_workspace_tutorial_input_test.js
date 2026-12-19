@@ -60,9 +60,10 @@ class Element extends EventTarget {
   }
 }
 
-function fixture(search = '', { reducedMotion = true } = {}) {
+function fixture(search = '', { reducedMotion = true, guideHeight = 40, width = 800, height = 600 } = {}) {
   const document = Object.assign(new EventTarget(), {
     body: new Element(),
+    createElement: tag => Object.assign(new Element(), { tagName: tag }),
     createElementNS: () => new Element(),
     getElementById(id) { return this.body.children.find(node => node.id === id); },
     querySelector(selector) {
@@ -118,11 +119,23 @@ function fixture(search = '', { reducedMotion = true } = {}) {
   function click(target) {
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) input(type, target);
   }
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'), { window, document });
+  const { writeTutorialText } = window.MathWorkspaceTutorialCatalog;
   Object.assign(window, {
     MathWorkspaceTutorialCatalog: {
+      writeTutorialText,
       copy: { back: '‹ Back', next: 'Next', finish: 'Done', tip: 'Tip', closeTutorial: 'Close tutorial', blocked: 'Blocked', unknown: 'This tutorial or mode is unavailable.', done: action => `Press ${action}.` },
       tutorials: [{ id: 'test', resources: [], steps, refresh() {} }],
-      element: (tag, text, className) => Object.assign(new Element(text), { className })
+      element: (tag, text, className) => {
+        const node = Object.assign(new Element(text), { className });
+        if (className === 'workspace-tutorial-guide') node.getBoundingClientRect = () => {
+          const dock = node.dataset.dock;
+          const left = dock ? 8 : 40, top = dock === 'top' ? 8 : dock === 'bottom' ? height - 8 - guideHeight : 40;
+          const barWidth = dock ? width - 16 : 100;
+          return { left, top, right: left + barWidth, bottom: top + guideHeight, width: barWidth, height: guideHeight };
+        };
+        return node;
+      }
     },
     MathWorkspaceTutorialAPI: {
       beginSession() { begins++; cue = opener; done = false; },
@@ -146,7 +159,7 @@ function fixture(search = '', { reducedMotion = true } = {}) {
   });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorials.js'), 'utf8'), {
     window, document, URL, location: { href: 'http://localhost/' + search },
-    history: { replaceState() {} }, innerWidth: 800, innerHeight: 600,
+    history: { replaceState() {} }, innerWidth: width, innerHeight: height,
     console: { error: (...args) => errors.push(args) },
     getComputedStyle: () => ({ overflowX: 'visible', overflowY: 'visible' }),
     matchMedia: () => ({ matches: reducedMotion }), setTimeout, clearTimeout,
@@ -420,6 +433,67 @@ async function backCue() {
   assert.equal(bar.dataset.step, '1');
   assert.deepEqual(view.errors, []);
   console.log('PASS a cued Back button, dynamic waiting hint and recovery navigation');
+}
+
+async function fullInstructionHeight() {
+  const view = fixture('', { guideHeight: 180 });
+  const work = new Element();
+  view.add(work);
+  work.getBoundingClientRect = () => ({ left: 0, top: 120, right: 800, bottom: 480, width: 800, height: 360 });
+  view.step.avoid = () => [work];
+  await view.start();
+  assert.equal(view.guide().style.maxHeight, '', 'the guide must retain its full instruction height');
+  console.log('PASS short placement retains the full instruction');
+}
+
+async function dockedGuide() {
+  const view = fixture('', { width: 360, height: 640, guideHeight: 120 });
+  const position = (top) => ({ left: 160, top, right: 200, bottom: top + 36, width: 40, height: 36 });
+  let top = 560;
+  view.opener.getBoundingClientRect = () => position(top);
+  await view.start();
+  const bar = view.guide();
+  assert.equal(bar.dataset.dock, 'top', 'bottom target moves the dock up');
+  assert.equal(bar.dataset.side, '');
+  top = 300;
+  view.frame();
+  assert.equal(bar.dataset.dock, 'top', 'clear dock stays in place');
+  top = 45;
+  view.frame();
+  assert.equal(bar.dataset.dock, 'bottom', 'top target moves the dock down');
+  view.click(view.opener);
+  view.frame();
+  view.click(view.choice);
+  view.frame();
+  assert.equal(bar.dataset.dock, 'bottom', 'completion alone does not move the bar');
+  console.log('PASS phone docking clears the target and keeps its edge through completion');
+}
+
+async function conditionalSteps() {
+  const view = fixture();
+  let eligible = false, checks = 0;
+  view.steps.splice(1, 0, { ...view.step, when: () => { checks++; return eligible; } });
+  view.steps.push({ ...view.step, tip: true, when: () => eligible });
+  await view.start();
+  assert.equal(view.guide().children[0].children[0].textContent, '1/2');
+  eligible = true;
+  view.skip();
+  assert.equal(view.guide().children[0].children[0].textContent, '2/2');
+  assert(view.action('Done'));
+  assert.equal(checks, 1, 'conditions are evaluated once per launch');
+  view.skip();
+  assert.equal(view.guide(), undefined);
+  await view.start();
+  assert.equal(view.guide().children[0].children[0].textContent, '1/3');
+  view.skip();
+  assert.equal(view.guide().children[0].children[0].textContent, '2/3');
+  view.skip();
+  assert.equal(view.guide().children[0].children[0].textContent, '3/3');
+  view.skip();
+  assert.equal(view.guide().dataset.step, 'tip');
+  assert(view.action('Done'));
+  assert.equal(checks, 2);
+  console.log('PASS conditional steps and tips are filtered before numbering');
 }
 
 async function optionalTip() {
@@ -704,9 +778,283 @@ async function pickerScrollGuard() {
   view.step.target = () => ({ element: view.choice, highlights: [picker], allow: [view.choice], text: 'Choose Young.' });
   view.frame();
   assert(!view.input('click', option), 'a second highlighted area does not open unrelated controls');
-  assert.equal(status.textContent, 'Choose Young.', 'a multi-target cue names the action');
+  assert.equal(status.textContent, '', 'a multi-target cue never repeats the instruction');
   assert.deepEqual(view.errors, []);
   console.log('PASS the picker scrolls and blocked clicks use the highlighted area to choose their hint');
+}
+
+async function nonRepeatingHints() {
+  const view = fixture('', { reducedMotion: false });
+  const result = new Element('Cube');
+  view.add(result);
+  view.step.target = () => ({ element: view.choice, text: 'Choose Young.',
+    areaHint: path => path.includes(result) ? 'Turn it later.' : undefined });
+  view.step.waitingHint = 'Choose Young.';
+  view.step.unmasked = () => [result];
+  await view.start();
+  const status = view.guide().lastElementChild.children[2];
+  const next = view.action('Next');
+  view.click(next);
+  assert.equal(status.textContent, '');
+  assert.equal(view.ring().animations.length, 1, 'a repeated waiting hint pulses the cue');
+  assert(!view.input('pointerdown', result));
+  assert.equal(status.textContent, 'Turn it later.', 'blocked press gives feedback before release');
+  view.input('mouseup', view.outside);
+  view.input('click', view.outside);
+  assert.equal(status.textContent, 'Turn it later.', 'drag release outside preserves the press hint');
+  view.click(view.choice);
+  view.frame();
+  assert(!view.input('pointerdown', result));
+  assert.equal(status.textContent, 'Turn it later.', 'the area hint wins even after completion');
+  view.input('pointerdown', view.outside);
+  view.input('click', result);
+  assert.equal(status.textContent, 'Turn it later.');
+  view.step.target = () => ({ element: view.choice, outline: [result], allow: [], text: 'Choose Young.' });
+  view.frame();
+  view.input('click', result);
+  assert.equal(status.textContent, '');
+  assert.equal(next.animations.length, 1, 'a repeated completion hint pulses Next');
+  assert.deepEqual(view.errors, []);
+  console.log('PASS repeated hints pulse the cue or Next, and blocked drags report their press area');
+}
+
+function tutorialMath() {
+  const document = {
+    querySelector: () => null,
+    createElement: tag => Object.assign(new Element(), { tagName: tag }),
+    head: new Element()
+  };
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'), { window, document });
+  const { splitTutorialMath, writeTutorialText } = window.MathWorkspaceTutorialCatalog;
+  const cases = [
+    ['λ ⊗ μ', '\\lambda \\otimes \\mu'],
+    ['λ', '\\lambda'], ['μ', '\\mu'],
+    ['λ = (3,1)', '\\lambda = (3,1)'], ['μ = (2)', '\\mu = (2)'],
+    ['(3,1)', '(3,1)'], ['(3, 1)', '(3, 1)'], ['(2)', '(2)'],
+    ['h^{2,1}', 'h^{2,1}'], ['h^{2,1} = 73', 'h^{2,1} = 73'], ['ℙ⁵', '\\mathbb{P}^{5}']
+  ];
+  for (const [plain, tex] of cases) {
+    assert.deepEqual(Array.from(splitTutorialMath(`Try ${plain}.`), segment => [segment.text, segment.tex]),
+      [['Try ', undefined], [plain, tex], ['.', undefined]]);
+  }
+  const unrelated = 'Stable (GL), 3, 3 and 1/7.';
+  assert.deepEqual(Array.from(splitTutorialMath(unrelated), segment => [segment.text, segment.tex]), [[unrelated, undefined]]);
+  assert.deepEqual(Array.from(splitTutorialMath('Double-click P to open it. Press Next.'), segment => [segment.text, segment.tex]),
+    [['Double-click ', undefined], ['P', 'P'], [' to open it. Press Next.', undefined]]);
+  const cube = window.MathWorkspaceTutorialCatalog.tutorials.find(tutorial => tutorial.id === 'cube');
+  assert.equal(cube.title, 'Two ways to see a cube');
+  assert.equal(cube.createKind, 'polytope');
+  assert.equal(cube.steps.length, 9);
+  assert.equal(cube.walkthroughSteps.length, 4);
+  assert.deepEqual(Array.from(cube.steps.slice(6)), Array.from(cube.walkthroughSteps.slice(1)));
+  assert(cube.steps.slice(4).every(step => step.keepFocus && step.backTo === 'done'));
+  const text = 'In ℙ⁵, h^{2,1} = 73. Press Next.';
+  const line = new Element();
+  writeTutorialText(line, text, 'Next');
+  assert.equal(line.textContent, text, 'the fallback retains the literal Hodge notation');
+  assert.equal(line.children.find(node => node.tagName === 'strong').textContent, 'Next');
+
+  const converted = [];
+  const stylesheet = new Element();
+  let styleUpdates = 0;
+  window.MathJax = {
+    tex2chtml(tex, options) {
+      assert.equal(options.display, false);
+      converted.push(tex);
+      const math = new Element(), assistive = new Element('duplicated math');
+      math.append(assistive);
+      math.querySelector = selector => selector === 'mjx-assistive-mml' ? assistive : null;
+      return math;
+    },
+    chtmlStylesheet() { styleUpdates++; return stylesheet; }
+  };
+  writeTutorialText(line, text, 'Next');
+  assert.equal(line.textContent, text, 'typesetting preserves the exact text content');
+  assert.deepEqual(converted, ['\\mathbb{P}^{5}', 'h^{2,1} = 73']);
+  const unbroken = line.children.filter(node => node.className === 'workspace-tutorial-math-unbroken');
+  assert.deepEqual(unbroken.map(node => node.textContent), ['ℙ⁵,', 'h^{2,1} = 73.'], 'punctuation stays on its formula line');
+  const formulas = unbroken.flatMap(node => node.children).filter(node => node.className === 'workspace-tutorial-math');
+  assert.equal(formulas.length, 2);
+  for (const formula of formulas) {
+    const [plain, math] = formula.children;
+    assert.equal(plain.className, 'workspace-tutorial-math-plain');
+    assert(!plain.hidden);
+    assert.equal(math.attributes.get('aria-hidden'), 'true');
+    assert.equal(math.children.length, 0, 'assistive MathML is removed');
+  }
+  assert.equal(styleUpdates, 1, 'adaptive CHTML styles are requested after conversion');
+  assert(document.head.contains(stylesheet));
+  writeTutorialText(line, text, 'Next');
+  assert.equal(converted.length, 2, 'unchanged copy is not converted again');
+  assert.equal(styleUpdates, 1);
+  writeTutorialText(line, 'Select λ.', 'λ');
+  assert.equal(line.textContent, 'Select λ.');
+  assert.equal(line.children.find(node => node.tagName === 'strong').children[0].className, 'workspace-tutorial-math');
+  assert.equal(converted.at(-1), '\\lambda');
+  writeTutorialText(line, unrelated);
+  assert.equal(line.textContent, unrelated);
+  assert.equal(converted.length, 3, 'ordinary parenthesized text and numbers are not converted');
+  window.MathJax.chtmlStylesheet = () => { throw new Error('Styles unavailable'); };
+  writeTutorialText(line, 'Try h^{2,1}.');
+  assert.equal(line.textContent, 'Try h^{2,1}.');
+  assert(!line.children.flatMap(node => [node, ...(node.children || [])]).some(node => node.className === 'workspace-tutorial-math'), 'missing CSS leaves visible plain text');
+  console.log('PASS tutorial math splitting, fallback, emphasis, accessible plain text, CHTML styles and rendering cache');
+}
+
+async function nativePopoverAndStepEntry() {
+  const view = fixture('', { width: 390, height: 740, guideHeight: 115 });
+  const popover = new Element('Display options');
+  view.add(popover);
+  popover.append(view.choice);
+  popover.hidden = true;
+  popover.matches = selector => selector === ':popover-open' && !popover.hidden;
+  popover.hidePopover = () => { popover.hidden = true; };
+  popover.getBoundingClientRect = () => ({ left: 20, right: 370, top: 550, bottom: 730, width: 350, height: 180 });
+  view.choice.getBoundingClientRect = () => ({ left: 50, right: 300, top: 580, bottom: 610, width: 250, height: 30 });
+  view.opener.addEventListener('click', () => { popover.hidden = false; });
+  const entries = [];
+  let exits = 0;
+  view.step.enter = (state, restoredDone) => { entries.push(restoredDone); return () => exits++; };
+  view.step.backTo = 'done';
+  view.step.target = () => ({ element: popover.hidden ? view.opener : view.choice, text: 'Change Zoom.', popover });
+  view.step.workArea = () => [view.opener, view.choice];
+  await view.start();
+  assert.deepEqual(entries, [false]);
+  view.click(view.opener);
+  view.frame();
+  assert.equal(view.guide().dataset.dock, 'top', 'a top-layer popover reserves its own space');
+  assert(view.choice.hasAttribute('data-tutorial-target'));
+  view.input('keydown', view.choice, { key: 'Escape' });
+  assert(popover.hidden);
+  assert(view.guide(), 'Escape closes only the popover');
+  view.click(view.opener);
+  view.frame();
+  view.click(view.choice);
+  view.frame();
+  assert.equal(view.action('Next').ariaDisabled, null);
+  view.click(view.action('Next'));
+  assert(popover.hidden, 'one Next click advances and dismisses Display options');
+  assert.deepEqual(entries, [false, false]);
+  assert.equal(exits, 1);
+  view.click(view.action('‹ Back'));
+  await settledRestore();
+  assert.deepEqual(entries, [false, false, true]);
+  assert.equal(view.action('Next').ariaDisabled, null);
+  assert.equal(exits, 2);
+  view.click(view.action('×'));
+  assert.equal(exits, 3);
+  assert.deepEqual(view.errors, []);
+  console.log('PASS native popover reservation, Escape and Next, step entry and restored-done lifecycle');
+}
+
+function cubeProgress() {
+  const window = {}, root = new Element(), controls = new Map();
+  let touch = false;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'), {
+    window, document: { querySelector: selector => controls.get(selector) }, matchMedia: () => ({ matches: touch })
+  });
+  const tutorial = window.MathWorkspaceTutorialCatalog.tutorials.find(tutorial => tutorial.id === 'cube');
+  const [, dimensionStep, openStep, singleStep, zoomStep, turnStep, projectionStep, sliceStep, moveStep] = tutorial.steps;
+  const control = () => {
+    const node = new Element();
+    node.closest = () => null;
+    root.append(node);
+    return node;
+  };
+  const input = { dimension: control(), node: control(), assetKey: 'P', definition: { id: 'polytope-input' } };
+  const canvas = control(), zoom = control(), depth = control(), summary = control(), menu = control();
+  const projection = control(), slice = control();
+  const split = control(), close = control();
+  let alone = false;
+  split.getAttribute = name => name === 'aria-pressed' ? String(!alone) : null;
+  controls.set('#workspace-split-view', split);
+  controls.set('[data-canvas-tab-close="assets"]', close);
+
+  menu.hidden = true;
+  menu.matches = selector => selector === ':popover-open' && !menu.hidden;
+  const ids = { 'slice-viewport': canvas, 'screen-zoom': zoom, 'move-slice': depth };
+  const selectors = {
+    '.workspace-young-display-options > summary': summary, '.workspace-young-display-options-controls': menu,
+    '[data-layer-control="visibleProjection"]': projection, '[data-layer-control="visibleSlice"]': slice
+  };
+  const shadow = { getElementById: id => ids[id], querySelector: selector => selectors[selector] };
+  const view = { node: control(), definition: { id: 'geometry-view' }, computation: { refs: { nodes: ['P'], frame: 'F' } }, propertyRenderer: { editor: { shadow } } };
+  const polytope = { kind: 'polytope', data: { ambientDimension: 4 } };
+  const basis = degrees => { const a = degrees * Math.PI / 180; return [[Math.cos(a), 0, -Math.sin(a)], [0, 1, 0], [Math.sin(a), 0, Math.cos(a)]]; };
+  const frame = { data: { basis: basis(0) } };
+  const state = { keys: { cube: 'P' }, assets: new Map([['P', polytope], ['F', frame]]), panels: [input, view] };
+  input.dimension.value = '3';
+  assert.equal(dimensionStep.done(state), false, 'the stored dimension determines progress');
+  assert.equal(dimensionStep.target(state).element, input.dimension);
+  assert.equal(dimensionStep.target(state).text, 'Set Dimension to 3.');
+  assert.equal(singleStep.when({api:{panelsFit:(a,b)=>a==='assets' && b==='geometry-view'}}), true);
+  assert.equal(singleStep.when({api:{panelsFit:()=>false}}), false);
+  assert.equal(tutorial.resultInstruction, 'Drag the cube to turn it.');
+  assert.equal(tutorial.walkthroughSteps.length, 4);
+  assert.equal(tutorial.walkthroughSteps[0].target(state).text, 'Drag the cube to turn it.');
+  assert.equal(singleStep.done(state), false);
+  assert.equal(singleStep.target(state).text, 'Click Single view, or close Assets, to give the cube more room.');
+  assert.deepEqual(Array.from(singleStep.target(state).allow), [split, close]);
+  assert.equal(singleStep.target(state).areaHint([canvas]), "Hold on \u2014 you'll turn it in a moment.");
+  assert.equal(openStep.target(state).areaHint([canvas]), "Hold on \u2014 you'll turn it in a moment.");
+  alone = true;
+  assert(singleStep.done(state));
+  assert.equal(singleStep.target(state).allow.length, 0);
+
+  polytope.data.ambientDimension = 3;
+  assert(dimensionStep.done(state));
+  zoom.value = '1';
+  zoomStep.enter(state, false);
+  assert.equal(zoomStep.done(state), false);
+  assert.equal(zoomStep.target(state).element, summary);
+  touch = true;
+  assert.equal(zoomStep.target(state).text, 'Too small? Pinch to zoom in.');
+  menu.hidden = false;
+  assert.equal(zoomStep.target(state).element, zoom);
+  zoom.value = '1.7';
+  assert(zoomStep.done(state));
+  zoom.value = '1';
+  assert(zoomStep.done(state), 'zooming back retains completion');
+  turnStep.enter(state, false);
+  frame.data.basis = basis(5);
+  assert.equal(turnStep.done(state), false);
+  frame.data.basis = basis(15);
+  assert(turnStep.done(state));
+  turnStep.enter(state, true);
+  assert(turnStep.done(state), 'Back restores the completed turn');
+  assert.equal(turnStep.target(state).text, 'Drag the cube to turn it.');
+  projection.checked = slice.checked = true;
+  assert.equal(projectionStep.done(state), false);
+  slice.checked = false;
+  assert(projectionStep.done(state));
+  sliceStep.enter(state, false);
+  assert.equal(sliceStep.target(state).text, 'Now tick 2D slice and untick Projection.');
+  slice.checked = true;
+  assert.equal(sliceStep.target(state).text, 'Now untick Projection.');
+  projection.checked = false;
+  assert(sliceStep.done(state));
+  projection.checked = true;
+  slice.checked = false;
+  sliceStep.enter(state, false);
+  projection.checked = false;
+  assert.equal(sliceStep.target(state).text, 'Tick 2D slice.');
+  slice.checked = true;
+  assert(sliceStep.done(state));
+  depth.value = '0';
+  const leave = moveStep.enter(state, false);
+  depth.value = '0.5';
+  depth.dispatchEvent(new Event('input'));
+  assert.equal(moveStep.done(state), false);
+  projection.checked = true;
+  assert.equal(moveStep.done(state), false, 'turning Projection on does not retroactively count');
+  depth.value = '0.25';
+  depth.dispatchEvent(new Event('input'));
+  assert(moveStep.done(state));
+  projection.checked = false;
+  assert(moveStep.done(state), 'further exploration cannot undo completion');
+  leave();
+  console.log('PASS cube draft, pointer copy, zoom and rotation baselines, layer orders and slice movement');
 }
 
 function lrProgress() {
@@ -901,5 +1249,5 @@ function lrProgress() {
   console.log('PASS LR tutorial size boundaries, missing-equation recovery and Stable (GL) recovery');
 }
 
-run().then(urlMode).then(triggeredClickHint).then(completedStep).then(backToCompletedStep).then(backToActionStep).then(deadEnd).then(backCue).then(optionalTip).then(finalTip).then(equivalentMenu).then(completedCreate).then(rebuiltTabActivation).then(pickerScrollGuard).then(lrProgress)
+run().then(urlMode).then(triggeredClickHint).then(completedStep).then(backToCompletedStep).then(backToActionStep).then(deadEnd).then(backCue).then(fullInstructionHeight).then(dockedGuide).then(conditionalSteps).then(optionalTip).then(finalTip).then(equivalentMenu).then(completedCreate).then(rebuiltTabActivation).then(pickerScrollGuard).then(nonRepeatingHints).then(lrProgress).then(tutorialMath).then(nativePopoverAndStepEntry).then(cubeProgress)
   .catch(error => { console.error(error); process.exitCode = 1; });

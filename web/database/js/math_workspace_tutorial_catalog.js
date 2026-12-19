@@ -253,6 +253,7 @@
   };
   const splitTip = {
     tip: true,
+    when: state => state.api.panelsFit('young-view', 'young-view'),
     done: sideBySide,
     doneText: 'Nice — both at once!',
     unmasked: state => [lrOutput(state)],
@@ -416,8 +417,8 @@
     id: 'hodge-ci',
     createKind: 'variety',
     title: 'Hodge numbers of complete intersections',
-    blurb: 'Intersect two cubics in projective 5-space and watch the Hodge numbers change as you drag the degrees.',
-    resultTitle: 'Two cubics meet in X₃,₃, with h²¹ = 73. ✨',
+    blurb: 'Intersect two cubic hypersurfaces in projective 5-space and watch the Hodge numbers change as you drag the degrees.',
+    resultTitle: 'A smooth intersection of two cubics in ℙ⁵ has h^{2,1} = 73. ✨',
     resources: ['complex'],
     refresh(state) {
       if (!variety(state)) delete state.keys.variety;
@@ -462,6 +463,7 @@
         perform: openHodge
       },
       {
+        when: state => state.api.panelsFit('assets', 'variety-input'),
         done: inputInMain,
         target(state) {
           if (inputInMain(state)) return { ...cue(ciInput(state).node, '', undefined, []), outline: [ciInput(state).node] };
@@ -486,7 +488,7 @@
         unmasked: ciResult,
         avoid: ciAvoid,
         protect: ciAvoid,
-        doneText: 'Two quadrics: h²¹ = 2. Press Next.',
+        doneText: 'Smooth intersection of two quadrics: h^{2,1} = 2. Press Next.',
         waitingHint: 'Set Equations to 2.',
         perform: state => setCI(state, [2, 2])
       },
@@ -511,7 +513,7 @@
         avoid: ciAvoid,
         protect: ciAvoid,
         doneText: state => ciUnfinished(state) ? finishList
-          : ciDegrees(state).join() === '3,3' ? 'Two cubics: h²¹ = 73 ✨ Keep dragging, or press Done.' : keepExploring,
+          : ciDegrees(state).join() === '3,3' ? 'Smooth intersection of two cubics: h^{2,1} = 73 ✨ Keep dragging, or press Done.' : keepExploring,
         waitingHint: 'Set both degrees to 3.',
         perform: state => setCI(state, [3, 3])
       }
@@ -520,7 +522,9 @@
       createVariety(state, 'complete-intersection', { dimension: '3', degrees: '3, 3', ambientDimension: '5' });
       openHodge(state);
     },
-    showResult: moveInput,
+    showResult(state) {
+      if (state.api.panelsFit('assets', 'variety-input')) moveInput(state);
+    },
     readResult: state => ({ output: diamond(state) }),
     prepareWalkthrough(state) {
       if (!variety(state) || !ciInput(state) || !hodge(state)) return 'Open the complete intersection Input and Hodge Numbers panels first.';
@@ -541,6 +545,243 @@
       waitingHint: 'Change a degree, the number of equations or the dimension.',
       perform: state => setCI(state, ciDegrees(state), Number(ciData(state).dimension) === 3 ? 2 : 3)
     }]
+  };
+
+  const cube = state => state.assets.get(state.keys.cube);
+  const cubeInput = state => state.panels.find(panel => !panel.closed && panel.definition.id === 'polytope-input'
+    && panel.assetKey === state.keys.cube);
+  const cubeView = state => state.panels.find(panel => !panel.closed && panel.definition.id === 'geometry-view'
+    && panel.computation.refs.nodes?.includes(state.keys.cube));
+  const cubeFrame = state => state.assets.get(cubeView(state)?.computation.refs.frame);
+  const cubeCanvas = state => native(cubeView(state), 'slice-viewport');
+  const cubeZoom = state => native(cubeView(state), 'screen-zoom');
+  const cubeDepth = state => native(cubeView(state), 'move-slice');
+  const cubeShadow = state => cubeView(state)?.propertyRenderer?.editor?.shadow;
+  const cubeSummary = state => $('.workspace-young-display-options > summary', cubeShadow(state));
+  const cubeMenu = state => $('.workspace-young-display-options-controls', cubeShadow(state));
+  const cubeProjection = state => $('[data-layer-control="visibleProjection"]', cubeShadow(state));
+  const cubeSlice = state => $('[data-layer-control="visibleSlice"]', cubeShadow(state));
+  const labelOf = control => control?.closest('label') || control;
+  const cubeAvoid = state => [cubeView(state)?.node, cubeCanvas(state), labelOf(cubeDepth(state)), cubeMenu(state)].filter(Boolean);
+  const cubeResult = state => [cubeCanvas(state)].filter(Boolean);
+  const cubeDimension = state => cubeInput(state)?.dimension;
+  const cubeDimensionControls = state => [cubeDimension(state)].filter(Boolean);
+  const cubeEarlyDrag = state => path => path.includes(cubeCanvas(state)) ? "Hold on — you'll turn it in a moment." : undefined;
+  const singleView = () => $('#workspace-split-view');
+  const assetsClose = () => $('[data-canvas-tab-close="assets"]');
+  const cubeAlone = state => cubeShown(state) && singleView()?.getAttribute('aria-pressed') === 'false';
+  const cubeShown = state => shown(cubeView(state)?.node) && shown(cubeCanvas(state));
+  const cubeBasis = state => cubeFrame(state)?.data.basis;
+  const cubeAngle = (before, after) => {
+    if (!before || !after) return 0;
+    // Relative rotation angle for two orthonormal 3D frames, from the trace.
+    const trace = before.reduce((sum, row, i) => sum + row.reduce((dot, value, j) => dot + value * after[i][j], 0), 0);
+    return Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2))) * 180 / Math.PI;
+  };
+  const identity3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  function turnCube(state) {
+    const a = Math.PI / 6, b = 25 * Math.PI / 180;
+    const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+    const frame = cubeFrame(state);
+    const rotation = [[ca, sa * sb, -sa * cb], [0, cb, sb], [sa, -ca * sb, ca * cb]];
+    const basis = frame.data.basis.map(row => rotation[0].map((_, j) =>
+      row.reduce((sum, value, i) => sum + value * rotation[i][j], 0)));
+    state.api.update(frame, { sliceViewEdit: true, data: { ...frame.data,
+      basis } });
+  }
+  function createCube(state, data = {}) {
+    const record = state.api.create('polytope', 'P', data);
+    state.keys.cube = state.api.assetKey(record);
+    state.seen.add(state.keys.cube);
+    return record;
+  }
+  const openCube = state => state.api.openPanel('geometry-view', state.keys.cube, 'main');
+  function setCubeRange(control, value) {
+    control.value = String(value);
+    control.dispatchEvent(new Event('input', { bubbles: true }));
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const cubeEditing = {
+    keepFocus: true, backTo: 'done', avoid: cubeAvoid, unmasked: cubeResult,
+    placementAnchor: state => cubeView(state)?.node
+  };
+  const cubeLayers = [
+    {
+      ...cubeEditing,
+      done: state => cubeProjection(state)?.checked && !cubeSlice(state)?.checked,
+      target: state => cue(labelOf(cubeSlice(state)), 'Untick 2D slice.', undefined, []),
+      workArea: state => [labelOf(cubeSlice(state)), cubeCanvas(state)].filter(Boolean),
+      doneText: 'Projection: the whole cube, flattened onto the screen. Press Next.',
+      waitingHint: 'Untick 2D slice first.',
+      perform: state => cubeSlice(state).click()
+    },
+    {
+      ...cubeEditing,
+      enter(state) { state.cubeLayerCue = 'slice'; },
+      done: state => cubeSlice(state)?.checked && !cubeProjection(state)?.checked,
+      target(state) {
+        const sliceOn = cubeSlice(state)?.checked, projectionOn = cubeProjection(state)?.checked;
+        if (!sliceOn || projectionOn) state.cubeLayerCue = !sliceOn ? 'slice' : 'projection';
+        const control = state.cubeLayerCue === 'slice' ? cubeSlice(state) : cubeProjection(state);
+        const text = sliceOn ? 'Now untick Projection.' : projectionOn ? 'Now tick 2D slice and untick Projection.' : 'Tick 2D slice.';
+        return cue(labelOf(control), text, undefined, []);
+      },
+      workArea: state => [labelOf(cubeSlice(state)), labelOf(cubeProjection(state)), cubeCanvas(state)].filter(Boolean),
+      doneText: '2D slice: only what a flat cut goes through. Press Next.',
+      waitingHint: state => !cubeSlice(state)?.checked ? 'Tick 2D slice first.' : 'Untick Projection first.',
+      perform(state) {
+        if (!cubeSlice(state).checked) cubeSlice(state).click();
+        if (cubeProjection(state).checked) cubeProjection(state).click();
+      }
+    },
+    {
+      ...cubeEditing,
+      enter(state, restoredDone) {
+        const depth = cubeDepth(state);
+        let last = Number(depth.value);
+        state.cubeMoved = restoredDone;
+        // Observe the slider itself so rotation or movement with Projection off cannot finish this step.
+        const onInput = () => {
+          const value = Number(depth.value);
+          if (cubeProjection(state).checked && cubeSlice(state).checked && value !== last) state.cubeMoved = true;
+          last = value;
+        };
+        depth.addEventListener('input', onInput);
+        return () => depth.removeEventListener('input', onInput);
+      },
+      done: state => state.cubeMoved,
+      target: state => cubeProjection(state)?.checked
+        ? cue(labelOf(cubeDepth(state)), 'Now drag Move slice.', undefined, [])
+        : cue(labelOf(cubeProjection(state)), 'Tick Projection again, then drag Move slice.', undefined, []),
+      workArea: state => [labelOf(cubeProjection(state)), labelOf(cubeDepth(state)), cubeCanvas(state)].filter(Boolean),
+      doneText: "The slice changes; the projection doesn't. Most geometric objects have both.",
+      waitingHint: state => cubeProjection(state)?.checked ? 'Drag Move slice.' : 'Tick Projection first.',
+      perform(state) {
+        if (!cubeProjection(state).checked) cubeProjection(state).click();
+        const depth = cubeDepth(state);
+        setCubeRange(depth, Number(depth.value) === 0 ? Number(depth.max) / 2 : 0);
+      }
+    }
+  ];
+  // Keep the focus on the last cued control through completion, including after an equivalent action.
+  for (const step of cubeLayers) step.doneSpotlight = state => step.target(state).element;
+  const cubeTurn = {
+    ...cubeEditing,
+    enter(state, restoredDone) {
+      state.cubeBasisStart = cubeBasis(state)?.map(row => [...row]);
+      state.cubeTurned = restoredDone;
+    },
+    done: state => (state.cubeTurned ||= cubeAngle(state.cubeBasisStart, cubeBasis(state)) >= 10),
+    target: state => cue(cubeCanvas(state), coarse() && cubeAngle(identity3, state.cubeBasisStart) > 0.1
+      ? 'Drag the cube to turn it.' : 'A square? Drag it to turn it.', undefined, []),
+    workArea: cubeResult,
+    waitingHint: 'Turn the cube first.',
+    doneText: 'It was a cube all along. Keep turning, or press Next.',
+    perform: turnCube
+  };
+  const cubeTutorial = {
+    id: 'cube', createKind: 'polytope',
+    title: 'Two ways to see a cube',
+    blurb: 'Turn a cube, then compare its projection with a flat slice through it.',
+    resultTitle: 'One cube, two ways to see it. ✨',
+    resultInstruction: 'Drag the cube to turn it.',
+    resources: ['slice'],
+    refresh(state) {
+      if (!cube(state)) delete state.keys.cube;
+      for (const [key, record] of state.assets) {
+        if (!state.keys.cube && !state.seen.has(key) && record.kind === 'polytope') state.keys.cube = key;
+        state.seen.add(key);
+      }
+    },
+    steps: [
+      {
+        done: state => !!cube(state), detour: createDetour,
+        avoid: () => [assetsView()],
+        target: state => createObjectCue('polytope', 'Polytope', 'Polytope', 'a Polytope', true, !!cube(state)),
+        waitingHint: 'Create a Polytope first.',
+        perform(state) {
+          createCube(state);
+          state.api.openPanel('polytope-input', state.keys.cube, 'side');
+          $('#workspace-create-dialog[open]')?.close();
+        }
+      },
+      {
+        done: state => cube(state)?.data.ambientDimension === 3,
+        target: state => ({ ...cue(cubeDimension(state), 'Set Dimension to 3.', undefined, []), placementAnchor: cubeInput(state)?.node }),
+        workArea: cubeDimensionControls,
+        doneSpotlight: cubeDimension,
+        avoid: state => [cubeInput(state)?.node, ...cubeDimensionControls(state)],
+        waitingHint: 'Set Dimension to 3 first.',
+        doneText: 'That makes it a cube. Press Next.',
+        perform(state) { const field = cubeDimension(state); field.value = '3'; field.dispatchEvent(new Event('input', { bubbles: true })); }
+      },
+      {
+        done: cubeShown,
+        target(state) {
+          if (cubeShown(state)) return { ...cue(cubeCanvas(state), '', undefined, []), outline: [cubeCanvas(state)], areaHint: cubeEarlyDrag(state) };
+          const tile = assetTile(state.keys.cube);
+          const open = state.api.selected().join() === state.keys.cube && menuItem('Open', 'asset-item');
+          return open ? menuCue(open, 'Choose Open.', tile) : cue(tile, coarse()
+            ? 'Double-tap P to open it.' : 'Double-click P to open it.');
+        },
+        avoid: state => [assetsView(), cubeView(state)?.node],
+        unmasked: cubeResult,
+        waitingHint: 'Open P first.',
+        perform: openCube
+      },
+      {
+        when: state => state.api.panelsFit('assets', 'geometry-view'),
+        done: cubeAlone,
+        target(state) {
+          const done = cubeAlone(state), controls = done ? [] : [singleView(), assetsClose()].filter(Boolean);
+          return { ...cue(done ? cubeCanvas(state) : singleView(), `${activate()} Single view, or close Assets, to give the cube more room.`, undefined, controls),
+            outline: controls, areaHint: cubeEarlyDrag(state), placementAnchor: $('#workspace-canvas-panes') };
+        },
+        avoid: state => [$('#workspace-canvas-panes'), ...cubeAvoid(state)],
+        unmasked: cubeResult,
+        waitingHint: () => `${activate()} Single view first.`,
+        perform: () => singleView().click()
+      },
+      {
+        ...cubeEditing,
+        enter(state, restoredDone) {
+          state.cubeZoomStart = Number(cubeZoom(state).value);
+          state.cubeZoomed = restoredDone;
+        },
+        done: state => (state.cubeZoomed ||= Number(cubeZoom(state)?.value) !== state.cubeZoomStart),
+        target(state) {
+          const popover = cubeMenu(state), open = popover?.matches(':popover-open');
+          const control = open ? cubeZoom(state) : coarse() ? cubeCanvas(state) : cubeSummary(state);
+          return { ...cue(control, open ? 'Drag Zoom.' : coarse() ? 'Too small? Pinch to zoom in.'
+            : 'Too small? Open Display options and drag Zoom.', undefined, []), popover, areaHint: coarse() ? undefined : cubeEarlyDrag(state) };
+        },
+        workArea: state => [cubeSummary(state), labelOf(cubeZoom(state)), coarse() && cubeCanvas(state)].filter(Boolean),
+        doneSpotlight: state => cubeMenu(state)?.matches(':popover-open') ? cubeZoom(state) : coarse() ? cubeCanvas(state) : cubeSummary(state),
+        waitingHint: 'Change the zoom first.',
+        doneText: 'Zoom in or out any time. Press Next.',
+        perform: state => setCubeRange(cubeZoom(state), 1.7)
+      },
+      cubeTurn,
+      ...cubeLayers
+    ],
+    result(state) {
+      createCube(state, { ambientDimension: 3 });
+      openCube(state);
+    },
+    showResult(state) {
+      state.api.focusPanels([cubeView(state)]);
+      state.api.revealPanel(cubeView(state));
+      turnCube(state);
+      setCubeRange(cubeZoom(state), 1.7);
+    },
+    // The note must clear the slider under the picture too.
+    readResult: state => ({ output: labelOf(cubeDepth(state)) }),
+    prepareWalkthrough(state) {
+      if (!cubeShown(state)) return 'Open the cube display first.';
+      if (!cubeProjection(state).checked || !cubeSlice(state).checked) return 'Turn on Projection and 2D slice first.';
+    },
+    walkthroughSteps: [{ ...cubeTurn, target: state => cue(cubeCanvas(state), 'Drag the cube to turn it.', undefined, []),
+      doneText: 'Keep turning, or press Next.' }, ...cubeLayers]
   };
 
   const tutorials = [{
@@ -620,12 +861,83 @@
       const output = lrOutput(state);
       return { output, equation: outputEquation(output) };
     }
-  }, ciTutorial];
+  }, ciTutorial, cubeTutorial];
 
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
 
   function element(tag, text, className = '') {
     return Object.assign(document.createElement(tag), { textContent: text, className });
+  }
+
+  function splitTutorialMath(text) {
+    const partition = String.raw`\(\d+(?:, *\d+)*\)`;
+    const formulas = new RegExp(String.raw`λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|ℙ⁵|\bP\b`, 'g');
+    const segments = [];
+    let start = 0;
+    for (const match of text.matchAll(formulas)) {
+      if (match.index > start) segments.push({ text: text.slice(start, match.index) });
+      const plain = match[0];
+      const tex = plain.replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
+        .replaceAll('⊗', '\\otimes').replaceAll('ℙ⁵', '\\mathbb{P}^{5}');
+      segments.push({ text: plain, tex });
+      start = match.index + plain.length;
+    }
+    if (start < text.length) segments.push({ text: text.slice(start) });
+    return segments;
+  }
+
+  const renderedText = new WeakMap();
+  function writeTutorialText(node, text = '', emphasis) {
+    const mathJax = window.MathJax;
+    const converter = mathJax?.tex2chtml;
+    const previous = renderedText.get(node);
+    if (previous?.text === text && previous.emphasis === emphasis && previous.converter === converter) return;
+    const formulas = [];
+    function render(part) {
+      const segments = splitTutorialMath(part);
+      return segments.map(({ text, tex }, index) => {
+        if (tex && converter) {
+          try {
+            const math = mathJax.tex2chtml(tex, { display: false });
+            if (math) {
+              math.querySelector('mjx-assistive-mml')?.remove();
+              math.setAttribute('aria-hidden', 'true');
+              const formula = element('span', '', 'workspace-tutorial-math');
+              formula.append(element('span', text, 'workspace-tutorial-math-plain'), math);
+              formulas.push([formula, text]);
+              // Keep closing punctuation on the formula's line.
+              const next = segments[index + 1], punctuation = !next?.tex && next?.text.match(/^[.,;:!?]+/)?.[0];
+              if (!punctuation) return formula;
+              next.text = next.text.slice(punctuation.length);
+              const unbroken = element('span', '', 'workspace-tutorial-math-unbroken');
+              unbroken.append(formula, punctuation);
+              return unbroken;
+            }
+          } catch (_) { /* Keep the original text if conversion is unavailable. */ }
+        }
+        return text;
+      });
+    }
+    const word = emphasis ? text.indexOf(emphasis) : -1;
+    if (word < 0) node.replaceChildren(...render(text));
+    else {
+      const strong = element('strong', '');
+      strong.append(...render(emphasis));
+      node.replaceChildren(...render(text.slice(0, word)), strong, ...render(text.slice(word + emphasis.length)));
+    }
+    // CHTML creates character rules on demand, even after the initial page typeset.
+    if (formulas.length) {
+      try {
+        const stylesheet = mathJax.chtmlStylesheet();
+        if (!stylesheet.isConnected) document.head.append(stylesheet);
+      } catch (_) {
+        for (const [formula, plain] of formulas) {
+          formula.className = '';
+          formula.replaceChildren(plain);
+        }
+      }
+    }
+    renderedText.set(node, { text, emphasis, converter });
   }
 
   function link(label, url, className = 'btn btn-ghost') {
@@ -634,6 +946,7 @@
 
   const catalog = $('#workspace-tutorial-catalog');
   if (catalog) {
+    const textNodes = [];
     for (const tutorial of tutorials) {
       const card = element('article', '', 'workspace-tutorial-card');
       const actions = element('div', '', 'workspace-tutorial-actions');
@@ -641,9 +954,15 @@
         link(copy.result, tutorialURL(tutorial.id, 'result'), 'btn'),
         link(copy.guide, tutorialURL(tutorial.id, 'guide'))
       );
-      card.append(element('h2', tutorial.title), element('p', tutorial.blurb), actions);
+      const title = element('h2', '');
+      const blurb = element('p', '');
+      textNodes.push([title, tutorial.title], [blurb, tutorial.blurb]);
+      card.append(title, blurb, actions);
       catalog.append(card);
     }
+    const renderCatalog = () => textNodes.forEach(([node, text]) => writeTutorialText(node, text));
+    renderCatalog();
+    window.addEventListener('workspace-mathjax-ready', renderCatalog, { once: true });
   }
-  window.MathWorkspaceTutorialCatalog = { copy, tutorials, element };
+  window.MathWorkspaceTutorialCatalog = { copy, tutorials, element, splitTutorialMath, writeTutorialText };
 })();

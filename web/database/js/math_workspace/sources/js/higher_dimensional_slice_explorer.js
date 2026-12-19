@@ -189,6 +189,7 @@
     viewport: {
       zoom: 1,
       showAxes: true,
+      showDepthEffect: true,
       showGrid: true,
       showLabels: false,
       showBox: true,
@@ -9391,6 +9392,7 @@
     const mode = $("slice-touch-mode");
     mode.addEventListener("change", updateTouchHelp);
     window.SliceTouch.bind($("slice-viewport"), {
+      enabled: () => !$("slice-viewport").hasAttribute("data-workspace-scene"),
       onTap: handleCanvasClick,
       onDrag: (dx, width) => {
         // Direct input and vector picking must not be changed by an accidental drag.
@@ -10730,11 +10732,14 @@
       ? `${state.activeVectorTarget.objectName} / ${state.activeVectorTarget.slotLabel}`
       : "";
     const previewText = state.sourceMode === "add" ? `preview ${currentTypeLabel(state.addType, state.ambientDim)}` : "";
+    const workspaceScene = $("slice-viewport").dataset.workspaceScene;
     renderHudChips([
-      { plain: `n=${state.ambientDim}`, tex: `n=${state.ambientDim}` },
-      { plain: `k=${state.sliceDim}`, tex: `k=${state.sliceDim}` },
-      { plain: `active ${directionLabel()}`, tex: `\\mathrm{active}\\ ${labelToTex(directionLabel())}` },
-      { plain: "projection / exact+numeric 2D slice", tex: "\\mathrm{projection\\ /\\ exact{+}numeric\\ 2D\\ slice}" },
+      ...(!workspaceScene ? [
+        { plain: `n=${state.ambientDim}`, tex: `n=${state.ambientDim}` },
+        { plain: `k=${state.sliceDim}`, tex: `k=${state.sliceDim}` },
+        { plain: `active ${directionLabel()}`, tex: `\\mathrm{active}\\ ${labelToTex(directionLabel())}` },
+        { plain: "projection / exact+numeric 2D slice", tex: "\\mathrm{projection\\ /\\ exact{+}numeric\\ 2D\\ slice}" },
+      ] : []),
       ...(previewText ? [{ plain: previewText, tex: `\\text{${texText(previewText)}}` }] : []),
       ...(pickedDisplay ? [{ plain: `picked: ${pickedDisplay.plain}`, tex: `\\text{picked: }${pickedDisplay.tex}` }] : []),
       ...(targetText ? [{ plain: `target: ${targetText}`, tex: `\\text{target: ${texText(targetText)}}` }] : []),
@@ -11175,10 +11180,25 @@
     if (options.preview) ctx.setLineDash([6 * view.ratio, 5 * view.ratio]);
     applyViewportCanvasClip(ctx, view);
 
-    for (const [a, b] of data.edges) {
+    let edges = data.edges;
+    const depthEffect = $("slice-viewport").hasAttribute("data-workspace-scene") && state.ambientDim >= 3 && state.viewport.showDepthEffect !== false;
+    if (depthEffect) {
+      const depths = projected.map(point => dot(point.ambient, state.frame[2]));
+      edges = edges.filter(([a,b]) => projected[a] && projected[b])
+        .map(([a,b]) => [a,b,(depths[a]+depths[b])/2]).sort((a,b) => a[2]-b[2]);
+    }
+    const depthRange = depthEffect && edges.length ? edges[edges.length-1][2]-edges[0][2] : 0;
+    for (const [a, b, depth] of edges) {
       if (!projected[a] || !projected[b]) continue;
+      if (depthRange > 1e-10) {
+        const front = (depth-edges[0][2])/depthRange;
+        ctx.globalAlpha = alpha*(0.3+0.7*front);
+        ctx.lineWidth = lineWidth*(0.4+0.6*front);
+      }
       line(ctx, projected[a].x, projected[a].y, projected[b].x, projected[b].y);
     }
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = lineWidth;
 
     for (const [rayIndex, ray] of data.rays.entries()) {
       const origin = projectAmbient(ray.origin, view);
@@ -15319,7 +15339,8 @@
       state.autoSchmidt = imported.autoSchmidt !== false;
       state.p = resizeVector(Array.isArray(imported.position) ? imported.position.map((value) => finiteNumber(value, 0)) : [], state.ambientDim);
       state.frame = Array.isArray(imported.frame) ? imported.frame.map((vector) => resizeVector(vector.map((value) => finiteNumber(value, 0)), state.ambientDim)) : identityFrame(state.ambientDim);
-      resizeFrame(state.frame, state.ambientDim);
+      // Workspace Frames keep their own basis (autoSchmidt is off there).
+      if (state.autoSchmidt || state.frame.length !== state.ambientDim) resizeFrame(state.frame, state.ambientDim);
       state.viewport = { ...state.viewport, ...(imported.viewport || {}) };
       state.viewport.boundShape = normalizeViewportBoundShape(state.viewport.boundShape);
       state.addType = OBJECT_TYPES.some((type) => type.key === imported.addType) ? imported.addType : "cartesian-frame";
@@ -15441,6 +15462,7 @@
     state.viewport = {
       zoom: 1,
       showAxes: true,
+      showDepthEffect: true,
       showGrid: true,
       showLabels: false,
       showBox: true,

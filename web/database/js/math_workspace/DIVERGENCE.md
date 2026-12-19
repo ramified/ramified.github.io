@@ -212,3 +212,23 @@ its existing request and display.
 The copied slicing explorer retains optional LMFDB unit data. The slicing
 adapter shares the canonical embedding order with Place inputs and renders
 S-unit log bases with the existing lattice renderer.
+
+### 2026-12-19 · Projection / 2D Slice view gestures
+
+The copied `js/higher_dimensional_slice_touch.js` accepts an optional
+activation predicate so workspace scenes can own the canvas pointer gesture.
+The copied `js/higher_dimensional_slice_explorer.js` supplies that predicate
+and sorts and shades projected finite edges by midpoint depth in workspace
+scenes. The scene adapter owns rotation, slice depth and Reset view.
+Restoring a saved state orthonormalizes the Frame only when autoSchmidt is on,
+so importing a workspace backup keeps a Frame's own basis.
+
+### 2026-12-19 ? Projection / 2D Slice view layout
+
+The copied slicing explorer omits the four general HUD chips in workspace
+scenes, retaining picking and target feedback. The scene adapter reuses the
+Young diagram Display options popover for secondary controls.
+
+The workspace scene Display options include a persisted Depth effect toggle.
+The copied explorer skips midpoint-depth shading when it is off; old view
+settings default to on. The live standalone calculator is unaffected.

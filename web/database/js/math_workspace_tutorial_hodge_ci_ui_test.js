@@ -106,6 +106,38 @@ async function run({ seeds = [] } = {}) {
           && h.top <= current.diamond.top + 1 && h.bottom >= current.diamond.bottom - 1), 'diamond is unmasked');
       }
     }
+    async function mathCopy(selector, text, count) {
+      const current = await waitFor(() => read((selector, count) => {
+        const node = document.querySelector(selector);
+        const formulas = [...(node?.querySelectorAll('.workspace-tutorial-math') || [])];
+        if (formulas.length !== count) return null;
+        const probe = node.cloneNode(true);
+        Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'nowrap', width: 'max-content', minHeight: '0' });
+        node.parentElement.append(probe);
+        const mathHeight = probe.getBoundingClientRect().height;
+        probe.textContent = node.textContent;
+        const plainHeight = probe.getBoundingClientRect().height;
+        probe.remove();
+        return { text: node.textContent, mathHeight, plainHeight, formulas: formulas.map(formula => {
+          const math = formula.querySelector('mjx-container');
+          const rect = math?.getBoundingClientRect();
+          const plain = formula.querySelector('.workspace-tutorial-math-plain');
+          return { width: rect?.width, height: rect?.height, ariaHidden: math?.getAttribute('aria-hidden'),
+            assistive: !!math?.querySelector('mjx-assistive-mml'), plainHidden: plain?.hidden,
+            glyphs: [...(math?.querySelectorAll('mjx-c') || [])].map(glyph => getComputedStyle(glyph, '::before').content) };
+        }) };
+      }, selector, count), 15000, `typeset tutorial copy: ${text}`);
+      assert.equal(current.text, text);
+      assert(Math.abs(current.mathHeight - current.plainHeight) < 0.1, 'inline math keeps the prose line height');
+      for (const formula of current.formulas) {
+        assert(formula.width > 0 && formula.height > 0, 'typeset math has visible dimensions');
+        assert.equal(formula.ariaHidden, 'true');
+        assert.equal(formula.assistive, false);
+        assert.equal(formula.plainHidden, false);
+        assert(formula.glyphs.length && formula.glyphs.every(content => !['none', 'normal', '""', ''].includes(content)),
+          'adaptive CHTML CSS defines every visible math glyph');
+      }
+    }
     const bounds = selector => read(selector => document.querySelector(selector)?.getBoundingClientRect().toJSON(), selector);
     async function reveal(selector) {
       // Move only the test's viewport, never the tutorial's layout or controls.
@@ -244,6 +276,7 @@ async function run({ seeds = [] } = {}) {
       await slider(equations, 2);
       placement(await expect(5, true));
       assert.equal((await state()).h21, 2);
+      await mathCopy(`${guide} > p[aria-live]`, 'Smooth intersection of two quadrics: h^{2,1} = 2. Press Next.', 1);
       await slider(equations, 1);
       await expect(5, false);
       await slider(equations, 2);
@@ -266,6 +299,7 @@ async function run({ seeds = [] } = {}) {
       assert.equal(bicubic.asset.name, 'X_{3,3}');
       assert.equal(bicubic.h11, 1);
       assert.equal(bicubic.h21, 73);
+      await mathCopy(`${guide} > p[aria-live]`, 'Smooth intersection of two cubics: h^{2,1} = 73 ✨ Keep dragging, or press Done.', 1);
       await slider(degree(1), 2);
       await expect(6, true); // Exploring after success never takes Done away.
       await typeDegrees('3,');
@@ -282,6 +316,7 @@ async function run({ seeds = [] } = {}) {
       await waitFor(() => read(() => !!document.querySelector('#workspace-tutorial-note button.btn')));
       splitLayout(await state());
       assert.equal((await state()).h21, 73);
+      await mathCopy('#workspace-tutorial-note h2', 'A smooth intersection of two cubics in ℙ⁵ has h^{2,1} = 73. ✨', 2);
       await click('#workspace-tutorial-note button.btn');
       await expect(1, false);
       await click(dimension);

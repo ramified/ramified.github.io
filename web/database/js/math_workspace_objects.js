@@ -579,7 +579,7 @@
       } else if (panel.computation && !['missing','invalid'].includes(panel.computation.status) && change?.interaction !== 'card-chrome') {
         if(panel.definition.slicingScene) {
           const value=renderer.editor.collectAssets(),asset=value&&get(value.assetKey);
-          if(asset&&JSON.stringify(value.data)!==JSON.stringify(asset.data)) { api.update(refOf(asset),{data:value.data}); }
+          if(asset&&JSON.stringify(value.data)!==JSON.stringify(asset.data)) { api.update(refOf(asset),{data:value.data,sliceViewEdit:true}); }
         }
         const options = renderer.editor.captureAssetProperties();
         const optionsChanged = JSON.stringify(options) !== JSON.stringify(panel.computation.options);
@@ -988,25 +988,33 @@
       let dimensionRow;
       if(kind!=='variety') {
         const n=element('input','workspace-control'); n.type='number'; n.min='2'; n.max='8'; n.step='1'; n.setAttribute('aria-label','Ambient dimension'); panel.dimension=n;
-        // Apply is the commit boundary, so keep the raw draft through blur and refresh.
-        const draft=panel.dimensionDraft={dirty:false,composing:false,assetKey:''};
-        n.addEventListener('input',()=>{draft.dirty=true;});
-        n.addEventListener('compositionstart',()=>{draft.composing=true;});
-        n.addEventListener('compositionend',()=>{draft.composing=false;draft.dirty=true;});
-        const apply=button('apply',()=>{
+        const saveDimension=()=>{
+          const asset=get(panel.assetKey), value=Number(n.value);
+          if(!asset||n.hidden||!n.value||!n.validity.valid) return;
+          if(value===asset.data.ambientDimension) {
+            if(panel.dimensionError) { panel.dimensionError=''; refreshSlicingInput(panel,asset); }
+            return;
+          }
+          try {
+            const data=slicing.resize(asset,value);
+            panel.dimensionError='';
+            api.update(refOf(asset),{data});
+          } catch(error) {
+            panel.dimensionError=error.message;
+            feedback(panel,error.message,true);
+          }
+        };
+        root.CalculatorInputSettings.listenEditable(n,'input',saveDimension,{commitHandled:true});
+        n.addEventListener('blur',()=>{
           const asset=get(panel.assetKey);
-          if(!asset||n.hidden||draft.composing) return;
-          const data=slicing.resize(asset,n.value);
-          draft.dirty=false;
-          api.update(refOf(asset),{data});
-          sync(n,data.ambientDimension);
-        },'Apply dimension to this asset');
+          if(asset) sync(n,slicing.derivedDimension(asset,snapshot.assets)?.n??asset.data.ambientDimension);
+        });
         const derived=element('span','workspace-dimension-derived'); derived.hidden=true;
         const value=element('span'), hint=element('span','workspace-dimension-hint');
         derived.append(value,hint);
-        panel.dimensionApply=apply; panel.dimensionDerived=derived; panel.dimensionValue=value; panel.dimensionHint=hint;
+        panel.dimensionDerived=derived; panel.dimensionValue=value; panel.dimensionHint=hint;
         const dimensionField=field('Dimension',n); dimensionField.append(derived);
-        dimensionRow=element('div','workspace-object-reference'); dimensionRow.append(dimensionField,apply); panel.controls.append(dimensionRow);
+        dimensionRow=dimensionField; panel.controls.append(dimensionRow);
       }
       if(kind==='polytope') {
         const type=element('select','workspace-control'); type.append(...slicing.subtypes.polytope.map(([v,t])=>new Option(t,v))); panel.slicingType=type;
@@ -1111,16 +1119,15 @@
     function refreshSlicingInput(panel,asset) {
       panel.inputIssues=slicing.inputIssues(asset,snapshot.assets);
       if(panel.dimension) {
-        const derived=slicing.derivedDimension(asset,snapshot.assets),draft=panel.dimensionDraft;
-        if(derived||panel.dimension.hidden||draft.assetKey!==panel.assetKey) {
-          draft.assetKey=panel.assetKey;
-          draft.dirty=draft.composing=false;
-        }
-        panel.dimension.hidden=panel.dimensionApply.hidden=!!derived;
+        const derived=slicing.derivedDimension(asset,snapshot.assets);
+        const changedTarget=panel.dimensionAssetKey!==panel.assetKey||panel.dimension.hidden!==!!derived;
+        panel.dimensionAssetKey=panel.assetKey;
+        if(changedTarget) panel.dimensionError='';
+        panel.dimension.hidden=!!derived;
         panel.dimensionDerived.hidden=!derived;
         panel.dimensionValue.textContent=derived?.n==null?'':derived.n+' · ';
         panel.dimensionHint.textContent=derived?dimensionHint(derived):'';
-        if(!draft.dirty&&!draft.composing) sync(panel.dimension,derived?.n??asset.data.ambientDimension);
+        root.CalculatorInputSettings.syncEditableValue(panel.dimension,derived?.n??asset.data.ambientDimension,{force:changedTarget});
       }
       if(panel.slicingType) panel.slicingType.value=asset.type;
       if(panel.latticeMode) {
@@ -1164,7 +1171,8 @@
         }
         panel.coneChoices.querySelectorAll('input').forEach(check=>{check.checked=(asset.data.cones||[]).includes(check.dataset.cone);});
       }
-      feedback(panel,panel.inputIssues.join(' '),!!panel.inputIssues.length);
+      const message=[panel.dimensionError,...panel.inputIssues].filter(Boolean).join(' ');
+      feedback(panel,message,!!message);
     }
     function ioEntries() {
       const entries = [{ id: 'workspace', label: 'Complete workspace backup (JSON)', canImport: true, filename: 'math-workspace.json' }, ...snapshot.assets.map(asset => ({
@@ -1184,10 +1192,11 @@
       panel.controls.classList.add('workspace-object-scene-choices');
       const frame=get(panel.computation.refs.frame);
       const assets = snapshot.assets.filter(asset => panel.definition.slicingScene ? keyOf(asset)!==keyOf(frame)&&slicing.fitsFrame(asset,frame,snapshot.assets) : ['category', 'functor'].includes(asset.kind));
-      const signature = JSON.stringify([panel.computation.refs.nodes,assets.map(asset => [keyOf(asset), asset.name])]);
+      const nodes = panel.computation.refs.nodes;
+      // Keep scene checkboxes mounted when membership changes so keyboard focus survives.
+      const signature = JSON.stringify([panel.definition.slicingScene ? nodes.filter(key => !get(key)) : nodes,assets.map(asset => [keyOf(asset), asset.name])]);
       if (panel.sceneSignature !== signature) {
         panel.controls.replaceChildren();
-        if(panel.definition.slicingScene) panel.controls.append(element('span','workspace-scene-choices-label','Geometric objects:'));
         for (const asset of assets) {
           const label = element('label', 'workspace-check workspace-card-option'), check = element('input'); check.type = 'checkbox'; check.dataset.sceneAsset = keyOf(asset);
           check.addEventListener('change', () => { const nodes = new Set(panel.computation.refs.nodes); if (check.checked) nodes.add(keyOf(asset)); else nodes.delete(keyOf(asset)); panel.computation.refs.nodes = [...nodes]; refreshPanel(panel); });
@@ -1197,6 +1206,16 @@
         panel.sceneSignature = signature;
       }
       panel.controls.querySelectorAll('[data-scene-asset]').forEach(check => { check.checked = panel.computation.refs.nodes.includes(check.dataset.sceneAsset); });
+    }
+    function placeSceneControls(panel, inMenu) {
+      const host = panel.propertyRenderer?.host;
+      // Named slots keep the workspace's real controls and styles inside the native popover.
+      for (const [node, slot] of [[panel.references, 'scene-references'], [panel.controls, 'scene-choices']]) {
+        const parent = inMenu ? host : panel.body;
+        if (node.parentNode === parent) continue;
+        if (inMenu) { node.slot = slot; host.append(node); }
+        else { node.removeAttribute('slot'); panel.body.insertBefore(node, panel.message); }
+      }
     }
     function ioRenderer(asset) {
       const engine = slicing.isAsset(asset) ? 'slice' : asset.kind === 'strands' ? 'strand' : asset.kind === 'dynkin' ? 'dynkin' : asset.kind === 'matrix' ? 'matrix' : 'category';
@@ -1481,8 +1500,7 @@
           || definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
           || definition.id === 'plethysm' && spec.id === 'lambda' && panel.computation.settings.mode !== 'advanced'
           || !!definition.input && spec.id === 'asset' && !!get(panel.assetKey)
-          || (definition.assetView || definition.objectView || definition.id === 'matrix-view') && spec.id !== 'frame' && !!get(value)
-          || definition.geometryView && spec.id === 'frame' && source?.kind === 'frame';
+          || (definition.assetView || definition.objectView || definition.id === 'matrix-view') && spec.id !== 'frame' && !!get(value);
         const collapsed = !!addButton && !value && document.activeElement !== select;
         row.hidden = hiddenByRule || collapsed;
         if (addButton) addButton.hidden = hiddenByRule || !collapsed;
@@ -1589,6 +1607,7 @@
           panel.title.textContent = panel.definition.assetView&&!panel.definition.overview&&bound?(bound.plainName||bound.name)+' · '+panel.definition.label:panel.definition.shortLabel||panel.definition.label;
           if (panel.definition.shortLabel) panel.title.title = panel.definition.label;
           if (context.missing.length) {
+            if(panel.definition.slicingScene) placeSceneControls(panel, false);
             computation.status = context.invalid ? 'invalid' : 'missing'; computation.signature = ''; computation.result = null; panel.renderArea.hidden = true;
             if (panel.propertyRenderer) setRendererVisible(panel.propertyRenderer, false, true);
             feedback(panel, (context.invalid ? '⚠ Needs repair: ' : 'Required inputs: ') + context.missing.join('; '), context.invalid);
@@ -1600,6 +1619,7 @@
               if(legacy){const renderer=panel.propertyRenderer;renderer.applying=true;try{renderer.editor.restore(legacy.engine===renderer.engine?legacy.snapshot:{ui:legacy.snapshot.ui});}finally{renderer.applying=false;}legacyViews.delete(keyOf(bound));}
             }
             const renderer = panel.propertyRenderer;
+            if(panel.definition.slicingScene) placeSceneControls(panel, true);
             const inputsChanged = computation.signature !== context.signature;
             if (inputsChanged) {
               computation.signature = context.signature;

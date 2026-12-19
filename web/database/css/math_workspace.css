@@ -43,8 +43,9 @@ html { scrollbar-gutter: stable; }
 .workspace-canvas-pane[data-panel-drop]::after { content: ''; position: absolute; inset: 4px; border: 2px dashed var(--accent); border-radius: 4px; background: rgba(61,107,79,.06); pointer-events: none; z-index: 10; }
 .workspace-card-drop-placeholder { min-width: 0; border: 2px dashed var(--accent); border-radius: 4px; background: rgba(61,107,79,.06); box-sizing: border-box; pointer-events: none; }
 .workspace-card-drop-placeholder[hidden] { display: none; }
-.workspace-canvas-pane + .workspace-canvas-pane { border-left: 1px solid var(--border); }
+.workspace-canvas-panes[data-split="true"] .workspace-canvas-pane + .workspace-canvas-pane { border-left: 1px solid var(--border); }
 .workspace-canvas-pane.focused { outline: 2px solid color-mix(in srgb, var(--accent) 68%, transparent); outline-offset: -2px; }
+.workspace-canvas-pane[hidden] { display: none; }
 .workspace-canvas-pane-slot { min-height: 0; height: 100%; overflow: hidden; }
 /* Same slightly-above-centre placement as the empty Assets view. */
 .workspace-canvas-empty { box-sizing: border-box; display: grid; grid-template-rows: minmax(0, .8fr) auto minmax(0, 1.2fr); height: 100%; min-height: 0; padding: 20px; overflow: auto; color: var(--muted); font-size: var(--ws-text-md); text-align: center; }
@@ -130,8 +131,8 @@ html { scrollbar-gutter: stable; }
 .workspace-form-fields.workspace-object-scene-choices { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .workspace-object-scene-choices .workspace-card-option { width: auto; padding: 4px 0; }
 .workspace-object-panel:is([data-panel-type='geometry-view'],[data-panel-type='slicing-scene']) .workspace-object-references { grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); flex-shrink: 0; }
-.workspace-object-panel:is([data-panel-type='geometry-view'],[data-panel-type='slicing-scene']) .workspace-object-scene-choices { max-height: 92px; overflow: auto; flex-shrink: 0; align-items: center; }
-.workspace-scene-choices-label { color: var(--muted); font-size: var(--ws-text-xs); }
+.workspace-object-panel:is([data-panel-type='geometry-view'],[data-panel-type='slicing-scene']) .workspace-object-scene-choices { flex-shrink: 0; align-items: center; }
+.workspace-object-panel:is([data-panel-type='geometry-view'],[data-panel-type='slicing-scene']) .workspace-object-scene-choices:not([slot]) { max-height: 92px; overflow: auto; }
 .workspace-object-panel .workspace-status:empty { display: none; }
 .workspace-inspector-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .workspace-inspector-head h2 { font-size: var(--ws-text-sm); font-family: var(--ws-font-ui); letter-spacing: var(--ws-label-tracking); color: var(--muted); text-transform: var(--ws-label-transform); font-weight: 600; }
@@ -578,6 +579,9 @@ html { scrollbar-gutter: stable; }
   .workspace-assets-content[data-layout='content'] .workspace-asset-type,
   .workspace-assets-content[data-layout='content'] .workspace-asset-definition,
   .workspace-assets-content[data-layout='content'] .workspace-asset-modified { grid-column: 2; }
+}
+@media (max-width: 380px) {
+  .math-workspace-layout { padding-inline: 8px; }
 }
 /* Independent planar topology assets. */
 [data-knot-drawing] { display: block; width: 100%; height: auto; min-height: 240px; max-height: 640px; }

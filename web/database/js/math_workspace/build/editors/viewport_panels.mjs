@@ -140,8 +140,10 @@ const __viewportOriginalResize=resizeCanvas;
 resizeCanvas=function(){
   if(!document.querySelector('.workspace-native-surface'))return __viewportOriginalResize();
   const size=__editor.getViewport();if(size.width<1||size.height<1)return;
-  const canvas=$('slice-viewport');__viewportCanvasSize(canvas,size.width,size.height);
-  canvas.width=Math.max(1,Math.round(size.width*size.dpr));canvas.height=Math.max(1,Math.round(size.height*size.dpr));draw();
+  const canvas=$('slice-viewport'),depth=$('move-slice')?.parentElement;
+  const height=Math.max(1,size.height-(depth?.offsetHeight||0));
+  __viewportCanvasSize(canvas,size.width,height);
+  canvas.width=Math.max(1,Math.round(size.width*size.dpr));canvas.height=Math.max(1,Math.round(height*size.dpr));draw();
 };
 __editor.setAssetAdapter({viewport:()=>resizeCanvas()});
 `

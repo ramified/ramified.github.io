@@ -215,7 +215,41 @@ __editor.setAssetAdapter({
   }
 });
 `;
-export const singleObjectPanel = String.raw`
+export const displayOptionsPopover = String.raw`
+function __mountDisplayOptions(parent,shell,options) {
+  const details=document.createElement('details'),summary=document.createElement('summary'),controls=document.createElement('div');
+  details.className='workspace-young-display-options';summary.textContent='Display options';
+  controls.className='workspace-young-display-options-controls';controls.setAttribute('popover','auto');
+  controls.setAttribute('role','group');controls.setAttribute('aria-label','Display options');controls.append(...options);
+  details.append(summary,controls);parent.append(details);
+  const style=document.createElement('style');
+  style.textContent='.workspace-young-display-options{flex:0 0 auto;box-sizing:border-box;padding:6px 0}.workspace-young-display-options>summary{cursor:pointer;color:var(--muted);font-size:.85rem}.workspace-young-display-options-controls{position:fixed;inset:auto;margin:0;box-sizing:border-box;max-width:calc(100vw - 24px);max-height:min(240px,calc(100dvh - 24px));overflow:auto;padding:10px 12px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);box-shadow:0 5px 20px rgba(0,0,0,.16)}.workspace-young-display-options-controls:popover-open{display:grid;gap:6px}.workspace-young-display-options-controls:not(:popover-open){display:none}.workspace-young-display-options-controls .opt-row{margin:0}.workspace-young-display-options-controls [data-tutorial-target]{outline:3px solid var(--accent);outline-offset:-3px}';
+  document.head.append(style);
+  const closeOptions=()=>{details.open=false;if(controls.matches(':popover-open'))controls.hidePopover();};
+  const positionOptions=()=>{
+    if (!controls.matches(':popover-open')) return;
+    const anchor=summary.getBoundingClientRect(),panel=controls.getBoundingClientRect();
+    if (__editor.host.hidden || anchor.bottom<0 || anchor.top>window.innerHeight) { closeOptions();return; }
+    const left=Math.max(12,Math.min(anchor.left,window.innerWidth-panel.width-12));
+    const top=anchor.bottom+6+panel.height<=window.innerHeight-12 ? anchor.bottom+6 : Math.max(12,anchor.top-panel.height-6);
+    controls.style.left=left+'px';controls.style.top=top+'px';
+  };
+  details.addEventListener('toggle',()=>{
+    if (__editor.host.hidden) { closeOptions();return; }
+    if (details.open && !controls.matches(':popover-open')) { controls.showPopover();positionOptions(); }
+    else if (!details.open && controls.matches(':popover-open')) controls.hidePopover();
+  });
+  controls.addEventListener('toggle',()=>{details.open=controls.matches(':popover-open');positionOptions();});
+  window.addEventListener('resize',positionOptions);
+  window.addEventListener('scroll',positionOptions,{capture:true});
+  new MutationObserver(()=>{if(__editor.host.hidden)closeOptions();}).observe(__editor.host,{attributes:true,attributeFilter:['hidden']});
+  new ResizeObserver(positionOptions).observe(shell);
+  new ResizeObserver(positionOptions).observe(controls);
+  return details;
+}
+`;
+
+export const singleObjectPanel = displayOptionsPopover + String.raw`
 let __youngName, __displayedYoungName;
 function __objectHasResult(operation) { return operation !== 'branching' || !!_lastBranching; }
 function __objectRows() { return { rows: isGeneralizedCanvasActive() ? generalizedCanvasRows.slice(0, generalizedCanvasActiveRows) : rowLengths(), type: isGeneralizedCanvasActive() ? 'generalized' : 'partition' }; }
@@ -269,33 +303,12 @@ function __objectConfigureSpecific(config) {
       };
       const options=['showhooks','shadehooks','showcoords'].map(id=>document.getElementById(id)?.closest('label')).filter(Boolean);
       const surface=__editor.mountObjectSurfaces({content:[document.getElementById('canvas-wrap')],toolbar:[toolbar]});
-      const details=document.createElement('details'),summary=document.createElement('summary'),controls=document.createElement('div');
-      details.className='workspace-young-display-options';summary.textContent='Display options';
-      controls.className='workspace-young-display-options-controls';controls.setAttribute('popover','auto');
-      controls.setAttribute('role','group');controls.setAttribute('aria-label','Display options');controls.append(...options);
-      details.append(summary,controls);surface.shell.append(details);
+      surface.shell.classList.add('workspace-young-view');
+      __mountDisplayOptions(surface.shell,surface.shell,options);
       const style=document.createElement('style');
-      style.textContent='.workspace-young-display-options{flex:0 0 auto;box-sizing:border-box;padding:6px 0}.workspace-young-display-options>summary{cursor:pointer;color:var(--muted);font-size:.85rem}.workspace-young-display-options-controls{position:fixed;inset:auto;margin:0;box-sizing:border-box;max-width:calc(100vw - 24px);max-height:min(240px,calc(100dvh - 24px));overflow:auto;padding:10px 12px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);box-shadow:0 5px 20px rgba(0,0,0,.16)}.workspace-young-display-options-controls:popover-open{display:grid;gap:6px}.workspace-young-display-options-controls:not(:popover-open){display:none}.workspace-young-display-options-controls .opt-row{margin:0}';
+      style.textContent = '.workspace-young-view{container-type:inline-size}.workspace-young-view #canvas-wrap{align-items:flex-start!important}';
+      style.textContent += '@container(max-width:220px){.workspace-young-view .canvas-toolbar{width:100%;gap:3px!important;padding:0!important;justify-content:space-between;margin-left:0}.workspace-young-view .shape-indicator{white-space:normal;overflow-wrap:anywhere;min-width:0}.workspace-young-view .canvas-size-inline{gap:2px;padding-left:0;border-left:none}.workspace-young-view .canvas-size-inline label{gap:2px}.workspace-young-view .canvas-size-inline input[type=number]{box-sizing:border-box;width:28px;min-width:0;padding:2px;appearance:textfield}.workspace-young-view .canvas-size-inline input::-webkit-inner-spin-button,.workspace-young-view .canvas-size-inline input::-webkit-outer-spin-button{appearance:none;margin:0}}';
       document.head.append(style);
-      const closeOptions=()=>{details.open=false;if(controls.matches(':popover-open'))controls.hidePopover();};
-      const positionOptions=()=>{
-        if (!controls.matches(':popover-open')) return;
-        const anchor=summary.getBoundingClientRect(),panel=controls.getBoundingClientRect();
-        if (__editor.host.hidden || anchor.bottom<0 || anchor.top>window.innerHeight) { closeOptions();return; }
-        const left=Math.max(12,Math.min(anchor.left,window.innerWidth-panel.width-12));
-        const top=anchor.bottom+6+panel.height<=window.innerHeight-12 ? anchor.bottom+6 : Math.max(12,anchor.top-panel.height-6);
-        controls.style.left=left+'px';controls.style.top=top+'px';
-      };
-      details.addEventListener('toggle',()=>{
-        if (__editor.host.hidden) { closeOptions();return; }
-        if (details.open && !controls.matches(':popover-open')) { controls.showPopover();positionOptions(); }
-        else if (!details.open && controls.matches(':popover-open')) controls.hidePopover();
-      });
-      controls.addEventListener('toggle',()=>{details.open=controls.matches(':popover-open');positionOptions();});
-      window.addEventListener('resize',positionOptions);
-      window.addEventListener('scroll',positionOptions,{capture:true});
-      new MutationObserver(()=>{if(__editor.host.hidden)closeOptions();}).observe(__editor.host,{attributes:true,attributeFilter:['hidden']});
-      new ResizeObserver(positionOptions).observe(surface.shell);
     }
     resizeGeneralizedCanvasFromControls = function(cols, rows, customized) {
       const value = __objectRows(), active = value.rows.length;

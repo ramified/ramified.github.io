@@ -86,7 +86,9 @@ async function run(){
   assert.equal(await read(()=>geometry.computation.refs.frame),await read(()=>key(frame)),'an existing standard frame is reused');
   await read(()=>{geometry.computation.refs.frame=key(frame);panels.refresh();});
   assert.equal(await read(()=>geometry.computation.status),'current');
-  assert(await read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-native-toolbar #screen-zoom')));
+  await read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options > summary').click());
+  await waitFor(()=>read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options-controls:popover-open #screen-zoom')?.checkVisibility()));
+  await read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options > summary').click());
   await read(()=>{const check=geometry.propertyRenderer.editor.shadow.querySelector('[data-layer-control="visibleProjection"]');check.click();});
   assert.equal(await read(()=>geometry.propertyRenderer.editor.objectIO('view').layers.find(([id])=>id===key(point))[1].visibleProjection),false,'layer toolbar changes presentation state');
   assert.deepEqual(await read(()=>api.localAssetSnapshot().assets.find(a=>a.id===point.id).data.position),[1,2,3]);
