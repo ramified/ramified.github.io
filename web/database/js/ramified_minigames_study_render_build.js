@@ -25,7 +25,7 @@ module.exports = function buildStudyAdapter(source) {
         moves: game.moves || 0, targets: game.targets.size,
         covered: [...game.targets].filter(index => cargo.has(index)).length,
         bridges: sokobanBridgeEntries(game).length > 0,
-        glued: !!game.preset.gluedEdges?.length,
+        glued: !!game.preset.gluedEdges?.length && !lightViewIsActive(),
         canUndo: undoStack.length > 0
       };
     },

@@ -837,6 +837,11 @@
 
     // Capture before game shortcuts, but leave settings key binding capture alone.
     window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && engine.cancelLightPlacement()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (!byId('fullscreen-settings-overlay').hidden) return;
       if (!menu.hidden) {
         if (event.key === 'Escape') {

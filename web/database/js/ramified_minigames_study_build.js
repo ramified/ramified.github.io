@@ -97,7 +97,7 @@ html = html.replace('<div id="player-toolbar">', `<div id="study-hud" role="stat
 <div id="study-status" role="status" aria-live="polite"></div>
 <div id="study-sokoban-hud" hidden>
   <strong id="study-sokoban-goal"></strong><span id="study-sokoban-progress"></span>
-  <span data-i18n="player.sokobanMoveHelp">Use the arrows or swipe the board.</span>
+  <span id="study-sokoban-move-help" role="status" aria-live="polite" data-i18n="player.sokobanMoveHelp">Use the arrows or swipe the board.</span>
   <span id="study-sokoban-bridge" data-i18n="player.sokobanBridgeHelp" hidden>Push a bridge block to move its glowing beam.</span>
   <span id="study-sokoban-glue" data-i18n="player.sokobanGlueHelp" hidden>Matching edge marks show where you cross.</span>
 </div>
@@ -212,6 +212,25 @@ for (const [asset, version] of Object.entries({
   'css/ramified_minigames_study.css': '20261122-match-ended-1'
 })) {
   html = html.replace(new RegExp(`${asset.replaceAll('.', '\\.')}\\?v=[^"\\s]+`), `${asset}?v=${version}`);
+}
+// The board-view selector is shared by wrapped and light views.
+const LIGHT_VIEW_BUILD = '20261220-light-view-2';
+html = html.replaceAll('aria-label="Board view (usual or wrapped)"', 'aria-label="Board view"');
+html = html.replace(/(<select id="fullscreen-wrapped-view-mode"[\s\S]*?)(<\/select>)/,
+  '$1  <option value="light-distinct" data-i18n="lightView.distinct">light: dim copies</option>\n                  <option value="light-seamless" data-i18n="lightView.seamless">light: identical copies</option>\n                $2');
+html = html.replace('<button class="fullscreen-action-button" id="fullscreen-undo-step"', `<button class="fullscreen-action-button" id="fullscreen-toggle-light" type="button" aria-pressed="false" aria-label="Light on/off (L)" title="Light on/off (L)" data-i18n-aria-label="lightView.toggle" data-i18n-title="lightView.toggle" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2Z"/></svg>
+          </button>
+          <button class="fullscreen-action-button" id="fullscreen-place-light" type="button" aria-pressed="false" aria-label="Move light" title="Move light" data-i18n-aria-label="lightView.move" data-i18n-title="lightView.move" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
+          </button>
+          <button class="fullscreen-action-button" id="fullscreen-reset-view" type="button" aria-label="Reset view" title="Reset view" data-i18n-aria-label="lightView.resetView" data-i18n-title="lightView.resetView" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/><rect x="9" y="9" width="6" height="6"/></svg>
+          </button>
+          <button class="fullscreen-action-button" id="fullscreen-undo-step"`);
+html = html.replace('<script src="js/ramified_minigames_study_engine.js', `<script src="js/ramified_minigames_light_view.js?v=${LIGHT_VIEW_BUILD}"></script>\n<script src="js/ramified_minigames_study_engine.js`);
+for (const asset of ['js/ramified_minigames_study_engine.js','js/ramified_minigames_study_player.js','js/i18n/ramified_minigames_locales.js','css/ramified_minigames_study.css']) {
+  html = html.replace(new RegExp(`${asset.replaceAll('.', '\\.')}\\?v=[^"\\s]+`), `${asset}?v=${LIGHT_VIEW_BUILD}`);
 }
 // Read the English fallbacks from the same catalog used at runtime.
 const studyEnglish = {};

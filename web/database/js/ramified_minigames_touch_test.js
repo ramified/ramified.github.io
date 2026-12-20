@@ -32,7 +32,7 @@ const context = vm.createContext({console});
 vm.runInContext(`
 let game = {}, active = true, wrappedTouchGame = null, wrappedTouchTakingOver = false;
 const wrappedTouchPointers = new Map(), wrappedTouchConsumed = new Set();
-let wrappedPanGesture = null, wrappedPinchGesture = null;
+let wrappedPanGesture = null, wrappedPinchGesture = null, lightPlacement = null;
 let swipeGesture = null, fideChessDrag = null, billiardsPointer = null;
 let cancelled = 0, suppressed = 0;
 const geometry = {width:800,height:600};
@@ -44,7 +44,8 @@ const refs = {canvas: {
   setPointerCapture: id => captured.add(id),
   releasePointerCapture: id => { if (captured.delete(id)) handleCanvasLostPointerCapture({pointerId:id}); }
 }};
-function wrappedViewIsActive() {return active;}
+function boardViewHasCamera() {return active;}
+function resetLightPreviewForPinch() {}
 function wrappedViewCamera() {return camera;}
 function render() {}
 function syncWrappedViewUi() {}

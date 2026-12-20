@@ -30,6 +30,7 @@
   let TopologicalHex = typeof window !== 'undefined' && window.TopologicalHex
   ? window.TopologicalHex
   : (typeof require === 'function' ? require('./hex_homology_game.js') : null);
+  const LightView = typeof window !== 'undefined' ? window.RamifiedLightView : null;
   const MinigameSfx = typeof window !== 'undefined' ? window.RamifiedMinigameSfx : null;
 
   function tr(value) {
@@ -826,6 +827,16 @@
     'mobius-strip': 'usual'
   };
   const wrappedViewCameras = new Map();
+  const LIGHT_VIEW_STORAGE_KEY = 'ramified-minigames-light-view-v1';
+  const lightViews = new Map();
+  let lightViewPreference = 'usual';
+  let lightEnabled = true;
+  let zoomHintTimer = null;
+  let lightPlacement = null;
+  let lightConsumedPointer = null;
+  let lightRegions = null;
+  let lightTextures = null;
+  let lightRenderTimes = null;
   let wrappedPanGesture = null;
   const wrappedTouchPointers = new Map();
   let wrappedPinchGesture = null;
@@ -853,6 +864,10 @@
     refs.ctx = refs.canvas ? refs.canvas.getContext('2d') : null;
     refs.canvasWrap = document.getElementById('canvas-wrap');
     refs.canvasViewButtons = document.querySelectorAll ? Array.from(document.querySelectorAll('[data-canvas-display-mode]')) : [];
+    refs.placeLight = document.getElementById('fullscreen-place-light');
+    refs.toggleLight = document.getElementById('fullscreen-toggle-light');
+    refs.resetView = document.getElementById('fullscreen-reset-view');
+    refs.lightPlacementHint = document.getElementById('study-sokoban-move-help');
     refs.fullscreenActionShell = document.getElementById('fullscreen-action-shell');
     refs.fullscreenSettingsOpen = document.getElementById('fullscreen-settings-open');
     refs.fullscreenActionBar = document.getElementById('fullscreen-action-bar');
@@ -1134,6 +1149,7 @@
     refs.round = document.getElementById('round-value');
     fullscreenPreferences = readFullscreenPreferences();
     wrappedViewPreferences = readWrappedViewPreferences();
+    try { lightViewPreference = normalizeLightViewMode(fullscreenSettingsStorage()?.getItem(LIGHT_VIEW_STORAGE_KEY)); } catch (_error) {}
     syncFullscreenSettingsUi();
     buildSoundEffectsDebugControls();
     buildSoundAuditionControls();
@@ -1397,6 +1413,9 @@
                           tabs[next].focus();
                         });
                       });
+                      if (refs.placeLight) refs.placeLight.addEventListener('click', toggleLightPlacement);
+                      if (refs.toggleLight) refs.toggleLight.addEventListener('click', toggleLight);
+                      if (refs.resetView) refs.resetView.addEventListener('click', resetBoardView);
                       if (refs.fullscreenUndo) refs.fullscreenUndo.addEventListener('click', undoFromFullscreenAction);
                       if (refs.fullscreenRedo) refs.fullscreenRedo.addEventListener('click', redoFromFullscreenAction);
                       if (refs.fullscreenExit) refs.fullscreenExit.addEventListener('click', exitFromFullscreenAction);
@@ -4873,6 +4892,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   }
 
   function resetCurrentGameFromShortcut() {
+    cancelLightPlacement();
     if (!game) return false;
     cancelLocalAiWork();
     if (onlineIsInRoom()) {
@@ -6023,6 +6043,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   }
 
   function handleKeydown(event) {
+    if (event.key === 'Escape' && cancelLightPlacement()) { event.preventDefault(); event.stopImmediatePropagation?.(); return; }
     if (playerMenuOpen && !fullscreenSettingsOpen) return;
     updateBilliardsSnapModifier(event, true);
     const key = normalizeKeyboardKey(event.code || event.key);
@@ -6074,14 +6095,22 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   }
 
   function handleGameShortcutKey(event, key) {
-    if (!game || matchPresentationState() === 'finishing' || isEditableKeyboardTarget(event) || event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (!game || isEditableKeyboardTarget(event) || event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (key === 'KeyL' && lightViewIsSelected()) {
+      event.preventDefault?.();
+      if (!event.repeat) toggleLight();
+      return true;
+    }
+    if (matchPresentationState() === 'finishing') return false;
     if (key === 'KeyZ') {
+      cancelLightPlacement();
       if (!undoStack.length) return false;
       if (event.preventDefault) event.preventDefault();
       undoPreviousStep();
       return true;
     }
     if (key === 'KeyY') {
+      cancelLightPlacement();
       if (!redoStack.length) return false;
       if (event.preventDefault) event.preventDefault();
       if (!event.repeat) redoPreviousUndo();
@@ -6257,13 +6286,14 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   function handleWrappedViewPointerDown(event) {
     if (!event) return false;
     wrappedTouchConsumed.delete(event.pointerId);
-    if (!wrappedViewIsActive()) return false;
+    if (!boardViewHasCamera()) return false;
     if (event.pointerType === 'touch') {
       wrappedTouchGame = game;
       wrappedTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (wrappedTouchPointers.size < 2) return false;
       wrappedTouchPointers.forEach((_point, id) => wrappedTouchConsumed.add(id));
       // Clear gameplay before taking capture; release callbacks must not clear this gesture.
+      resetLightPreviewForPinch();
       wrappedTouchTakingOver = true;
       try { cancelWrappedGameplay(); } finally { wrappedTouchTakingOver = false; }
       wrappedPinchGesture = wrappedTouchSample();
@@ -6346,28 +6376,29 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
     return clearWrappedPanGesture(event && event.pointerId);
   }
 
-  function wrappedWheelUsesTrackpadPan(event) {
-    if (!event || event.ctrlKey) return false;
-    if (event.sourceCapabilities && event.sourceCapabilities.firesTouchEvents) return true;
-    return event.deltaMode === 0 && (Math.abs(event.deltaX || 0) > 0 || Math.abs(event.deltaY || 0) < 50);
-  }
-
   function handleWrappedViewWheel(event) {
-    if (!wrappedViewIsActive() || !event) return;
-    if (wrappedWheelUsesTrackpadPan(event)) {
-      panWrappedViewByClientDelta(-(event.deltaX || 0), -(event.deltaY || 0));
-    } else {
-      const factor = Math.exp(-(event.deltaY || 0) * (event.deltaMode === 1 ? 0.08 : 0.0015));
-      zoomWrappedViewAtClientPoint(event.clientX, event.clientY, wrappedViewCamera().scale * factor);
+    if (!boardViewHasCamera() || !event) return;
+    if (!event.ctrlKey && !event.metaKey) {
+      if (zoomHintTimer !== null) clearTimeout(zoomHintTimer);
+      zoomHintTimer = setTimeout(() => {
+        zoomHintTimer = null;
+        syncFullscreenActionText();
+      }, 2000);
+      syncFullscreenActionText();
+      return;
     }
+    const factor = Math.exp(-(event.deltaY || 0) * (event.deltaMode === 1 ? 0.08 : 0.0015));
+    zoomWrappedViewAtClientPoint(event.clientX, event.clientY, wrappedViewCamera().scale * factor);
     if (event.preventDefault) event.preventDefault();
   }
 
   function handleCanvasPointerDown(event) {
+    if (event.isPrimary !== false) lightConsumedPointer = null;
     rememberHexPointerType(event);
     if (handleWrappedViewPointerDown(event)) return;
     if (event.isPrimary === false) return;
     if (Number.isInteger(event.button) && event.button !== 0) return;
+    if (lightPlacement && beginLightPointer(event)) return;
     if (handleBilliardsPointerDown(event)) return;
     startHexTouchHover(event);
     if (isFideChessGame(game) && fideChessPendingPromotion) return;
@@ -6390,6 +6421,8 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   function handleCanvasPointerMove(event) {
     rememberHexPointerType(event);
     if (handleWrappedViewPointerMove(event)) return;
+    if (lightPlacement?.pointerId === event.pointerId) { updateLightPointer(event); return; }
+    if (lightConsumedPointer === event.pointerId) return;
     if (handleBilliardsPointerMove(event)) return;
     updateHexTouchHover(event);
     if (activeFideChessDragEvent(event)) {
@@ -6412,7 +6445,22 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   function handleCanvasPointerUp(event) {
     rememberHexPointerType(event);
     clearHexTouchHover(event);
-    if (handleWrappedViewPointerUp(event)) return;
+    if (handleWrappedViewPointerUp(event)) {
+      if (lightConsumedPointer === event.pointerId) lightConsumedPointer = null;
+      return;
+    }
+    if (lightPlacement?.pointerId === event.pointerId) {
+      lightConsumedPointer = null;
+      updateLightPointer(event);
+      finishLightPlacement(true);
+      return;
+    }
+    if (lightConsumedPointer === event.pointerId) {
+      lightConsumedPointer = null;
+      suppressUpcomingCanvasClick();
+      if (event.preventDefault) event.preventDefault();
+      return;
+    }
     if (handleBilliardsPointerUp(event)) return;
     if (activeFideChessDragEvent(event)) {
       finishFideChessPieceDrag(event);
@@ -6437,6 +6485,8 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   }
 
   function handleCanvasPointerCancel(event) {
+    if (lightPlacement) cancelLightPlacement();
+    if (lightConsumedPointer === event.pointerId) lightConsumedPointer = null;
     rememberHexPointerType(event);
     clearHexTouchHover(event);
     if (handleWrappedViewPointerCancel(event)) return;
@@ -6455,6 +6505,8 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   function handleCanvasLostPointerCapture(event) {
     if (event && (event.pointerType === 'touch' || event.pointerType === 'pen')) clearHexTouchHover(event);
     if (wrappedTouchTakingOver) return;
+    if (lightPlacement?.pointerId === event.pointerId) { cancelLightPlacement(); return; }
+    if (lightPlacement && wrappedTouchPointers.has(event.pointerId) && wrappedTouchConsumed.has(event.pointerId)) cancelLightPlacement();
     if (handleWrappedViewPointerCancel(event)) return;
     if (handleBilliardsPointerCancel(event)) return;
     if (activeFideChessDragEvent(event)) {
@@ -6666,7 +6718,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   function billiardsSnapScale() {
     if (!refs.canvas || !geometry || !refs.canvas.getBoundingClientRect) return { cssScaleX: 1, cssScaleY: 1 };
     const rect = refs.canvas.getBoundingClientRect();
-    const viewScale = wrappedViewIsActive()
+    const viewScale = boardViewHasCamera()
     ? Math.max(WRAPPED_VIEW_MIN_SCALE, Math.min(WRAPPED_VIEW_MAX_SCALE, wrappedViewCamera().scale))
     : 1;
     return {
@@ -7003,6 +7055,16 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
           trigger: restartFromInputShortcut
         })
         ];
+      if (lightViewIsSelected()) {
+        actions.push(action('light', 'controls.groupGame', 'Game', 'controls.light', 'Light on/off', 'controls.lightDescription', 'Turns the light view on or off.', {
+          defaultBindings: ['l'], storageProfile: 'global', repeat: false,
+          enabled: () => lightViewIsSelected() && !playerMenuOpen && !fullscreenSettingsOpen,
+          trigger: () => {
+            toggleLight();
+            return true;
+          }
+        }));
+      }
       if (!game || !isDirectionalMoveGame(game)) return actions;
       const lattice = latticeForPreset(game.preset);
       if (lattice.shape === 'square') {
@@ -7030,13 +7092,13 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
         { input: 'Drag', inputKey: 'controls.pointerDrag', description: 'Moves supported pieces, balls, or board controls.', descriptionKey: 'controls.pointerDragDescription' },
         { input: 'Swipe', inputKey: 'controls.pointerSwipe', description: 'Moves in directional games on touch screens.', descriptionKey: 'controls.pointerSwipeDescription' }
         ];
-      if (wrappedViewIsActive()) {
+      if (boardViewHasCamera()) {
         hints.push(
-          { input: 'Two-finger drag', inputKey: 'controls.pointerTouchPan', description: 'Pan the universal-cover view with two fingers. One finger keeps its game action.', descriptionKey: 'controls.pointerTouchPanDescription' },
+          { input: 'Two-finger drag', inputKey: 'controls.pointerTouchPan', description: 'Pan the board view with two fingers. One finger keeps its game action.', descriptionKey: 'controls.pointerTouchPanDescription' },
           { input: 'Pinch', inputKey: 'controls.pointerTouchPinch', description: 'Pinch with two fingers to zoom around their midpoint.', descriptionKey: 'controls.pointerTouchPinchDescription' },
-          { input: 'Middle drag', inputKey: 'controls.pointerMiddleDrag', description: 'Pans the universal-cover view.', descriptionKey: 'controls.pointerMiddleDragDescription' },
-          { input: 'Mouse wheel', inputKey: 'controls.pointerWheel', description: 'Zooms at the pointer.', descriptionKey: 'controls.pointerWheelDescription' },
-          { input: 'Trackpad', inputKey: 'controls.pointerTrackpad', description: 'Two-finger scroll pans; pinch zooms.', descriptionKey: 'controls.pointerTrackpadDescription' }
+          { input: 'Middle drag', inputKey: 'controls.pointerMiddleDrag', description: 'Pans the board view.', descriptionKey: 'controls.pointerMiddleDragDescription' },
+          { input: 'Ctrl + wheel', inputKey: 'controls.pointerWheel', description: 'Zooms at the pointer.', descriptionKey: 'controls.pointerWheelDescription' },
+          { input: 'Trackpad', inputKey: 'controls.pointerTrackpad', description: 'Pinch zooms.', descriptionKey: 'controls.pointerTrackpadDescription' }
           );
       }
       return hints;
@@ -8399,6 +8461,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   }
 
   function playDirectionalMove(dir) {
+    cancelLightPlacement();
     if (isSokobanGame(game)) {
       playSokobanMove(dir);
       return;
@@ -8963,7 +9026,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
     const seenBeams = new Set();
     (state.players || []).forEach((player) => {
       const next = surfaceSuccessor(state, player.index, dir);
-      const transition = next ? placementTransitionRecord(player.index, dir, next) : null;
+      const transition = next ? sokobanPlayerTransition(player.index, dir, next) : null;
       event.players.push({
         kind: 'player',
         id: player.id,
@@ -9014,6 +9077,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
       dir: plan.dir,
       path: sokobanAnimationPath(plan),
       steps: cloneSokobanTransitions(plan.steps),
+      orientationBefore: plan.orientationBefore,
       fromZ: Number.isInteger(plan.fromZ) ? plan.fromZ : undefined,
       z: Number.isInteger(plan.z) ? plan.z : undefined
     };
@@ -9708,7 +9772,7 @@ function wrappedViewProfile(preset = selectedPreset()) {
 
 function wrappedViewIsActive(preset = selectedPreset()) {
   const profile = wrappedViewProfile(preset);
-  return !!profile && wrappedViewPreferences[profile.preferenceKey] === 'wrapped';
+  return !!profile && !lightViewIsAvailable(preset) && wrappedViewPreferences[profile.preferenceKey] === 'wrapped';
 }
 
 function wrappedHexCutoutMode(state, wrappedCover) {
@@ -9733,10 +9797,11 @@ function wrappedFideChessPuzzleTrayOverlayActive(state = game, preset = state &&
   // Wrapped charts have no clickable boundary markers.  The final Hex/Nash
   // arrows are deliberately context-only, so they do not restore this affordance.
 function glueHoverInteractionAvailable(preset = (game ? game.preset : selectedPreset())) {
-  return matchPresentationState() === 'playing' && !wrappedViewIsActive(preset);
+  return matchPresentationState() === 'playing' && !boardViewHasCamera(preset);
 }
 
 function wrappedViewCamera(profile = wrappedViewProfile()) {
+  if (lightViewIsActive()) return lightViewState().camera;
   const preferenceKey = profile && profile.preferenceKey;
   if (!preferenceKey) return { scale: 1, x: 0, y: 0 };
   if (!wrappedViewCameras.has(preferenceKey)) {
@@ -9745,30 +9810,202 @@ function wrappedViewCamera(profile = wrappedViewProfile()) {
   return wrappedViewCameras.get(preferenceKey);
 }
 
+function normalizeLightViewMode(value) {
+  return ['light-distinct', 'light-seamless'].includes(value) ? value : 'usual';
+}
+
+function lightViewIsAvailable(preset = game?.preset || selectedPreset()) {
+  return !!LightView && isSokobanGame(game) && latticeForPreset(preset).shape === 'square' && !!preset?.gluedEdges?.length;
+}
+
+function lightViewIsSelected(preset = game?.preset || selectedPreset()) {
+  return lightViewIsAvailable(preset) && lightViewPreference !== 'usual';
+}
+
+function lightViewIsActive(preset = game?.preset || selectedPreset()) {
+  return lightEnabled && lightViewIsSelected(preset);
+}
+
+function toggleLight() {
+  if (!lightViewIsSelected()) return;
+  if (zoomHintTimer !== null) { clearTimeout(zoomHintTimer); zoomHintTimer = null; }
+  finishLightPlacement(false, false, false);
+  clearWrappedViewGestures();
+  lightEnabled = !lightEnabled;
+  syncWrappedViewUi();
+  render();
+  refs.canvas?.focus();
+}
+
+function defaultBoardViewScale() {
+  return lightViewIsActive() ? 1 : WRAPPED_VIEW_DEFAULT_SCALE;
+}
+
+function syncResetViewUi() {
+  if (!refs.resetView) return;
+  const camera = boardViewHasCamera() ? wrappedViewCamera() : null;
+  refs.resetView.hidden = !camera || (Math.abs(camera.scale-defaultBoardViewScale()) < 1e-8
+    && Math.abs(camera.x) < 1e-8 && Math.abs(camera.y) < 1e-8);
+}
+
+function resetBoardView() {
+  if (!boardViewHasCamera()) return;
+  Object.assign(wrappedViewCamera(), {scale:defaultBoardViewScale(),x:0,y:0});
+  render();
+  refs.canvas?.focus();
+}
+
+function boardViewHasCamera(preset) {
+  return lightViewIsActive(preset) || wrappedViewIsActive(preset);
+}
+
+function lightViewState(preset = game.preset) {
+  const key = JSON.stringify([preset.id,preset.rows,preset.cols,preset.gluedEdges]);
+  if (!lightViews.has(key)) {
+    const doors = LightView.buildDoors(preset, {glueFirstArrowReversed, glueSecondArrowReversed});
+    const initial = normalizeSokobanSetup(preset, initialRemovedSet(preset)).players[0]?.index ?? game.players[0]?.index ?? 0;
+    const point = LightView.clampLight(preset, doors, game.removed, {x:initial%preset.cols+.5,y:Math.floor(initial/preset.cols)+.5});
+    lightViews.set(key, {doors, point, camera:{scale:1,x:0,y:0}, seen:false, regions:null, cacheKey:''});
+  }
+  const state=lightViews.get(key);
+  if (state.point && game.removed.has(Math.floor(state.point.y)*preset.cols+Math.floor(state.point.x))) {
+    state.point=LightView.clampLight(preset,state.doors,game.removed,state.point);
+  }
+  return state;
+}
+
+function lightPlacementAvailable() {
+  return lightViewIsActive() && !playerSetupSession && !playerMenuOpen && !fullscreenSettingsOpen && matchPresentationState()==='playing' && canAcceptDirectionalMove();
+}
+
+function syncLightPlacementUi() {
+  syncResetViewUi();
+  if (refs.toggleLight) {
+    refs.toggleLight.hidden = !lightViewIsSelected();
+    refs.toggleLight.setAttribute('aria-pressed', String(lightViewIsActive()));
+  }
+  if (!LightView || !refs.placeLight) return;
+  const available = lightPlacementAvailable();
+  if (!available && !lightPlacement && refs.placeLight.hidden) return;
+  if (lightPlacement && (!available || lightPlacement.state !== lightViewState())) finishLightPlacement(false, false, false);
+  if (available) {
+    const state = lightViewState();
+    if (!state.seen) {
+      state.seen = true;
+      lightPlacement = {state, original:state.point, pointerId:null};
+    }
+  }
+  refs.placeLight.hidden = !available;
+  refs.placeLight.setAttribute('aria-pressed', String(!!lightPlacement));
+  syncFullscreenActionText();
+  syncCanvasCursor();
+}
+
+function toggleLightPlacement() {
+  if (cancelLightPlacement()) return;
+  if (!lightPlacementAvailable()) return;
+  const state = lightViewState();
+  lightPlacement = {state, original:state.point, pointerId:null};
+  syncLightPlacementUi();
+  refs.canvas?.focus();
+  render();
+}
+
+function finishLightPlacement(commit, focus = true, redraw = true) {
+  if (!lightPlacement) return false;
+  const placement = lightPlacement;
+  lightPlacement = null;
+  if (!commit) placement.state.point = placement.original;
+  if (placement.pointerId != null) {
+    suppressUpcomingCanvasClick();
+    releaseSwipePointer(placement.pointerId);
+  }
+  if (refs.placeLight) refs.placeLight.setAttribute('aria-pressed', 'false');
+  syncFullscreenActionText();
+  syncCanvasCursor();
+  if (focus) refs.canvas?.focus();
+  if (redraw) render();
+  return true;
+}
+
+function cancelLightPlacement(focus = true) {
+  return finishLightPlacement(false, focus);
+}
+
+function resetLightPreviewForPinch() {
+  if (!lightPlacement) return;
+  lightPlacement.state.point = lightPlacement.original;
+  lightPlacement.pointerId = null;
+  render();
+}
+
+function lightUnitPoint(displayPoint) {
+  const p = wrappedDisplayWorldPoint(displayPoint);
+  return {x:(p.x-(geometry.lightOffsetX||0)-geometry.margin)/geometry.size,y:(p.y-(geometry.lightOffsetY||0)-geometry.margin)/geometry.size};
+}
+
+function updateLightPointer(event) {
+  lightPlacement.state.point = LightView.clampLight(game.preset, lightPlacement.state.doors, game.removed, lightUnitPoint(canvasDisplayPointFromEvent(event)));
+  suppressUpcomingCanvasClick();
+  if (event.preventDefault) event.preventDefault();
+  render();
+}
+
+function beginLightPointer(event) {
+  if (!lightPlacement || lightPlacement.pointerId != null) return false;
+  lightPlacement.pointerId = event.pointerId;
+  lightConsumedPointer = event.pointerId;
+  captureSwipePointer(event.pointerId);
+  updateLightPointer(event);
+  return true;
+}
+
 function syncWrappedViewUi() {
   const profile = wrappedViewProfile();
-  const available = !!profile;
-  const value = available ? wrappedViewPreferences[profile.preferenceKey] : 'usual';
-  if (refs.boundaryGlueWrappedViewRow) refs.boundaryGlueWrappedViewRow.hidden = !available;
+  const lightAvailable = lightViewIsAvailable();
+  const available = !!profile || lightAvailable;
+  const value = lightAvailable ? lightViewPreference : profile ? wrappedViewPreferences[profile.preferenceKey] : 'usual';
+  if (refs.boundaryGlueWrappedViewRow) refs.boundaryGlueWrappedViewRow.hidden = !profile;
   if (refs.fullscreenWrappedViewRow) refs.fullscreenWrappedViewRow.hidden = !available;
-  [refs.boundaryGlueWrappedViewMode, refs.fullscreenWrappedViewMode].forEach((control) => {
-    if (!control) return;
-    control.disabled = !available;
-    control.value = value;
-  });
+  const control = refs.fullscreenWrappedViewMode;
+  if (control && LightView && refs.placeLight && control.options) {
+    const options = lightAvailable
+      ? [['usual','wrapped.usual','usual'],['light-distinct','lightView.distinct','light: dim copies'],['light-seamless','lightView.seamless','light: identical copies']]
+      : [['usual','wrapped.usual','usual'],['wrapped','wrapped.wrapped','wrapped']];
+    if (Array.from(control.options).map(option=>option.value).join('|') !== options.map(option=>option[0]).join('|')) {
+      control.replaceChildren(...options.map(([value,key,fallback])=>{
+        const option=document.createElement('option');
+        option.value=value; option.dataset.i18n=key; option.textContent=tk(key,fallback);
+        return option;
+      }));
+    }
+  }
+  if (control) { control.disabled = !available; control.value = value; }
+  if (refs.boundaryGlueWrappedViewMode) {
+    refs.boundaryGlueWrappedViewMode.disabled = !profile;
+    refs.boundaryGlueWrappedViewMode.value = profile ? wrappedViewPreferences[profile.preferenceKey] : 'usual';
+  }
   if (refs.canvas && refs.canvas.classList) {
-    refs.canvas.classList.toggle('wrapped-universal-cover', available && value === 'wrapped');
+    refs.canvas.classList.toggle('wrapped-universal-cover', boardViewHasCamera());
     refs.canvas.classList.toggle('is-panning', !!wrappedPanGesture);
   }
+  syncLightPlacementUi();
 }
 
 function handleWrappedViewModeChange(event) {
+  if (zoomHintTimer !== null) { clearTimeout(zoomHintTimer); zoomHintTimer = null; }
+  cancelLightPlacement(false);
   clearWrappedViewGestures();
   const profile = wrappedViewProfile();
-  if (!profile) return;
-  const next = event && event.target && event.target.value === 'wrapped' ? 'wrapped' : 'usual';
-  wrappedViewPreferences = { ...wrappedViewPreferences, [profile.preferenceKey]: next };
-  persistWrappedViewPreferences();
+  if (lightViewIsAvailable() && event.target === refs.fullscreenWrappedViewMode) {
+    lightViewPreference = normalizeLightViewMode(event.target.value);
+    if (lightViewPreference !== 'usual') lightEnabled = true;
+    try { fullscreenSettingsStorage()?.setItem(LIGHT_VIEW_STORAGE_KEY, lightViewPreference); } catch (_error) {}
+  } else if (profile) {
+    const next = event && event.target && event.target.value === 'wrapped' ? 'wrapped' : 'usual';
+    wrappedViewPreferences = { ...wrappedViewPreferences, [profile.preferenceKey]: next };
+    persistWrappedViewPreferences();
+  }
   syncWrappedViewUi();
   syncDebugModeUi();
   render();
@@ -10031,10 +10268,12 @@ function setFullscreenSettingsPanel(panel) {
 }
 
 function openFullscreenSettings(panel = null, trigger = null) {
+  cancelLightPlacement(false);
   clearWrappedViewGestures();
   if (!refs.fullscreenSettingsOverlay) return;
   fullscreenSettingsReturnFocus = trigger || (typeof document !== 'undefined' ? document.activeElement : null);
   fullscreenSettingsOpen = true;
+  syncLightPlacementUi();
   if (playerShellEnabled) cancelLocalAiWork();
   refs.fullscreenSettingsOverlay.hidden = false;
   if (refs.fullscreenSettingsOpen) refs.fullscreenSettingsOpen.setAttribute('aria-expanded', 'true');
@@ -10066,6 +10305,7 @@ function closeFullscreenSettings(options = {}) {
   if (calculatorInputSession) calculatorInputSession.refresh();
   if (!wasOpen || options.restoreFocus === false) {
     fullscreenSettingsReturnFocus = null;
+    syncLightPlacementUi();
     return;
   }
   const returnFocus = fullscreenSettingsReturnFocus && fullscreenSettingsReturnFocus.isConnected !== false
@@ -10073,6 +10313,7 @@ function closeFullscreenSettings(options = {}) {
   : (currentFullscreenElement() ? refs.fullscreenSettingsOpen : refs.canvas);
   fullscreenSettingsReturnFocus = null;
   if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+  syncLightPlacementUi();
 }
 
 function handleFullscreenSettingsBackdrop(event) {
@@ -10180,11 +10421,21 @@ function syncFullscreenActionText() {
       : tk('fullscreen.restart', 'Restart')
       );
   }
+  if (refs.lightPlacementHint) {
+    const key = zoomHintTimer !== null ? 'lightView.zoomHint' : lightPlacement ? 'lightView.hint' : 'player.sokobanMoveHelp';
+    const text = zoomHintTimer !== null ? tk('lightView.zoomHint', 'Hold Ctrl and scroll to zoom.')
+      : lightPlacement ? tk('lightView.hint', 'Tap or drag on the board to place the light.') : tk('player.sokobanMoveHelp', 'Use the arrows or swipe the board.');
+    if (refs.lightPlacementHint.dataset.i18n !== key) refs.lightPlacementHint.dataset.i18n = key;
+    if (refs.lightPlacementHint.textContent !== text) refs.lightPlacementHint.textContent = text;
+  }
   if (refs.fullscreenActionStatus) {
-    refs.fullscreenActionStatus.textContent = fullscreenRestartPending
+    const showLightHint = lightPlacement && !refs.lightPlacementHint;
+    const statusText = showLightHint ? tk('lightView.hint', 'Tap or drag on the board to place the light.') : fullscreenRestartPending
     ? tk('common.restartQuestion', 'Restart this game?')
-    : '';
-    refs.fullscreenActionStatus.hidden = !fullscreenRestartPending;
+    : zoomHintTimer !== null ? tk('lightView.zoomHint', 'Hold Ctrl and scroll to zoom.') : '';
+    if (refs.fullscreenActionStatus.dataset) refs.fullscreenActionStatus.dataset.zoomHint = String(zoomHintTimer !== null && !fullscreenRestartPending && !showLightHint);
+    if (refs.fullscreenActionStatus.textContent !== statusText) refs.fullscreenActionStatus.textContent = statusText;
+    refs.fullscreenActionStatus.hidden = !fullscreenRestartPending && !showLightHint && (zoomHintTimer === null || (lightViewIsActive() && refs.lightPlacementHint));
   }
 }
 
@@ -10202,6 +10453,7 @@ function clearFullscreenRestartConfirmTimer() {
 }
 
 function undoFromFullscreenAction() {
+  cancelLightPlacement();
   if (!undoStack.length) {
     syncControls();
     return;
@@ -10211,6 +10463,7 @@ function undoFromFullscreenAction() {
 }
 
 function redoFromFullscreenAction() {
+  cancelLightPlacement();
   if (!redoStack.length) {
     syncControls();
     return;
@@ -10224,6 +10477,7 @@ function exitFromFullscreenAction() {
 }
 
 function restartFromFullscreenAction() {
+  cancelLightPlacement();
   if (!game) {
     syncControls();
     return;
@@ -11215,6 +11469,8 @@ function syncCanvasCursor() {
   if (!refs.canvas || !refs.canvas.style) return;
   if (matchPresentationState() === 'finished') {
     refs.canvas.style.cursor = '';
+  } else if (lightPlacement) {
+    refs.canvas.style.cursor = 'crosshair';
   } else if (isBilliardsGame(game)) {
     refs.canvas.style.cursor = game.phase === 'moving' || game.phase === 'gameover' ? 'default' : 'crosshair';
   } else if (fideChessDrag) {
@@ -12089,6 +12345,11 @@ function toggleConnectFourHole(target) {
 
 function tileFromCanvasEvent(event) {
   const displayPoint = canvasDisplayPointFromEvent(event);
+  if (lightViewIsActive()) {
+    if (!displayPoint) return null;
+    const hit = LightView.regionAt(lightRegions || [], lightUnitPoint(displayPoint));
+    return hit ? tileFromCanvasPoint({x:geometry.margin+hit.point.x*geometry.size,y:geometry.margin+hit.point.y*geometry.size}) : null;
+  }
   if (wrappedViewIsActive()) return wrappedTileFromDisplayPoint(displayPoint);
   const point = canvasPointFromEvent(event);
   return tileFromCanvasPoint(point);
@@ -12433,6 +12694,7 @@ function restoreHistorySnapshot(snapshot, status, info) {
 }
 
 function undoPreviousStep(options = {}) {
+  cancelLightPlacement();
   if (matchPresentationState() === 'finishing' && !options.onlineApproved) return;
   if (onlineIsInRoom() && !options.onlineApproved) {
     requestOnlineHistoryChange('undo');
@@ -12480,6 +12742,7 @@ function undoPreviousStep(options = {}) {
 }
 
 function redoPreviousUndo(options = {}) {
+  cancelLightPlacement();
   if (matchPresentationState() === 'finishing' && !options.onlineApproved) return;
   if (onlineIsInRoom() && !options.onlineApproved) {
     requestOnlineHistoryChange('redo');
@@ -13548,7 +13811,8 @@ function cloneLastMove(value) {
     return {
       id: actor.id,
       index: actor.index,
-      ...rowCol(actor.index, cols)
+      ...rowCol(actor.index, cols),
+      ...(!boxOrientationIsIdentity(actor.orientation) ? {orientation:cloneBoxOrientation(actor.orientation)} : {})
     };
   }
 
@@ -14666,6 +14930,11 @@ function normalizeStatusSokobanActors(entries, preset, removed, label, blockers 
     if (usedIds.has(id)) throw new Error(`status Sokoban ${label} id ${id} is duplicated`);
     usedIds.add(id);
     const actor = { id, index: tileIndex };
+    if (label === 'player') {
+      const o = normalizeBoxOrientation(entry && entry.orientation);
+      if (Math.abs(o.a*o.a+o.b*o.b-1)<1e-6 && Math.abs(o.c*o.c+o.d*o.d-1)<1e-6
+        && Math.abs(o.a*o.c+o.b*o.d)<1e-6 && !boxOrientationIsIdentity(o)) actor.orientation = o;
+    }
     if (options.allowZ && Number.isInteger(explicitZ)) actor.z = explicitZ;
     return actor;
   });
@@ -15522,8 +15791,9 @@ function displayPointToGeometryPoint(point, geom) {
 }
 
 function render() {
-  if ((wrappedTouchPointers.size && (wrappedTouchGame !== game || !wrappedViewIsActive()))
-    || (wrappedPanGesture && (wrappedPanGesture.game !== game || !wrappedViewIsActive()))) clearWrappedViewGestures();
+  const lightRenderStart = lightRenderTimes && now();
+  if ((wrappedTouchPointers.size && (wrappedTouchGame !== game || !boardViewHasCamera()))
+    || (wrappedPanGesture && (wrappedPanGesture.game !== game || !boardViewHasCamera()))) clearWrappedViewGestures();
     if (!refs.canvas || !refs.ctx) return;
   settleMatchPresentation(matchPresentationState());
   if (placementReachAssistData && (!placementReachInteractionAvailable() || placementReachAssistState !== game)) clearPlacementReachAssist();
@@ -15535,6 +15805,8 @@ function render() {
     syncCanvasCursor();
   }
   const wrappedCover = wrappedViewIsActive(preset);
+  const lightCover = lightViewIsActive(preset);
+  syncLightPlacementUi();
   const removed = game ? game.removed : initialRemovedSet(preset);
   const deviceDpr = Math.max((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, 1);
   const dpr = wrappedRenderPixelRatio(
@@ -15557,6 +15829,7 @@ function render() {
     // The cover copies use the board's native horizontal and vertical deck transformations.
     // A presentation-only Connect Four rotation would otherwise rotate those transformations too.
   applyDisplayRotationToGeometry(geometry, wrappedCover ? 0 : connectFourDisplayRotationAngle());
+  if (lightCover) expandLightViewport(geometry, sizing, deviceDpr);
   const logicalWidth = geometry.width;
   const logicalHeight = geometry.height;
   refs.canvas.style.aspectRatio = `${logicalWidth} / ${logicalHeight}`;
@@ -15579,6 +15852,7 @@ function render() {
   geometry.backingScaleX = renderMetrics.backingScaleX;
   geometry.backingScaleY = renderMetrics.backingScaleY;
   geometry.devicePixelRatio = deviceDpr;
+  if (lightCover) { clampLightCamera(); syncResetViewUi(); }
   refs.ctx.setTransform(renderMetrics.backingScaleX, 0, 0, renderMetrics.backingScaleY, 0, 0);
   refs.ctx.imageSmoothingEnabled = true;
   if ('imageSmoothingQuality' in refs.ctx) refs.ctx.imageSmoothingQuality = 'high';
@@ -15594,7 +15868,7 @@ function render() {
   ctx.fillStyle = explosionMode ? '#fff0ee' : '#fffdf8';
   ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
-  function drawFundamentalBoard(copy = null) {
+  function drawFundamentalBoard(copy = null, ctx = refs.ctx) {
     ctx.save();
     applyGeometryDisplayTransform(ctx, geometry);
     const sharedDisplayGame = isPlacementGame(game) || isBilliardsGame(game);
@@ -15611,7 +15885,8 @@ function render() {
         if (hexCutoutChart && removed.has(index)) return;
         if (cell) {
           drawTile(ctx, geometry, cell.row, cell.col, visualBlocked.has(index), explosionMode, displayStyle, {
-            markRemoved: visualRemoved.has(index)
+            markRemoved: visualRemoved.has(index),
+            lightCover
           });
         }
       });
@@ -15628,8 +15903,8 @@ function render() {
     // In the universal cover these edges are physically adjacent on the canvas,
     // so the ordinary glued-boundary arrows are drawn only in the final
     // fundamental-chart context overlay, above every repeated card.
-    if (!wrappedCover) drawGlueEdges(ctx, geometry, preset, hoveredGlue);
-    if (!wrappedCover && shouldShowBoardCoordinates()) drawBoardCoordinates(ctx, geometry, preset, removed, vertexDisplay);
+    if (!wrappedCover && !lightCover) drawGlueEdges(ctx, geometry, preset, hoveredGlue);
+    if (!wrappedCover && !lightCover && shouldShowBoardCoordinates()) drawBoardCoordinates(ctx, geometry, preset, removed, vertexDisplay);
     if (isLianliankanGame(game)) {
       drawLianliankanGame(ctx, geometry, game);
     } else if (isBilliardsGame(game) && Billiards) {
@@ -15695,10 +15970,17 @@ function render() {
         drawWrappedUniversalCover(ctx, logicalWidth, logicalHeight, drawFundamentalBombTopLayer);
         drawWrappedUniversalCover(ctx, logicalWidth, logicalHeight, drawWrappedBombFeedbackLayer);
       }
+    } else if (lightCover) {
+      drawLightCover(ctx, logicalWidth, logicalHeight, drawFundamentalBoard);
     } else {
       drawFundamentalBoard();
     }
-    drawCanvasFeedbackOverlays(ctx, geometry, { skipBombDetonations: wrappedCover });
+    if (lightCover) {
+      ctx.save(); applyLightCamera(ctx);
+      drawCanvasFeedbackOverlays(ctx, geometry);
+      drawLightIcon(ctx,lightViewState().point);
+      ctx.restore();
+    } else drawCanvasFeedbackOverlays(ctx, geometry, { skipBombDetonations: wrappedCover });
     if (wrappedFideChessPuzzleTrayOverlayActive(game, preset)) {
       drawFideChessPuzzleWaitingTray(ctx, geometry, game);
     }
@@ -15717,6 +15999,7 @@ function render() {
     syncStats();
     requestFullscreenActionPlacement();
     syncBilliardsCueGuidanceAnimation();
+    if (lightRenderTimes && lightCover) lightRenderTimes.push(now() - lightRenderStart);
 
     function drawFundamentalBombTopLayer() {
       ctx.save();
@@ -15732,6 +16015,232 @@ function render() {
       drawWrappedBombFeedbackOverlays(ctx, geometry);
       ctx.restore();
     }
+  }
+
+  function expandLightViewport(geom, sizing, dpr) {
+    if (!sizing.immersive || !sizing.displayHeight) return;
+    const fit = fitCanvasDisplaySize(geom.width, geom.height, sizing.displayWidth, sizing.displayHeight);
+    const scaleX = Math.max(1, Math.floor(fit.width))/geom.width;
+    const scaleY = Math.max(1, Math.floor(fit.height))/geom.height;
+    geom.lightBoardWidth = geom.width;
+    geom.lightBoardHeight = geom.height;
+    geom.width = sizing.displayWidth/scaleX;
+    geom.height = sizing.displayHeight/scaleY;
+    geom.lightOffsetX = Math.round((geom.width-geom.lightBoardWidth)*scaleX*dpr/2)/(scaleX*dpr);
+    geom.lightOffsetY = Math.round((geom.height-geom.lightBoardHeight)*scaleY*dpr/2)/(scaleY*dpr);
+    sizing.lightExpanded = true;
+  }
+
+  function clampLightCamera() {
+    const camera = lightViewState().camera;
+    const clampAxis = (offset, viewport, start, length) => {
+      const first = viewport/2+camera.scale*(start-viewport/2);
+      const last = first+camera.scale*length;
+      const overlap = .71*Math.min(last-first,viewport);
+      return Math.max(overlap-last,Math.min(viewport-overlap-first,offset));
+    };
+    camera.x = clampAxis(camera.x,geometry.width,(geometry.lightOffsetX||0)+geometry.margin,geometry.cols*geometry.size);
+    camera.y = clampAxis(camera.y,geometry.height,(geometry.lightOffsetY||0)+geometry.margin,geometry.rows*geometry.size);
+  }
+
+  function applyLightCamera(ctx) {
+    const camera=lightViewState().camera;
+    ctx.translate(geometry.width/2+camera.x,geometry.height/2+camera.y);
+    ctx.scale(camera.scale,camera.scale);
+    ctx.translate(-geometry.width/2+(geometry.lightOffsetX||0),-geometry.height/2+(geometry.lightOffsetY||0));
+  }
+
+  const LIGHT_BULB_PATH = 'M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2Z';
+  let lightBulbPath = null;
+  function drawLightIcon(ctx, point) {
+    if (!point) return;
+    ctx.save();
+    ctx.translate(geometry.margin+point.x*geometry.size,geometry.margin+point.y*geometry.size);
+    ctx.scale(geometry.size/36,geometry.size/36);
+    ctx.translate(-12,-12);
+    ctx.lineJoin='round';
+    ctx.lineCap='round';
+    if (!lightBulbPath && typeof Path2D === 'function') lightBulbPath = new Path2D(LIGHT_BULB_PATH);
+    const path = lightBulbPath;
+    if (!path) {
+      ctx.beginPath();
+      ctx.moveTo(9,18); ctx.lineTo(15,18);
+      ctx.moveTo(10,21); ctx.lineTo(14,21);
+      ctx.moveTo(8,14);
+      ctx.arc(12,9.528,6,2.3005,.8411,false);
+      ctx.bezierCurveTo(15,15,15,16,15,16);
+      ctx.lineTo(9,16);
+      ctx.bezierCurveTo(9,16,9,15,8,14);
+      ctx.closePath();
+    }
+    ctx.fillStyle=lightPlacement?'#fff08a':'#ffce55';
+    ctx.strokeStyle=lightPlacement?'#ffeb9a':'#fffdf8';
+    ctx.lineWidth=lightPlacement?5:3.8;
+    if (path) { ctx.stroke(path); ctx.fill(path); } else { ctx.stroke(); ctx.fill(); }
+    ctx.strokeStyle='#65441c';
+    ctx.lineWidth=1.6;
+    if (path) ctx.stroke(path); else ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawLightCover(ctx,width,height,drawFundamentalBoard) {
+    const state=lightViewState();
+    if (!state.point) return;
+    const camera=state.camera;
+    const viewportWidth=width, viewportHeight=height;
+    const min=lightUnitPoint({x:0,y:0}), max=lightUnitPoint({x:width,y:height});
+    width=geometry.lightBoardWidth||width;
+    height=geometry.lightBoardHeight||height;
+    const pixelsPerUnit=geometry.size*camera.scale*geometry.cssScale;
+    const key=[state.point.x,state.point.y,min.x,min.y,max.x,max.y,pixelsPerUnit].join(',');
+    if (state.cacheKey!==key) {
+      state.cacheKey=key;
+      state.regions=LightView.buildRegions(state.doors,state.point,{minX:min.x,minY:min.y,maxX:max.x,maxY:max.y},{pixelsPerUnit});
+      const groups=new Map();
+      for (const region of state.regions) {
+        const key=region.T.join(',');
+        if (!groups.has(key)) groups.set(key,{T:region.T,depth:region.depth,polygons:[],minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity});
+        const group=groups.get(key);
+        group.polygons.push(region.polygon);
+        const inverse=LightView.inverse(region.T);
+        for (const point of region.polygon) {
+          const local=LightView.apply(inverse,point);
+          group.minX=Math.min(group.minX,local.x); group.maxX=Math.max(group.maxX,local.x);
+          group.minY=Math.min(group.minY,local.y); group.maxY=Math.max(group.maxY,local.y);
+        }
+      }
+      state.groups=groups;
+      state.boundaries=LightView.buildBoundaries(state.doors,state.point,state.regions,pixelsPerUnit);
+    }
+    lightRegions=state.regions;
+    if (!lightTextures) lightTextures=Array.from({length:2},()=>document.createElement('canvas'));
+    const resolution=Math.min(4096/width,4096/height,Math.max(1,geometry.backingScaleX*camera.scale,geometry.backingScaleY*camera.scale));
+    const [board,dimmed]=lightTextures;
+    const distinct=lightViewPreference==='light-distinct';
+    for (const texture of distinct ? lightTextures : [board]) {
+      resizeCanvasBacking(texture,Math.ceil(width*resolution),Math.ceil(height*resolution));
+      const c=texture.getContext('2d');
+      c.setTransform(texture.width/width,0,0,texture.height/height,0,0);
+      c.clearRect(0,0,width,height);
+    }
+    const boardCtx=board.getContext('2d');
+    boardCtx.fillStyle='#fffdf8'; boardCtx.fillRect(0,0,width,height);
+    drawFundamentalBoard(null,boardCtx);
+    if (distinct) {
+      const dimCtx=dimmed.getContext('2d');
+      dimCtx.filter='saturate(0.55) brightness(0.86)';
+      dimCtx.drawImage(board,0,0,width,height);
+      dimCtx.filter='none';
+    }
+    ctx.clearRect(0,0,viewportWidth,viewportHeight);
+    ctx.save();
+    // Adjacent antialiased clip edges contribute complementary coverage.
+    // Add their premultiplied samples onto transparency, then fill uncovered
+    // pixels (including capped sectors) behind the completed partition.
+    ctx.globalCompositeOperation='lighter';
+    applyLightCamera(ctx);
+    ctx.translate(geometry.margin,geometry.margin);
+    ctx.scale(geometry.size,geometry.size);
+    for (const {T,depth,polygons,minX,minY,maxX,maxY} of state.groups.values()) {
+      ctx.save();
+      ctx.beginPath();
+      for (const polygon of polygons) {
+        polygon.forEach((p,i)=> i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y));
+        ctx.closePath();
+      }
+      ctx.clip();
+      const identity=T.every((v,i)=>v===LightView.IDENTITY[i]);
+      const pad=2/Math.max(.1,geometry.backingScaleX*camera.scale);
+      const x0=minX*geometry.size+geometry.margin-pad;
+      const x1=maxX*geometry.size+geometry.margin+pad;
+      const y0=minY*geometry.size+geometry.margin-pad;
+      const y1=maxY*geometry.size+geometry.margin+pad;
+      ctx.transform(...T);
+      ctx.translate(-geometry.margin/geometry.size,-geometry.margin/geometry.size);
+      ctx.scale(1/geometry.size,1/geometry.size);
+      const brightness=distinct&&!identity?[1,.90,.74,.60,.48][Math.min(4,depth)]:1;
+      ctx.globalAlpha=brightness;
+      ctx.fillStyle=distinct&&!identity?'#dbdad7':'#fffdf8';
+      // Split the texture and the surrounding fill on whole device pixels.
+      // A fractional edge would leave a pale line around a dimmed copy.
+      const matrix=ctx.getTransform?.();
+      const snap=(limit,scale,offset)=>{
+        if(!matrix||!scale) return [0,limit];
+        const a=offset, b=offset+limit*scale;
+        return (scale>0?[Math.ceil(a),Math.floor(b)]:[Math.floor(a),Math.ceil(b)]).map(v=>(v-offset)/scale);
+      };
+      const upright=!matrix||Math.abs(matrix.a)>Math.abs(matrix.b);
+      const [l,r]=snap(width,matrix&&(upright?matrix.a:matrix.b),matrix&&(upright?matrix.e:matrix.f));
+      const [t,b]=snap(height,matrix&&(upright?matrix.d:matrix.c),matrix&&(upright?matrix.f:matrix.e));
+      if(x0<l) ctx.fillRect(x0,y0,l-x0,y1-y0);
+      if(x1>r) ctx.fillRect(r,y0,x1-r,y1-y0);
+      const left=Math.max(l,x0), right=Math.min(r,x1);
+      if(right>left) {
+        if(y0<t) ctx.fillRect(left,y0,right-left,t-y0);
+        if(y1>b) ctx.fillRect(left,b,right-left,y1-b);
+      }
+      const texture=distinct&&!identity?dimmed:board;
+      const tx=texture.width/width, ty=texture.height/height;
+      ctx.drawImage(texture,l*tx,t*ty,(r-l)*tx,(b-t)*ty,l,t,r-l,b-t);
+      if (brightness<1) {
+        ctx.globalAlpha=1;
+        ctx.fillStyle='rgba(0,0,0,'+(1-brightness)+')';
+        ctx.fillRect(x0,y0,x1-x0,y1-y0);
+      }
+      ctx.restore();
+    }
+    // Independent canvas clips can round their fractional coverage down on
+    // both sides of an oblique edge. Back only the residual transparency
+    // with the corresponding copy's background, before painting any lines.
+    ctx.globalCompositeOperation='destination-over';
+    ctx.lineWidth=2/Math.max(.1,geometry.backingScaleX*camera.scale*geometry.size);
+    ctx.lineJoin='round';
+    for (const {depth,polygons} of state.groups.values()) {
+      const brightness=distinct&&depth?[1,.90,.74,.60,.48][Math.min(4,depth)]:1;
+      const background=distinct&&depth?[219,218,215]:[255,253,248];
+      ctx.strokeStyle='rgb('+background.map(value=>Math.round(value*brightness)).join(',')+')';
+      ctx.beginPath();
+      for (const polygon of polygons) {
+        polygon.forEach((point,index)=>index?ctx.lineTo(point.x,point.y):ctx.moveTo(point.x,point.y));
+        ctx.closePath();
+      }
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation='source-over';
+    const lineGroups=new Map();
+    function collect(lines, glue) {
+      for (const line of lines) {
+        const level=distinct?Math.min(line.depth,3):0;
+        const color=glue?glueColor(game.preset.gluedEdges[line.pair]):'#1a1612';
+        const key=[glue,level,color].join('|');
+        if (!lineGroups.has(key)) lineGroups.set(key,{glue,level,color,lines:[]});
+        lineGroups.get(key).lines.push(line);
+      }
+    }
+    collect(state.boundaries.radial,false);
+    if (distinct) collect(state.boundaries.glue,true);
+    ctx.lineJoin='round';
+    ctx.lineCap='butt';
+    for (const {glue,level,color,lines} of lineGroups.values()) {
+      ctx.beginPath();
+      for (const {a,b} of lines) {ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);}
+      const lineWidth=distinct?(level===0?(glue?3:1.6):(glue?1.7:1)):1.25;
+      if (distinct && level===0) {
+        ctx.strokeStyle='#fffdf8';
+        ctx.lineWidth=(lineWidth+2)/pixelsPerUnit;
+        ctx.stroke();
+      }
+      ctx.strokeStyle=color;
+      ctx.globalAlpha=distinct?[1,.6,.4,.25][level]:.75;
+      ctx.lineWidth=lineWidth/pixelsPerUnit;
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.save();
+    ctx.globalCompositeOperation='destination-over';
+    ctx.fillStyle='#fffdf8';
+    ctx.fillRect(0,0,viewportWidth,viewportHeight);
+    ctx.restore();
   }
 
   function drawWrappedUniversalCover(ctx, width, height, drawFundamentalBoard) {
@@ -16343,7 +16852,7 @@ function render() {
   }
 
   function panWrappedViewByClientDelta(clientDx, clientDy) {
-    if (!wrappedViewIsActive() || !refs.canvas || !geometry) return false;
+    if (!boardViewHasCamera() || !refs.canvas || !geometry) return false;
     const rect = refs.canvas.getBoundingClientRect ? refs.canvas.getBoundingClientRect() : null;
     const width = rect && rect.width ? rect.width : geometry.width;
     const height = rect && rect.height ? rect.height : geometry.height;
@@ -16355,7 +16864,7 @@ function render() {
   }
 
   function zoomWrappedViewAtClientPoint(clientX, clientY, scale) {
-    if (!wrappedViewIsActive() || !geometry || !refs.canvas) return false;
+    if (!boardViewHasCamera() || !geometry || !refs.canvas) return false;
     const rect = refs.canvas.getBoundingClientRect ? refs.canvas.getBoundingClientRect() : null;
     const width = rect && rect.width ? rect.width : geometry.width;
     const height = rect && rect.height ? rect.height : geometry.height;
@@ -16601,7 +17110,7 @@ function render() {
       refs.canvas.style.removeProperty('--canvas-display-height');
       return;
     }
-    const display = fitCanvasDisplaySize(logicalWidth, logicalHeight, sizing.displayWidth, sizing.displayHeight);
+    const display = sizing.lightExpanded ? {width:sizing.displayWidth,height:sizing.displayHeight} : fitCanvasDisplaySize(logicalWidth, logicalHeight, sizing.displayWidth, sizing.displayHeight);
     refs.canvas.style.setProperty('--canvas-display-width', `${Math.max(1, Math.floor(display.width))}px`);
     refs.canvas.style.setProperty('--canvas-display-height', `${Math.max(1, Math.floor(display.height))}px`);
     if (sizing.fullscreenBox && refs.canvasWrap) {
@@ -16827,7 +17336,7 @@ function render() {
     const cell = geom.cells[indexOf(row, col, geom.cols)];
     const billiardsTable = !removed && !explosionMode && displayStyle === 'billiards-table';
     // Slight overlap removes anti-aliased seams, including where two cover copies meet.
-    const tileRadiusScale = wrappedViewIsActive() ? 1.0015 : (billiardsTable ? 1.0015 : 0.96);
+    const tileRadiusScale = wrappedViewIsActive() || options.lightCover ? 1.0015 : (billiardsTable ? 1.0015 : 0.96);
     const points = tilePoints(cell.x, cell.y, geom.radius * tileRadiusScale, geom.lattice);
     ctx.beginPath();
     points.forEach((point, pointIndex) => {
@@ -17484,8 +17993,9 @@ function render() {
     (displayState.boxes || []).forEach((box) => drawSokobanBox(ctx, geom, box.index, objectScale, {
       underwater: sokobanBoxZ(state, box) === SOKOBAN_UNDERWATER_Z
     }));
-    (displayState.players || []).forEach((player) => drawSokobanPlayer(ctx, geom, player.index));
+    (displayState.players || []).forEach((player) => drawSokobanPlayer(ctx, geom, player.index, player.orientation));
     drawSokobanAnimationOverlays(ctx, geom, state, animation, objectScale);
+    return ctx;
   }
 
   function activeSokobanAnimationEvent() {
@@ -17992,12 +18502,21 @@ function render() {
     ctx.stroke();
   }
 
-  function drawSokobanPlayer(ctx, geom, index) {
-    drawSokobanPlayerAtPoint(ctx, geom, placementPiecePoint(geom, index));
+  function drawSokobanPlayer(ctx, geom, index, orientation) {
+    drawSokobanPlayerAtPoint(ctx, geom, placementPiecePoint(geom, index), orientation);
   }
 
-  function drawSokobanPlayerAtPoint(ctx, geom, point) {
+  function drawSokobanPlayerAtPoint(ctx, geom, point, orientation) {
     if (!point) return;
+    if (!boxOrientationIsIdentity(orientation)) {
+      const o = normalizeBoxOrientation(orientation);
+      ctx.save();
+      ctx.translate(point.x,point.y);
+      ctx.transform(o.a,o.b,o.c,o.d,0,0);
+      drawSokobanPlayerAtPoint(ctx,geom,{x:0,y:0});
+      ctx.restore();
+      return;
+    }
     const r = geom.radius;
     const headY = point.y - r * 0.38;
     ctx.save();
@@ -18113,16 +18632,25 @@ function render() {
       transitions: item.steps
     }, rawProgress);
     if (!frame) return;
+    let orientation = item.orientationBefore;
+    if (item.kind === 'player') {
+      orientation = orientation || game.players.find(player=>player.id===item.id)?.orientation;
+      const steps = item.steps || [];
+      const index = Math.min(steps.length-1,Math.floor(Math.max(0,Math.min(1,rawProgress))*steps.length));
+      for (let i=0;i<index;i++) orientation = boxOrientationAcrossTransition(orientation,steps[i],game.preset);
+      item = {...item,orientation};
+    }
     if (frame.kind === 'glued') {
       drawGluedSokobanPiece(ctx, geom, frame.transition, frame.progress, item, objectScale);
       return;
     }
-    if (frame.point) drawSokobanPieceAtPoint(ctx, geom, item.kind, frame.point, objectScale);
+    if (frame.point) drawSokobanPieceAtPoint(ctx, geom, item.kind, frame.point, objectScale, orientation);
   }
 
   function drawSokobanBouncePiece(ctx, geom, item, rawProgress, objectScale) {
     const point = placementPiecePoint(geom, item.from);
     if (!point) return;
+    if (item.kind === 'player') item = {...item,orientation:game.players.find(player=>player.id===item.id)?.orientation};
     const impact = Math.sin(Math.max(0, Math.min(1, rawProgress || 0)) * Math.PI) * 0.34;
     const transition = item.transition;
     if (transition && transition.glued && transition.edge) {
@@ -18139,7 +18667,7 @@ function render() {
     drawSokobanPieceAtPoint(ctx, geom, item.kind, {
       x: point.x + vector.x * impact,
       y: point.y + vector.y * impact
-    }, objectScale);
+    }, objectScale,item.orientation);
   }
 
   function drawGluedSokobanPiece(ctx, geom, transition, progress, item, objectScale) {
@@ -18157,7 +18685,7 @@ function render() {
       y: to.y - incoming.y * (1 - progress)
     };
     drawSokobanPieceClippedToTile(ctx, geom, transition.from, exitPoint, item, objectScale);
-    drawSokobanPieceClippedToTile(ctx, geom, transition.to, entryPoint, item, objectScale);
+    drawSokobanPieceClippedToTile(ctx, geom, transition.to, entryPoint, item.kind==='player' ? {...item,orientation:boxOrientationAcrossTransition(item.orientation,transition,game.preset)} : item, objectScale);
     drawGlueFlash(ctx, geom, { edge: transition.edge }, progress);
   }
 
@@ -18166,12 +18694,12 @@ function render() {
     if (!cell) return;
     ctx.save();
     clipToTile(ctx, geom, cell, geom.radius * 0.96);
-    drawSokobanPieceAtPoint(ctx, geom, item.kind, point, objectScale);
+    drawSokobanPieceAtPoint(ctx, geom, item.kind, point, objectScale,item.orientation);
     ctx.restore();
   }
 
-  function drawSokobanPieceAtPoint(ctx, geom, kind, point, objectScale) {
-    if (kind === 'player') drawSokobanPlayerAtPoint(ctx, geom, point);
+  function drawSokobanPieceAtPoint(ctx, geom, kind, point, objectScale, orientation) {
+    if (kind === 'player') drawSokobanPlayerAtPoint(ctx, geom, point, orientation);
     else if (kind === 'energyBridge') drawSokobanEnergyBridgeAtPoint(ctx, geom, point, objectScale);
     else drawSokobanBoxAtPoint(ctx, geom, point, objectScale);
   }
@@ -22486,7 +23014,7 @@ function render() {
   }
 
   function drawGlueFlash(ctx, geom, event, progress) {
-    if (!event.edge) return;
+    if (!event.edge || lightViewIsActive()) return;
     const alpha = Math.sin(progress * Math.PI);
     if (alpha <= 0) return;
     const segment = edgeSegmentFromIndex(geom, event.edge.index, event.edge.dir);
@@ -24866,7 +25394,7 @@ function initializeFideChessOpening(state) {
     if (!next || sokobanPlayerTileBlocked(state, next.index)) return null;
     const object = actor.canPush ? sokobanMovementObjectAt(context, next.index, SOKOBAN_SURFACE_Z) : null;
     if (!object) {
-      const transition = placementTransitionRecord(player.index, actor.dir, next);
+      const transition = sokobanPlayerTransition(player.index, actor.dir, next);
       return sokobanStepProposal({
         actor,
         blockedMessage: 'player blocked',
@@ -24894,7 +25422,7 @@ function initializeFideChessOpening(state) {
       return sokobanBlockedStepProposal('box blocked');
     }
     const boxTransition = placementTransitionRecord(box.index, playerNext.dir, boxNext);
-    const playerTransition = placementTransitionRecord(player.index, actor.dir, playerNext);
+    const playerTransition = sokobanPlayerTransition(player.index, actor.dir, playerNext);
     const playerStays = sokobanTileNeedsContinuation(state, player.index) || sokobanTileNeedsContinuation(state, box.index);
     return sokobanStepProposal({
       actor,
@@ -24922,7 +25450,7 @@ function initializeFideChessOpening(state) {
       return sokobanBlockedStepProposal('energy bridge blocked');
     }
     const bridgeTransition = placementTransitionRecord(bridgeIndex, playerNext.dir, bridgeNext);
-    const playerTransition = placementTransitionRecord(player.index, actor.dir, playerNext);
+    const playerTransition = sokobanPlayerTransition(player.index, actor.dir, playerNext);
     const playerStays = sokobanTileNeedsContinuation(state, player.index) || sokobanTileNeedsContinuation(state, bridgeIndex);
     return sokobanStepProposal({
       actor,
@@ -24943,7 +25471,7 @@ function initializeFideChessOpening(state) {
       ignorePlayerId: player.id
     });
     if (!translation.ok) return sokobanBlockedStepProposal('energy beam blocked', translation.blockers);
-    const playerTransition = placementTransitionRecord(player.index, actor.dir, playerNext);
+    const playerTransition = sokobanPlayerTransition(player.index, actor.dir, playerNext);
     const playerStays = sokobanTileNeedsContinuation(state, player.index)
     || translation.group.some((item) => sokobanBeamObjectOnIce(state, item));
     const beamItems = translation.steps.map((step) => sokobanStepBeam(step.sourceBeam.id, step.sourceBeam, step));
@@ -25021,6 +25549,12 @@ function initializeFideChessOpening(state) {
 
   function sokobanTileNeedsContinuation(state, index) {
     return !!(state.ice instanceof Set && state.ice.has(index));
+  }
+
+  function sokobanPlayerTransition(index, dir, next) {
+    const transition = placementTransitionRecord(index,dir,next);
+    if (next.transport) transition.transport = {...next.transport};
+    return transition;
   }
 
   function sokobanStepPiece(kind, id, transition, options = {}) {
@@ -25373,6 +25907,7 @@ function initializeFideChessOpening(state) {
           path: [],
           steps: []
         };
+        if (!plan.steps.length && item.orientationBefore) plan.orientationBefore = cloneBoxOrientation(item.orientationBefore);
         plan.to = item.to;
         plan.path.push(item.to);
         if (item.transition) plan.steps.push(clonePlacementTransition(item.transition));
@@ -30356,7 +30891,17 @@ function applySokobanStepEvent(targetState, event) {
   if (!isSokobanGame(targetState) || !event) return;
   (event.players || []).forEach((item) => {
     const player = (targetState.players || []).find((entry) => entry.id === item.id);
-    if (player && Number.isInteger(item.to)) player.index = item.to;
+    if (player && Number.isInteger(item.to)) {
+      if (targetState.preset.gluedEdges?.length) {
+        item.orientationBefore = cloneBoxOrientation(player.orientation);
+        const steps = item.steps?.length ? item.steps : [item.transition];
+        const orientation = steps.reduce((before, transition) =>
+          boxOrientationAcrossTransition(before, transition, targetState.preset), item.orientationBefore);
+        if (boxOrientationIsIdentity(orientation)) delete player.orientation;
+        else player.orientation = orientation;
+      }
+      player.index = item.to;
+    }
   });
   (event.boxes || []).forEach((item) => {
     const box = (targetState.boxes || []).find((entry) => entry.id === item.id);
@@ -30833,7 +31378,7 @@ function cloneGameState(source) {
       newBoxIds: new Set(),
       nextBoxId: source.nextBoxId || 1,
       score: 0,
-      players: (source.players || []).map((player) => ({ id: player.id, index: player.index })),
+      players: (source.players || []).map((player) => ({ id: player.id, index: player.index, ...(!boxOrientationIsIdentity(player.orientation) ? {orientation:cloneBoxOrientation(player.orientation)} : {}) })),
       nextPlayerId: source.nextPlayerId || 1,
       targets: new Set(source.targets || []),
       walls: new Set(source.walls || []),
@@ -34941,6 +35486,7 @@ const api = {
       if (onlineIsInRoom() || !presetCatalogReady || selectionLoading || playerMoveIsPending()) return false;
       if (!orderedCatalogGameModes().includes(mode)) return false;
       if (presetId && !presetListForMode(mode).some(preset => preset.id === presetId)) return false;
+      cancelLightPlacement(false);
       cancelPlayerSetup();
       playerSetupSession = capturePlayerSetupSession();
       try {
@@ -35004,7 +35550,9 @@ const api = {
       canvas.getContext('2d').drawImage(refs.canvas, 0, 0);
     },
     setMenuOpen(open) {
+      if (open) cancelLightPlacement(false);
       playerMenuOpen = !!open;
+      syncLightPlacementUi();
       clearKeyboardState();
       if (open) cancelLocalAiWork();
       else syncLocalAiAfterStableTurn();
@@ -35030,7 +35578,7 @@ const api = {
         moves: game.moves || 0, targets: game.targets.size,
         covered: [...game.targets].filter(index => cargo.has(index)).length,
         bridges: sokobanBridgeEntries(game).length > 0,
-        glued: !!game.preset.gluedEdges?.length,
+        glued: !!game.preset.gluedEdges?.length && !lightViewIsActive(),
         canUndo: undoStack.length > 0
       };
     },
@@ -35039,6 +35587,7 @@ const api = {
     replayPresentation() { if (!game || !['gameover', 'complete'].includes(game.phase)) return false; if (onlineIsInRoom()) { handleCanvasStartBeginClick(); return true; } return resetCurrentGameFromShortcut(); },
     fit() { setCanvasDisplayMode('fit-viewport'); },
     fullscreen() { toggleCanvasFullscreen(); },
+    cancelLightPlacement() { return cancelLightPlacement(); },
     settings() {
       if (calculatorInputSession) calculatorInputSession.open();
       else openFullscreenSettings();
@@ -35329,6 +35878,13 @@ const api = {
     fullscreenSettingsStorageKey: FULLSCREEN_SETTINGS_STORAGE_KEY,
     fullscreenSettingsDefaults: { ...FULLSCREEN_SETTINGS_DEFAULTS },
     wrappedViewStorageKey: WRAPPED_VIEW_STORAGE_KEY,
+    startLightRenderTiming() { lightRenderTimes = []; },
+    stopLightRenderTiming() { const times=lightRenderTimes; lightRenderTimes=null; return times; },
+    getLightView() { return lightViewIsActive() ? {point:lightViewState().point, camera:lightViewState().camera, placing:!!lightPlacement, regions:lightRegions} : null; },
+    getBoardViewCamera() { return boardViewHasCamera() ? {...wrappedViewCamera()} : null; },
+    getLightBoundaries() { return lightViewIsActive() ? lightViewState().boundaries : null; },
+    getHistoryLengths() { return {undo:undoStack.length,redo:redoStack.length}; },
+    glueFirstArrowReversed, glueSecondArrowReversed, glueColor,
     wrappedViewDefaultScale: WRAPPED_VIEW_DEFAULT_SCALE,
     hexCoverOffsetRange: {
       min: HEX_COVER_OFFSET_MIN,

@@ -128,7 +128,12 @@ body.ramified-player.design-study {
 .design-study :is(#player-display .card-body,#player-stats .card-body,.online-play-panel) { display:block; }
 .design-study #player-action-controls #fullscreen-billiards-spin { position:static; width:100%; max-height:none; padding:0; box-shadow:none; background:var(--surface); color:var(--text); backdrop-filter:none; }
 .design-study #player-action-controls > :is(#billiards-spin-row,#billiards-cue-speed-row,#billiards-elevation-row,#billiards-cue-profile-row,#billiards-tip-profile-row) { display:none; }
-.design-study :is(#boundary-glue-wrapped-view-row,#fullscreen-wrapped-view-row) { display:none; }
+.design-study #boundary-glue-wrapped-view-row,
+.design-study #fullscreen-wrapped-view-row[hidden],
+.design-study #fullscreen-place-light[hidden] { display:none; }
+.design-study :is(#fullscreen-toggle-light,#fullscreen-place-light)[aria-pressed=true] { background:#e9dfbe; color:#614715; }
+.design-study #fullscreen-action-status[data-zoom-hint=true] { position:absolute; top:100%; left:0; pointer-events:none; }
+.design-study #canvas-wrap:has(#fullscreen-action-status[data-zoom-hint=true]) #player-action-controls { max-height:max(0px,calc(var(--player-frame-height) - 164 * var(--study-px,.1041667cqw))); }
 .design-study #canvas-start-overlay { position:absolute; inset:7cqh var(--inset) auto; z-index:12; background:none; pointer-events:none; }
 .design-study #canvas-start-overlay .canvas-start-sheet { width:100%; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--gap); padding:1cqw; border:1px solid var(--border); border-radius:0; box-shadow:none; background:var(--surface); pointer-events:auto; }
 .design-study #canvas-start-overlay .canvas-start-title { font-size:var(--ui); }
@@ -270,6 +275,7 @@ body.ramified-player.design-study {
  body.ramified-player.design-study { --bg:#12181D; --surface:#1A2229; --text:#E6EAE6; --muted:#9AA5AB; --border:#2E3A43; --accent:#54B9AC; --accent2:#54B9AC; --accent-ink:#0B1513; --tint:#1F3A38; }
 }
 @media (max-width:600px), (max-aspect-ratio:3/4) {
+ .design-study #player-toolbar:has(#fullscreen-toggle-light:not([hidden])) { --player-icon-size:10cqw; }
  .design-study .mosaic-layout { width:min(100vw,calc(100dvh * 9 / 16)); aspect-ratio:9/16; --study-px:.25cqw; --ui:4.5cqw; --small:3.8cqw; --gap:3cqw; --inset:4cqw; --control:12.5cqw; }
  .design-study #canvas-wrap { padding:13cqh 2cqw 19cqh; }
  .design-study h2,.design-study .player-menu-header h1,.design-study .fullscreen-settings-title { font-size:6cqw; }

@@ -4950,6 +4950,15 @@ function createHeadlessDomHarness(options = {}) {
     makeElement('online-turn-feedback-duration-value'),
     makeElement('online-turn-feedback-preview')
   ].forEach((element) => elements.set(element.id, element));
+  if (options.lightView) {
+    for (const id of ['fullscreen-place-light','fullscreen-toggle-light','fullscreen-reset-view','fullscreen-action-status','fullscreen-wrapped-view-row','fullscreen-settings-overlay','fullscreen-settings-close']) {
+      elements.set(id, makeElement(id, { hidden: true }));
+    }
+    elements.set('fullscreen-wrapped-view-mode', makeElement('fullscreen-wrapped-view-mode', {
+      tagName: 'SELECT',
+      replaceChildren(...children) { this.children = []; this.options = []; children.forEach(child => this.appendChild(child)); }
+    }));
+  }
   moveButtons.forEach((button) => elements.set(button.id, button));
   mode2048Controls.forEach((control) => elements.set(control.id, control));
   modeGomokuControls.forEach((control) => elements.set(control.id, control));
@@ -4996,7 +5005,7 @@ function createHeadlessDomHarness(options = {}) {
         return elements.get(id) || null;
       },
       createElement(tagName) {
-        return makeElement('', { tagName: String(tagName || '').toUpperCase() });
+        return makeElement('', { tagName: String(tagName || '').toUpperCase(), ...(tagName === 'canvas' && options.lightView ? {getContext: () => ctx} : {}) });
       },
       createTextNode(text) {
         return makeElement('', { tagName: '#text', textContent: String(text || '') });
@@ -5018,6 +5027,7 @@ function createHeadlessDomHarness(options = {}) {
     },
     window: {
       devicePixelRatio: 1,
+      RamifiedLightView: options.lightView ? require('./ramified_minigames_light_view.js') : undefined,
       TopologicalHex: require('./hex_homology_game.js'),
       TopologicalBilliardsNative: require('./billiards/topological_billiards_native.js'),
       Lianliankan: require('../archive/lianliankan/lianliankan_engine.js'),

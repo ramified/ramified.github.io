@@ -4,8 +4,127 @@ const vm = require('vm');
 const progressApi = require('./ramified_minigames_sokoban_progress.js');
 const { createHeadlessDomHarness } = require('./ramified_minigames_setup_test.js');
 const catalog = require('../presets/ramified_minigames/presets.js');
+const Light = require('./ramified_minigames_light_view');
 const levels = catalog.presets.filter(p => p.gameTypes.includes('Sokoban'));
 const ids = levels.map(p => p.id);
+
+const unitOrientation={a:1,b:0,c:0,d:1};
+const orientation=player=>player.orientation||unitOrientation;
+const matrix=player=>{const {a,b,c,d}=orientation(player);return [a,b,c,d,0,0];};
+function nearMatrix(a,b) {
+  a.forEach((value,i)=>assert(Math.abs(value-b[i])<1e-7,`${a} != ${b}`));
+}
+
+async function testOrientations(h,engine) {
+  let seed=20261220, crossings=0, rotations=0, mirrors=0;
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);
+  const positionKey=state=>JSON.stringify([state.players.map(p=>p.index),state.boxes.map(b=>[b.index,b.z]),state.moves,state.pushes,state.winner]);
+  const checkMove=(state,dir)=>{
+    const result=engine.moveSokobanPlayers(state,dir);
+    const unoriented=engine.cloneGameState(state);
+    unoriented.players.forEach(p=>delete p.orientation);
+    assert.equal(positionKey(result.state),positionKey(engine.moveSokobanPlayers(unoriented,dir).state));
+    const poses=new Map(state.players.map(p=>[p.id,matrix(p)]));
+    for (const event of result.events||[]) for (const item of event.players) {
+      const t=item.transition, before=poses.get(item.id);
+      nearMatrix(matrix({orientation:item.orientationBefore}),before);
+      if (!t.glued) continue;
+      crossings++;
+      let M;
+      if (state.preset.lattice==='square') {
+        const doors=Light.buildDoors(state.preset,engine.__test);
+        M=doors.find(d=>(d.edge.row-1)*state.preset.cols+d.edge.col-1===t.from&&d.edge.dir===t.outDir).M.slice();
+        M[4]=M[5]=0;
+      } else {
+        const {sourceDir,destinationDir,sourceArrowReversed,destinationArrowReversed}=t.transport;
+        const normal=d=>({x:Math.cos(d*Math.PI/3),y:Math.sin(d*Math.PI/3)});
+        const n=normal(sourceDir),m=normal(destinationDir);
+        const tangent=(v,reversed)=>({x:-v.y*(reversed?-1:1),y:v.x*(reversed?-1:1)});
+        const a=tangent(n,sourceArrowReversed),b=tangent(m,destinationArrowReversed);
+        M=[a.x*b.x-n.x*m.x,a.y*b.x-n.y*m.x,a.x*b.y-n.x*m.y,a.y*b.y-n.y*m.y,0,0];
+      }
+      if (M[0]*M[3]-M[1]*M[2]<0) mirrors++;
+      else if (Math.abs(M[1])>.1) rotations++;
+      const after=Light.compose(Light.inverse(M),before);
+      nearMatrix(Light.compose(M,after),before);
+      poses.set(item.id,after);
+    }
+    for (const p of result.state.players) nearMatrix(matrix(p),poses.get(p.id));
+    return result;
+  };
+  for (const id of ids) {
+    await engine.player.beginSetup('sokoban',{presetId:id});
+    let state=engine.__test.getGame();
+    if (!state.preset.gluedEdges.length) continue;
+    engine.player.commitSetup({sokobanLevelId:id});
+    state=engine.__test.getGame();
+    const sides=state.preset.lattice==='square'?4:6;
+    for (let i=0;i<200;i++) state=checkMove(state,Math.floor(random()*sides)).state;
+  }
+  // Standalone mirrored square and rotated hexagonal seam fixtures.
+  for (const lattice of ['square','hexagonal']) {
+    const hex=lattice==='hexagonal';
+    const preset=engine.normalizePresetPayload({
+      id:'orientation-'+lattice, label:'Orientation', gameTypes:['Sokoban'],lattice,rows:4,cols:4,
+      gluedEdges:[{group:0,first:{row:2,col:1,dir:hex?3:2},second:{row:1,col:3,dir:hex?4:3},
+        firstArrowReversed:false,secondArrowReversed:hex}],
+      sokoban:{players:[{row:2,col:1}],boxes:[{row:4,col:3}],targets:[{row:4,col:4}]}
+    });
+    let state=engine.beginSokobanGame(preset);
+    const result=checkMove(state,hex?3:2);
+    assert(result.changed); assert(result.state.players[0].orientation);
+  }
+  assert(crossings>0&&rotations>0&&mirrors>0);
+  // Isolate the topology of the cube from ice and cargo, then search a
+  // short corner loop using actual player moves.
+  await engine.player.beginSetup('sokoban',{presetId:'curling-on-cube'});
+  engine.player.commitSetup({sokobanLevelId:'curling-on-cube'});
+  const cube=engine.cloneGameState(engine.__test.getGame());
+  cube.ice.clear();
+  let loop;
+  for (let index=0;index<cube.preset.rows*cube.preset.cols&&!loop;index++) {
+    if (cube.removed.has(index)||cube.boxes.some(b=>b.index===index)) continue;
+    const start=engine.cloneGameState(cube);
+    start.players[0].index=index;
+    const queue=[{state:start,dirs:[]}];
+    while(queue.length&&!loop) {
+      const {state,dirs}=queue.shift();
+      if(dirs.length&&state.players[0].index===index&&Math.abs(orientation(state.players[0]).b)>.999
+        &&Math.abs(orientation(state.players[0]).b+orientation(state.players[0]).c)<1e-8) {
+        loop={start,state,dirs};break;
+      }
+      if(dirs.length>=4)continue;
+      for(let dir=0;dir<4;dir++) {
+        const result=engine.moveSokobanPlayers(state,dir);
+        if(result.changed&&!result.pushes)queue.push({state:result.state,dirs:[...dirs,dir]});
+      }
+    }
+  }
+  assert(loop,'cube corner holonomy');
+  engine.__test.setGame(loop.start);
+  engine.player.setMenuOpen(false);
+  const keys=['ArrowRight','ArrowDown','ArrowLeft','ArrowUp'];
+  const hit=key=>{h.documentListeners.keydown({key,code:key,preventDefault(){}});h.advanceTimers(5000);};
+  for(const dir of loop.dirs)hit(keys[dir]);
+  nearMatrix(matrix(engine.__test.getGame().players[0]),matrix(loop.state.players[0]));
+  const beforeUndo=matrix(engine.__test.getGame().players[0]);
+  hit('KeyZ');hit('KeyY');
+  nearMatrix(matrix(engine.__test.getGame().players[0]),beforeUndo);
+  const saved=JSON.parse(JSON.stringify(engine.player.snapshot()));
+  assert(saved.payload.players[0].orientation);
+  const imported=engine.gameStateFromDebugImportPayload(saved.payload).state;
+  nearMatrix(matrix(imported.players[0]),beforeUndo);
+  await engine.player.restore(saved);
+  nearMatrix(matrix(engine.__test.getGame().players[0]),beforeUndo);
+  for (const invalid of [undefined,{a:1,b:0,c:3,d:1},{a:0,b:0,c:0,d:0}]) {
+    const legacy=JSON.parse(JSON.stringify(saved.payload));
+    legacy.players[0].orientation=invalid;
+    nearMatrix(matrix(engine.gameStateFromDebugImportPayload(legacy).state.players[0]),matrix({}));
+  }
+  hit('KeyR');
+  nearMatrix(matrix(engine.__test.getGame().players[0]),matrix({}));
+  console.log(`Sokoban orientations: ${crossings} seam crossings, ${rotations} rotations, ${mirrors} mirrors, cube loop ${loop.dirs.join(',')}, history and import passed`);
+}
 
 async function run() {
   assert.deepStrictEqual(ids, ['classic-fans', 'pedestrian', 'classic-fans-glue', 'ice-test', 'curling-on-cube', 'easy-energy-bridge', 'energy-test', 'cross', 'expand', 'orbox-b', 'orbox-b-glued', 'loop', 'curling', 'remote-rotate', 'remote-control', 'islands', 'expand2', 'expand3', 'bridges-blocking']);
@@ -46,6 +165,7 @@ async function run() {
     assert.strictEqual(player.commitSetup({ sokobanLevelId: id }), true, id + ': start');
     assert.strictEqual(player.state().sokobanLevelId, id);
   }
+  await testOrientations(h,engine);
   await player.beginSetup('sokoban', { presetId: ids[0] }); player.commitSetup({ sokobanLevelId: ids[0] });
   let state = engine.__test.getGame();
   for (const dir of 'EWSSNWWENN') state = engine.moveSokobanPlayers(state, engine.DIRS[dir]).state;
