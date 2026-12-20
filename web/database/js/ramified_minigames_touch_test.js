@@ -46,6 +46,8 @@ const refs = {canvas: {
 }};
 function boardViewHasCamera() {return active;}
 function resetLightPreviewForPinch() {}
+function finishLightReturn() {}
+function lightViewIsActive() {return false;}
 function wrappedViewCamera() {return camera;}
 function render() {}
 function syncWrappedViewUi() {}

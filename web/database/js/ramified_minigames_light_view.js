@@ -280,7 +280,7 @@
         if (Math.max(...spread)-Math.min(...spread)>=ANGLE_NOISE) for (let i=0;i<polygon.length;i++) {
           const a=subtract(polygon[i],light), b=subtract(polygon[(i+1)%polygon.length],light);
           const ra=Math.hypot(a.x,a.y), rb=Math.hypot(b.x,b.y);
-          if (Math.abs(cross(a,b))>EPS*Math.max(1,ra*rb) || dot(a,b)<-EPS) continue;
+          if (Math.abs(cross(a,b))>EPS*Math.max(EPS,ra*rb) || dot(a,b)<-EPS) continue;
           const far=ra>rb?a:b, length=Math.max(ra,rb);
           if (length<EPS) continue;
           const dir={x:far.x/length,y:far.y/length};
@@ -310,7 +310,7 @@
         seams.get(seamKey).intervals.push({lo:Math.min(start,end),hi:Math.max(start,end),depth});
       }
     }
-    const radial=mode==='glue'?[]:radialBoundaries(doors,edges,depths,light,MIN_SECTOR_PIXELS/(reach*pixelsPerUnit),MIN_SECTOR_PIXELS/pixelsPerUnit);
+    const radial=mode==='glue'||crossingBoards.has(doors)&&!crossingBoards.get(doors).branches.length?[]:radialBoundaries(doors,edges,depths,light,MIN_SECTOR_PIXELS/(reach*pixelsPerUnit),MIN_SECTOR_PIXELS/pixelsPerUnit);
     const glue=[];
     for (const {horizontal,fixed,pair,intervals} of seams.values()) {
       const merged=mergeIntervals(intervals,active=>active.length?Math.min(...active.map(i=>i.depth)):null);
@@ -321,6 +321,7 @@
   }
 
   function lightCircle(doors,light,reach) {
+    if (crossingBoards.has(doors) && !crossingBoards.get(doors).branches.length) return {radius:Infinity,corners:[]};
     // At a nearly aligned grid corner, the partition can report a tiny
     // spurious radial edge (including on a torus). Check that its two rays
     // really disagree beyond the corner and cannot be joined across a door.
@@ -328,27 +329,39 @@
       const angle=Math.atan2(point.y-light.y,point.x-light.x);
       const radius=distance*1.001;
       const sample=offset=>({x:light.x+radius*Math.cos(angle+offset),y:light.y+radius*Math.sin(angle+offset)});
-      const a=sample(-ANGLE_NOISE),b=sample(ANGLE_NOISE);
-      const left=traceLight(doors,light,a),right=traceLight(doors,light,b);
-      if (!left || !right || left.T.join(',')===right.T.join(',')) return false;
-      const joins=(from,to,p,q)=>doors.some(door=>{
-        if (compose(from.T,door.M).join(',')!==to.T.join(',')) return false;
-        const u=apply(from.T,door.a),v=apply(from.T,door.b),d=subtract(q,p),e=subtract(v,u);
-        const den=cross(d,e);
-        if (Math.abs(den)<EPS*EPS) return false;
-        const t=cross(subtract(u,p),e)/den,s=cross(subtract(u,p),d)/den;
-        return t>=-EPS&&t<=1+EPS&&s>=-EPS&&s<=1+EPS;
+      return [ANGLE_NOISE,1e-6,1e-7,1e-8].some(offset=>{
+        const a=sample(-offset),b=sample(offset);
+        const left=traceLight(doors,light,a),right=traceLight(doors,light,b);
+        if (!left || !right || left.T.join(',')===right.T.join(',')) return false;
+        const joins=(from,to,p,q)=>doors.some(door=>{
+          if (compose(from.T,door.M).join(',')!==to.T.join(',')) return false;
+          const u=apply(from.T,door.a),v=apply(from.T,door.b),d=subtract(q,p),e=subtract(v,u);
+          const den=cross(d,e);
+          if (Math.abs(den)<EPS*EPS) return false;
+          const t=cross(subtract(u,p),e)/den,s=cross(subtract(u,p),d)/den;
+          return t>=-EPS&&t<=1+EPS&&s>=-EPS&&s<=1+EPS;
+        });
+        return !joins(left,right,a,b)&&!joins(right,left,b,a);
       });
-      return !joins(left,right,a,b)&&!joins(right,left,b,a);
     }
     for (let half=2;;half*=2) {
       const bounds={minX:light.x-half,minY:light.y-half,maxX:light.x+half,maxY:light.y+half};
       const regions=buildRegions(doors,light,bounds,{pixelsPerUnit:60});
       // Door endpoints are grid vertices under every integer isometry.
-      const candidates=buildBoundaries(doors,light,regions,60,'radial').radial.map(({a})=>({x:Math.round(a.x),y:Math.round(a.y),a}))
-        .filter(({x,y,a})=>Math.hypot(x-a.x,y-a.y)<=1e-3)
-        .map(({x,y})=>({point:{x,y},distance:Math.hypot(x-light.x,y-light.y)}))
-        .filter(({point,distance})=>distance<=half && divergentCorner(point,distance));
+      const transforms=new Map(regions.map(region=>[region.T.join(','),region.T]));
+      // A tiny sector beside a portal may be culled by the raster partition.
+      // Test its integer corner directly, as well as the rasterized rays.
+      const points=new Map();
+      for (const T of transforms.values()) for (const door of doors) for (const vertex of [door.a,door.b]) {
+        const point=apply(T,vertex);
+        const distance=Math.hypot(point.x-light.x,point.y-light.y);
+        if (distance<=half) points.set(key(point),{point,distance});
+      }
+      const candidates=[];
+      for (const candidate of [...points.values()].sort((a,b)=>a.distance-b.distance)) {
+        if (candidates.length && candidate.distance>candidates[0].distance+1e-3) break;
+        if (divergentCorner(candidate.point,candidate.distance)) candidates.push(candidate);
+      }
       if (candidates.length) {
         const radius=Math.min(...candidates.map(c=>c.distance));
         const corners=[];
@@ -372,37 +385,130 @@
     }
     return null;
   }
-  function closestOnDoor(door,p) {
-    const delta=subtract(door.b,door.a);
-    const t=Math.max(0,Math.min(1,dot(subtract(p,door.a),delta)));
-    return {x:door.a.x+t*delta.x,y:door.a.y+t*delta.y};
+  const WALK_EPS = 1e-10;
+  const add = (a,b) => ({x:a.x+b.x,y:a.y+b.y});
+  const sub = subtract;
+  const mul = (a,k) => ({x:a.x*k,y:a.y*k});
+  const length = a => Math.hypot(a.x,a.y);
+  const key = p => `${p.x},${p.y}`;
+  const center = cell => add(cell,{x:.5,y:.5});
+  const equal = (a,b) => a.every((v,i)=>Math.abs(v-b[i])<EPS);
+  const crossingBoards = new WeakMap();
+  function crossingBoard(preset,doors,removed) {
+    let board=crossingBoards.get(doors);
+    if (!board || board.removed!==removed && (board.removed.size!==removed.size || [...removed].some(i=>!board.removed.has(i)))) {
+      board={rows:preset.rows,cols:preset.cols,doors,removed:new Set(removed),branches:[],doorAt:new Map()};
+      for (const door of doors) board.doorAt.set(`${door.edge.col-1},${door.edge.row-1},${door.edge.dir}`,door);
+      board.branches=findBranches(board);
+      crossingBoards.set(doors,board);
+    }
+    return board;
+  }
+  function validCell(board,cell) {
+    return cell.x>=0 && cell.y>=0 && cell.x<board.cols && cell.y<board.rows && !board.removed.has(cell.y*board.cols+cell.x);
+  }
+  function incidentCells(board,p) {
+    return [Math.floor(p.x),Math.ceil(p.x)-1].flatMap(x=>[Math.floor(p.y),Math.ceil(p.y)-1].map(y=>({x,y})))
+      .filter(cell=>validCell(board,cell));
+  }
+  function createState(board,p,cell=incidentCells(board,p)[0]) {
+    if (!cell) throw new Error('Light must start on the board');
+    return {board,p:{...p},cell:{...cell},F:IDENTITY.slice()};
+  }
+
+  // Follow one short segment, consuming its remainder in each successive cell.
+  // The explicit cell disambiguates points exactly on a grid edge or vertex.
+  function step(state,delta,result) {
+    let remaining = vector(inverse(state.F),delta);
+    for (let i=0;i<16 && length(remaining)>WALK_EPS;i++) {
+      const {p,cell,board} = state;
+      const tx = remaining.x>WALK_EPS ? (cell.x+1-p.x)/remaining.x : remaining.x<-WALK_EPS ? (cell.x-p.x)/remaining.x : Infinity;
+      const ty = remaining.y>WALK_EPS ? (cell.y+1-p.y)/remaining.y : remaining.y<-WALK_EPS ? (cell.y-p.y)/remaining.y : Infinity;
+      const t = Math.min(tx,ty);
+      if (t>1+WALK_EPS) {state.p=add(p,remaining);return;}
+      const f = Math.max(0,Math.min(1,t));
+      const dir = tx<=ty ? (remaining.x>0?0:2) : (remaining.y>0?1:3);
+      const axis = dir%2 ? 'y' : 'x';
+      const hit = add(p,mul(remaining,f));
+      hit[axis] = cell[axis]+(dir<2?1:0);
+      state.p = hit;
+      remaining = mul(remaining,1-f);
+      const door = board.doorAt.get(`${key(cell)},${dir}`);
+      if (door) {
+        const before = {p:hit,F:state.F};
+        const transport = inverse(door.M);
+        state.p = apply(transport,hit);
+        state.F = compose(state.F,door.M);
+        state.cell = {x:door.destination.col-1,y:door.destination.row-1};
+        remaining = vector(transport,remaining);
+        const crossing = {door:door.id,before,after:{p:state.p,F:state.F}};
+        result.push(crossing);
+      } else {
+        const neighbor = add(cell,normals[dir]);
+        if (validCell(board,neighbor)) state.cell=neighbor;
+        else {result.blocked=true;remaining[axis]=0;}
+      }
+    }
+  }
+
+  function walk(state,target,{push=true}={}) {
+    const delta = sub(target,apply(state.F,state.p));
+    const count = Math.ceil(length(delta)/.05);
+    const result = [];
+    result.blocked=false;result.pushed=false;
+    for (let i=0;i<count;i++) {
+      const previous = apply(state.F,state.p);
+      step(state,mul(delta,1/count),result);
+      if (!push) continue;
+      for (const vertex of state.board.branches) {
+        let away = sub(state.p,vertex);
+        const distance = length(away);
+        if (distance>=LIGHT_CLEARANCE) continue;
+        if (distance<WALK_EPS) away=sub(apply(inverse(state.F),previous),vertex);
+        if (length(away)<WALK_EPS) away=sub(center(state.cell),vertex);
+        const outside = add(vertex,mul(away,(LIGHT_CLEARANCE+WALK_EPS)/length(away)));
+        step(state,vector(state.F,sub(outside,state.p)),result);
+        result.pushed=true;
+      }
+    }
+    return result;
+  }
+
+  function probeVertex(board,vertex) {
+    const cell = incidentCells(board,vertex)[0];
+    const heading = sub(center(cell),vertex);
+    const start = Math.atan2(heading.y,heading.x);
+    const point = angle=>add(vertex,{x:.02*Math.cos(angle),y:.02*Math.sin(angle)});
+    const state = createState(board,point(start),cell);
+    for (let i=1;i<=72;i++) {
+      if (walk(state,point(start+i*Math.PI/36),{push:false}).blocked) return {branched:true,F:state.F,blocked:true};
+    }
+    return {branched:!equal(state.F,IDENTITY),F:state.F,blocked:false};
+  }
+  function findBranches(board) {
+    const vertices = new Map(board.doors.flatMap(door=>[door.a,door.b]).map(p=>[key(p),p]));
+    return [...vertices.values()].filter(p=>probeVertex(board,p).branched);
+  }
+  function drawingPoint(state) {
+    const {p,cell,board} = state;
+    const onDoor=board.doors.some(door=>Math.abs((p.x-door.a.x)*door.n.x+(p.y-door.a.y)*door.n.y)<1e-8 &&
+      p.x>=Math.min(door.a.x,door.b.x)-WALK_EPS && p.x<=Math.max(door.a.x,door.b.x)+WALK_EPS &&
+      p.y>=Math.min(door.a.y,door.b.y)-WALK_EPS && p.y<=Math.max(door.a.y,door.b.y)+WALK_EPS);
+    if (!onDoor) return p;
+    const inward=sub(center(cell),p);
+    return add(p,mul(inward,1e-4/length(inward)));
   }
   function clampLight(preset,doors,removed,point) {
+    const board=crossingBoard(preset,doors,removed);
+    const branches=board.branches;
+    if (incidentCells(board,point).length &&
+        branches.every(vertex=>length(subtract(point,vertex))>=LIGHT_CLEARANCE)) return {...point};
     let nearestPoint=null, best=Infinity;
     const gap=LIGHT_CLEARANCE+EPS;
     for (let row=0;row<preset.rows;row++) for (let col=0;col<preset.cols;col++) {
       if (removed.has(row*preset.cols+col)) continue;
-      // A portal lying on a tile side insets that side. Other portals
-      // can only approach this tile at a grid corner, excluding a circular
-      // sector. Project onto the inset rectangle and consider the nearest
-      // point on each circular boundary or its intersection with a side.
-      let minX=col+EPS, maxX=col+1-EPS, minY=row+EPS, maxY=row+1-EPS;
-      const corners=[];
-      for (const door of doors) {
-        const x0=Math.min(door.a.x,door.b.x), x1=Math.max(door.a.x,door.b.x);
-        const y0=Math.min(door.a.y,door.b.y), y1=Math.max(door.a.y,door.b.y);
-        if (x0===x1 && y0===row && y1===row+1) {
-          if (x0===col) minX=col+gap;
-          if (x0===col+1) maxX=col+1-gap;
-        }
-        if (y0===y1 && x0===col && x1===col+1) {
-          if (y0===row) minY=row+gap;
-          if (y0===row+1) maxY=row+1-gap;
-        }
-        for (const p of [door.a,door.b]) {
-          if ((p.x===col||p.x===col+1)&&(p.y===row||p.y===row+1)) corners.push(p);
-        }
-      }
+      const minX=col+1e-4, maxX=col+1-1e-4, minY=row+1e-4, maxY=row+1-1e-4;
+      const corners=branches.filter(p=>(p.x===col||p.x===col+1)&&(p.y===row||p.y===row+1));
       const clamp=p=>({x:Math.max(minX,Math.min(maxX,p.x)),y:Math.max(minY,Math.min(maxY,p.y))});
       const p=clamp(point);
       const candidates=[p];
@@ -421,15 +527,34 @@
       }
       for (const candidate of candidates) {
         if (candidate.x<minX-EPS || candidate.x>maxX+EPS || candidate.y<minY-EPS || candidate.y>maxY+EPS) continue;
-        if (doors.some(door=>{
-          const delta=subtract(candidate,closestOnDoor(door,candidate));
-          return Math.hypot(delta.x,delta.y)<LIGHT_CLEARANCE;
-        })) continue;
+        if (corners.some(corner=>length(subtract(candidate,corner))<LIGHT_CLEARANCE)) continue;
         const distance=Math.hypot(candidate.x-point.x,candidate.y-point.y);
         if (distance<best) { best=distance; nearestPoint=candidate; }
       }
     }
     return nearestPoint;
   }
-  return {buildDoors,traceLight,buildRegions,buildBoundaries,lightCircle,regionAt,clampLight,apply,inverse,compose,IDENTITY,MAX_DEPTH,MAX_REGIONS,MIN_SECTOR_PIXELS,LIGHT_CLEARANCE};
+  // The trace must lead to the same chart, even when two copies overlap.
+  function visibleCopy(doors,light,T,point,visible) {
+    const target=apply(T,point);
+    if (!visible(target)) return false;
+    const hit=traceLight(doors,light,target);
+    return !!hit && equal(hit.T,T) && length(sub(hit.point,point))<EPS;
+  }
+  function selectControlled(doors,light,regions,point,visible,previous=null) {
+    const candidates=[IDENTITY,...new Map(regions.map(region=>[region.T.join(','),region.T])).values()];
+    const valid=candidates.filter(T=>visibleCopy(doors,light,T,point,visible));
+    if (!previous && valid.some(T=>equal(T,IDENTITY))) return IDENTITY;
+    const rotationMatches=T=>previous && T.slice(0,4).every((v,i)=>v===previous[i]);
+    valid.sort((a,b)=>Number(!!rotationMatches(b))-Number(!!rotationMatches(a)) ||
+      length(sub(apply(a,point),light))-length(sub(apply(b,point),light)));
+    return valid[0]||null;
+  }
+  function returnFrame(F,p,t) {
+    const angle=Math.atan2(F[1],F[0])*(1-t);
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const target=add(mul(apply(F,p),1-t),mul(p,t));
+    return [c,s,-s,c,target.x-c*p.x+s*p.y,target.y-s*p.x-c*p.y];
+  }
+  return {crossingBoard,createState,walk,probeVertex,drawingPoint,validCell,visibleCopy,selectControlled,returnFrame,equal,vector,buildDoors,traceLight,buildRegions,buildBoundaries,lightCircle,regionAt,clampLight,apply,inverse,compose,IDENTITY,MAX_DEPTH,MAX_REGIONS,MIN_SECTOR_PIXELS,LIGHT_CLEARANCE};
 });

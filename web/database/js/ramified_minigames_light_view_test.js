@@ -15,6 +15,7 @@ const fixed = {rows:4,cols:4,gluedEdges:[
   pair(edge(3,1,'W'),edge(1,3,'N')),pair(edge(4,1,'W'),edge(1,4,'N'))
 ]};
 let seed=20261220;
+let rotationSelectionCases=0;
 const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);
 const circleReferences={
   'classic-fans-glue':[.71,.71,1.58,2.55], cross:[Infinity,Infinity,Infinity,Infinity],
@@ -43,15 +44,159 @@ function verifyCircle(doors,light,{radius,corners}) {
   if (!Number.isFinite(radius)) { assert.equal(corners.length,0); return; }
   const point=(angle,r)=>({x:light.x+r*Math.cos(angle),y:light.y+r*Math.sin(angle)});
   const check=(a,b)=>continuous(doors,a,b,Light.traceLight(doors,light,a),Light.traceLight(doors,light,b));
+  // Near a seam, one angular sample may cross several ordinary chart edges.
+  const continuousArc=(a,b,r,depth=0)=>check(point(a,r),point(b,r)) ||
+    depth<12 && continuousArc(a,(a+b)/2,r,depth+1) && continuousArc((a+b)/2,b,r,depth+1);
   const count=4096;
   for(let i=0;i<count;i++) {
     const angle=Math.PI*2*i/count;
-    assert(check(point(angle,.999*radius),point(angle+Math.PI*2/count,.999*radius)),`discontinuity inside R=${radius} at ${angle}`);
+    assert(continuousArc(angle,angle+Math.PI*2/count,.999*radius),`discontinuity inside R=${radius} at ${angle}`);
   }
   assert(corners.length);
   for(const corner of corners) {
     const angle=Math.atan2(corner.y-light.y,corner.x-light.x);
-    assert(!check(point(angle-1e-6,1.001*radius),point(angle+1e-6,1.001*radius)),`continuous beyond corner ${JSON.stringify(corner)}`);
+    assert([1e-5,1e-6,1e-7,1e-8].some(offset=>!check(point(angle-offset,1.001*radius),point(angle+offset,1.001*radius))),`continuous beyond corner ${JSON.stringify(corner)}`);
+  }
+}
+function sampleCrossing(board,crossing) {
+  const {apply,inverse,traceLight}=Light;
+  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  const {before,after} = crossing;
+  const door=board.doors[crossing.door];
+  const source={x:before.p.x-door.n.x*1e-6,y:before.p.y-door.n.y*1e-6};
+  const destination=apply(inverse(door.M),{x:before.p.x+door.n.x*1e-6,y:before.p.y+door.n.y*1e-6});
+  const origin=apply(before.F,before.p);
+  samePoint(origin,apply(after.F,after.p));
+  const trace=(p,F,s)=>traceLight(board.doors,p,apply(inverse(F),s));
+  const radialRays=(p,F)=>{
+    const bounds={minX:p.x-12.3,maxX:p.x+12.3,minY:p.y-12.3,maxY:p.y+12.3};
+    const regions=Light.buildRegions(board.doors,p,bounds,{pixelsPerUnit:1000});
+    return Light.buildBoundaries(board.doors,p,regions,1000,'radial').radial.map(({a,b})=>{
+      const start=apply(F,a),end=apply(F,b);
+      return {angle:Math.atan2(end.y-start.y,end.x-start.x),distance:dist(origin,start)};
+    });
+  };
+  let rays;
+  let compared=0;
+  for(let i=0;i<32;i++) {
+    const angle=rnd()*2*Math.PI, radius=.2+rnd()*12;
+    const point=a=>({x:origin.x+radius*Math.cos(a),y:origin.y+radius*Math.sin(a)});
+    const s=point(angle);
+    const a=trace(source,before.F,s), b=trace(destination,after.F,s);
+    assert(a && b,'trace exhausted');
+    // Test near angular boundaries only when neighboring traces disagree.
+    // Ordinary seams also change transforms, so check the radial boundaries
+    // before omitting a sample.
+    const unstable=(p,F,middle)=>[-.001,.001].some(offset=>{
+      const neighbor=trace(p,F,point(angle+offset));
+      return !neighbor || !sameTransform(neighbor.T,middle.T);
+    });
+    if (unstable(source,before.F,a)||unstable(destination,after.F,b)) {
+      rays??=[...radialRays(source,before.F),...radialRays(destination,after.F)];
+      if(rays.some(ray=>radius>=ray.distance && Math.abs(Math.atan2(Math.sin(angle-ray.angle),Math.cos(angle-ray.angle)))<=.001)) continue;
+    }
+    samePoint(a.point,b.point);
+    compared++;
+  }
+  return compared;
+}
+function verifyWalking(preset,doors,removed,initial) {
+  const board=Light.crossingBoard(preset,doors,removed);
+  if(preset.id==='cross') assert.equal(board.branches.length,0);
+  for(const point of board.branches) {
+    assert(Light.probeVertex(board,point).branched);
+    const cell=[-1,0].flatMap(dx=>[-1,0].map(dy=>({x:point.x+dx,y:point.y+dy}))).find(cell=>Light.validCell(board,cell));
+    const start={x:point.x+(cell.x+.5-point.x)*.5,y:point.y+(cell.y+.5-point.y)*.5};
+    const walk=Light.createState(board,start,cell);
+    assert(Light.walk(walk,point).pushed);
+    assert(Math.hypot(walk.p.x-point.x,walk.p.y-point.y)>=Light.LIGHT_CLEARANCE-1e-6);
+  }
+  if(preset.id==='loop') {
+    assert.equal(board.branches.length,4);
+    const wall=Light.createState(board,{x:2.5,y:.5});
+    assert.equal(Light.walk(wall,{x:17.5,y:.5}).length,3);
+    samePoint(Light.apply(wall.F,wall.p),{x:17.5,y:.5});
+    assert(Light.walk(wall,{x:18.5,y:-1}).blocked);
+    samePoint(Light.apply(wall.F,wall.p),{x:18.5,y:0});
+    assert(Light.walk(wall,{x:19,y:3}).blocked);
+    samePoint(Light.apply(wall.F,wall.p),{x:19,y:2});
+    const seam=Light.createState(board,{x:4.7,y:1});
+    assert(!Light.walk(seam,{x:5.3,y:1}).pushed);
+    samePoint(Light.apply(seam.F,seam.p),{x:5.3,y:1});
+  }
+  if(preset.id==='curling-on-cube') {
+    assert.equal(board.branches.length,14);
+    const cone=Light.probeVertex(board,{x:0,y:3});
+    assert(!cone.blocked);near(Math.abs(Math.atan2(cone.F[1],cone.F[0])),Math.PI/2);
+  }
+  const ordinary=[...new Map(doors.flatMap(d=>[d.a,d.b]).map(p=>[p.x+','+p.y,p])).values()]
+    .filter(p=>!board.branches.some(b=>b.x===p.x&&b.y===p.y));
+  for(const point of ordinary) assert(!Light.probeVertex(board,point).branched);
+  for(const door of doors) {
+    const p={x:(door.a.x+door.b.x)/2-door.n.x*.25,y:(door.a.y+door.b.y)/2-door.n.y*.25};
+    const walk=Light.createState(board,p);
+    const midpoint={x:(door.a.x+door.b.x)/2,y:(door.a.y+door.b.y)/2};
+    samePoint(Light.clampLight(preset,doors,removed,midpoint),midpoint);
+    const exact=Light.createState(board,p);
+    Light.walk(exact,midpoint);
+    samePoint(Light.apply(exact.F,exact.p),midpoint);
+    assert(Math.hypot(exact.p.x-Light.drawingPoint(exact).x,exact.p.y-Light.drawingPoint(exact).y)<=.00010001);
+    const target={x:p.x+door.n.x*.5,y:p.y+door.n.y*.5};
+    const crossings=Light.walk(walk,target);
+    assert(crossings.length);
+    samePoint(Light.apply(walk.F,walk.p),target);
+    assert(sameTransform(walk.F,door.M));
+    const hit=Light.traceLight(doors,p,target);
+    samePoint(Light.apply(hit.T,hit.point),target);
+    for(const crossing of crossings) {
+      assert(sampleCrossing(board,crossing)>0);
+      samePoint(Light.apply(crossing.before.F,crossing.before.p),Light.apply(crossing.after.F,crossing.after.p));
+      const G=Light.compose(Light.inverse(door.M),Light.IDENTITY);
+      samePoint(Light.apply(Light.compose(crossing.after.F,G),initial),Light.apply(crossing.before.F,initial));
+    }
+  }
+  const regions=Light.buildRegions(doors,initial,{minX:-10,maxX:20,minY:-10,maxY:20});
+  const candidates=[...new Map(regions.map(r=>[r.T.join(','),r.T])).values()]
+    .filter(T=>Light.visibleCopy(doors,initial,T,initial,()=>true));
+  assert(sameTransform(Light.selectControlled(doors,initial,regions,initial,()=>true),Light.IDENTITY));
+  assert.equal(Light.selectControlled(doors,initial,regions,initial,()=>false),null);
+  const copies=candidates.filter(T=>!sameTransform(T,Light.IDENTITY));
+  if(copies.length) {
+    const visible=p=>Math.hypot(p.x-initial.x,p.y-initial.y)>1e-6;
+    const nearest=copies.reduce((a,b)=>Math.hypot(...Object.values(sub(Light.apply(a,initial),initial)))<=Math.hypot(...Object.values(sub(Light.apply(b,initial),initial)))?a:b);
+    samePoint({x:Math.hypot(...Object.values(sub(Light.apply(Light.selectControlled(doors,initial,regions,initial,visible),initial),initial))),y:0},{x:Math.hypot(...Object.values(sub(Light.apply(nearest,initial),initial))),y:0});
+    const rotated=copies.find(T=>T[0]!==nearest[0]||T[1]!==nearest[1]);
+    if(rotated) {
+      rotationSelectionCases++;
+      const chosen=Light.selectControlled(doors,initial,regions,initial,visible,rotated);
+      assert.deepEqual(chosen.slice(0,4),rotated.slice(0,4));
+    }
+  }
+  const walk=Light.createState(board,initial);
+  let G=Light.IDENTITY,person={x:Math.floor(initial.x),y:Math.floor(initial.y)};
+  for(let i=0;i<100;i++) {
+    const origin=Light.apply(walk.F,walk.p);
+    const target={x:origin.x+3*(rnd()-.5),y:origin.y+3*(rnd()-.5)};
+    const crossings=Light.walk(walk,target);
+    for(const crossing of crossings) {
+      const before=Light.compose(crossing.before.F,G);
+      G=Light.compose(Light.inverse(doors[crossing.door].M),G);
+      assert(sameTransform(before,Light.compose(crossing.after.F,G)));
+      samePoint(Light.apply(crossing.before.F,crossing.before.p),Light.apply(crossing.after.F,crossing.after.p));
+    }
+    assert(Light.validCell(board,walk.cell));
+    for(const branch of board.branches) assert(Math.hypot(walk.p.x-branch.x,walk.p.y-branch.y)>=Light.LIGHT_CLEARANCE-1e-6);
+    if(!crossings.blocked&&!crossings.pushed) samePoint(Light.apply(walk.F,walk.p),target);
+    const dir=Math.floor(rnd()*4),direction=[{x:1,y:0},{x:0,y:1},{x:-1,y:0},{x:0,y:-1}][dir];
+    const door=board.doorAt.get(`${person.x},${person.y},${dir}`);
+    const adjacent={x:person.x+direction.x,y:person.y+direction.y};
+    const destination=door?{x:door.destination.col-1,y:door.destination.row-1}:adjacent;
+    if(Light.validCell(board,destination)) {
+      const expected=Light.apply(Light.compose(walk.F,G),{x:adjacent.x+.5,y:adjacent.y+.5});
+      if(door) G=Light.compose(G,door.M);
+      person=destination;
+      samePoint(Light.apply(Light.compose(walk.F,G),{x:person.x+.5,y:person.y+.5}),expected);
+    }
   }
 }
 async function run() {
@@ -82,6 +227,7 @@ async function run() {
     const doors=Light.buildDoors(board,engine.__test);
     const initial=state.players[0].index;
     const initialLight={x:initial%board.cols+.5,y:Math.floor(initial/board.cols)+.5};
+    const savedSeed=seed; verifyWalking(board,doors,state.removed,initialLight); seed=savedSeed;
     const initialCircle=Light.lightCircle(doors,initialLight,16);
     const radii=[];
     for(let i=0;i<board.rows*board.cols;i++) {
@@ -115,10 +261,8 @@ async function run() {
       else verifyCircle(doors,light,Light.lightCircle(doors,light,16));
       assert(light.x>=0&&light.x<board.cols&&light.y>=0&&light.y<board.rows);
       assert(!state.removed.has(Math.floor(light.y)*board.cols+Math.floor(light.x)));
-      for(const door of doors) {
-        const d={x:door.b.x-door.a.x,y:door.b.y-door.a.y};
-        const t=Math.max(0,Math.min(1,(light.x-door.a.x)*d.x+(light.y-door.a.y)*d.y));
-        assert(Math.hypot(light.x-door.a.x-t*d.x,light.y-door.a.y-t*d.y)>=Light.LIGHT_CLEARANCE-1e-8);
+      for(const vertex of Light.crossingBoard(board,doors,state.removed).branches) {
+        assert(Math.hypot(light.x-vertex.x,light.y-vertex.y)>=Light.LIGHT_CLEARANCE-1e-8);
       }
       const bounds={minX:-2,minY:-2,maxX:board.cols+2,maxY:board.rows+2};
       const regions=Light.buildRegions(doors,light,bounds);
@@ -135,11 +279,16 @@ async function run() {
       if (preset.id==='cross') assert.equal(boundaries.radial.length,0,'torus has no radial boundaries');
       for (const {a,b} of boundaries.radial) {
         const x=(a.x+b.x)/2,y=(a.y+b.y)/2,length=Math.hypot(b.x-a.x,b.y-a.y);
-        const step=2e-5*Math.max(.5,Math.hypot(x-light.x,y-light.y)); // past any invisible sliver (1e-5 rad)
-        const offset={x:-(b.y-a.y)/length*step,y:(b.x-a.x)/length*step};
-        const left=Light.regionAt(regions,{x:x+offset.x,y:y+offset.y});
-        const right=Light.regionAt(regions,{x:x-offset.x,y:y-offset.y});
-        assert(left&&right&&left.T.join(',')!==right.T.join(','),'radial boundary separates distinct transforms');
+        // Near a portal a real angular sector can be narrower than the
+        // old fixed probe. Find a distance past floating point noise but
+        // inside that sector.
+        assert([2e-5,2e-6,2e-7,2e-8].some(angle=>{
+          const step=angle*Math.max(.5,Math.hypot(x-light.x,y-light.y));
+          const offset={x:-(b.y-a.y)/length*step,y:(b.x-a.x)/length*step};
+          const left=Light.traceLight(doors,light,{x:x+offset.x,y:y+offset.y});
+          const right=Light.traceLight(doors,light,{x:x-offset.x,y:y-offset.y});
+          return left&&right&&left.T.join(',')!==right.T.join(',');
+        }),'radial boundary separates distinct transforms '+JSON.stringify({preset:preset.id,light,a,b}));
       }
       // Every visible change of transform along a ray needs a line. Lights a
       // hair off a round coordinate, as from a real pointer, once lost some.
@@ -192,6 +341,7 @@ async function run() {
     }
   }
   assert.equal(boards,8);
+  assert(rotationSelectionCases>0);
   console.log(`Maximum visible regions: ${maxRegions}`);
   await integration();
   if(process.argv.includes('--benchmark')) {
@@ -246,7 +396,7 @@ async function integration() {
   });
   const evt=(x,y,extra={})=>({...screen(x,y),pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){},...extra});
   h.canvas.listeners.pointerdown(evt(original.x+.2,original.y+.2));
-  assert.notDeepEqual(state().point,original);
+  samePoint(state().point,original); // Pointer-down alone must not move the lamp.
   assert.equal(engine.__test.getGame().moves,0);
   h.canvas.listeners.pointercancel(evt(original.x+.2,original.y+.2));
   samePoint(state().point,original);
@@ -338,6 +488,7 @@ async function integration() {
   assert.equal(JSON.stringify(state().camera),zoomed);
   samePoint(state().point,zoomedPoint);
   reset.listeners.click();
+  h.advanceTimers(700);
   assert(reset.hidden); assert.deepEqual({...state().camera},{scale:1,x:0,y:0});
   h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
   view('light-circle');
@@ -354,12 +505,82 @@ async function integration() {
   assert.equal(engine.__test.getLightCircle(),circle);
   button.listeners.click();
   h.canvas.listeners.pointerdown(evt(oldPoint.x+.11,oldPoint.y+.08));
-  assert.notEqual(engine.__test.getLightCircle().radius,circle.radius);
   h.canvas.listeners.pointerup(evt(oldPoint.x+.11,oldPoint.y+.08));
+  assert.notEqual(engine.__test.getLightCircle().radius,circle.radius);
   const retainedCircle=engine.__test.getLightCircle();
   view('light-distinct');assert.equal(engine.__test.getLightCircle(),null);
   view('light-circle');assert.equal(engine.__test.getLightCircle(),retainedCircle);
   console.log('Light view headless integration: options, placement, cancellation, pinch takeover, move, undo and persistence passed');
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+async function crossingIntegration() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board',lightView:true,reducedMotion:true});
+  const engine=h.context.window.RamifiedMinigames, player=engine.player;
+  await player.beginSetup('sokoban',{presetId:'curling-on-cube'});
+  player.commitSetup({sokobanLevelId:'curling-on-cube'});
+  player.setMenuOpen(false);
+  const control=h.elements.get('fullscreen-wrapped-view-mode'),move=h.elements.get('fullscreen-place-light');
+  const reset=h.elements.get('fullscreen-reset-view'),toggle=h.elements.get('fullscreen-toggle-light');
+  const view=mode=>{control.value=mode;control.listeners.change({target:control});};
+  const light=()=>engine.__test.getLightView();
+  const event=(x,y)=>{const g=engine.__test.getGeometry(),c=light().camera;return {
+    clientX:(g.width/2+c.x+c.scale*(g.margin+x*g.size-g.width/2))*288/g.width,
+    clientY:(g.height/2+c.y+c.scale*(g.margin+y*g.size-g.height/2))*288/g.height,
+    pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}
+  };};
+  const tap=(x,y)=>{if(!light().placing)move.listeners.click();h.canvas.listeners.pointerdown(event(x,y));h.canvas.listeners.pointerup(event(x,y));};
+  const drag=(release=true)=>{
+    const mode=control.value;
+    view('light-circle');tap(8.5,3.5);h.advanceTimers(700);
+    view(mode);
+    assert(sameTransform(light().frame,Light.IDENTITY));samePoint(light().point,{x:8.5,y:3.5});
+    move.listeners.click();
+    h.canvas.listeners.pointerdown(event(8.5,3.5));
+    h.canvas.listeners.pointermove(event(8.5,2.7));
+    samePoint(Light.apply(light().frame,light().point),{x:8.5,y:2.7});
+    assert.equal(Math.abs(light().frame[1]),1);
+    if(release) h.canvas.listeners.pointerup(event(8.5,2.7));
+  };
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  view('light-seamless');
+  const g=engine.cloneGameState(engine.__test.getGame());
+  g.ice.clear();g.players[0].index=5;
+  engine.__test.setGame(g);
+  drag();
+  assert(!light().animating);
+  assert(!reset.hidden);
+  assert(light().controlled);
+  const controlledPoint=()=>Light.apply(Light.compose(light().frame,light().controlled),
+    {x:engine.__test.getGame().players[0].index%12+.5,y:Math.floor(engine.__test.getGame().players[0].index/12)+.5});
+  const before=controlledPoint();
+  h.moveButtons.find(b=>b.getAttribute('data-move-dir')==='N').listeners.click();
+  h.advanceTimers(5000);
+  samePoint(controlledPoint(),{x:before.x,y:before.y-1});
+  h.elements.get('undo-step').listeners.click();
+  samePoint(controlledPoint(),before);
+  h.moveButtons.find(b=>b.getAttribute('data-move-dir')==='S').listeners.click();
+  h.advanceTimers(5000);
+  samePoint(controlledPoint(),{x:before.x,y:before.y+1});
+  assert(!sameTransform(light().controlled,Light.IDENTITY));
+  h.elements.get('undo-step').listeners.click();
+  samePoint(controlledPoint(),before);
+  reset.listeners.click();h.advanceTimers(300);
+  assert(light().animating);h.advanceTimers(600);
+  assert(sameTransform(light().frame,Light.IDENTITY));assert(reset.hidden);
+  drag(false);h.canvas.listeners.pointercancel(event(8.5,2.7));
+  assert(sameTransform(light().frame,Light.IDENTITY));samePoint(light().point,{x:8.5,y:3.5});
+  tap(8.5,2.7);
+  assert.equal(Math.abs(light().frame[1]),1);
+  samePoint(Light.apply(light().frame,light().point),{x:8.5,y:2.7});
+  toggle.listeners.click();toggle.listeners.click();assert(sameTransform(light().frame,Light.IDENTITY));
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  view('light-circle');
+  drag();h.advanceTimers(300);assert(light().animating);
+  h.advanceTimers(600);assert(!light().animating);assert(sameTransform(light().frame,Light.IDENTITY));
+  drag();h.moveButtons.find(b=>b.getAttribute('data-move-dir')==='W').listeners.click();h.advanceTimers(5000);
+  assert(!light().animating);assert(sameTransform(light().frame,Light.IDENTITY));
+  view('light-seamless');drag();toggle.listeners.click();toggle.listeners.click();
+  assert(sameTransform(light().frame,Light.IDENTITY));
+  console.log('Light crossing integration: relative drag, rotated controls, undo, cancellation, reset and reduced-motion return passed');
+}
+run().then(crossingIntegration).catch(e=>{console.error(e);process.exitCode=1;});
 

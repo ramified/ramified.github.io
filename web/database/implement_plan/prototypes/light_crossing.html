@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>灯穿过粘合边</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; font: 14px system-ui, sans-serif; background: #fffdf8; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px; border-bottom: 1px solid #ddd; }
+    label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+    canvas { display: block; flex: 1; min-height: 0; width: 100%; touch-action: none; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    footer { padding: 5px 8px; text-align: center; color: #666; }
+  </style>
+</head>
+<body>
+  <header>
+    <label>关卡 <select id="level"><option value="curling_on_cube">立方体（会旋转）</option><option value="loop">loop（只平移）</option></select></label>
+    <label>灯 <select id="light"><option value="equal">扇形：无差别</option><option value="distinct">扇形：区分副本</option><option value="circle">圆形</option></select></label>
+    <label>穿过时 <select id="crossing"><option value="continuous">画面连续</option><option value="fixed">棋盘不动（灯跳）</option></select></label>
+    <label>松手归位 <select id="return"><option value="300">0.3 秒</option><option value="600">0.6 秒</option><option value="0">立即</option><option value="never">不归位</option></select></label>
+    <button id="restart" type="button">重来</button>
+  </header>
+  <canvas id="board" aria-label="拖动灯的棋盘"></canvas>
+  <footer>拖动画布任意处移动灯</footer>
+  <script src="../../js/ramified_minigames_light_view.js"></script>
+  <script src="../../presets/ramified_minigames/sokoban/curling_on_cube.preset.js"></script>
+  <script src="../../presets/ramified_minigames/sokoban/loop.preset.js"></script>
+  <script src="light_crossing_core.js"></script>
+  <script>
+    'use strict';
+    const Light=RamifiedLightView, Core=LightCrossing;
+    const {apply,inverse,compose,IDENTITY}=Light;
+    const byId=id=>document.getElementById(id);
+    const canvas=byId('board'), ctx=canvas.getContext('2d');
+    const level=byId('level'), light=byId('light'), crossing=byId('crossing'), returning=byId('return');
+    const partition=document.createElement('canvas'), texture=document.createElement('canvas');
+    const background='#fffdf8', colors=['#c44c51','#267eb4','#8d61b5','#308b64','#c37c26','#227f88','#b54f92'];
+    const bulb=new Path2D('M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2Z');
+    const shades=[1,.90,.74,.60,.48];
+    let board, state, width, height, scale, ox, oy, dpr, pointer=null;
+    let animation=null, fade=null, lastBrightness=new Map(), outsideLayers=[], pending=false;
+    const chartKey=F=>F.map(v=>Math.round(v)).join(',');
+    const fixed=()=>crossing.value==='fixed';
+    const mix=(a,b,t)=>a+(b-a)*t;
+    const pointMix=(a,b,t)=>({x:mix(a.x,b.x,t),y:mix(a.y,b.y,t)});
+    const screenLight=()=>apply(state.F,state.p);
+    const requestDraw=()=>{if(!pending){pending=true;requestAnimationFrame(draw);}};
+
+    function boardTexture() {
+      const resolution=Math.max(64,Math.ceil(scale*dpr));
+      texture.width=board.cols*resolution; texture.height=board.rows*resolution;
+      const c=texture.getContext('2d');
+      c.scale(resolution,resolution);
+      c.fillStyle=background;c.fillRect(0,0,board.cols,board.rows);
+      const ice=new Set(board.ice.map(p=>`${p.x},${p.y}`));
+      c.lineWidth=.025;
+      for(let y=0;y<board.rows;y++) for(let x=0;x<board.cols;x++) {
+        if(!Core.validCell(board,{x,y})) continue;
+        const frozen=ice.has(`${x},${y}`);
+        c.fillStyle=frozen?'#e1f1f8':'#f2eee3';c.fillRect(x,y,1,1);
+        if(frozen) {
+          c.save();c.beginPath();c.rect(x,y,1,1);c.clip();c.strokeStyle='#b9dbe8';c.beginPath();
+          for(let offset=-1;offset<1;offset+=.25){c.moveTo(x+offset,y+1);c.lineTo(x+offset+1,y);}
+          c.stroke();c.restore();
+        }
+        c.strokeStyle='#a5a9a8';c.strokeRect(x,y,1,1);
+      }
+      for(const {x,y} of board.targets) {
+        c.fillStyle='#ca8344';c.beginPath();c.arc(x+.5,y+.5,.18,0,2*Math.PI);c.fill();
+        c.strokeStyle='#fff7e2';c.lineWidth=.04;c.stroke();
+      }
+      for(const {x,y} of board.boxes) {
+        c.fillStyle='#ba8a50';c.strokeStyle='#795329';c.lineWidth=.045;
+        c.fillRect(x+.14,y+.14,.72,.72);c.strokeRect(x+.14,y+.14,.72,.72);
+        c.beginPath();c.moveTo(x+.18,y+.18);c.lineTo(x+.82,y+.82);c.moveTo(x+.82,y+.18);c.lineTo(x+.18,y+.82);c.stroke();
+      }
+      for(const {x,y} of board.players) {
+        c.fillStyle='#416f9f';c.beginPath();c.arc(x+.5,y+.5,.33,0,2*Math.PI);c.fill();
+        c.fillStyle='#fff';c.beginPath();c.moveTo(x+.73,y+.5);c.lineTo(x+.36,y+.29);c.lineTo(x+.36,y+.71);c.closePath();c.fill();
+      }
+    }
+    function resize() {
+      const rect=canvas.getBoundingClientRect();
+      width=rect.width;height=rect.height;dpr=devicePixelRatio||1;
+      canvas.width=partition.width=Math.max(1,Math.round(width*dpr));
+      canvas.height=partition.height=Math.max(1,Math.round(height*dpr));
+      scale=Math.min(width,height)*.75/Math.max(board.cols,board.rows);
+      ox=(width-board.cols*scale)/2;oy=(height-board.rows*scale)/2;
+      boardTexture();requestDraw();
+    }
+    function reset() {
+      if(pointer!==null && canvas.hasPointerCapture(pointer.id)) canvas.releasePointerCapture(pointer.id);
+      pointer=null;animation=fade=null;lastBrightness.clear();outsideLayers=[];
+      board=Core.parsePreset(RAMIFIED_MINIGAME_PRESET_DATA[level.value]);
+      state=Core.createState(board);resize();
+    }
+    function camera(c,F) {
+      c.setTransform(dpr,0,0,dpr,0,0);c.translate(ox,oy);c.scale(scale,scale);c.transform(...F);
+    }
+    function viewBounds(F) {
+      const inv=inverse(F);
+      const corners=[0,width].flatMap(x=>[0,height].map(y=>apply(inv,{x:(x-ox)/scale,y:(y-oy)/scale})));
+      return {minX:Math.min(...corners.map(p=>p.x)),maxX:Math.max(...corners.map(p=>p.x)),minY:Math.min(...corners.map(p=>p.y)),maxY:Math.max(...corners.map(p=>p.y))};
+    }
+    function fillBounds(c,bounds) {
+      c.fillRect(bounds.minX,bounds.minY,bounds.maxX-bounds.minX,bounds.maxY-bounds.minY);
+    }
+    function polygon(c,points) {
+      points.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));c.closePath();
+    }
+    function seamColor(pair) {return colors[Number(board.groups[pair].slice(1))%colors.length];}
+    function ordinaryBoard(c,F,alpha) {
+      c.save();camera(c,F);c.globalAlpha=alpha;
+      c.drawImage(texture,0,0,board.cols,board.rows);
+      c.lineWidth=1.5/scale;
+      for(const door of board.doors) {
+        c.strokeStyle=seamColor(Math.floor(door.id/2));c.beginPath();c.moveTo(door.a.x,door.a.y);c.lineTo(door.b.x,door.b.y);c.stroke();
+      }
+      c.restore();
+    }
+    // Draw the partition to transparency using complementary clip coverage.
+    // Outside the texture, paint the same background in four rectangles.
+    function paintCopy(c,group,brightness) {
+      c.save();c.beginPath();for(const poly of group.polygons) polygon(c,poly);c.clip();c.transform(...group.T);
+      const inv=inverse(group.T), points=group.polygons.flatMap(poly=>poly.map(p=>apply(inv,p)));
+      const left=Math.min(0,...points.map(p=>p.x))-1, right=Math.max(board.cols,...points.map(p=>p.x))+1;
+      const top=Math.min(0,...points.map(p=>p.y))-1, bottom=Math.max(board.rows,...points.map(p=>p.y))+1;
+      c.fillStyle=`rgb(${[255,253,248].map(v=>Math.round(v*brightness)).join(',')})`;
+      c.fillRect(left,top,right-left,-top);c.fillRect(left,board.rows,right-left,bottom-board.rows);
+      c.fillRect(left,0,-left,board.rows);c.fillRect(board.cols,0,right-board.cols,board.rows);
+      if(brightness<.9999)c.filter=`brightness(${brightness})`;
+      c.drawImage(texture,0,0,board.cols,board.rows);c.restore();
+    }
+    function renderPartition(F,p,bounds,round,progress) {
+      const c=partition.getContext('2d');
+      c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,partition.width,partition.height);
+      const regions=Light.buildRegions(board.doors,p,bounds,{pixelsPerUnit:scale*dpr});
+      const groups=new Map(), distinct=light.value==='distinct';
+      for(const {T,polygon,depth} of regions) {
+        const key=chartKey(compose(state.F,T));
+        if(!groups.has(key)) groups.set(key,{T,depth,polygons:[]});
+        groups.get(key).polygons.push(polygon);
+      }
+      camera(c,F);c.globalCompositeOperation='lighter';
+      const brightnesses=new Map();
+      for(const [key,group] of groups) {
+        const target=distinct?shades[Math.min(group.depth,4)]:1;
+        const brightness=distinct&&fade?mix(fade.brightness.get(key)??target,target,progress):target;
+        brightnesses.set(key,brightness);paintCopy(c,group,brightness);
+      }
+      lastBrightness=brightnesses;
+      c.globalCompositeOperation='destination-over';c.fillStyle=background;fillBounds(c,bounds);
+      c.globalCompositeOperation='source-over';
+      const boundaries=Light.buildBoundaries(board.doors,p,regions,scale*dpr,round?'glue':'all');
+      for(const line of boundaries.radial) {
+        c.strokeStyle='rgba(26,22,18,.65)';c.lineWidth=1.25/scale;
+        c.beginPath();c.moveTo(line.a.x,line.a.y);c.lineTo(line.b.x,line.b.y);c.stroke();
+      }
+      for(const line of boundaries.glue) {
+        c.strokeStyle=seamColor(line.pair);c.globalAlpha=light.value==='equal'?.55:.9;
+        c.lineWidth=(light.value==='equal'?1:1.6)/scale;
+        c.beginPath();c.moveTo(line.a.x,line.a.y);c.lineTo(line.b.x,line.b.y);c.stroke();
+      }
+      c.globalAlpha=1;
+    }
+    function animationFrame(now) {
+      if(!animation)return fixed()?IDENTITY:state.F;
+      const elapsed=Math.max(0,Math.min(1,(now-animation.start)/animation.duration));
+      if(elapsed>=1){finishReturn();return IDENTITY;}
+      const t=1-(1-elapsed)**3;
+      const angle=animation.angle*(1-t), cos=Math.cos(angle), sin=Math.sin(angle);
+      const p=pointMix(animation.position,state.p,t);
+      return [cos,sin,-sin,cos,p.x-cos*state.p.x+sin*state.p.y,p.y-sin*state.p.x-cos*state.p.y];
+    }
+    function draw(now) {
+      pending=false;if(!state||!scale)return;
+      const F=animationFrame(now), p=Core.drawingPoint(state), bounds=viewBounds(F);
+      const round=light.value==='circle';
+      const reach=Math.max(...[bounds.minX,bounds.maxX].flatMap(x=>[bounds.minY,bounds.maxY].map(y=>Math.hypot(x-p.x,y-p.y))));
+      const circle=round?Light.lightCircle(board.doors,p,reach):null;
+      const partial=round&&circle.radius<reach;
+      const progress=fade?Math.max(0,Math.min(1,(now-fade.start)/150)):1;
+      if(progress>=1)fade=null;
+      ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=background;ctx.fillRect(0,0,width,height);
+      if(partial) {
+        const current=fixed()?IDENTITY:state.F;
+        outsideLayers=fade?fade.outside.map(layer=>({F:layer.F,alpha:layer.alpha*(1-progress)})).concat({F:current,alpha:progress}):[{F:current,alpha:1}];
+        const change=compose(F,inverse(current));
+        // Composite the old and new ordinary boards, including their blank space.
+        // Each layer is a complete image, so use normalized source-over weights.
+        const layerContext=partition.getContext('2d');
+        let weight=0;
+        for(const layer of outsideLayers) {
+          if(layer.alpha<=0)continue;
+          weight+=layer.alpha;
+          const alpha=layer.alpha/weight;
+          layerContext.setTransform(dpr,0,0,dpr,0,0);layerContext.fillStyle=background;layerContext.fillRect(0,0,width,height);
+          ordinaryBoard(layerContext,compose(change,layer.F),1);
+          ctx.setTransform(dpr,0,0,dpr,0,0);ctx.globalAlpha=alpha;ctx.drawImage(partition,0,0,width,height);ctx.globalAlpha=1;
+        }
+        ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='rgba(38,30,20,.27)';ctx.fillRect(0,0,width,height);
+        bounds.minX=Math.max(bounds.minX,p.x-circle.radius);bounds.maxX=Math.min(bounds.maxX,p.x+circle.radius);
+        bounds.minY=Math.max(bounds.minY,p.y-circle.radius);bounds.maxY=Math.min(bounds.maxY,p.y+circle.radius);
+      } else outsideLayers=[{F:fixed()?IDENTITY:state.F,alpha:1}];
+      renderPartition(F,p,bounds,round,progress);
+      ctx.save();
+      if(partial){camera(ctx,F);ctx.beginPath();ctx.arc(p.x,p.y,circle.radius,0,2*Math.PI);ctx.clip();}
+      ctx.setTransform(dpr,0,0,dpr,0,0);ctx.drawImage(partition,0,0,width,height);
+      if(round) {
+        camera(ctx,F);
+        const radius=partial?circle.radius:reach;
+        const warm=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,radius);
+        warm.addColorStop(0,'rgba(255,205,80,.55)');warm.addColorStop(.45,'rgba(255,222,130,.32)');warm.addColorStop(1,'rgba(255,236,180,.14)');
+        ctx.globalCompositeOperation='multiply';ctx.fillStyle=warm;fillBounds(ctx,bounds);
+      }
+      ctx.restore();camera(ctx,F);
+      if(partial) {
+        ctx.beginPath();ctx.arc(p.x,p.y,circle.radius,0,2*Math.PI);
+        ctx.strokeStyle=background;ctx.lineWidth=4/scale;ctx.stroke();ctx.strokeStyle='#1a1612';ctx.lineWidth=2/scale;ctx.stroke();
+        for(const corner of circle.corners) {
+          ctx.beginPath();ctx.arc(corner.x,corner.y,4/scale,0,2*Math.PI);ctx.fillStyle='#1a1612';ctx.fill();ctx.strokeStyle=background;ctx.lineWidth=1.5/scale;ctx.stroke();
+        }
+      }
+      const at=apply(F,state.p);
+      ctx.setTransform(dpr,0,0,dpr,0,0);ctx.translate(ox+at.x*scale,oy+at.y*scale);ctx.translate(-12,-12);ctx.lineJoin=ctx.lineCap='round';
+      ctx.strokeStyle=background;ctx.lineWidth=3.8;ctx.stroke(bulb);ctx.fillStyle='#ffce55';ctx.fill(bulb);ctx.strokeStyle='#65441c';ctx.lineWidth=1.6;ctx.stroke(bulb);
+      if(animation||fade)requestDraw();
+    }
+
+    function finishReturn() { animation=null;fade=null;state.F=IDENTITY.slice();lastBrightness.clear();outsideLayers=[];requestDraw(); }
+    function startReturn() {
+      if(fixed()){finishReturn();return;}
+      if(returning.value==='never')return;
+      if(state.F.every((v,i)=>v===IDENTITY[i]))return;
+      if(returning.value==='0'){finishReturn();return;}
+      animation={start:performance.now(),duration:Number(returning.value),angle:Math.atan2(state.F[1],state.F[0]),position:screenLight()};
+      requestDraw();
+    }
+    function walkTo(x,y) {
+      if(animation)finishReturn();
+      const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+      const target={x:clamp(x,-ox/scale,(width-ox)/scale),y:clamp(y,-oy/scale,(height-oy)/scale)};
+      const oldF=state.F;
+      const result=Core.walk(state,target);
+      if(result.length&&!fixed()&&light.value!=='equal') {
+        fade={start:performance.now(),brightness:new Map(lastBrightness),outside:outsideLayers.length?outsideLayers.map(layer=>({...layer})):[{F:oldF,alpha:1}]};
+      }
+      requestDraw();return result;
+    }
+    canvas.addEventListener('pointerdown',event=>{
+      if(pointer!==null||event.button!==0)return;
+      if(animation)finishReturn();
+      pointer={id:event.pointerId,x:event.clientX,y:event.clientY};canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointermove',event=>{
+      if(pointer?.id!==event.pointerId)return;
+      const p=screenLight();walkTo(p.x+(event.clientX-pointer.x)/scale,p.y+(event.clientY-pointer.y)/scale);
+      pointer.x=event.clientX;pointer.y=event.clientY;
+    });
+    const release=event=>{
+      if(pointer?.id!==event.pointerId)return;
+      pointer=null;startReturn();
+    };
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,release);
+    level.addEventListener('change',reset);byId('restart').addEventListener('click',reset);
+    light.addEventListener('change',()=>{fade=null;lastBrightness.clear();outsideLayers=[];requestDraw();});
+    crossing.addEventListener('change',finishReturn);
+    returning.addEventListener('change',()=>{if(animation){finishReturn();}});
+    new ResizeObserver(resize).observe(canvas);
+    window.__proto={
+      state:()=>structuredClone({p:state.p,F:animation?animationFrame(performance.now()):state.F,animating:!!animation,crossings:state.crossings}),
+      walkTo,
+      screenOf:(x,y)=>{const rect=canvas.getBoundingClientRect();return {x:rect.left+ox+x*scale,y:rect.top+oy+y*scale};}
+    };
+    reset();
+  </script>
+</body>
+</html>

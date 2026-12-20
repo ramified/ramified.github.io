@@ -547,7 +547,7 @@
     'lightView.move': ['Move light', '移动灯'],
     'lightView.resetView': ['Reset view', '复位视图'],
     'lightView.zoomHint': ['Hold Ctrl and scroll to zoom.', '按住 Ctrl 滚动可缩放。'],
-    'lightView.hint': ['Tap or drag on the board to place the light.', '点击或拖动棋盘来放灯。'],
+    'lightView.hint': ['Drag to move the light, or tap to place it.', '拖动来移动灯，或点一下放灯。'],
     'access.tileStyle': ['Tile style', '格子样式'],
     'access.glueFlaps': ['Show glue flaps', '显示粘合片'],
     'access.glueFlapTargetOnHover': ['Show glue target only on hover', '仅悬停时显示粘合目标'],

@@ -45,6 +45,12 @@ async function run() {
     const select=mode=>read(`(()=>{const n=document.querySelector('#fullscreen-wrapped-view-mode');n.value='${mode}';n.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     const view=async mode=>{await open();await select(mode);await close();};
     const light=()=>read('(()=>{const l=RamifiedMinigames.__test.getLightView();return l&&{point:l.point,camera:l.camera,placing:l.placing}})()');
+    const frame=()=>read('RamifiedMinigames.__test.getLightView().frame');
+    const animating=()=>read('RamifiedMinigames.__test.getLightView().animating');
+    const controlled=()=>read('RamifiedMinigames.__test.getLightView().controlled');
+    const identity=[1,0,0,1,0,0];
+    const lampWorld=()=>read('(()=>{const l=RamifiedMinigames.__test.getLightView();return RamifiedLightView.apply(l.frame,l.point)})()');
+    const controlledWorld=()=>read('(()=>{const t=RamifiedMinigames.__test,l=t.getLightView(),g=t.getGame(),i=g.players[0].index;return l.controlled&&RamifiedLightView.apply(RamifiedLightView.compose(l.frame,l.controlled),{x:i%g.preset.cols+.5,y:Math.floor(i/g.preset.cols)+.5})})()');
     const board=()=>read('document.querySelector("#mosaic-canvas").toDataURL()');
     const moves=()=>read('RamifiedMinigames.__test.getGame().moves');
     const snapshot=()=>read('RamifiedMinigames.__test.getGame().players.map(p=>p.index)');
@@ -54,7 +60,7 @@ async function run() {
     const move=point=>mouse(client,'mouseMoved',point.x,point.y,1);
     const release=point=>mouse(client,'mouseReleased',point.x,point.y,0);
     const touch=(type,points)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:points.map((p,id)=>({...p,id}))});
-    const place=async point=>{const p=await screen(point.x,point.y);await press(p);await release(p);await delay(80);};
+    const place=async point=>{const p=await screen(point.x,point.y);await press(p);await release(p);await delay(80);if(await animating())await waitFor(async()=>!await animating(),2000,'round light return');};
     const pointNear=(a,b)=>{assert(Math.abs(a.x-b.x)<.035);assert(Math.abs(a.y-b.y)<.035);};
     const resize=async(width,height)=>{await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(150);};
     const getCamera=()=>read('RamifiedMinigames.__test.getBoardViewCamera()');
@@ -67,7 +73,7 @@ async function run() {
       return read('window.__wheelPrevented');
     };
     const resetCamera=async()=>{
-      if(await visible('#fullscreen-reset-view')) await click('#fullscreen-reset-view');
+      if(await visible('#fullscreen-reset-view')) {await click('#fullscreen-reset-view');await waitFor(async()=>!await visible('#fullscreen-reset-view'),3000,'reset animation');}
       assert(!await visible('#fullscreen-reset-view'));
     };
     const cameraPoint=point=>read("(()=>{const t=RamifiedMinigames.__test,g=t.getGeometry(),r=document.querySelector('#mosaic-canvas').getBoundingClientRect(),c=t.getBoardViewCamera();return{x:g.width/2+(("+point.x+"-r.x)*g.width/r.width-g.width/2-c.x)/c.scale,y:g.height/2+(("+point.y+"-r.y)*g.height/r.height-g.height/2-c.y)/c.scale}})()");
@@ -160,11 +166,12 @@ async function run() {
     assert(pale<235,'no pale texture edge in a dim copy: '+pale);
     await resetCamera();
     await click('#fullscreen-place-light');
-    const dragStart=await screen(initial.x+.1,initial.y+.1);
+    const dragStart=await screen(initial.x+.35,initial.y+.35);
     const dragEnd=await screen(initial.x,initial.y);
     await press(dragStart);await move(dragEnd);await release(dragEnd);
     assert.equal(await moves(),0);assert(!(await light()).placing);
-    pointNear((await light()).point,initial);
+    pointNear((await light()).point,{x:initial.x-.35,y:initial.y-.35});
+    await click('#fullscreen-place-light');await place(initial);
     const distinct=await board();
     await view('light-seamless');
     assert(!(await light()).placing);
@@ -268,7 +275,10 @@ async function run() {
     await release(a);
     const times=await read('RamifiedMinigames.__test.stopLightRenderTiming()');
     times.sort((a,b)=>a-b);
-    console.log(`curling-on-cube drag: median ${((times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2).toFixed(2)} ms, max ${times.at(-1).toFixed(2)} ms (${times.length} renders)`);
+    const fanMedian=(times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2;
+    console.log(`curling-on-cube drag: median ${fanMedian.toFixed(2)} ms, max ${times.at(-1).toFixed(2)} ms (${times.length} renders)`);
+    const baselineMedian=Number(process.env.RAMIFIED_LIGHT_BASELINE_MEDIAN_MS);
+    assert(fanMedian<16||baselineMedian>0&&fanMedian<=1.25*baselineMedian,`fan light render median ${fanMedian} ms, simultaneous baseline ${baselineMedian||'unavailable'}`);
     for(const [width,height] of [[1280,900],[390,844]]){
       await resize(width,height);
       for(const fullscreen of [false,true]){
@@ -651,6 +661,7 @@ async function run() {
             if(!minimum)assert(round<16||round<=1.25*fan,`round light render median ${round} ms, fan light ${fan} ms`);
           }
           await resetCamera();
+          await click('#fullscreen-place-light');await place({x:10.5,y:4.5});
           assert.notEqual((await read('RamifiedMinigames.__test.getLightCircle()')).radius,circle.radius);
           await resize(390,844);await screenshot('circle-curling-on-cube-mobile');await resize(1280,900);
         }
@@ -669,6 +680,97 @@ async function run() {
     await key('ArrowRight');await ready();
     assert(await read('RamifiedMinigames.__test.getGame().players[0].index===59&&RamifiedMinigames.__test.getGame().boxes.some(b=>b.index===48)'));
     await key('l','KeyL');await captureOrdinary();await key('l','KeyL');await checkCirclePixels();
+    // A visible rotating seam of the cube joins the top of the right-hand
+    // middle face to the east of the upper face.
+    await start('sokoban','curling-on-cube');await view('light-seamless');await resetCamera();
+    if((await light()).placing)await key('Escape');
+    await read('('+function(){
+      const e=RamifiedMinigames,g=e.cloneGameState(e.__test.getGame());
+      g.ice.clear();g.players[0].index=5;
+      e.__test.setGame(g);e.player.refreshPresentation();
+    }.toString()+')()');
+    await view('usual');const beforeRotatedOrdinary=await board();await view('light-seamless');
+    const rotatedDrag=async({releaseAtEnd=true,pixels=false}={})=>{
+      await resetCamera();
+      const mode=await read("document.querySelector('#fullscreen-wrapped-view-mode').value");
+      await view('light-circle');
+      await click('#fullscreen-place-light');await place({x:8.5,y:3.5});
+      await view(mode);
+      assert.deepEqual(await frame(),identity);pointNear(await lampWorld(),{x:8.5,y:3.5});
+      await click('#fullscreen-place-light');
+      const start=await screen(8.5,3.5);
+      const positions=[3.3,3.1,2.9,2.7];
+      if(pixels)await read('window.__crossPixels=[]');
+      await press(start);
+      for(const y of positions) {
+        const target=await screen(8.5,y);
+        await move(target);
+        pointNear(await lampWorld(),{x:8.5,y});
+        if(pixels)await read("(()=>{const n=document.querySelector('#mosaic-canvas');window.__crossPixels.push(n.getContext('2d').getImageData(0,0,n.width,n.height).data)})()");
+      }
+      if(pixels){
+        const changes=await read("(()=>{const frames=window.__crossPixels;delete window.__crossPixels;return frames.slice(1).map((f,i)=>f.reduce((n,v,k)=>n+Math.abs(v-frames[i][k]),0))})()");
+        assert(changes[1]<=1.5*Math.max(changes[0],changes[2]),JSON.stringify(changes));
+      }
+      assert(Math.abs((await frame())[1])===1);
+      const crossingFrame=await frame();
+      if(releaseAtEnd)await release(await screen(8.5,2.7));
+      return crossingFrame;
+    };
+    const rotated=await rotatedDrag({pixels:true});
+    assert.deepEqual(await frame(),rotated);
+    assert(await visible('#fullscreen-reset-view'));
+    assert(await controlled());
+    await screenshot('fan-seamless-rotated');
+    for(const input of [
+      ()=>key('ArrowUp'),
+      ()=>click('[data-move-dir="N"]'),
+      async()=>{const p=await center();await press(p);await move({x:p.x,y:p.y-65});await release({x:p.x,y:p.y-65});}
+    ]){
+      const before=await controlledWorld();
+      await input();await ready();
+      const after=await controlledWorld();
+      assert(after.y<before.y-.5&&Math.abs(after.x-before.x)<.035,'screen up moves controlled player up');
+      await click('#study-sokoban-undo');await ready();
+      pointNear(await controlledWorld(),before);
+    }
+    const seamBefore=await controlledWorld();
+    await key('ArrowDown');await ready();
+    pointNear(await controlledWorld(),{x:seamBefore.x,y:seamBefore.y+1});
+    assert.notDeepEqual(await controlled(),identity);
+    await screenshot('fan-player-after-seam');
+    await click('#study-sokoban-undo');await ready();pointNear(await controlledWorld(),seamBefore);
+    await resetCamera();assert.deepEqual(await frame(),identity);
+    await rotatedDrag();await key('l','KeyL');
+    assert.equal(await board(),beforeRotatedOrdinary,'turning off a rotated fan restores the ordinary pixels');
+    await key('l','KeyL');assert.deepEqual(await frame(),identity);
+    await view('light-circle');await click('#fullscreen-place-light');await place(await playerPoint());
+    await view('light-distinct');
+    await screenshot('fan-distinct-triangle-lamp-on-player');
+    await view('light-seamless');await screenshot('fan-seamless-triangle-lamp-on-player');
+    // Cancellation after a real crossing restores both chart and light.
+    await rotatedDrag({releaseAtEnd:false});await key('Escape');await release(await screen(8.5,2.7));
+    assert.deepEqual(await frame(),identity);pointNear(await lampWorld(),{x:8.5,y:3.5});
+    await click('#fullscreen-place-light');
+    const t0=await screen(8.5,3.5),t1=await screen(8.5,2.7);
+    await touch('touchStart',[t0]);await touch('touchMove',[t1]);assert.notDeepEqual(await frame(),identity);
+    await touch('touchStart',[t1,{x:t1.x+35,y:t1.y}]);await touch('touchEnd',[]);
+    assert.deepEqual(await frame(),identity);pointNear(await lampWorld(),{x:8.5,y:3.5});
+    await key('Escape');
+    await view('light-circle');
+    for(const reduced of [false,true]){
+      await client.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}]});
+      await rotatedDrag();
+      await delay(280);assert(await animating());
+      if(!reduced)await screenshot('round-light-return');
+      await delay(650);assert(!await animating());assert.deepEqual(await frame(),identity);
+    }
+    const beforeInterrupt=await moves();
+    await rotatedDrag();
+    await key('ArrowLeft');await ready();assert(!await animating());assert.deepEqual(await frame(),identity);
+    assert.equal(await moves(),beforeInterrupt+1);
+    await view('light-seamless');await resize(390,844);await screenshot('fan-triangle-mobile');
+    await resize(1280,900);await view('light-circle');
     await client.send('Page.reload',{ignoreCache:true});await ready();
     if(await visible('#player-continue'))await click('#player-continue');
     await start('sokoban','curling-on-cube');await open();

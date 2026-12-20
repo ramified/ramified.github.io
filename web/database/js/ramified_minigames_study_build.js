@@ -214,7 +214,7 @@ for (const [asset, version] of Object.entries({
   html = html.replace(new RegExp(`${asset.replaceAll('.', '\\.')}\\?v=[^"\\s]+`), `${asset}?v=${version}`);
 }
 // The board-view selector is shared by wrapped and light views.
-const LIGHT_VIEW_BUILD = '20261220-circle-light-1';
+const LIGHT_VIEW_BUILD = '20261220-light-crossing-1';
 html = html.replaceAll('aria-label="Board view (usual or wrapped)"', 'aria-label="Board view"');
 html = html.replace(/(<select id="fullscreen-wrapped-view-mode"[\s\S]*?)(<\/select>)/,
   '$1  <option value="light-distinct" data-i18n="lightView.distinct">fan light: dim copies</option>\n                  <option value="light-seamless" data-i18n="lightView.seamless">fan light: identical copies</option>\n                  <option value="light-circle" data-i18n="lightView.circle">round light</option>\n                $2');

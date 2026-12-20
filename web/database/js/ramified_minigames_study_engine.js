@@ -831,12 +831,14 @@
   const lightViews = new Map();
   let lightViewPreference = 'usual';
   let lightEnabled = true;
+  let currentLightState = null;
   let zoomHintTimer = null;
   let lightPlacement = null;
   let lightConsumedPointer = null;
   let lightRegions = null;
   let lightTextures = null;
   let lightCircleTexture = null;
+  let lightOrdinaryTexture = null;
   let lightRenderTimes = null;
   let wrappedPanGesture = null;
   const wrappedTouchPointers = new Map();
@@ -4945,6 +4947,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
     } else {
       game = beginSelectedGame(previous.preset || selectedPreset(), options);
     }
+    if (currentLightState) { currentLightState.G=null;currentLightState.lastG=null; }
     if (isSokobanGame(game) && previous.playerSokobanLevelId) game.playerSokobanLevelId = previous.playerSokobanLevelId;
     if (game.phase !== 'gameover') game.phase = 'ready';
     clearUndoHistory();
@@ -6295,6 +6298,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
       wrappedTouchPointers.forEach((_point, id) => wrappedTouchConsumed.add(id));
       // Clear gameplay before taking capture; release callbacks must not clear this gesture.
       resetLightPreviewForPinch();
+      finishLightReturn();
       wrappedTouchTakingOver = true;
       try { cancelWrappedGameplay(); } finally { wrappedTouchTakingOver = false; }
       wrappedPinchGesture = wrappedTouchSample();
@@ -6304,6 +6308,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
       return true;
     }
     if (event.pointerType === 'mouse' && event.button === 1) {
+      finishLightReturn();
       wrappedPanGesture = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, game };
       if (refs.canvas && refs.canvas.setPointerCapture) {
         try { refs.canvas.setPointerCapture(event.pointerId); } catch (_error) {}
@@ -6388,6 +6393,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
       syncFullscreenActionText();
       return;
     }
+    finishLightReturn();
     const factor = Math.exp(-(event.deltaY || 0) * (event.deltaMode === 1 ? 0.08 : 0.0015));
     zoomWrappedViewAtClientPoint(event.clientX, event.clientY, wrappedViewCamera().scale * factor);
     if (event.preventDefault) event.preventDefault();
@@ -6452,7 +6458,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
     }
     if (lightPlacement?.pointerId === event.pointerId) {
       lightConsumedPointer = null;
-      updateLightPointer(event);
+      updateLightPointer(event,true);
       finishLightPlacement(true);
       return;
     }
@@ -8463,7 +8469,15 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
 
   function playDirectionalMove(dir) {
     cancelLightPlacement();
+    if (finishLightReturn()) render();
     if (isSokobanGame(game)) {
+      if (fanLightActive()) {
+        const state=lightViewState();
+        selectLightPlayer(state);
+        const F=LightView.compose(state.F,state.G||LightView.IDENTITY);
+        const v=LightView.vector(LightView.inverse(F),[{x:1,y:0},{x:0,y:1},{x:-1,y:0},{x:0,y:-1}][dir]);
+        dir=Math.abs(v.x)>Math.abs(v.y)?(v.x>0?0:2):(v.y>0?1:3);
+      }
       playSokobanMove(dir);
       return;
     }
@@ -9220,6 +9234,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
   syncLocalAiAfterStableTurn();
   return;
 }
+if (event.kind === 'sokobanStep') advanceLightPlayer(event);
 if (event.kind !== 'spawn') applyEvent(game, event);
 if (event.kind === 'sokobanStep') applySokobanSessionStep(sokobanMoveSession, event);
 currentAnimation = null;
@@ -9832,6 +9847,7 @@ function toggleLight() {
   if (zoomHintTimer !== null) { clearTimeout(zoomHintTimer); zoomHintTimer = null; }
   finishLightPlacement(false, false, false);
   clearWrappedViewGestures();
+  resetLightFrame(currentLightState,true);
   lightEnabled = !lightEnabled;
   syncWrappedViewUi();
   render();
@@ -9846,11 +9862,13 @@ function syncResetViewUi() {
   if (!refs.resetView) return;
   const camera = boardViewHasCamera() ? wrappedViewCamera() : null;
   refs.resetView.hidden = !camera || (Math.abs(camera.scale-defaultBoardViewScale()) < 1e-8
-    && Math.abs(camera.x) < 1e-8 && Math.abs(camera.y) < 1e-8);
+    && Math.abs(camera.x) < 1e-8 && Math.abs(camera.y) < 1e-8
+    && (!lightViewIsActive() || LightView.equal(lightViewState().F,LightView.IDENTITY)));
 }
 
 function resetBoardView() {
   if (!boardViewHasCamera()) return;
+  if (lightViewIsActive()) return animateLightReturn(lightViewState(),true);
   Object.assign(wrappedViewCamera(), {scale:defaultBoardViewScale(),x:0,y:0});
   render();
   refs.canvas?.focus();
@@ -9866,14 +9884,129 @@ function lightViewState(preset = game.preset) {
     const doors = LightView.buildDoors(preset, {glueFirstArrowReversed, glueSecondArrowReversed});
     const initial = normalizeSokobanSetup(preset, initialRemovedSet(preset)).players[0]?.index ?? game.players[0]?.index ?? 0;
     const point = LightView.clampLight(preset, doors, game.removed, {x:initial%preset.cols+.5,y:Math.floor(initial/preset.cols)+.5});
-    lightViews.set(key, {doors, point, camera:{scale:1,x:0,y:0}, seen:false, regions:null, cacheKey:''});
+    const board=LightView.crossingBoard(preset,doors,game.removed);
+    const walking=LightView.createState(board,point);
+    lightViews.set(key, {...walking,doors,point,G:null, camera:{scale:1,x:0,y:0}, seen:false, regions:null, cacheKey:''});
   }
   const state=lightViews.get(key);
-  if (state.point && game.removed.has(Math.floor(state.point.y)*preset.cols+Math.floor(state.point.x))) {
-    state.point=LightView.clampLight(preset,state.doors,game.removed,state.point);
+  if (currentLightState!==state) {
+    if (lightPlacement?.state===currentLightState) finishLightPlacement(false,false,false);
+    resetLightFrame(currentLightState,true);
+    currentLightState=state;
+    state.G=null;
+  }
+  state.board=LightView.crossingBoard(preset,state.doors,game.removed);
+  if (!LightView.validCell(state.board,state.cell)) {
+    const point=LightView.clampLight(preset,state.doors,game.removed,state.point);
+    Object.assign(state,LightView.createState(state.board,point),{point,G:null});
   }
   return state;
 }
+
+function fanLightActive() {
+  return lightViewIsActive() && lightViewPreference!=='light-circle';
+}
+
+function resetLightFrame(state,resetCamera=false) {
+  if (!state) return;
+  if (resetCamera && !LightView.equal(state.F,LightView.IDENTITY)) Object.assign(state.camera,{scale:1,x:0,y:0});
+  if (state.frameRequest!=null) cancelFrame(state.frameRequest);
+  state.frameRequest=null;
+  state.returning=null;
+  state.fade=null;
+  state.F=LightView.IDENTITY;
+  state.G=null;
+  state.lastG=null;
+}
+
+function finishLightReturn() {
+  const state=currentLightState;
+  if (!state?.returning) return;
+  if (state.returning.camera) Object.assign(state.camera,{scale:1,x:0,y:0});
+  const G=state.G,lastG=state.lastG;
+  resetLightFrame(state);
+  state.G=G;state.lastG=lastG;
+  return true;
+}
+
+function requestLightFrame(state) {
+  if (state.frameRequest!=null) return;
+  state.frameRequest=requestFrame(()=>{
+    state.frameRequest=null;
+    if (state!==currentLightState || !lightViewIsActive()) return;
+    if (state.returning) {
+      const {start,F,camera}=state.returning;
+      const t=1-Math.pow(1-Math.min(1,(now()-start)/600),3);
+      state.F=LightView.returnFrame(F,state.point,t);
+      if (camera) for (const k of ['scale','x','y']) state.camera[k]=camera[k]*(1-t)+(k==='scale'?t:0);
+      if (t===1) finishLightReturn();
+    }
+    if (state.fade && now()-state.fade.start>=150) state.fade=null;
+    render();
+    if (state.returning || state.fade) requestLightFrame(state);
+  });
+}
+
+function animateLightReturn(state,resetCamera=false) {
+  finishLightReturn();
+  if (LightView.equal(state.F,LightView.IDENTITY) && (!resetCamera || state.camera.scale===1 && !state.camera.x && !state.camera.y)) return;
+  state.returning={start:now(),F:state.F,camera:resetCamera?{...state.camera}:null};
+  requestLightFrame(state);
+  syncResetViewUi();
+  refs.canvas?.focus();
+}
+
+function lightPlayerPoint(index=game.players[0]?.index) {
+  return {x:index%game.preset.cols+.5,y:Math.floor(index/game.preset.cols)+.5};
+}
+
+function lightVisible(state,point) {
+  const p=LightView.apply(state.F,point);
+  const a=lightUnitPoint({x:0,y:0}),b=lightUnitPoint({x:geometry.width,y:geometry.height});
+  return p.x>=a.x && p.x<=b.x && p.y>=a.y && p.y<=b.y;
+}
+
+function selectLightPlayer(state,reselect=false) {
+  if (!fanLightActive() || !game.players.length) return;
+  const point=lightPlayerPoint();
+  const light=LightView.drawingPoint(state);
+  const visible=p=>lightVisible(state,p);
+  if (!reselect && state.G && LightView.visibleCopy(state.doors,light,state.G,point,visible)) return;
+  state.G=LightView.selectControlled(state.doors,light,state.regions||[],point,visible,reselect?null:state.G||state.lastG);
+  state.lastG=state.G||state.lastG;
+}
+
+function lightMoveDoor(state,transition) {
+  if (!transition?.glued) return null;
+  return state.doors.find(door=>(door.edge.row-1)*game.preset.cols+door.edge.col-1===transition.from && door.edge.dir===transition.outDir);
+}
+
+function advanceLightPlayer(event) {
+  if (!fanLightActive()) return;
+  const state=lightViewState();
+  const item=event.players?.find(player=>player.id===game.players[0]?.id);
+  if (!item) return;
+  for (const step of item.steps||[item.transition]) {
+    const door=lightMoveDoor(state,step);
+    if (!door) continue;
+    if (state.G) state.G=LightView.compose(state.G,door.M);
+    if (state.lastG) state.lastG=LightView.compose(state.lastG,door.M);
+  }
+}
+
+function lightPlacementSnapshot(state) {
+  return {point:state.point,p:state.p,cell:state.cell,F:state.F,G:state.G,lastG:state.lastG};
+}
+function beginLightPlacement(state) {
+  return {state,original:lightPlacementSnapshot(state),pointerId:null};
+}
+function restoreLightPlacement(placement) {
+  Object.assign(placement.state,placement.original);
+  placement.state.fade=null;
+  if (placement.state.frameRequest!=null) cancelFrame(placement.state.frameRequest);
+  placement.state.frameRequest=null;
+}
+
 
 function lightPlacementAvailable() {
   return lightViewIsActive() && !playerSetupSession && !playerMenuOpen && !fullscreenSettingsOpen && matchPresentationState()==='playing' && canAcceptDirectionalMove();
@@ -9893,7 +10026,7 @@ function syncLightPlacementUi() {
     const state = lightViewState();
     if (!state.seen) {
       state.seen = true;
-      lightPlacement = {state, original:state.point, pointerId:null};
+      lightPlacement = beginLightPlacement(state);
     }
   }
   refs.placeLight.hidden = !available;
@@ -9905,8 +10038,9 @@ function syncLightPlacementUi() {
 function toggleLightPlacement() {
   if (cancelLightPlacement()) return;
   if (!lightPlacementAvailable()) return;
+  finishLightReturn();
   const state = lightViewState();
-  lightPlacement = {state, original:state.point, pointerId:null};
+  lightPlacement = beginLightPlacement(state);
   syncLightPlacementUi();
   refs.canvas?.focus();
   render();
@@ -9916,7 +10050,9 @@ function finishLightPlacement(commit, focus = true, redraw = true) {
   if (!lightPlacement) return false;
   const placement = lightPlacement;
   lightPlacement = null;
-  if (!commit) placement.state.point = placement.original;
+  if (!commit) restoreLightPlacement(placement);
+  else if (lightViewPreference==='light-circle') animateLightReturn(placement.state);
+  else { placement.state.G=null; placement.state.lastG=null; }
   if (placement.pointerId != null) {
     suppressUpcomingCanvasClick();
     releaseSwipePointer(placement.pointerId);
@@ -9935,7 +10071,7 @@ function cancelLightPlacement(focus = true) {
 
 function resetLightPreviewForPinch() {
   if (!lightPlacement) return;
-  lightPlacement.state.point = lightPlacement.original;
+  restoreLightPlacement(lightPlacement);
   lightPlacement.pointerId = null;
   render();
 }
@@ -9945,8 +10081,51 @@ function lightUnitPoint(displayPoint) {
   return {x:(p.x-(geometry.lightOffsetX||0)-geometry.margin)/geometry.size,y:(p.y-(geometry.lightOffsetY||0)-geometry.margin)/geometry.size};
 }
 
-function updateLightPointer(event) {
-  lightPlacement.state.point = LightView.clampLight(game.preset, lightPlacement.state.doors, game.removed, lightUnitPoint(canvasDisplayPointFromEvent(event)));
+function lightCrossed(state,before,transport) {
+  if (state.G) state.G=LightView.compose(LightView.inverse(transport),state.G);
+  if (state.lastG) state.lastG=LightView.compose(LightView.inverse(transport),state.lastG);
+  if (lightViewPreference==='light-seamless') return;
+  const depths=new Map([...state.groups?.values()||[]].map(group=>[LightView.compose(before,group.T).join(','),group.depth]));
+  state.fade={start:now(),F:before,depths};
+  requestLightFrame(state);
+}
+
+function updateLightPointer(event,release=false) {
+  const placement=lightPlacement, state=placement.state;
+  const display=canvasDisplayPointFromEvent(event);
+  const point=lightUnitPoint(display);
+  const previous=placement.last;
+  placement.last=point;
+  if (Math.hypot(event.clientX-placement.startX,event.clientY-placement.startY)>=8) placement.dragged=true;
+  const before=state.F;
+  if (placement.dragged) {
+    const delta={x:point.x-previous.x,y:point.y-previous.y};
+    const origin=LightView.apply(state.F,state.p);
+    const min=lightUnitPoint({x:0,y:0}),max=lightUnitPoint({x:geometry.width,y:geometry.height});
+    const target={x:Math.max(min.x,Math.min(max.x,origin.x+delta.x)),y:Math.max(min.y,Math.min(max.y,origin.y+delta.y))};
+    const original={p:state.p,cell:state.cell,F:state.F};
+    const crossings=LightView.walk(state,target);
+    if (!lightVisible(state,state.p)) Object.assign(state,original);
+    else if (crossings.length) lightCrossed(state,before,LightView.compose(LightView.inverse(before),state.F));
+    state.point=state.p;
+  } else if (release) {
+    const local=LightView.apply(LightView.inverse(state.F),point);
+    const outside=lightViewPreference==='light-circle' && state.circle &&
+      Math.hypot(local.x-state.p.x,local.y-state.p.y)>state.circle.result.radius;
+    const hit=outside?null:LightView.traceLight(state.doors,LightView.drawingPoint(state),local);
+    const target=LightView.clampLight(game.preset,state.doors,game.removed,hit?.point||local);
+    if (hit && !LightView.equal(hit.T,LightView.IDENTITY)) {
+      state.F=LightView.compose(state.F,hit.T);
+      lightCrossed(state,before,hit.T);
+    }
+    const walking=LightView.createState(state.board,target);
+    state.cell=walking.cell;
+    state.point=state.p=target;
+  } else {
+    // Keep small pointer movements pending until the tap/drag threshold.
+    placement.last=placement.start;
+    return;
+  }
   suppressUpcomingCanvasClick();
   if (event.preventDefault) event.preventDefault();
   render();
@@ -9955,9 +10134,13 @@ function updateLightPointer(event) {
 function beginLightPointer(event) {
   if (!lightPlacement || lightPlacement.pointerId != null) return false;
   lightPlacement.pointerId = event.pointerId;
+  lightPlacement.startX=event.clientX;
+  lightPlacement.startY=event.clientY;
+  lightPlacement.start=lightPlacement.last=lightUnitPoint(canvasDisplayPointFromEvent(event));
+  lightPlacement.dragged=false;
   lightConsumedPointer = event.pointerId;
   captureSwipePointer(event.pointerId);
-  updateLightPointer(event);
+  suppressUpcomingCanvasClick();
   return true;
 }
 
@@ -9999,6 +10182,7 @@ function handleWrappedViewModeChange(event) {
   clearWrappedViewGestures();
   const profile = wrappedViewProfile();
   if (lightViewIsAvailable() && event.target === refs.fullscreenWrappedViewMode) {
+    resetLightFrame(currentLightState,true);
     lightViewPreference = normalizeLightViewMode(event.target.value);
     if (lightViewPreference !== 'usual') lightEnabled = true;
     try { fullscreenSettingsStorage()?.setItem(LIGHT_VIEW_STORAGE_KEY, lightViewPreference); } catch (_error) {}
@@ -10425,13 +10609,13 @@ function syncFullscreenActionText() {
   if (refs.lightPlacementHint) {
     const key = zoomHintTimer !== null ? 'lightView.zoomHint' : lightPlacement ? 'lightView.hint' : 'player.sokobanMoveHelp';
     const text = zoomHintTimer !== null ? tk('lightView.zoomHint', 'Hold Ctrl and scroll to zoom.')
-      : lightPlacement ? tk('lightView.hint', 'Tap or drag on the board to place the light.') : tk('player.sokobanMoveHelp', 'Use the arrows or swipe the board.');
+      : lightPlacement ? tk('lightView.hint', 'Drag to move the light, or tap to place it.') : tk('player.sokobanMoveHelp', 'Use the arrows or swipe the board.');
     if (refs.lightPlacementHint.dataset.i18n !== key) refs.lightPlacementHint.dataset.i18n = key;
     if (refs.lightPlacementHint.textContent !== text) refs.lightPlacementHint.textContent = text;
   }
   if (refs.fullscreenActionStatus) {
     const showLightHint = lightPlacement && !refs.lightPlacementHint;
-    const statusText = showLightHint ? tk('lightView.hint', 'Tap or drag on the board to place the light.') : fullscreenRestartPending
+    const statusText = showLightHint ? tk('lightView.hint', 'Drag to move the light, or tap to place it.') : fullscreenRestartPending
     ? tk('common.restartQuestion', 'Restart this game?')
     : zoomHintTimer !== null ? tk('lightView.zoomHint', 'Hold Ctrl and scroll to zoom.') : '';
     if (refs.fullscreenActionStatus.dataset) refs.fullscreenActionStatus.dataset.zoomHint = String(zoomHintTimer !== null && !fullscreenRestartPending && !showLightHint);
@@ -12344,18 +12528,19 @@ function toggleConnectFourHole(target) {
   refreshDebugExportIfNeeded();
 }
 
+function lightCanvasPoint(displayPoint) {
+  if (!displayPoint) return null;
+  const state=lightViewState();
+  const point=LightView.apply(LightView.inverse(state.F),lightUnitPoint(displayPoint));
+  const circle=lightViewPreference==='light-circle'?state.circle:null;
+  const outside=circle && Math.hypot(point.x-circle.point.x,point.y-circle.point.y)>circle.result.radius;
+  const hit=outside?{point}:LightView.traceLight(state.doors,LightView.drawingPoint(state),point);
+  return hit?{x:geometry.margin+hit.point.x*geometry.size,y:geometry.margin+hit.point.y*geometry.size}:null;
+}
+
 function tileFromCanvasEvent(event) {
   const displayPoint = canvasDisplayPointFromEvent(event);
-  if (lightViewIsActive()) {
-    if (!displayPoint) return null;
-    const point=lightUnitPoint(displayPoint);
-    const circle=lightViewPreference==='light-circle' ? lightViewState().circle : null;
-    if (circle && Math.hypot(point.x-circle.point.x,point.y-circle.point.y)>circle.result.radius) {
-      return tileFromCanvasPoint({x:geometry.margin+point.x*geometry.size,y:geometry.margin+point.y*geometry.size});
-    }
-    const hit = LightView.regionAt(lightRegions || [], point);
-    return hit ? tileFromCanvasPoint({x:geometry.margin+hit.point.x*geometry.size,y:geometry.margin+hit.point.y*geometry.size}) : null;
-  }
+  if (lightViewIsActive()) return tileFromCanvasPoint(lightCanvasPoint(displayPoint));
   if (wrappedViewIsActive()) return wrappedTileFromDisplayPoint(displayPoint);
   const point = canvasPointFromEvent(event);
   return tileFromCanvasPoint(point);
@@ -12398,6 +12583,7 @@ function canvasDisplayPointFromEvent(event) {
 
 function canvasPointFromEvent(event) {
   const displayPoint = canvasDisplayPointFromEvent(event);
+  if (lightViewIsActive()) return lightCanvasPoint(displayPoint);
   return displayPointToGeometryPoint(wrappedDisplayPointToFundamentalPoint(displayPoint), geometry);
 }
 
@@ -12674,6 +12860,7 @@ function restoreHistorySnapshot(snapshot, status, info) {
   clearLianliankanMatchEffects();
   clearFideChessPendingPromotion({ render: false });
   game = cloneGameState(snapshot.game);
+  if (currentLightState) { currentLightState.G=null;currentLightState.lastG=null; }
   eventQueue = clonePlain(snapshot.eventQueue || []);
   eventIndex = Math.max(0, Math.min(Number(snapshot.eventIndex) || 0, eventQueue.length));
   sokobanMoveSession = snapshot.sokobanMoveSession ? clonePlain(snapshot.sokobanMoveSession) : null;
@@ -15858,7 +16045,17 @@ function render() {
   geometry.backingScaleX = renderMetrics.backingScaleX;
   geometry.backingScaleY = renderMetrics.backingScaleY;
   geometry.devicePixelRatio = deviceDpr;
-  if (lightCover) { clampLightCamera(); syncResetViewUi(); }
+  if (lightCover) {
+    const state=lightViewState();
+    if (!lightPlacement && !state.returning && state.viewport && (state.viewport.width!==geometry.width || state.viewport.height!==geometry.height) &&
+      !lightVisible(state,state.point)) { resetLightFrame(state);Object.assign(state.camera,{scale:1,x:0,y:0}); }
+    if (!lightPlacement && !state.returning && (!state.viewport || state.viewport.width!==geometry.width || state.viewport.height!==geometry.height)) clampLightCamera();
+    state.viewport={width:geometry.width,height:geometry.height};
+    syncResetViewUi();
+  } else if (!lightViewIsAvailable(preset)) {
+    resetLightFrame(currentLightState,true);
+    currentLightState=null;
+  }
   refs.ctx.setTransform(renderMetrics.backingScaleX, 0, 0, renderMetrics.backingScaleY, 0, 0);
   refs.ctx.imageSmoothingEnabled = true;
   if ('imageSmoothingQuality' in refs.ctx) refs.ctx.imageSmoothingQuality = 'high';
@@ -15982,9 +16179,13 @@ function render() {
       drawFundamentalBoard();
     }
     if (lightCover) {
+      const state=lightViewState();
       ctx.save(); applyLightCamera(ctx);
+      ctx.save(); applyLightFrame(ctx,state.F);
       drawCanvasFeedbackOverlays(ctx, geometry);
-      drawLightIcon(ctx,lightViewState().point);
+      ctx.restore();
+      drawLightIcon(ctx,LightView.apply(state.F,state.point));
+      drawControlledLightPlayer(ctx,state);
       ctx.restore();
     } else drawCanvasFeedbackOverlays(ctx, geometry, { skipBombDetonations: wrappedCover });
     if (wrappedFideChessPuzzleTrayOverlayActive(game, preset)) {
@@ -16038,7 +16239,18 @@ function render() {
   }
 
   function clampLightCamera() {
-    const camera = lightViewState().camera;
+    const state=lightViewState();
+    const camera = state.camera;
+    if (!LightView.equal(state.F,LightView.IDENTITY)) {
+      const p=LightView.apply(state.F,state.point);
+      const clamp=(offset,viewport,coordinate)=> {
+        const position=viewport/2+camera.scale*(coordinate-viewport/2);
+        return Math.max(-position,Math.min(viewport-position,offset));
+      };
+      camera.x=clamp(camera.x,geometry.width,(geometry.lightOffsetX||0)+geometry.margin+p.x*geometry.size);
+      camera.y=clamp(camera.y,geometry.height,(geometry.lightOffsetY||0)+geometry.margin+p.y*geometry.size);
+      return;
+    }
     const clampAxis = (offset, viewport, start, length) => {
       const first = viewport/2+camera.scale*(start-viewport/2);
       const last = first+camera.scale*length;
@@ -16054,6 +16266,75 @@ function render() {
     ctx.translate(geometry.width/2+camera.x,geometry.height/2+camera.y);
     ctx.scale(camera.scale,camera.scale);
     ctx.translate(-geometry.width/2+(geometry.lightOffsetX||0),-geometry.height/2+(geometry.lightOffsetY||0));
+  }
+
+  function applyLightFrame(ctx,F) {
+    // Keep the unturned board pixel-identical to the ordinary view.
+    if (F.every((v,i)=>v===LightView.IDENTITY[i])) return;
+    ctx.translate(geometry.margin,geometry.margin);
+    ctx.scale(geometry.size,geometry.size);
+    ctx.transform(...F);
+    ctx.scale(1/geometry.size,1/geometry.size);
+    ctx.translate(-geometry.margin,-geometry.margin);
+  }
+
+  function drawControlledLightPlayer(ctx,state) {
+    if (!fanLightActive()) return;
+    const event=activeSokobanAnimationEvent();
+    const item=event?.players?.find(player=>player.id===game.players[0]?.id);
+    let point=lightPlayerPoint();
+    let transport=LightView.IDENTITY;
+    if (item && event.kind==='sokobanStep') {
+      const steps=item.steps||[item.transition];
+      const scaled=easeInOut(currentAnimation.progress||0)*steps.length;
+      for (let i=0;i<steps.length;i++) {
+        const step=steps[i],door=lightMoveDoor(state,step);
+        const next=door?LightView.compose(transport,door.M):transport;
+        if (scaled<=i+1 || i===steps.length-1) {
+          const fraction=Math.min(1,scaled-i);
+          const developed=lerpPoint(LightView.apply(transport,lightPlayerPoint(step.from)),
+            LightView.apply(next,lightPlayerPoint(step.to)),fraction);
+          if (door && fraction>=.5) transport=next;
+          point=LightView.apply(LightView.inverse(transport),developed);
+          break;
+        }
+        transport=next;
+      }
+    } else if (item && event.kind==='sokobanBounce') {
+      const glued=item.transition?.glued;
+      const impact=Math.sin(Math.max(0,Math.min(1,currentAnimation.progress||0))*Math.PI)*.34;
+      const delta=dirVector(glued?item.transition.edge.dir:item.dir,(glued?.76:.26)*impact,geometry.lattice);
+      point={x:point.x+delta.x,y:point.y+delta.y};
+    }
+    const visible=p=>lightVisible(state,p);
+    const light=LightView.drawingPoint(state);
+    let G=state.G&&LightView.compose(state.G,transport);
+    // A player's center on the glued edge belongs to either adjacent chart;
+    // a tiny drawing nudge prevents a spurious selection at the seam.
+    const probe={x:point.x,y:point.y};
+    if (item && event.kind==='sokobanStep') {
+      if (Math.abs(probe.x-Math.round(probe.x))<1e-8 || Math.abs(probe.y-Math.round(probe.y))<1e-8) {
+        const direction=lightPlayerPoint(item.to);
+        probe.x+=(direction.x-probe.x)*1e-5;
+        probe.y+=(direction.y-probe.y)*1e-5;
+      }
+    }
+    if (!G || !LightView.visibleCopy(state.doors,light,G,probe,visible)) {
+      const previous=state.lastG&&LightView.compose(state.lastG,transport);
+      G=LightView.selectControlled(state.doors,light,state.regions||[],probe,visible,G||previous);
+      state.G=G?LightView.compose(G,LightView.inverse(transport)):null;
+      state.lastG=state.G||state.lastG;
+    }
+    if (!G) return;
+    point=LightView.apply(LightView.compose(state.F,G),point);
+    const x=geometry.margin+point.x*geometry.size,y=geometry.margin+point.y*geometry.size;
+    const size=geometry.size;
+    const tip=y-size*.40;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x,tip);ctx.lineTo(x-size*.125,tip-size*.19);ctx.lineTo(x+size*.125,tip-size*.19);ctx.closePath();
+    ctx.fillStyle='#1a1612';ctx.strokeStyle='#fffdf8';ctx.lineWidth=size*.035;ctx.lineJoin='round';
+    ctx.fill();ctx.stroke();ctx.restore();
   }
 
   const LIGHT_BULB_PATH = 'M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2Z';
@@ -16094,15 +16375,18 @@ function render() {
     if (!state.point) return;
     const camera=state.camera;
     const viewportWidth=width, viewportHeight=height;
-    const min=lightUnitPoint({x:0,y:0}), max=lightUnitPoint({x:width,y:height});
+    const corners=[0,width].flatMap(x=>[0,height].map(y=>LightView.apply(LightView.inverse(state.F),lightUnitPoint({x,y}))));
+    const min={x:Math.min(...corners.map(p=>p.x)),y:Math.min(...corners.map(p=>p.y))};
+    const max={x:Math.max(...corners.map(p=>p.x)),y:Math.max(...corners.map(p=>p.y))};
+    const drawingPoint=LightView.drawingPoint(state);
     const round=lightViewPreference==='light-circle';
     const reach=Math.max(...[min.x,max.x].flatMap(x=>[min.y,max.y].map(y=>Math.hypot(x-state.point.x,y-state.point.y))));
     let circle=null;
     if (round) {
       const cached=state.circle;
-      if (!cached || cached.point.x!==state.point.x || cached.point.y!==state.point.y ||
-          (!Number.isFinite(cached.result.radius) && reach>cached.reach)) {
-        state.circle={point:{...state.point},reach,result:LightView.lightCircle(state.doors,state.point,reach)};
+      if (!cached || cached.point.x!==state.point.x || cached.point.y!==state.point.y) {
+        const boardReach=4*Math.max(game.preset.cols,game.preset.rows);
+        state.circle={point:{...state.point},result:LightView.lightCircle(state.doors,drawingPoint,boardReach)};
       }
       circle=state.circle.result;
     }
@@ -16118,10 +16402,10 @@ function render() {
     width=geometry.lightBoardWidth||width;
     height=geometry.lightBoardHeight||height;
     const pixelsPerUnit=geometry.size*camera.scale*geometry.cssScale;
-    const key=[state.point.x,state.point.y,min.x,min.y,max.x,max.y,pixelsPerUnit,round].join(',');
+    const key=[state.point.x,state.point.y,...state.F,state.cell.x,state.cell.y,min.x,min.y,max.x,max.y,pixelsPerUnit,round].join(',');
     if (state.cacheKey!==key) {
       state.cacheKey=key;
-      state.regions=bounds.minX<bounds.maxX && bounds.minY<bounds.maxY ? LightView.buildRegions(state.doors,state.point,bounds,{pixelsPerUnit}) : [];
+      state.regions=bounds.minX<bounds.maxX && bounds.minY<bounds.maxY ? LightView.buildRegions(state.doors,drawingPoint,bounds,{pixelsPerUnit}) : [];
       const groups=new Map();
       for (const region of state.regions) {
         const key=region.T.join(',');
@@ -16136,7 +16420,7 @@ function render() {
         }
       }
       state.groups=groups;
-      state.boundaries=LightView.buildBoundaries(state.doors,state.point,state.regions,pixelsPerUnit,round?'glue':'all');
+      state.boundaries=LightView.buildBoundaries(state.doors,drawingPoint,state.regions,pixelsPerUnit,round?'glue':'all');
     }
     lightRegions=state.regions;
     if (!lightTextures) lightTextures=Array.from({length:2},()=>document.createElement('canvas'));
@@ -16162,10 +16446,27 @@ function render() {
     if (partialCircle) {
       ctx.fillStyle='#fffdf8';
       ctx.fillRect(0,0,viewportWidth,viewportHeight);
-      ctx.save();
-      applyLightCamera(ctx);
-      drawFundamentalBoard(null,ctx,true);
-      ctx.restore();
+      const fade=state.fade?Math.min(1,(now()-state.fade.start)/150):1;
+      const drawOrdinary=(target,frame)=>{
+        target.fillStyle='#fffdf8';
+        target.fillRect(0,0,viewportWidth,viewportHeight);
+        target.save();
+        applyLightCamera(target);
+        applyLightFrame(target,frame);
+        drawFundamentalBoard(null,target,true);
+        target.restore();
+      };
+      if (fade<1) {
+        drawOrdinary(ctx,state.fade.F);
+        if (!lightOrdinaryTexture) lightOrdinaryTexture=document.createElement('canvas');
+        resizeCanvasBacking(lightOrdinaryTexture,refs.canvas.width,refs.canvas.height);
+        const layer=lightOrdinaryTexture.getContext('2d');
+        layer.setTransform(geometry.backingScaleX,0,0,geometry.backingScaleY,0,0);
+        drawOrdinary(layer,state.F);
+        ctx.save();ctx.globalAlpha=fade;
+        ctx.drawImage(lightOrdinaryTexture,0,0,viewportWidth,viewportHeight);
+        ctx.restore();
+      } else drawOrdinary(ctx,state.F);
       ctx.fillStyle='rgba(38,30,20,.27)';
       ctx.fillRect(0,0,viewportWidth,viewportHeight);
       if (!lightCircleTexture) lightCircleTexture=document.createElement('canvas');
@@ -16182,8 +16483,16 @@ function render() {
     // pixels (including capped sectors) behind the completed partition.
     ctx.globalCompositeOperation='lighter';
     applyLightCamera(ctx);
+    applyLightFrame(ctx,state.F);
     ctx.translate(geometry.margin,geometry.margin);
     ctx.scale(geometry.size,geometry.size);
+    const fade=state.fade?Math.min(1,(now()-state.fade.start)/150):1;
+    const layerStyle=(T,depth)=>{
+      const previous=state.fade?.depths.get(LightView.compose(state.F,T).join(','))??depth;
+      const levels=[1,.90,.74,.60,.48];
+      return {brightness:distinct?levels[Math.min(4,previous)]*(1-fade)+levels[Math.min(4,depth)]*fade:1,
+        dim:distinct?Number(previous>0)*(1-fade)+Number(depth>0)*fade:0};
+    };
     for (const {T,depth,polygons,minX,minY,maxX,maxY} of state.groups.values()) {
       ctx.save();
       ctx.beginPath();
@@ -16192,7 +16501,6 @@ function render() {
         ctx.closePath();
       }
       ctx.clip();
-      const identity=T.every((v,i)=>v===LightView.IDENTITY[i]);
       const pad=2/Math.max(.1,geometry.backingScaleX*camera.scale);
       const x0=minX*geometry.size+geometry.margin-pad;
       const x1=maxX*geometry.size+geometry.margin+pad;
@@ -16201,14 +16509,14 @@ function render() {
       ctx.transform(...T);
       ctx.translate(-geometry.margin/geometry.size,-geometry.margin/geometry.size);
       ctx.scale(1/geometry.size,1/geometry.size);
-      const brightness=distinct&&!identity?[1,.90,.74,.60,.48][Math.min(4,depth)]:1;
+      const {brightness,dim}=layerStyle(T,depth);
       ctx.globalAlpha=brightness;
-      ctx.fillStyle=distinct&&!identity?'#dbdad7':'#fffdf8';
+      ctx.fillStyle='rgb('+[255,253,248].map((value,i)=>Math.round(value*(1-dim)+[219,218,215][i]*dim)).join(',')+')';
       // Split the texture and the surrounding fill on whole device pixels.
       // A fractional edge would leave a pale line around a dimmed copy.
       const matrix=ctx.getTransform?.();
       const snap=(limit,scale,offset)=>{
-        if(!matrix||!scale) return [0,limit];
+        if(!matrix||!scale||state.returning && Math.abs(state.F[0]*state.F[1])>1e-8) return [0,limit];
         const a=offset, b=offset+limit*scale;
         return (scale>0?[Math.ceil(a),Math.floor(b)]:[Math.floor(a),Math.ceil(b)]).map(v=>(v-offset)/scale);
       };
@@ -16222,9 +16530,14 @@ function render() {
         if(y0<t) ctx.fillRect(left,y0,right-left,t-y0);
         if(y1>b) ctx.fillRect(left,b,right-left,y1-b);
       }
-      const texture=distinct&&!identity?dimmed:board;
-      const tx=texture.width/width, ty=texture.height/height;
-      ctx.drawImage(texture,l*tx,t*ty,(r-l)*tx,(b-t)*ty,l,t,r-l,b-t);
+      const drawTexture=(texture,weight)=>{
+        if (!weight) return;
+        ctx.globalAlpha=brightness*weight;
+        const tx=texture.width/width, ty=texture.height/height;
+        ctx.drawImage(texture,l*tx,t*ty,(r-l)*tx,(b-t)*ty,l,t,r-l,b-t);
+      };
+      drawTexture(board,1-dim);
+      drawTexture(dimmed,dim);
       if (brightness<1) {
         ctx.globalAlpha=1;
         ctx.fillStyle='rgba(0,0,0,'+(1-brightness)+')';
@@ -16238,9 +16551,9 @@ function render() {
     ctx.globalCompositeOperation='destination-over';
     ctx.lineWidth=2/Math.max(.1,geometry.backingScaleX*camera.scale*geometry.size);
     ctx.lineJoin='round';
-    for (const {depth,polygons} of state.groups.values()) {
-      const brightness=distinct&&depth?[1,.90,.74,.60,.48][Math.min(4,depth)]:1;
-      const background=distinct&&depth?[219,218,215]:[255,253,248];
+    for (const {T,depth,polygons} of state.groups.values()) {
+      const {brightness,dim}=layerStyle(T,depth);
+      const background=[255,253,248].map((value,i)=>value*(1-dim)+[219,218,215][i]*dim);
       ctx.strokeStyle='rgb('+background.map(value=>Math.round(value*brightness)).join(',')+')';
       ctx.beginPath();
       for (const polygon of polygons) {
@@ -16306,6 +16619,7 @@ function render() {
       const {x,y}=state.point;
       mainCtx.save();
       applyLightCamera(mainCtx);
+      applyLightFrame(mainCtx,state.F);
       mainCtx.translate(geometry.margin,geometry.margin);
       mainCtx.scale(geometry.size,geometry.size);
       mainCtx.beginPath();
@@ -16950,6 +17264,7 @@ function render() {
     const camera = wrappedViewCamera();
     camera.x += clientDx * (geometry.width / Math.max(1, width));
     camera.y += clientDy * (geometry.height / Math.max(1, height));
+    if (lightViewIsActive()) clampLightCamera();
     render();
     return true;
   }
@@ -16974,6 +17289,7 @@ function render() {
     camera.scale = nextScale;
     camera.x = point.x - centerX - (nextScale * (worldX - centerX));
     camera.y = point.y - centerY - (nextScale * (worldY - centerY));
+    if (lightViewIsActive()) clampLightCamera();
     render();
     return true;
   }
@@ -35971,7 +36287,7 @@ const api = {
     wrappedViewStorageKey: WRAPPED_VIEW_STORAGE_KEY,
     startLightRenderTiming() { lightRenderTimes = []; },
     stopLightRenderTiming() { const times=lightRenderTimes; lightRenderTimes=null; return times; },
-    getLightView() { return lightViewIsActive() ? {point:lightViewState().point, camera:lightViewState().camera, placing:!!lightPlacement, regions:lightRegions} : null; },
+    getLightView() { return lightViewIsActive() ? {point:lightViewState().point, camera:lightViewState().camera, placing:!!lightPlacement, frame:lightViewState().F, animating:!!lightViewState().returning, controlled:lightViewState().G, regions:lightRegions} : null; },
     getBoardViewCamera() { return boardViewHasCamera() ? {...wrappedViewCamera()} : null; },
     getLightBoundaries() { return lightViewIsActive() ? lightViewState().boundaries : null; },
     getLightCircle() { return lightViewIsActive() && lightViewPreference==='light-circle' ? lightViewState().circle?.result ?? null : null; },
