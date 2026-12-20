@@ -95,6 +95,7 @@ html = html.replace('<section id="player-home" class="player-page">', `<section 
 html = html.replace('<div id="player-language"></div>', `<div id="player-language"></div><details id="study-workshop"><summary data-i18n="study.workshop">Workshop</summary><p data-i18n="study.workshopHelp">Editing, sound experiments and file tools. These are optional; close this section to return to ordinary settings.</p><div id="study-workshop-content"></div></details>`);
 html = html.replace('<div id="player-toolbar">', `<div id="study-hud" role="status" aria-live="polite"></div><button id="study-mute" class="btn" type="button" aria-pressed="true" data-i18n="study.muted">Sound off</button>
 <div id="study-status" role="status" aria-live="polite"></div>
+<span id="study-light-board-hint" role="status" aria-live="polite" data-i18n="lightView.hint" hidden>Drag to move the light, or tap to place it.</span>
 <div id="study-sokoban-hud" hidden>
   <strong id="study-sokoban-goal"></strong><span id="study-sokoban-progress"></span>
   <span id="study-sokoban-move-help" role="status" aria-live="polite" data-i18n="player.sokobanMoveHelp">Use the arrows or swipe the board.</span>
@@ -214,7 +215,7 @@ for (const [asset, version] of Object.entries({
   html = html.replace(new RegExp(`${asset.replaceAll('.', '\\.')}\\?v=[^"\\s]+`), `${asset}?v=${version}`);
 }
 // The board-view selector is shared by wrapped and light views.
-const LIGHT_VIEW_BUILD = '20261220-light-crossing-1';
+const LIGHT_VIEW_BUILD = '20261220-light-other-games-9';
 html = html.replaceAll('aria-label="Board view (usual or wrapped)"', 'aria-label="Board view"');
 html = html.replace(/(<select id="fullscreen-wrapped-view-mode"[\s\S]*?)(<\/select>)/,
   '$1  <option value="light-distinct" data-i18n="lightView.distinct">fan light: dim copies</option>\n                  <option value="light-seamless" data-i18n="lightView.seamless">fan light: identical copies</option>\n                  <option value="light-circle" data-i18n="lightView.circle">round light</option>\n                $2');

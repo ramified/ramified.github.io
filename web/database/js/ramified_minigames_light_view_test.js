@@ -415,6 +415,8 @@ async function integration() {
   button.listeners.click();
   h.canvas.listeners.pointerdown(evt(original.x+.2,original.y+.2));
   h.canvas.listeners.pointerup(evt(original.x+.2,original.y+.2));
+  assert(state().placing,'explicit Sokoban move tool remains active');
+  button.listeners.click();
   assert(!state().placing);
   samePoint(state().point,{x:original.x+.2,y:original.y+.2});
   const placed={...state().point};
@@ -527,7 +529,7 @@ async function crossingIntegration() {
     clientY:(g.height/2+c.y+c.scale*(g.margin+y*g.size-g.height/2))*288/g.height,
     pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}
   };};
-  const tap=(x,y)=>{if(!light().placing)move.listeners.click();h.canvas.listeners.pointerdown(event(x,y));h.canvas.listeners.pointerup(event(x,y));};
+  const tap=(x,y)=>{if(!light().placing)move.listeners.click();h.canvas.listeners.pointerdown(event(x,y));h.canvas.listeners.pointerup(event(x,y));if(light().placing)move.listeners.click();};
   const drag=(release=true)=>{
     const mode=control.value;
     view('light-circle');tap(8.5,3.5);h.advanceTimers(700);
@@ -538,7 +540,7 @@ async function crossingIntegration() {
     h.canvas.listeners.pointermove(event(8.5,2.7));
     samePoint(Light.apply(light().frame,light().point),{x:8.5,y:2.7});
     assert.equal(Math.abs(light().frame[1]),1);
-    if(release) h.canvas.listeners.pointerup(event(8.5,2.7));
+    if(release) {h.canvas.listeners.pointerup(event(8.5,2.7));assert(light().placing);move.listeners.click();}
   };
   h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
   view('light-seamless');
@@ -582,5 +584,708 @@ async function crossingIntegration() {
   assert(sameTransform(light().frame,Light.IDENTITY));
   console.log('Light crossing integration: relative drag, rotated controls, undo, cancellation, reset and reduced-motion return passed');
 }
-run().then(crossingIntegration).catch(e=>{console.error(e);process.exitCode=1;});
+async function otherGamesIntegration() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board',lightView:true});
+  const engine=h.context.window.RamifiedMinigames, player=engine.player, api=engine.__test;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  const control=h.elements.get('fullscreen-wrapped-view-mode'),move=h.elements.get('fullscreen-place-light');
+  const view=mode=>{control.value=mode;control.listeners.change({target:control});};
+  const start=async(mode,id='boundary-glue-board',boundary='torus')=>{
+    assert(await player.beginSetup(mode,{presetId:id}));
+    if(id==='boundary-glue-board') {
+      const field=h.elements.get('boundary-glue-mode');
+      field.value=boundary;field.listeners.change();
+      if(mode==='gomoku') h.elements.get('gomoku-white-controller').value='human';
+    }
+    assert(player.commitSetup());player.setMenuOpen(false);
+  };
+  const light=()=>api.getLightView();
+  const event=(x,y)=>{
+    const g=api.getGeometry(),c=light().camera;
+    return {clientX:(g.width/2+c.x+c.scale*((g.lightOffsetX||0)+g.margin+x*g.size-g.width/2))*288/g.width,
+      clientY:(g.height/2+c.y+c.scale*((g.lightOffsetY||0)+g.margin+y*g.size-g.height/2))*288/g.height,
+      pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}};
+  };
+  const click=p=>{const e=event(p.x,p.y);h.canvas.listeners.pointerdown(e);h.canvas.listeners.pointerup(e);h.canvas.listeners.click(e);};
+  const drag=(a,b)=>{if(!light().placing)move.listeners.click();h.canvas.listeners.pointerdown(event(a.x,a.y));h.canvas.listeners.pointermove(event(b.x,b.y));h.canvas.listeners.pointerup(event(b.x,b.y));};
+  for(const mode of ['gomoku','go','reversi','lianliankan','2048']) {
+    await start(mode);view('light-seamless');
+    const state=api.getGame(), {cols,rows}=state.preset;
+    assert.deepEqual(Array.from(control.options,o=>o.value),['usual','wrapped','light-distinct','light-seamless','light-circle']);
+    const saved=JSON.parse(h.context.window.localStorage.getItem('ramified-minigames-light-view-v1'));
+    assert.equal(saved.profiles.torus,'light-seamless');
+    assert.equal(api.getWrappedViewPreferences().torus,'usual');
+    assert(Math.abs(light().point.x-cols/2)<=.5 && Math.abs(light().point.y-rows/2)<=.5);
+    const offset=mode==='gomoku'||mode==='go'?0:.5;
+    assert.equal(light().point.x%1,offset,`${mode}: initial light x`);
+    assert.equal(light().point.y%1,offset,`${mode}: initial light y`);
+    assert(light().placing);
+    const before=JSON.stringify(api.getGame());
+    click(light().point);
+    assert.equal(JSON.stringify(api.getGame()),before,`${mode}: placing the lamp cannot play`);
+    assert(!light().placing);
+    h.canvas.listeners.wheel({...event(cols/2,rows/2),deltaY:1800,ctrlKey:true});
+    const g=api.getGeometry();
+    const legal=index=>mode==='gomoku'?engine.placeGomokuStone(state,index).changed:
+      mode==='go'?engine.placeGoStone(state,index).changed:
+      mode==='reversi'?engine.placeReversiDisc(state,index).changed:
+      mode==='lianliankan'?!!state.board.cells[index].tile:!state.boxes.some(b=>b.index===index);
+    let target;
+    for(let i=0;i<rows*cols && !target;i++) {
+      if(!legal(i))continue;
+      const p={x:i%cols+.5,y:Math.floor(i/cols)+.5};
+      for(const {T} of light().regions) {
+        if(sameTransform(T,Light.IDENTITY))continue;
+        const q=Light.apply(T,p),e=event(q.x,q.y);
+        if(e.clientX<2||e.clientX>286||e.clientY<2||e.clientY>286)continue;
+        const hit=Light.regionAt(light().regions,q);
+        if(hit && sameTransform(T,hit.T)) {target={i,q};break;}
+      }
+    }
+    assert(target,`${mode}: visible legal copy`);
+    const hoverEvent=event(target.q.x,target.q.y);
+    h.canvas.listeners.mousemove(hoverEvent);
+    if(mode!=='2048') assert(api.getPlacementHover(),`${mode}: ordinary hover is available`);
+    move.listeners.click();
+    assert(light().placing);
+    assert.equal(api.getPlacementHover(),null,`${mode}: entering move mode clears hover`);
+    h.canvas.listeners.pointerdown(hoverEvent);
+    h.canvas.listeners.mousemove(hoverEvent);
+    h.canvas.listeners.pointermove(event(target.q.x+.2,target.q.y+.2));
+    h.advanceTimers(500);
+    assert.equal(api.getPlacementHover(),null,`${mode}: drag has no placement hover`);
+    assert.equal(api.getPlacementReachAssist(),null,`${mode}: drag has no placement assist`);
+    h.canvas.listeners.pointerup(hoverEvent);
+    h.canvas.listeners.click(hoverEvent);
+    assert(light().placing,`${mode}: move tool remains on after release`);
+    assert.equal(JSON.stringify(api.getGame()),before,`${mode}: dragging the lamp cannot play`);
+    assert.equal(move.getAttribute('aria-pressed'),'true');
+    click(Light.apply(light().frame,light().point));
+    assert(light().placing,`${mode}: move tool permits another placement`);
+    assert.equal(JSON.stringify(api.getGame()),before);
+    move.listeners.click();
+    assert(!light().placing);
+    assert.equal(move.getAttribute('aria-pressed'),'false');
+    h.canvas.listeners.mousemove(hoverEvent);
+    if(mode!=='2048') assert(api.getPlacementHover(),`${mode}: hover resumes after exiting move tool`);
+    if(mode==='2048') {
+      state.bombs=[{index:target.i,kind:engine.BOMB_KINDS.RED,value:128}];
+    }
+    const regions=light().regions;
+    if(mode==='gomoku') {
+      const e={...event(target.q.x,target.q.y),pointerType:'touch'};
+      h.canvas.listeners.pointerdown(e);h.advanceTimers(500);h.canvas.listeners.pointerup(e);h.canvas.listeners.click(e);
+    } else click(target.q);
+    const after=api.getGame();
+    if(mode==='gomoku'||mode==='go') assert(after.stones.some(s=>s.index===target.i));
+    else if(mode==='reversi') assert(after.discs.some(s=>s.index===target.i));
+    else if(mode==='lianliankan') assert.equal(after.selectedIndex,target.i);
+    else assert.equal(after.bombs.length,0);
+    assert.equal(light().regions,regions,`${mode}: move reuses the visible partition`);
+    h.advanceTimers(5000);
+    const finished=engine.cloneGameState(api.getGame());finished.phase='gameover';api.setGame(finished);
+    view('light-distinct');assert(move.hidden);
+    const over=JSON.stringify(api.getGame());click(target.q);assert.equal(JSON.stringify(api.getGame()),over);
+    view('usual');
+  }
+  await start('gomoku');
+  const gomoku=api.getGame();
+  const four=engine.generateBoundaryGlueBoardPreset({id:'boundary-glue-board'},{boardSize:4,boundaryGlueMode:'torus'});
+  const initialOn=(id,removed,gluedEdges,expected)=>{
+    view('usual');
+    api.setGame({...gomoku,preset:{...four,id,gluedEdges},removed:new Set(removed)});
+    view('light-seamless');
+    samePoint(light().point,expected);
+  };
+  initialOn('initial-light-empty',[],four.gluedEdges,{x:2,y:2});
+  initialOn('initial-light-hole',[5],four.gluedEdges,{x:3,y:2});
+  const interiorGlue={first:{row:2,col:2,dir:0},second:{row:3,col:3,dir:2}};
+  initialOn('initial-light-seam',[],[...four.gluedEdges,interiorGlue],{x:1,y:2});
+  initialOn('initial-light-fallback',[5,6,9,10],four.gluedEdges,{x:1.5,y:.5});
+  // Both tapping and dragging within a cell keep fractional coordinates.
+  initialOn('initial-light-continuous',[],four.gluedEdges,{x:2,y:2});
+  click({x:2.23,y:2.37});
+  samePoint(light().point,{x:2.23,y:2.37});
+  drag({x:2.23,y:2.37},{x:2.61,y:2.74});
+  samePoint(light().point,{x:2.61,y:2.74});
+  view('usual');
+  const horizontalDoors=four.gluedEdges.filter(pair=>pair.first.dir%2===1&&pair.second.dir%2===1);
+  assert(horizontalDoors.length);
+  for(const mode of ['light-seamless','light-circle']) {
+    initialOn(`absolute-drag-${mode}`,[],horizontalDoors,{x:2,y:2});
+    view(mode);
+    if(light().placing)click(light().point);
+    move.listeners.click();
+    const at={...light().point};
+    h.canvas.listeners.pointerdown(event(at.x,at.y));
+    h.canvas.listeners.pointermove(event(-1,at.y));
+    assert(light().point.x<.01,'lamp reaches the unglued boundary');
+    h.canvas.listeners.pointermove(event(-.5,at.y));
+    assert(light().point.x<.01,'lamp waits for cursor to return to the boundary');
+    h.canvas.listeners.pointermove(event(at.x,at.y));
+    samePoint(light().point,at);
+    h.canvas.listeners.pointerup(event(at.x,at.y));
+    assert(light().placing);
+    move.listeners.click();
+  }
+  view('usual');
+  for(const mode of ['fide-chess','connect-four','billiards','chinese-checkers','hex']) {
+    const id=mode==='connect-four'?'connect-four-6x7':mode==='chinese-checkers'?'classic-chinese-checkers':mode==='billiards'||mode==='hex'?'boundary-glue-board':engine.defaultPresetIdForMode(mode);
+    await player.beginSetup(mode,{presetId:id});
+    if(mode==='hex'||mode==='billiards'){const field=h.elements.get('boundary-glue-mode');field.value='open';field.listeners.change();}
+    assert(!Array.from(control.options,o=>o.value).some(value=>value.startsWith('light-')),mode);
+    player.cancelSetup();
+  }
+  await start('2048','hex-classic-4x4');
+  assert(!Array.from(control.options,o=>o.value).some(value=>value.startsWith('light-')),'unglued hexagonal 2048 has no light option');
+  await start('2048','boundary-glue-board','klein-bottle');view('light-seamless');
+  const {cols,rows}=api.getGame().preset;
+  h.canvas.listeners.wheel({...event(cols/2,rows/2),deltaY:1800,ctrlKey:true});
+  click({x:cols-.5,y:1.5});
+  drag({x:cols-.5,y:1.5},{x:cols+.5,y:1.5});
+  const F=light().frame;
+  assert.equal(F[0]*F[3]-F[1]*F[2],-1,'Klein bottle crossing reflects the frame');
+  const checkDirection=()=>{
+    h.context.Math.random=()=>.23;
+    const state=api.getGame(),frame=light().frame;
+    const candidates=[{x:1,y:0},{x:0,y:1},{x:-1,y:0},{x:0,y:-1}];
+    const direction=candidates.findIndex((v,i)=>{
+      const local=Light.vector(Light.inverse(frame),v);
+      const dir=candidates.findIndex(p=>p.x===local.x&&p.y===local.y);
+      return dir!==i && engine.simulateRound(state,dir,{spawn:true,rng:()=>.23}).changed;
+    });
+    assert(direction>=0,'a reflected or rotated direction changes the board');
+    const local=Light.vector(Light.inverse(frame),candidates[direction]);
+    const dir=candidates.findIndex(p=>p.x===local.x&&p.y===local.y);
+    const result=engine.simulateRound(state,dir,{spawn:true,rng:()=>.23});
+    h.moveButtons.find(b=>b.getAttribute('data-move-dir')==='ESWN'[direction]).listeners.click();
+    assert(move.hidden,'moving light is unavailable during the move animation');
+    h.advanceTimers(5000);
+    assert.equal(JSON.stringify(api.getGame().boxes),JSON.stringify(result.state.boxes),'screen direction uses the lamp frame');
+  };
+  checkDirection();
+  const lamp=light().point,oldWorld=Light.apply(F,lamp);
+  for(const t of [0,.25,.5,.75,1]) for(const frame of Light.reflectedReturnFrames(F,lamp,t)) {
+    samePoint(Light.apply(frame,lamp),{x:oldWorld.x*(1-t)+lamp.x*t,y:oldWorld.y*(1-t)+lamp.y*t});
+    assert.equal(Math.abs(frame[0]*frame[3]-frame[1]*frame[2]),1);
+  }
+  h.elements.get('fullscreen-reset-view').listeners.click();h.advanceTimers(300);assert(light().animating);
+  h.advanceTimers(600);assert(sameTransform(light().frame,Light.IDENTITY));
+  await start('2048','rubik-s-cube-2-2-2');view('light-seamless');
+  const cube=api.getGame().preset;
+  const door=Light.buildDoors(cube,api).find(d=>Math.abs(d.M[1])===1);
+  assert(door);
+  const source={x:door.edge.col-.5,y:door.edge.row-.5};
+  click(source);
+  drag(source,{x:source.x+door.n.x*.75,y:source.y+door.n.y*.75});
+  assert.equal(Math.abs(light().frame[1]),1,'a cube edge turns the frame by 90 degrees');
+  checkDirection();
+  view('light-circle');
+  const circle=api.getLightCircle();
+  assert(Number.isFinite(circle.radius));
+  const roundState=api.getGame();
+  const far=engine.emptyExistingIndices(roundState).find(i=>Math.hypot(i%cube.cols+.5-light().point.x,Math.floor(i/cube.cols)+.5-light().point.y)>circle.radius);
+  assert(Number.isInteger(far),'the cube has a visible tile outside the round lamp');
+  roundState.bombs=[{index:far,kind:engine.BOMB_KINDS.RED,value:128}];
+  click({x:far%cube.cols+.5,y:Math.floor(far/cube.cols)+.5});
+  assert.equal(api.getGame().bombs.length,0,'outside the circle clicks use ordinary coordinates');
+  await start('gomoku');view('light-seamless');
+  if(light().placing)click(light().point);
+  const blocked=api.getGame();
+  const controller=h.elements.get(`gomoku-${blocked.turn}-controller`);
+  controller.value='local-ai-challenging';
+  view('light-distinct');assert(move.hidden);
+  click(light().point);assert.equal(api.getGame(),blocked,'AI turn blocks placement');
+  controller.value='human';
+  const remoteRole=blocked.turn==='black'?'white':'black';
+  const online=api.getOnlineState();
+  h.context.WebSocket={OPEN:1};
+  api.setOnlineState({joined:true,roomCode:'test',roundState:'playing',role:remoteRole,roles:[remoteRole],socket:{readyState:1},members:[]});
+  view('light-seamless');assert(move.hidden);
+  click(light().point);assert.equal(api.getGame(),blocked,'remote turn blocks placement');
+  api.setOnlineState(online);
+  // Fit-viewport uses the whole rectangular content box for the light, then
+  // must return to the ordinary display size on the keyboard shortcut.
+  h.canvas.parentElement.getBoundingClientRect=()=>({left:0,top:0,width:1126,height:700});
+  h.context.window.innerWidth=1126;
+  h.context.window.innerHeight=700;
+  player.fit();
+  h.canvas.getBoundingClientRect=()=>({left:0,top:0,
+    width:parseFloat(h.canvas.style['--canvas-display-width']),height:parseFloat(h.canvas.style['--canvas-display-height'])});
+  const displaySize=()=>[h.canvas.width,h.canvas.height,h.canvas.style['--canvas-display-width'],h.canvas.style['--canvas-display-height']];
+  const lightKey=()=>h.documentListeners.keydown({key:'l',code:'KeyL',target:h.canvas,preventDefault(){}});
+  for(const mode of ['gomoku','go','reversi','lianliankan','2048']) {
+    await start(mode);view('usual');
+    const ordinarySize=displaySize();
+    for(const lightMode of ['light-distinct','light-seamless','light-circle']) {
+      let focused=false;
+      h.canvas.focus=()=>{focused=true;};
+      h.context.document.activeElement=h.elements.get('fullscreen-settings-open');
+      player.settings();view(lightMode);player.closeSettings();h.advanceTimers(20);
+      assert(focused,`${mode}: focus returns to board after choosing a light view`);
+      assert.notDeepEqual(displaySize(),ordinarySize,`${mode}: expanded light display`);
+      lightKey();assert.equal(light(),null);
+      assert.deepEqual(displaySize(),ordinarySize,`${mode}: light off restores original canvas size`);
+      lightKey();assert(light());
+    }
+    view('usual');
+  }
+  console.log('Other light games: five copy clicks, placement guards, partition reuse, exclusions and reflected return passed');
+}
+
+async function chessIntegration() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board',lightView:true});
+  const engine=h.context.window.RamifiedMinigames,player=engine.player,api=engine.__test;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  const control=h.elements.get('fullscreen-wrapped-view-mode'),move=h.elements.get('fullscreen-place-light');
+  const view=mode=>{control.value=mode;control.listeners.change({target:control});};
+  assert(await player.beginSetup('fide-chess',{presetId:'between-two-fires'}));
+  assert(player.commitSetup());player.setMenuOpen(false);
+  const initial=engine.cloneGameState(api.getGame());
+  const light=()=>api.getLightView();
+  const event=(p)=>{
+    const g=api.getGeometry(),c=light().camera;
+    return {clientX:(g.width/2+c.x+c.scale*((g.lightOffsetX||0)+g.margin+p.x*g.size-g.width/2))*288/g.width,
+      clientY:(g.height/2+c.y+c.scale*((g.lightOffsetY||0)+g.margin+p.y*g.size-g.height/2))*288/g.height,
+      pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}};
+  };
+  const click=p=>{const e=event(p);h.canvas.listeners.pointerdown(e);h.canvas.listeners.pointerup(e);h.canvas.listeners.click(e);};
+  for(const mode of ['light-distinct','light-circle','light-seamless']) {
+    view(mode);assert(light(),mode);
+    if(light().placing)click(light().point);
+  }
+  h.canvas.listeners.wheel({...event(light().point),deltaY:1800,ctrlKey:true});
+  const copy=(index,duplicate)=>{
+    const p={x:index%initial.preset.cols+.5,y:Math.floor(index/initial.preset.cols)+.5};
+    for(const {T} of light().regions) {
+      if(duplicate===sameTransform(T,Light.IDENTITY))continue;
+      const q=Light.apply(T,p),e=event(q);
+      if(e.clientX<2||e.clientX>286||e.clientY<2||e.clientY>286)continue;
+      if(sameTransform(Light.regionAt(light().regions,q)?.T||[],T))return q;
+    }
+  };
+  let candidate;
+  for(const piece of initial.pieces.filter(p=>p.side===initial.turn)) {
+    const from=copy(piece.index,true);if(!from)continue;
+    for(const legal of engine.fideChessLegalMovesFromIndex(initial,piece.index)) {
+      const to=copy(legal.to,true)||copy(legal.to,false);
+      if(to){candidate={piece,legal,from,to};break;}
+    }
+    if(candidate)break;
+  }
+  assert(candidate,'chess: legal move across visible copies');
+  const {piece,legal,from,to}=candidate;
+  const expected=engine.moveFideChessPiece(initial,piece.index,legal.to);
+  assert(expected.changed);
+  const before=JSON.stringify(api.getGame());
+  move.listeners.click();
+  assert(light().placing);
+  click(light().point);click(light().point);
+  assert.equal(JSON.stringify(api.getGame()),before,'explicit lamp tool blocks chess moves');
+  assert(light().placing);move.listeners.click();
+  const source=copy(piece.index,true),dest=copy(legal.to,true)||copy(legal.to,false);
+  assert(source&&dest);
+  click(source);click(dest);
+  assert.equal(JSON.stringify(api.getGame().pieces),JSON.stringify(expected.state.pieces),'chess click selection on copies');
+  h.advanceTimers(5000);api.setGame(engine.cloneGameState(initial));
+  h.canvas.listeners.pointerdown(event(source));h.canvas.listeners.pointermove(event(dest));h.canvas.listeners.pointerup(event(dest));h.canvas.listeners.click(event(dest));
+  assert.equal(JSON.stringify(api.getGame().pieces),JSON.stringify(expected.state.pieces),'chess drag on copies');
+  h.advanceTimers(5000);
+  view('usual');
+  assert(await player.beginSetup('fide-chess',{presetId:'fide-chess-8x8'}));assert(player.commitSetup());player.setMenuOpen(false);
+  const torus=engine.generateBoundaryGlueBoardPreset({id:'boundary-glue-board'},{boardSize:4,boundaryGlueMode:'torus'});
+  const fixture=engine.normalizePresetPayload({id:'light-promotion',label:'Promotion test',gameTypes:['FIDE Chess'],lattice:'square',rows:4,cols:4,
+    gluedEdges:torus.gluedEdges.filter(pair=>pair.first.dir%2===0&&pair.second.dir%2===0),
+    pieces:[{row:2,col:2,kind:'pawn',side:'white'},{row:4,col:2,kind:'king',side:'white'},{row:3,col:4,kind:'king',side:'black'}]});
+  const promotion=engine.beginFideChessGame(fixture);api.setGame(promotion);view('light-seamless');
+  assert(light());if(light().placing)click(light().point);
+  h.canvas.listeners.wheel({...event(light().point),deltaY:1800,ctrlKey:true});
+  const pawn=promotion.pieces.find(p=>p.kind==='pawn'),legalPromotion=engine.fideChessLegalMovesFromIndex(promotion,pawn.index).find(m=>m.promotion);
+  assert(legalPromotion,'promotion fixture is legal');
+  const promotionCopy=index=>{
+    const p=Light.cellCenter(fixture,{x:index%fixture.cols,y:Math.floor(index/fixture.cols)});
+    for(const {T} of light().regions) {
+      if(Light.equal(T,Light.IDENTITY))continue;
+      const q=Light.apply(T,p),e=event(q),hit=Light.regionAt(light().regions,q);
+      if(e.clientX>2&&e.clientX<286&&e.clientY>2&&e.clientY<286&&hit&&Light.equal(hit.T,T))return q;
+    }
+  };
+  const pawnCopy=promotionCopy(pawn.index),targetCopy=promotionCopy(legalPromotion.to);assert(pawnCopy&&targetCopy);
+  click(pawnCopy);click(targetCopy);
+  const layout=api.getFideChessPromotionLayout();assert(layout&&move.hidden,'promotion picker owns the screen and blocks lamp movement');
+  const queen=layout.buttons.find(b=>b.kind==='queen'),geom=api.getGeometry();
+  const choose={clientX:queen.cx*288/geom.width,clientY:queen.cy*288/geom.height,pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}};
+  h.canvas.listeners.pointerdown(choose);h.canvas.listeners.pointerup(choose);h.canvas.listeners.click(choose);
+  assert(api.getGame().pieces.some(piece=>piece.id===pawn.id&&piece.kind==='queen'&&piece.index===legalPromotion.to),'promotion from copy chooses the real pawn');
+  h.advanceTimers(5000);
+  console.log('Chess light view: three modes, move-tool guard, selection, drag and promotion on copies passed');
+}
+
+async function connectFourIntegration() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board',lightView:true});
+  const engine=h.context.window.RamifiedMinigames,player=engine.player,api=engine.__test;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  const control=h.elements.get('fullscreen-wrapped-view-mode'),move=h.elements.get('fullscreen-place-light');
+  const view=mode=>{control.value=mode;control.listeners.change({target:control});};
+  assert(await player.beginSetup('connect-four',{presetId:'connect-four-mobius-strip'}));
+  h.elements.get('connect-four-yellow-controller').value='human';
+  assert(player.commitSetup());player.setMenuOpen(false);
+  const light=()=>api.getLightView();
+  const event=(p)=>{
+    const g=api.getGeometry(),c=light().camera;
+    return {clientX:(g.width/2+c.x+c.scale*((g.lightOffsetX||0)+g.margin+p.x*g.size-g.width/2))*288/g.width,
+      clientY:(g.height/2+c.y+c.scale*((g.lightOffsetY||0)+g.margin+p.y*g.size-g.height/2))*288/g.height,
+      pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}};
+  };
+  const click=p=>{const e=event(p);h.canvas.listeners.pointerdown(e);h.canvas.listeners.pointerup(e);h.canvas.listeners.click(e);};
+  for(const mode of ['light-distinct','light-circle','light-seamless']) {
+    view(mode);assert(light(),mode);
+    if(light().placing)click(light().point);
+  }
+  h.canvas.listeners.wheel({...event(light().point),deltaY:1800,ctrlKey:true});
+  const initial=api.getGame();let candidate;
+  for(const i of initial.holes) {
+    const expected=engine.placeConnectFourToken(initial,i);if(!expected.changed)continue;
+    const p={x:i%initial.preset.cols+.5,y:Math.floor(i/initial.preset.cols)+.5};
+    for(const {T} of light().regions) {
+      if(sameTransform(T,Light.IDENTITY))continue;
+      const q=Light.apply(T,p),e=event(q);
+      if(e.clientX<2||e.clientX>286||e.clientY<2||e.clientY>286)continue;
+      if(sameTransform(Light.regionAt(light().regions,q)?.T||[],T)){candidate={q,expected};break;}
+    }
+    if(candidate)break;
+  }
+  assert(candidate,'Connect Four: legal duplicate input hole');
+  const before=JSON.stringify(initial);
+  move.listeners.click();click(light().point);assert(light().placing);
+  assert.equal(JSON.stringify(api.getGame()),before);
+  move.listeners.click();click(candidate.q);
+  assert.equal(JSON.stringify(api.getGame().tokens),JSON.stringify(candidate.expected.state.tokens),'copy uses original Connect Four hole and gravity');
+  assert(move.hidden,'Connect Four blocks placement tool during drop animation');
+  h.advanceTimers(5000);
+  console.log('Connect Four light view: three modes, placement guards and duplicate drop passed');
+}
+
+async function checkersIntegration() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board',lightView:true});
+  const engine=h.context.window.RamifiedMinigames,player=engine.player,api=engine.__test;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  const control=h.elements.get('fullscreen-wrapped-view-mode'),move=h.elements.get('fullscreen-place-light');
+  const view=mode=>{control.value=mode;control.listeners.change({target:control});};
+  assert(await player.beginSetup('chinese-checkers',{presetId:'hex-strip-9-9'}));
+  assert(player.commitSetup());player.setMenuOpen(false);
+  const light=()=>api.getLightView(),initial=api.getGame();
+  const event=(p)=>{
+    const g=api.getGeometry(),c=light().camera;
+    return {clientX:(g.width/2+c.x+c.scale*((g.lightOffsetX||0)+g.margin+p.x*g.size-g.width/2))*288/g.width,
+      clientY:(g.height/2+c.y+c.scale*((g.lightOffsetY||0)+g.margin+p.y*g.size-g.height/2))*288/g.height,
+      pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}};
+  };
+  const click=p=>{const e=event(p);h.canvas.listeners.pointerdown(e);h.canvas.listeners.pointerup(e);h.canvas.listeners.click(e);};
+  for(const mode of ['light-distinct','light-circle','light-seamless']) {
+    view(mode);assert(light(),mode);
+    if(light().placing)click(light().point);
+  }
+  const doors=Light.buildDoors(initial.preset,api),board=Light.crossingBoard(initial.preset,doors,initial.removed);
+  assert.equal(Light.incidentCells(board,light().point).length,3,'initial checkers lamp is between three cells');
+  h.canvas.listeners.wheel({...event(light().point),deltaY:1800,ctrlKey:true});
+  const copy=(index,duplicate)=>{
+    const p=Light.cellCenter(board,{x:index%board.cols,y:Math.floor(index/board.cols)});
+    for(const {T} of light().regions) {
+      if(duplicate===Light.equal(T,Light.IDENTITY))continue;
+      const q=Light.apply(T,p),e=event(q);
+      if(e.clientX<2||e.clientX>286||e.clientY<2||e.clientY>286)continue;
+      const hit=Light.regionAt(light().regions,q);
+      if(hit&&Light.equal(hit.T,T))return q;
+    }
+  };
+  let candidate;
+  for(const marble of initial.marbles.filter(m=>m.color===initial.turn)) {
+    const from=copy(marble.index,true);if(!from)continue;
+    for(const [index,legal] of engine.chineseCheckerMoveMap(initial,marble.index)) {
+      if(legal.kind!=='step')continue;
+      const to=copy(index,true)||copy(index,false);
+      if(to){candidate={marble,index,from,to};break;}
+    }
+    if(candidate)break;
+  }
+  assert(candidate,'checkers: visible duplicate marble and legal destination');
+  const expected=engine.placeChineseCheckerMarble(initial,candidate.marble.index,candidate.index,{stepwise:true});assert(expected.changed);
+  const before=JSON.stringify(initial);
+  move.listeners.click();click(light().point);assert(light().placing);assert.equal(JSON.stringify(api.getGame()),before);
+  move.listeners.click();click(candidate.from);
+  assert.equal(api.getGame().selectedIndex,candidate.marble.index,'duplicate selects actual marble');
+  click(candidate.to);
+  assert.equal(JSON.stringify(api.getGame().marbles),JSON.stringify(expected.state.marbles),'checkers copy move equals ordinary move');
+  assert(move.hidden,'checkers light tool unavailable during animation');
+  console.log('Chinese Checkers light view: three modes, hexagonal initial position, copy selection and move passed');
+}
+
+async function hexGameIntegration() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board',lightView:true});
+  const engine=h.context.window.RamifiedMinigames,player=engine.player,api=engine.__test;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  const control=h.elements.get('fullscreen-wrapped-view-mode'),move=h.elements.get('fullscreen-place-light');
+  const view=mode=>{control.value=mode;control.listeners.change({target:control});};
+  const light=()=>api.getLightView();
+  const event=(p)=>{
+    const g=api.getGeometry(),c=light().camera;
+    return {clientX:(g.width/2+c.x+c.scale*((g.lightOffsetX||0)+g.margin+p.x*g.size-g.width/2))*288/g.width,
+      clientY:(g.height/2+c.y+c.scale*((g.lightOffsetY||0)+g.margin+p.y*g.size-g.height/2))*288/g.height,
+      pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}};
+  };
+  const click=p=>{const e=event(p);h.canvas.listeners.pointerdown(e);h.canvas.listeners.pointerup(e);h.canvas.listeners.click(e);};
+  const start=async(mode,id)=>{assert(await player.beginSetup(mode,{presetId:id}));assert(player.commitSetup());player.setMenuOpen(false);};
+  await start('hex','hex-klein-bottle-5-5');
+  for(const mode of ['light-distinct','light-circle','light-seamless']) {
+    view(mode);assert(light(),mode);if(light().placing)click(light().point);
+  }
+  const initial=api.getGame(),doors=Light.buildDoors(initial.preset,api),board=Light.crossingBoard(initial.preset,doors,initial.removed);
+  assert.equal(Light.incidentCells(board,light().point).length,3);
+  h.canvas.listeners.wheel({...event(light().point),deltaY:1800,ctrlKey:true});
+  let candidate;
+  for(let i=0;i<board.rows*board.cols&&!candidate;i++) {
+    const expected=engine.placeHexTile(initial,i);if(!expected.changed)continue;
+    const p=Light.cellCenter(board,{x:i%board.cols,y:Math.floor(i/board.cols)});
+    for(const {T} of light().regions) {
+      if(Light.equal(T,Light.IDENTITY))continue;
+      const q=Light.apply(T,p),e=event(q),hit=Light.regionAt(light().regions,q);
+      if(e.clientX>2&&e.clientX<286&&e.clientY>2&&e.clientY<286&&hit&&Light.equal(hit.T,T)){candidate={i,q,expected};break;}
+    }
+  }
+  assert(candidate,'Hex duplicate legal tile');
+  h.canvas.listeners.mousemove(event(candidate.q));assert.equal(api.getHexHover().index,candidate.i);
+  move.listeners.click();h.canvas.listeners.mousemove(event(candidate.q));h.advanceTimers(500);
+  assert.equal(api.getHexHover().index,null);assert.equal(api.getHexHover().neighbor,null);
+  click(light().point);assert(light().placing);assert.equal(api.getGame(),initial);move.listeners.click();
+  h.canvas.listeners.mousemove(event(candidate.q));assert.equal(api.getHexHover().index,candidate.i);
+  click(candidate.q);
+  assert.equal(JSON.stringify(api.getGame().tiles),JSON.stringify(candidate.expected.state.tiles),'Hex copy matches ordinary axial tile');
+  view('usual');
+  // Every directional game uses the same hexagonal chart geometry and screen-space direction transform.
+  await start('2048','mobius-strip');view('light-seamless');
+  const state=api.getGame(),portals=Light.buildDoors(state.preset,api),door=portals.find(d=>d.M[0]*d.M[3]-d.M[1]*d.M[2]<0);
+  assert(door);const source=Light.cellCenter(state.preset,{x:door.edge.col-1,y:door.edge.row-1});
+  if(!light().placing)move.listeners.click();click(source);if(!light().placing)move.listeners.click();
+  const target={x:source.x+door.n.x*.75,y:source.y+door.n.y*.75};
+  h.canvas.listeners.pointerdown(event(source));h.canvas.listeners.pointermove(event(target));h.canvas.listeners.pointerup(event(target));
+  const F=light().frame;assert(F[0]*F[3]-F[1]*F[2]<0,'hexagonal reflected crossing');
+  samePoint(Light.apply(F,light().point),target);move.listeners.click();
+  h.context.Math.random=()=>.23;
+  const vectors=engine.LATTICES.hexagonal.angles.map(angle=>({x:Math.cos(angle),y:Math.sin(angle)}));
+  const candidates=vectors.map((v,dir)=>{const local=Light.vector(Light.inverse(F),v);return {dir,local:vectors.findIndex(p=>Math.hypot(p.x-local.x,p.y-local.y)<1e-6)};});
+  const valid=candidates.find(({dir,local})=>local!==dir&&engine.simulateRound(state,local,{spawn:true,rng:()=>.23}).changed);
+  assert(valid,'hexagonal 2048 has changed reflected direction');
+  const expected=engine.simulateRound(state,valid.local,{spawn:true,rng:()=>.23});
+  const controlName=engine.LATTICES.hexagonal.dirNames[valid.dir];
+  h.moveButtons.find(b=>b.getAttribute('data-move-dir')===controlName).listeners.click();h.advanceTimers(5000);
+  assert.equal(JSON.stringify(api.getGame().boxes),JSON.stringify(expected.state.boxes),'hexagonal 2048 screen direction uses F inverse');
+  view('usual');
+  // Glued custom Sokoban hexagonal boards use the same portal model, and the controlled player can be moved through it.
+  assert(await player.beginSetup('sokoban',{presetId:'classic-fans-glue'}));
+  assert(player.commitSetup({sokobanLevelId:'classic-fans-glue'}));player.setMenuOpen(false);
+  for(const lattice of ['square','hexagonal']) {
+    const hex=lattice==='hexagonal';
+    const fixture=engine.normalizePresetPayload({id:`${lattice}-light-sokoban`,label:'Light test',gameTypes:['Sokoban'],lattice,rows:4,cols:4,
+      gluedEdges:[{group:0,first:{row:2,col:1,dir:hex?3:2},second:{row:1,col:3,dir:hex?4:3},firstArrowReversed:false,secondArrowReversed:true}],
+      sokoban:{players:[{row:2,col:1}],boxes:[{row:4,col:3}],targets:[{row:4,col:4}]}});
+    api.setGame(engine.beginSokobanGame(fixture));view('light-seamless');assert(light());
+    if(light().placing)click(light().point);
+    assert(light().controlled,`${lattice} Sokoban has a controlled copy`);
+    for(const mode of ['light-seamless','light-circle']) {
+      view(mode);if(!light().placing)move.listeners.click();
+      const at=Light.cellCenter(fixture,{x:1,y:1});click(at);h.advanceTimers(700);
+      if(!light().placing)move.listeners.click();
+      const before={...light().point};h.canvas.listeners.pointerdown(event(before));
+      h.canvas.listeners.pointermove(event({x:before.x,y:5}));
+      assert(light().point.y>before.y+.5,'Sokoban lamp travels toward unglued edge');
+      h.canvas.listeners.pointermove(event(before));samePoint(light().point,before);
+      h.canvas.listeners.pointerup(event(before));assert(light().placing);move.listeners.click();
+    }
+    view('usual');
+  }
+  console.log('Hex light view: copy axial hit, hover guards, reflected 2048 direction and square/hexagonal Sokoban drag passed');
+}
+
+async function billiardsIntegration() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board',lightView:true});
+  const engine=h.context.window.RamifiedMinigames,player=engine.player,api=engine.__test,N=h.context.window.TopologicalBilliardsNative;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  const control=h.elements.get('fullscreen-wrapped-view-mode'),move=h.elements.get('fullscreen-place-light');
+  const view=mode=>{control.value=mode;control.listeners.change({target:control});};
+  const light=()=>api.getLightView(),event=p=>{
+    const g=api.getGeometry(),c=light()?.camera||{scale:1,x:0,y:0};
+    return {clientX:(g.width/2+c.x+c.scale*((g.lightOffsetX||0)+g.margin+p.x*g.size-g.width/2))*288/g.width,
+      clientY:(g.height/2+c.y+c.scale*((g.lightOffsetY||0)+g.margin+p.y*g.size-g.height/2))*288/g.height,
+      pointerId:1,isPrimary:true,button:0,pointerType:'mouse',preventDefault(){}};
+  };
+  const click=p=>{const e=event(p);h.canvas.listeners.pointerdown(e);h.canvas.listeners.pointerup(e);h.canvas.listeners.click(e);};
+  assert(await player.beginSetup('billiards',{presetId:'rubik-s-cube-2-2-2'}));assert(player.commitSetup());player.setMenuOpen(false);
+  const initial=N.cloneState(api.getGame()),cue=initial.balls.find(b=>b.kind==='cue');
+  const doors=Light.buildDoors(initial.preset,api),door=doors.find(d=>Math.abs(d.M[1])===1);
+  assert(door);cue.tileIndex=(door.edge.row-1)*initial.preset.cols+door.edge.col-1;cue.position={x:0,y:0};
+  api.setGame(initial);view('usual');
+  const ball=Light.cellCenter(initial.preset,{x:cue.tileIndex%initial.preset.cols,y:Math.floor(cue.tileIndex/initial.preset.cols)});
+  const pull={x:ball.x-.3,y:ball.y-.15};
+  h.canvas.listeners.pointerdown(event(ball));h.canvas.listeners.pointermove(event(pull));
+  const ordinary=api.getBilliardsAim();assert(ordinary.power>0);
+  const settleShot=async()=>{
+    h.advanceTimers(5000);await Promise.resolve();await Promise.resolve();h.advanceTimers(15000);
+    assert.equal(api.getGame().shots,initial.shots+1,'the UI shot completes');
+    return N.cloneState(api.getGame());
+  };
+  h.canvas.listeners.pointerup(event(pull));const ordinaryShot=await settleShot();
+  api.setGame(N.cloneState(initial));view('usual');
+  for(const mode of ['light-distinct','light-circle','light-seamless']) {
+    view(mode);assert(light(),mode);if(light().placing)click(light().point);
+  }
+  h.canvas.listeners.wheel({...event(light().point),deltaY:1800,ctrlKey:true});
+  let candidate;
+  for(const {T} of light().regions) {
+    if(Light.equal(T,Light.IDENTITY)||Math.abs(T[1])<.5)continue;
+    const q=Light.apply(T,ball),e=event(q),hit=Light.regionAt(light().regions,q);
+    if(e.clientX>8&&e.clientX<280&&e.clientY>8&&e.clientY<280&&hit&&Light.equal(hit.T,T)){candidate={T,q};break;}
+  }
+  assert(candidate,'billiards cue appears in rotated visible copy');
+  const before=JSON.stringify(N.stateExport(api.getGame()));move.listeners.click();click(light().point);
+  assert(light().placing);assert.equal(JSON.stringify(N.stateExport(api.getGame())),before);move.listeners.click();
+  const q=Light.apply(candidate.T,ball),end=Light.apply(candidate.T,pull);
+  h.canvas.listeners.pointerdown(event(q));h.canvas.listeners.pointermove(event(end));
+  const copy=api.getBilliardsAim();samePoint(copy.aim,ordinary.aim);near(copy.power,ordinary.power);
+  assert(move.hidden,'billiards light tool unavailable during cue drag');
+  h.canvas.listeners.pointerup(event(end));const copiedShot=await settleShot();
+  for(const ball of copiedShot.balls) {
+    const reference=ordinaryShot.balls.find(b=>b.id===ball.id);
+    assert(reference);assert.equal(ball.tileIndex,reference.tileIndex);assert.equal(ball.active,reference.active);
+    samePoint(ball.position,reference.position);samePoint(ball.velocity,reference.velocity);
+    for(const axis of ['w','x','y','z'])near(ball.orientation[axis],reference.orientation[axis]);
+  }
+  assert.equal(copiedShot.score,ordinaryShot.score);assert.equal(copiedShot.turn,ordinaryShot.turn);
+  // The actual atlas trace must proceed through the seam, including a finite short guide and the reverse cue rod.
+  const direction=door.n,trace=N.traceAim(initial,direction,{maxDistance:1.2,ignoreContacts:true,wallRadius:0});
+  assert(trace.transitions>0&&trace.segments.length>1);assert.equal(trace.segments[0].tileIndex,cue.tileIndex);
+  assert(trace.segments.some(segment=>segment.tileIndex!==cue.tileIndex));
+  near(trace.segments.reduce((sum,segment)=>sum+Math.hypot(segment.to.x-segment.from.x,segment.to.y-segment.from.y),0),1.2);
+  view('usual');
+  console.log('Billiards light view: three modes, rotated cue drag, equivalent shot result and developed finite aim passed');
+}
+
+async function hexGeometry(gameTypes = {'Chinese Checkers':'chinese-checkers','Hex':'hex','Connect Four':'connect-four','2048':'2048','Tile Matching':'lianliankan','Gomoku':'gomoku','Go':'go','Reversi':'reversi','Sokoban':'sokoban','Billiard':'billiards'}) {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board'}),engine=h.context.window.RamifiedMinigames;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  let boards=0,samples=0,crossings=0,maxRegions=0;
+  for(const entry of catalog.presets) {
+    const type=entry.gameTypes.find(type=>gameTypes[type]);if(!type||entry.id==='boundary-glue-board')continue;
+    assert(await engine.player.beginSetup(gameTypes[type],{presetId:entry.id}),entry.id);
+    const {preset,removed}=engine.__test.getGame();
+    if(preset.lattice!=='hexagonal'||!preset.gluedEdges.length){engine.player.cancelSetup();continue;}
+    const doors=Light.buildDoors(preset,engine.__test),board=Light.crossingBoard(preset,doors,removed),point=Light.hexInitialPoint(board);
+    assert(point&&Light.incidentCells(board,point).length,entry.id);
+    for(const door of doors) {
+      const other=doors[door.partner];
+      samePoint(Light.apply(door.M,other.a),door.a);samePoint(Light.apply(door.M,other.b),door.b);
+      assert(Light.equal(Light.compose(door.M,other.M),Light.IDENTITY),entry.id);
+      const start=Light.cellCenter(board,{x:door.edge.col-1,y:door.edge.row-1});
+      if(!Light.validCell(board,{x:door.edge.col-1,y:door.edge.row-1}))continue;
+      const end={x:start.x+door.n.x*.75,y:start.y+door.n.y*.75},walking=Light.createState(board,start);
+      assert(Light.walk(walking,end).some(c=>c.door===door.id),`${entry.id}: portal ${door.id} crossing`);
+      samePoint(Light.apply(walking.F,walking.p),end);crossings++;
+    }
+    const center=Light.boardCenter(board),bounds={minX:-2,minY:-2,maxX:center.x*2+2,maxY:center.y*2+2};
+    const regions=Light.buildRegions(doors,point,bounds,{pixelsPerUnit:40});
+    assert(!regions.truncated,`${entry.id}: complete geometry`);
+    maxRegions=Math.max(maxRegions,regions.length);
+    for(let i=0;i<100;i++) {
+      const p={x:bounds.minX+rnd()*(bounds.maxX-bounds.minX),y:bounds.minY+rnd()*(bounds.maxY-bounds.minY)};
+      const region=Light.regionAt(regions,p);if(!region)continue;
+      const trace=Light.traceLight(doors,point,p);assert(trace,entry.id);assert(Light.equal(region.T,trace.T),entry.id);samePoint(region.point,trace.point);samples++;
+    }
+    // The full expanded viewport at minimum zoom can require more than 24
+    // transitions on a thin hexagonal strip. Check both extreme aspect ratios.
+    for(const aspect of [21/9,9/19]) {
+      const fit=Math.min(aspect/(center.x*2),1/(center.y*2)),w=aspect/(2*fit*.35),height=1/(2*fit*.35);
+      const wide={minX:center.x-w,maxX:center.x+w,minY:center.y-height,maxY:center.y+height};
+      const partition=Light.buildRegions(doors,point,wide,{pixelsPerUnit:.35*900*fit});
+      assert(!partition.truncated,`${entry.id}: expanded hexagonal viewport at ${aspect}`);
+      maxRegions=Math.max(maxRegions,partition.length);
+      for(let i=0;i<32;i++) {
+        const p={x:wide.minX+rnd()*2*w,y:wide.minY+rnd()*2*height},region=Light.regionAt(partition,p);
+        if(!region)continue;
+        const trace=Light.traceLight(doors,point,p);assert(trace,entry.id);assert(Light.equal(region.T,trace.T),entry.id);samePoint(region.point,trace.point);samples++;
+      }
+    }
+    const boundaries=Light.buildBoundaries(doors,point,regions,40);
+    assert(boundaries.glue.length);assert(boundaries.glue.every(line=>Number.isFinite(line.a.x+line.a.y+line.b.x+line.b.y)));
+    const circle=Light.lightCircle(doors,point,4*Math.max(board.rows,board.cols));
+    if(!board.branches.length)assert.equal(circle.radius,Infinity);
+    else {assert(Number.isFinite(circle.radius),entry.id);for(const corner of circle.corners)near(Math.hypot(corner.x-point.x,corner.y-point.y),circle.radius);}
+    boards++;engine.player.cancelSetup();
+  }
+  console.log(`Hexagonal geometry: ${boards} boards, ${samples} ray matches, ${crossings} door crossings, maximum ${maxRegions} regions`);
+}
+
+async function otherBoardsGeometry() {
+  const h=createHeadlessDomHarness({playerShell:true,gameMode:'gomoku',preset:'boundary-glue-board'});
+  const engine=h.context.window.RamifiedMinigames;
+  h.canvas.getContext('2d').createRadialGradient=()=>({addColorStop(){}});
+  h.canvas.getContext('2d').createLinearGradient=()=>({addColorStop(){}});
+  const modes={'Gomoku':'gomoku','Go':'go','Reversi':'reversi','Tile Matching':'lianliankan','2048':'2048','FIDE Chess':'fide-chess','Connect Four':'connect-four','Billiard':'billiards'};
+  let boards=0,samples=0,maxRegions=0;
+  const verify=(preset,removed,label)=>{
+    if(preset.lattice!=='square'||!preset.gluedEdges.length)return;
+    const doors=Light.buildDoors(preset,engine.__test);
+    const point=Light.clampLight(preset,doors,removed,{x:preset.cols/2+.13,y:preset.rows/2+.27});
+    if(!point)return;
+    for(const scale of [1,.35]) for(const aspect of [21/9,16/9,9/19]) {
+      const fit=Math.min(aspect/preset.cols,1/preset.rows),w=aspect/(2*fit*scale),height=1/(2*fit*scale);
+      const bounds={minX:preset.cols/2-w,maxX:preset.cols/2+w,minY:preset.rows/2-height,maxY:preset.rows/2+height};
+      const regions=Light.buildRegions(doors,point,bounds,{pixelsPerUnit:scale*900*fit});
+      maxRegions=Math.max(maxRegions,regions.length);
+      assert(!regions.truncated,`${label}: truncated ${regions.length}, zoom ${scale}, aspect ${aspect}`);
+      near(regions.reduce((sum,region)=>sum+Math.abs(region.polygon.reduce((area,p,i)=>{
+        const q=region.polygon[(i+1)%region.polygon.length];return area+p.x*q.y-p.y*q.x;
+      },0))/2,0),4*w*height);
+      for(let i=0;i<32;i++) {
+        const p={x:bounds.minX+rnd()*2*w,y:bounds.minY+rnd()*2*height};
+        const region=Light.regionAt(regions,p);
+        if(!region)continue; // Subpixel regions deliberately have no hit target.
+        const trace=Light.traceLight(doors,point,p);
+        assert(trace,label);samePoint(region.point,trace.point);samples++;
+      }
+    }
+    const board=Light.crossingBoard(preset,doors,removed);
+    let continuityChecked=false;
+    for(const door of doors) {
+      const start={x:door.edge.col-.5,y:door.edge.row-.5};
+      if(!Light.validCell(board,{x:Math.floor(start.x),y:Math.floor(start.y)}))continue;
+      const walking=Light.createState(board,start);
+      const crossings=Light.walk(walking,{x:start.x+door.n.x*.75,y:start.y+door.n.y*.75});
+      assert(crossings.some(c=>c.door===door.id),`${label}: crossing ${door.id}`);
+      samePoint(Light.apply(walking.F,walking.p),{x:start.x+door.n.x*.75,y:start.y+door.n.y*.75});
+      if(!continuityChecked) {sampleCrossing(board,crossings[0]);continuityChecked=true;}
+    }
+    boards++;
+  };
+  for(const entry of catalog.presets) {
+    const type=entry.gameTypes.find(type=>modes[type]);
+    if(!type||entry.id==='boundary-glue-board')continue;
+    assert(await engine.player.beginSetup(modes[type],{presetId:entry.id}),entry.id);
+    const {preset,removed}=engine.__test.getGame();verify(preset,removed,entry.id);
+    engine.player.cancelSetup();
+  }
+  for(const mode of ['torus','klein-bottle','projective-plane','random']) for(const size of [4,25]) {
+    const preset=engine.generateBoundaryGlueBoardPreset({id:'boundary-glue-board'},{boardSize:size,boundaryGlueMode:mode,glueRng:rnd});
+    verify(preset,new Set(),`${mode} ${size}`);
+  }
+  console.log(`Other geometry: ${boards} boards, ${samples} ray matches, maximum ${maxRegions} regions`);
+}
+
+run().then(crossingIntegration).then(otherGamesIntegration).then(chessIntegration).then(connectFourIntegration).then(checkersIntegration).then(hexGameIntegration).then(billiardsIntegration).then(hexGeometry).then(otherBoardsGeometry).catch(e=>{console.error(e);process.exitCode=1;});
 

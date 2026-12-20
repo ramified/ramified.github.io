@@ -240,7 +240,7 @@ function testPageIntegration() {
   assert.ok(setup.includes('topological_billiards_physics.js'));
   assert.ok(setup.includes('topological_billiards_renderer.js'));
   assert.ok(setup.includes('topological_billiards_native.js'));
-  assert.ok(setup.includes('topological_billiards_native.js?v=20261023-r13-rack-1'));
+  assert.ok(setup.includes('topological_billiards_native.js?v=20261220-light-view-1'));
   assert.ok(html.includes('id="billiards-physics-profile"'));
   assert.ok(html.includes('id="fullscreen-billiards-physics-profile"'));
   assert.ok(setup.includes('wrappedViewCamera().scale'), 'wrapped billiards snapping uses the visible camera scale');

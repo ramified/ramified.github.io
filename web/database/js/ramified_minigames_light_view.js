@@ -1,4 +1,4 @@
-/* Directed square-board portals and their visible angular partitions. */
+/* Directed board portals and their visible angular partitions. */
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -8,11 +8,45 @@
   const EPS = 1e-8;
   const ANGLE_NOISE = 1e-5;
   const MAX_DEPTH = 24;
+  const HEX_MAX_DEPTH = 64;
   const MAX_REGIONS = 16384; // Wide and tall expanded viewports can expose many more copies.
   const MIN_SECTOR_PIXELS = 1;
   const LIGHT_CLEARANCE = 0.12;
   const IDENTITY = [1, 0, 0, 1, 0, 0];
   const normals = [{x:1,y:0}, {x:0,y:1}, {x:-1,y:0}, {x:0,y:-1}];
+  const HEX_RADIUS = 1/Math.sqrt(3);
+  const HEX_ROW_HEIGHT = Math.sqrt(3)/2;
+  const hexNormals = [{x:1,y:0},{x:.5,y:HEX_ROW_HEIGHT},{x:-.5,y:HEX_ROW_HEIGHT},{x:-1,y:0},{x:-.5,y:-HEX_ROW_HEIGHT},{x:.5,y:-HEX_ROW_HEIGHT}];
+  const hexSteps = [[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1]];
+  const isHex = board => board.lattice==='hexagonal' || board.lattice==='hex';
+  const roundedKey = value => Math.round(value*1e8)/1e8;
+  const transformKey = T => T.map(roundedKey).join(',');
+  function cellCenter(board,cell) {
+    return isHex(board)?{x:cell.x+.5+(cell.y%2)*.5,y:HEX_RADIUS+cell.y*HEX_ROW_HEIGHT}:{x:cell.x+.5,y:cell.y+.5};
+  }
+  function hexCellAt(point) {
+    const r=(point.y-HEX_RADIUS)/HEX_ROW_HEIGHT,q=point.x-.5-r/2,s=-q-r;
+    let qr=Math.round(q),rr=Math.round(r),sr=Math.round(s);
+    const dq=Math.abs(qr-q),dr=Math.abs(rr-r),ds=Math.abs(sr-s);
+    if (dq>dr&&dq>ds) qr=-rr-sr;
+    else if (dr>ds) rr=-qr-sr;
+    return {x:qr+Math.floor(rr/2),y:rr};
+  }
+  function cellNeighbor(board,cell,dir) {
+    if (!isHex(board)) return {x:cell.x+normals[dir].x,y:cell.y+normals[dir].y};
+    const [dq,dr]=hexSteps[dir];
+    const r=cell.y+dr,q=cell.x-Math.floor(cell.y/2)+dq;
+    return {x:q+Math.floor(r/2),y:r};
+  }
+  function cellVertices(board,cell,inset=0) {
+    const c=cellCenter(board,cell);
+    if (!isHex(board)) return [{x:c.x-.5,y:c.y-.5},{x:c.x+.5,y:c.y-.5},{x:c.x+.5,y:c.y+.5},{x:c.x-.5,y:c.y+.5}];
+    const radius=HEX_RADIUS*(1-2*inset);
+    return Array.from({length:6},(_,i)=>({x:c.x+radius*Math.cos((i+.5)*Math.PI/3),y:c.y+radius*Math.sin((i+.5)*Math.PI/3)}));
+  }
+  function boardCenter(board) {
+    return isHex(board)?{x:(board.cols+(board.rows>1?.5:0))/2,y:HEX_RADIUS+(board.rows-1)*HEX_ROW_HEIGHT/2}:{x:board.cols/2,y:board.rows/2};
+  }
   const subtract = (a,b) => ({x:a.x-b.x,y:a.y-b.y});
   const dot = (a,b) => a.x*b.x+a.y*b.y;
   const cross = (a,b) => a.x*b.y-a.y*b.x;
@@ -32,11 +66,12 @@
   function inverse(t) {
     return [t[0],t[2],t[1],t[3],-t[0]*t[4]-t[1]*t[5],-t[2]*t[4]-t[3]*t[5]];
   }
-  function edgeGeometry(edge, reversed) {
-    const n = normals[edge.dir];
-    const center = {x:edge.col-.5+n.x*.5,y:edge.row-.5+n.y*.5};
+  function edgeGeometry(preset,edge,reversed) {
+    const n = (isHex(preset)?hexNormals:normals)[edge.dir];
+    const c=cellCenter(preset,{x:edge.col-1,y:edge.row-1});
+    const center = {x:c.x+n.x*.5,y:c.y+n.y*.5};
     const tangent = {x:-n.y,y:n.x};
-    const sign = reversed ? -1 : 1;
+    const sign = (reversed ? -1 : 1)*(isHex(preset)?HEX_RADIUS:1);
     return {
       a:{x:center.x-sign*tangent.x*.5,y:center.y-sign*tangent.y*.5},
       b:{x:center.x+sign*tangent.x*.5,y:center.y+sign*tangent.y*.5},
@@ -47,7 +82,8 @@
   // outward normal to the inward normal. The resulting integer isometry may
   // preserve or reverse orientation.
   function transport(source,destination) {
-    const s = subtract(source.b,source.a), d = subtract(destination.b,destination.a);
+    const sourceDelta=subtract(source.b,source.a),destinationDelta=subtract(destination.b,destination.a);
+    const s=mul(sourceDelta,1/length(sourceDelta)),d=mul(destinationDelta,1/length(destinationDelta));
     const n = source.n, m = destination.n;
     const t = [s.x*d.x-n.x*m.x,s.y*d.x-n.y*m.x,s.x*d.y-n.x*m.y,s.y*d.y-n.y*m.y,0,0];
     const c = apply(t,destination.a);
@@ -57,8 +93,8 @@
   }
   function buildDoors(preset, helpers) {
     return (preset.gluedEdges || []).flatMap((pair,index) => {
-      const first = edgeGeometry(pair.first,helpers.glueFirstArrowReversed(pair));
-      const second = edgeGeometry(pair.second,helpers.glueSecondArrowReversed(pair));
+      const first = edgeGeometry(preset,pair.first,helpers.glueFirstArrowReversed(pair));
+      const second = edgeGeometry(preset,pair.second,helpers.glueSecondArrowReversed(pair));
       return [
         {...first,id:index*2,partner:index*2+1,edge:pair.first,destination:pair.second,M:transport(first,second)},
         {...second,id:index*2+1,partner:index*2,edge:pair.second,destination:pair.first,M:transport(second,first)}
@@ -75,7 +111,8 @@
     if (outward <= EPS) return Infinity;
     const t = dot(subtract(door.a,light),door.n)/outward;
     const delta = {x:light.x+t*ray.x-door.a.x,y:light.y+t*ray.y-door.a.y};
-    const along = dot(delta,subtract(door.b,door.a));
+    const edge=subtract(door.b,door.a);
+    const along = dot(delta,edge)/dot(edge,edge);
     return along >= -EPS && along <= 1+EPS ? t : Infinity;
   }
   function nearest(doors,light,ray,after) {
@@ -86,14 +123,18 @@
     }
     return {door:best,distance};
   }
+  function depthLimit(doors) {
+    return doors.length && Math.hypot(doors[0].b.x-doors[0].a.x,doors[0].b.y-doors[0].a.y)<.9?HEX_MAX_DEPTH:MAX_DEPTH;
+  }
   function traceLight(doors,light,point) {
+    const maxDepth=depthLimit(doors);
     const ray = subtract(point,light);
     let T = IDENTITY, after = 0, excluded = -1;
     const crossed = [];
-    for (let depth=0;depth<=MAX_DEPTH;depth++) {
+    for (let depth=0;depth<=maxDepth;depth++) {
       const hit = nearest(worldDoors(doors,T,light,excluded),light,ray,after);
       if (!hit.door || hit.distance >= 1-EPS) return {T,point:apply(inverse(T),point),crossed};
-      if (depth === MAX_DEPTH) return null;
+      if (depth === maxDepth) return null;
       crossed.push(hit.door.id);
       T = compose(T,hit.door.M);
       after = hit.distance;
@@ -117,7 +158,7 @@
     return Math.abs(poly.reduce((sum,p,i)=>sum+cross(p,poly[(i+1)%poly.length]),0))/2;
   }
   function buildRegions(doors,light,bounds,limits={}) {
-    const maxDepth=limits.maxDepth??MAX_DEPTH, maxRegions=limits.maxRegions??MAX_REGIONS;
+    const maxDepth=limits.maxDepth??depthLimit(doors), maxRegions=limits.maxRegions??MAX_REGIONS;
     const pixelsPerUnit=limits.pixelsPerUnit??Infinity;
     const outer=[{x:bounds.minX,y:bounds.minY},{x:bounds.maxX,y:bounds.minY},{x:bounds.maxX,y:bounds.maxY},{x:bounds.minX,y:bounds.maxY}];
     const regions=[];
@@ -168,12 +209,12 @@
       }
     }
     for (let i=0;i<4;i++) visit(IDENTITY,outer,i*Math.PI/2,(i+1)*Math.PI/2,null,0);
-    const depths = new Map([[IDENTITY.join(','),0]]);
+    const depths = new Map([[transformKey(IDENTITY),0]]);
     for (const region of regions) {
-      const key = region.T.join(',');
+      const key = transformKey(region.T);
       depths.set(key,Math.min(depths.get(key)??Infinity,region.depth));
     }
-    for (const region of regions) region.depth = depths.get(region.T.join(','));
+    for (const region of regions) region.depth = depths.get(transformKey(region.T));
     regions.truncated=truncated;
     return regions;
   }
@@ -230,7 +271,7 @@
         const lo=gap.lo+i*step, radius=lo+step/2;
         const other=traceLight(doors,light,{x:light.x+radius*dir.x,y:light.y+radius*dir.y});
         if (!other) continue;
-        const key=other.T.join(',');
+        const key=transformKey(other.T);
         if (key!==edge.key) found.push({lo,hi:lo+step,angle:edge.angle,depth:Math.min(edge.depth,depths.get(key)??other.crossed.length)});
       }
     }
@@ -268,11 +309,11 @@
   function buildBoundaries(doors,light,regions,pixelsPerUnit=Infinity,mode='all') {
     const edges=[], seams=new Map();
     const reach=mode==='glue'?0:regions.reduce((best,r)=>Math.max(best,...r.polygon.map(p=>Math.hypot(p.x-light.x,p.y-light.y))),0);
-    const depths=mode==='glue'?null:new Map(regions.map(r=>[r.T.join(','),r.depth]));
+    const depths=mode==='glue'?null:new Map(regions.map(r=>[transformKey(r.T),r.depth]));
     for (const region of regions) {
       const {T,polygon,depth}=region;
       if (mode!=='glue' && !region.approximate) {
-        const key=T.join(',');
+        const key=transformKey(T);
         const center=polygon.reduce((sum,p)=>({x:sum.x+p.x/polygon.length,y:sum.y+p.y/polygon.length}),{x:0,y:0});
         const heading=subtract(center,light);
         const spread=polygon.map(p=>subtract(p,light)).filter(p=>Math.hypot(p.x,p.y)>EPS)
@@ -301,21 +342,22 @@
           if (hi-lo<EPS) break;
         }
         if (hi-lo<EPS) continue;
-        const horizontal=Math.abs(delta.x)>.5, fixed=horizontal?a.y:a.x;
-        const start=(horizontal?a.x:a.y)+(horizontal?delta.x:delta.y)*lo;
-        const end=(horizontal?a.x:a.y)+(horizontal?delta.x:delta.y)*hi;
+        let tangent=mul(delta,1/length(delta));
+        if (tangent.x<-EPS || Math.abs(tangent.x)<EPS && tangent.y<0) tangent=mul(tangent,-1);
+        const normal={x:-tangent.y,y:tangent.x},fixed=dot(a,normal);
+        const start=dot(add(a,mul(delta,lo)),tangent),end=dot(add(a,mul(delta,hi)),tangent);
         const pair=Math.floor(door.id/2);
-        const seamKey=[horizontal,fixed,pair].join(',');
-        if (!seams.has(seamKey)) seams.set(seamKey,{horizontal,fixed,pair,intervals:[]});
+        const seamKey=[roundedKey(tangent.x),roundedKey(tangent.y),roundedKey(fixed),pair].join(',');
+        if (!seams.has(seamKey)) seams.set(seamKey,{tangent,normal,fixed,pair,intervals:[]});
         seams.get(seamKey).intervals.push({lo:Math.min(start,end),hi:Math.max(start,end),depth});
       }
     }
     const radial=mode==='glue'||crossingBoards.has(doors)&&!crossingBoards.get(doors).branches.length?[]:radialBoundaries(doors,edges,depths,light,MIN_SECTOR_PIXELS/(reach*pixelsPerUnit),MIN_SECTOR_PIXELS/pixelsPerUnit);
     const glue=[];
-    for (const {horizontal,fixed,pair,intervals} of seams.values()) {
+    for (const {tangent,normal,fixed,pair,intervals} of seams.values()) {
       const merged=mergeIntervals(intervals,active=>active.length?Math.min(...active.map(i=>i.depth)):null);
-      for (const {lo,hi,depth} of merged) glue.push({a:horizontal?{x:lo,y:fixed}:{x:fixed,y:lo},
-        b:horizontal?{x:hi,y:fixed}:{x:fixed,y:hi},depth,pair});
+      const point=distance=>add(mul(tangent,distance),mul(normal,fixed));
+      for (const {lo,hi,depth} of merged) glue.push({a:point(lo),b:point(hi),depth,pair});
     }
     return {radial,glue};
   }
@@ -332,9 +374,9 @@
       return [ANGLE_NOISE,1e-6,1e-7,1e-8].some(offset=>{
         const a=sample(-offset),b=sample(offset);
         const left=traceLight(doors,light,a),right=traceLight(doors,light,b);
-        if (!left || !right || left.T.join(',')===right.T.join(',')) return false;
+        if (!left || !right || equal(left.T,right.T)) return false;
         const joins=(from,to,p,q)=>doors.some(door=>{
-          if (compose(from.T,door.M).join(',')!==to.T.join(',')) return false;
+          if (!equal(compose(from.T,door.M),to.T)) return false;
           const u=apply(from.T,door.a),v=apply(from.T,door.b),d=subtract(q,p),e=subtract(v,u);
           const den=cross(d,e);
           if (Math.abs(den)<EPS*EPS) return false;
@@ -348,7 +390,7 @@
       const bounds={minX:light.x-half,minY:light.y-half,maxX:light.x+half,maxY:light.y+half};
       const regions=buildRegions(doors,light,bounds,{pixelsPerUnit:60});
       // Door endpoints are grid vertices under every integer isometry.
-      const transforms=new Map(regions.map(region=>[region.T.join(','),region.T]));
+      const transforms=new Map(regions.map(region=>[transformKey(region.T),region.T]));
       // A tiny sector beside a portal may be culled by the raster partition.
       // Test its integer corner directly, as well as the rasterized rays.
       const points=new Map();
@@ -390,14 +432,16 @@
   const sub = subtract;
   const mul = (a,k) => ({x:a.x*k,y:a.y*k});
   const length = a => Math.hypot(a.x,a.y);
-  const key = p => `${p.x},${p.y}`;
-  const center = cell => add(cell,{x:.5,y:.5});
+  const key = p => `${roundedKey(p.x)},${roundedKey(p.y)}`;
+  const cellKey = cell => `${cell.x},${cell.y}`;
   const equal = (a,b) => a.every((v,i)=>Math.abs(v-b[i])<EPS);
   const crossingBoards = new WeakMap();
   function crossingBoard(preset,doors,removed) {
     let board=crossingBoards.get(doors);
     if (!board || board.removed!==removed && (board.removed.size!==removed.size || [...removed].some(i=>!board.removed.has(i)))) {
-      board={rows:preset.rows,cols:preset.cols,doors,removed:new Set(removed),branches:[],doorAt:new Map()};
+      const cutKey=(a,b)=>[a,b].sort((x,y)=>x-y).join(',');
+      const cuts=new Set((preset.cutEdges||[]).map(edge=>cutKey((edge.left.row-1)*preset.cols+edge.left.col-1,(edge.right.row-1)*preset.cols+edge.right.col-1)));
+      board={rows:preset.rows,cols:preset.cols,lattice:preset.lattice,doors,removed:new Set(removed),branches:[],doorAt:new Map(),cuts};
       for (const door of doors) board.doorAt.set(`${door.edge.col-1},${door.edge.row-1},${door.edge.dir}`,door);
       board.branches=findBranches(board);
       crossingBoards.set(doors,board);
@@ -408,6 +452,17 @@
     return cell.x>=0 && cell.y>=0 && cell.x<board.cols && cell.y<board.rows && !board.removed.has(cell.y*board.cols+cell.x);
   }
   function incidentCells(board,p) {
+    if (isHex(board)) {
+      const row=Math.round((p.y-HEX_RADIUS)/HEX_ROW_HEIGHT),cells=[];
+      for (let y=row-1;y<=row+1;y++) {
+        const col=Math.round(p.x-.5-(y%2)*.5);
+        for (let x=col-1;x<=col+1;x++) {
+          const cell={x,y};
+          if (validCell(board,cell) && hexNormals.every(n=>dot(subtract(p,cellCenter(board,cell)),n)<=.5+EPS)) cells.push(cell);
+        }
+      }
+      return cells;
+    }
     return [Math.floor(p.x),Math.ceil(p.x)-1].flatMap(x=>[Math.floor(p.y),Math.ceil(p.y)-1].map(y=>({x,y})))
       .filter(cell=>validCell(board,cell));
   }
@@ -422,18 +477,24 @@
     let remaining = vector(inverse(state.F),delta);
     for (let i=0;i<16 && length(remaining)>WALK_EPS;i++) {
       const {p,cell,board} = state;
-      const tx = remaining.x>WALK_EPS ? (cell.x+1-p.x)/remaining.x : remaining.x<-WALK_EPS ? (cell.x-p.x)/remaining.x : Infinity;
-      const ty = remaining.y>WALK_EPS ? (cell.y+1-p.y)/remaining.y : remaining.y<-WALK_EPS ? (cell.y-p.y)/remaining.y : Infinity;
-      const t = Math.min(tx,ty);
+      const directions=isHex(board)?hexNormals:normals;
+      const center=cellCenter(board,cell);
+      let t=Infinity,dir=0;
+      for (const d of isHex(board)?[0,1,2,3,4,5]:[0,2,1,3]) {
+        const n=directions[d],speed=dot(remaining,n);
+        if (speed<=WALK_EPS) continue;
+        const fraction=(.5-dot(subtract(p,center),n))/speed;
+        if (fraction<t) {t=fraction;dir=d;}
+      }
       if (t>1+WALK_EPS) {state.p=add(p,remaining);return;}
       const f = Math.max(0,Math.min(1,t));
-      const dir = tx<=ty ? (remaining.x>0?0:2) : (remaining.y>0?1:3);
-      const axis = dir%2 ? 'y' : 'x';
+      const normal=directions[dir];
       const hit = add(p,mul(remaining,f));
-      hit[axis] = cell[axis]+(dir<2?1:0);
+      const correction=.5-dot(subtract(hit,center),normal);
+      hit.x+=normal.x*correction;hit.y+=normal.y*correction;
       state.p = hit;
       remaining = mul(remaining,1-f);
-      const door = board.doorAt.get(`${key(cell)},${dir}`);
+      const door = board.doorAt.get(`${cellKey(cell)},${dir}`);
       if (door) {
         const before = {p:hit,F:state.F};
         const transport = inverse(door.M);
@@ -444,9 +505,10 @@
         const crossing = {door:door.id,before,after:{p:state.p,F:state.F}};
         result.push(crossing);
       } else {
-        const neighbor = add(cell,normals[dir]);
-        if (validCell(board,neighbor)) state.cell=neighbor;
-        else {result.blocked=true;remaining[axis]=0;}
+        const neighbor = cellNeighbor(board,cell,dir);
+        const from=cell.y*board.cols+cell.x,to=neighbor.y*board.cols+neighbor.x;
+        if (validCell(board,neighbor)&&(!board.cuts.size||!board.cuts.has(`${Math.min(from,to)},${Math.max(from,to)}`))) state.cell=neighbor;
+        else {result.blocked=true;remaining=subtract(remaining,mul(normal,dot(remaining,normal)));}
       }
     }
   }
@@ -465,7 +527,7 @@
         const distance = length(away);
         if (distance>=LIGHT_CLEARANCE) continue;
         if (distance<WALK_EPS) away=sub(apply(inverse(state.F),previous),vertex);
-        if (length(away)<WALK_EPS) away=sub(center(state.cell),vertex);
+        if (length(away)<WALK_EPS) away=sub(cellCenter(state.board,state.cell),vertex);
         const outside = add(vertex,mul(away,(LIGHT_CLEARANCE+WALK_EPS)/length(away)));
         step(state,vector(state.F,sub(outside,state.p)),result);
         result.pushed=true;
@@ -476,7 +538,8 @@
 
   function probeVertex(board,vertex) {
     const cell = incidentCells(board,vertex)[0];
-    const heading = sub(center(cell),vertex);
+    if (!cell) return {branched:false,F:IDENTITY,blocked:false};
+    const heading = sub(cellCenter(board,cell),vertex);
     const start = Math.atan2(heading.y,heading.x);
     const point = angle=>add(vertex,{x:.02*Math.cos(angle),y:.02*Math.sin(angle)});
     const state = createState(board,point(start),cell);
@@ -491,11 +554,12 @@
   }
   function drawingPoint(state) {
     const {p,cell,board} = state;
-    const onDoor=board.doors.some(door=>Math.abs((p.x-door.a.x)*door.n.x+(p.y-door.a.y)*door.n.y)<1e-8 &&
-      p.x>=Math.min(door.a.x,door.b.x)-WALK_EPS && p.x<=Math.max(door.a.x,door.b.x)+WALK_EPS &&
-      p.y>=Math.min(door.a.y,door.b.y)-WALK_EPS && p.y<=Math.max(door.a.y,door.b.y)+WALK_EPS);
+    const onDoor=board.doors.some(door=>{
+      const edge=subtract(door.b,door.a),delta=subtract(p,door.a),along=dot(delta,edge)/dot(edge,edge);
+      return Math.abs(dot(delta,door.n))<1e-8 && along>=-WALK_EPS && along<=1+WALK_EPS;
+    });
     if (!onDoor) return p;
-    const inward=sub(center(cell),p);
+    const inward=sub(cellCenter(board,cell),p);
     return add(p,mul(inward,1e-4/length(inward)));
   }
   function clampLight(preset,doors,removed,point) {
@@ -503,6 +567,7 @@
     const branches=board.branches;
     if (incidentCells(board,point).length &&
         branches.every(vertex=>length(subtract(point,vertex))>=LIGHT_CLEARANCE)) return {...point};
+    if (isHex(board)) return clampHexLight(board,point);
     let nearestPoint=null, best=Infinity;
     const gap=LIGHT_CLEARANCE+EPS;
     for (let row=0;row<preset.rows;row++) for (let col=0;col<preset.cols;col++) {
@@ -534,6 +599,55 @@
     }
     return nearestPoint;
   }
+  function clampHexLight(board,point) {
+    let nearest=null,best=Infinity;
+    const gap=LIGHT_CLEARANCE+EPS,inset=1e-4;
+    for (let y=0;y<board.rows;y++) for (let x=0;x<board.cols;x++) {
+      const cell={x,y};if (!validCell(board,cell)) continue;
+      const c=cellCenter(board,cell),vertices=cellVertices(board,cell,inset);
+      const corners=board.branches.filter(vertex=>length(subtract(vertex,c))<=HEX_RADIUS+EPS);
+      const candidates=[c,point];
+      for (let i=0;i<vertices.length;i++) {
+        const a=vertices[i],b=vertices[(i+1)%vertices.length],edge=subtract(b,a);
+        const projection=dot(subtract(point,a),edge)/dot(edge,edge);
+        candidates.push(add(a,mul(edge,Math.max(0,Math.min(1,projection)))));
+        for (const corner of corners) {
+          const delta=subtract(a,corner),A=dot(edge,edge),B=2*dot(delta,edge),C=dot(delta,delta)-gap*gap;
+          const discriminant=B*B-4*A*C;
+          if (discriminant<0) continue;
+          for (const f of [(-B-Math.sqrt(discriminant))/(2*A),(-B+Math.sqrt(discriminant))/(2*A)]) if(f>=0&&f<=1)candidates.push(add(a,mul(edge,f)));
+        }
+      }
+      for (const corner of corners) {
+        const delta=subtract(point,corner),distance=length(delta);
+        if (distance>EPS) candidates.push(add(corner,mul(delta,gap/distance)));
+      }
+      for (const candidate of candidates) {
+        if (hexNormals.some(n=>dot(subtract(candidate,c),n)>.5-inset+EPS)) continue;
+        if (corners.some(corner=>length(subtract(candidate,corner))<LIGHT_CLEARANCE)) continue;
+        const distance=length(subtract(candidate,point));
+        if (distance<best) {best=distance;nearest=candidate;}
+      }
+    }
+    return nearest;
+  }
+  function hexInitialPoint(board) {
+    const center=boardCenter(board),excluded=new Set([...board.branches,...board.doors.flatMap(door=>[door.a,door.b])].map(key));
+    const vertices=new Map();let closest=null,best=Infinity;
+    for (let y=0;y<board.rows;y++) for(let x=0;x<board.cols;x++) {
+      const cell={x,y};if(!validCell(board,cell))continue;
+      const p=cellCenter(board,cell),distance=length(subtract(p,center));
+      if (distance<best) {best=distance;closest=p;}
+      for (const vertex of cellVertices(board,cell)) vertices.set(key(vertex),vertex);
+    }
+    let vertex=null;best=Infinity;
+    for (const [id,p] of vertices) {
+      if (excluded.has(id)||incidentCells(board,p).length!==3)continue;
+      const distance=length(subtract(p,center));
+      if(distance<best){best=distance;vertex=p;}
+    }
+    return vertex||closest;
+  }
   // The trace must lead to the same chart, even when two copies overlap.
   function visibleCopy(doors,light,T,point,visible) {
     const target=apply(T,point);
@@ -542,19 +656,28 @@
     return !!hit && equal(hit.T,T) && length(sub(hit.point,point))<EPS;
   }
   function selectControlled(doors,light,regions,point,visible,previous=null) {
-    const candidates=[IDENTITY,...new Map(regions.map(region=>[region.T.join(','),region.T])).values()];
+    const candidates=[IDENTITY,...new Map(regions.map(region=>[transformKey(region.T),region.T])).values()];
     const valid=candidates.filter(T=>visibleCopy(doors,light,T,point,visible));
     if (!previous && valid.some(T=>equal(T,IDENTITY))) return IDENTITY;
-    const rotationMatches=T=>previous && T.slice(0,4).every((v,i)=>v===previous[i]);
+    const rotationMatches=T=>previous && T.slice(0,4).every((v,i)=>Math.abs(v-previous[i])<EPS);
     valid.sort((a,b)=>Number(!!rotationMatches(b))-Number(!!rotationMatches(a)) ||
       length(sub(apply(a,point),light))-length(sub(apply(b,point),light)));
     return valid[0]||null;
   }
   function returnFrame(F,p,t) {
+    if (F[0]*F[3]-F[1]*F[2]<0) return reflectedReturnFrames(F,p,t)[t<.5?0:1];
     const angle=Math.atan2(F[1],F[0])*(1-t);
     const c=Math.cos(angle),s=Math.sin(angle);
     const target=add(mul(apply(F,p),1-t),mul(p,t));
     return [c,s,-s,c,target.x-c*p.x+s*p.y,target.y-s*p.x-c*p.y];
   }
-  return {crossingBoard,createState,walk,probeVertex,drawingPoint,validCell,visibleCopy,selectControlled,returnFrame,equal,vector,buildDoors,traceLight,buildRegions,buildBoundaries,lightCircle,regionAt,clampLight,apply,inverse,compose,IDENTITY,MAX_DEPTH,MAX_REGIONS,MIN_SECTOR_PIXELS,LIGHT_CLEARANCE};
+  function reflectedReturnFrames(F,p,t) {
+    if (F[0]*F[3]-F[1]*F[2]>=0) return null;
+    const target=add(mul(apply(F,p),1-t),mul(p,t));
+    return [F,IDENTITY].map(frame=>{
+      const offset=sub(target,vector(frame,p));
+      return [...frame.slice(0,4),offset.x,offset.y];
+    });
+  }
+  return {crossingBoard,createState,walk,probeVertex,drawingPoint,validCell,incidentCells,hexCellAt,cellCenter,cellVertices,boardCenter,hexInitialPoint,transformKey,visibleCopy,selectControlled,returnFrame,reflectedReturnFrames,equal,vector,buildDoors,traceLight,buildRegions,buildBoundaries,lightCircle,regionAt,clampLight,apply,inverse,compose,IDENTITY,MAX_DEPTH,MAX_REGIONS,MIN_SECTOR_PIXELS,LIGHT_CLEARANCE};
 });

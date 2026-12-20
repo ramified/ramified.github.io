@@ -3052,7 +3052,7 @@
     return hit;
   }
 
-  function nextAimEdge(state, cue, tileIndex, point, direction) {
+  function nextAimEdge(state, cue, tileIndex, point, direction, wallRadius = cue.radius) {
     const tile = state.atlas.tiles[tileIndex];
     let closest = null;
     tile.frames.forEach((frame, dir) => {
@@ -3060,7 +3060,7 @@
       if (rate >= -EPSILON) return;
       const transition = tile.transitions[dir];
       const currentDistance = pointEdgeDistance(point, frame);
-      const targetDistance = transition ? 0 : cue.radius;
+      const targetDistance = transition ? 0 : wallRadius;
       const distance = (targetDistance - currentDistance) / rate;
       if (distance < -EPSILON) return;
       if (!closest || distance < closest.distance) {
@@ -3084,29 +3084,30 @@
       ? Math.max(0, Math.min(12, Math.floor(requestedTransitions)))
       : 12;
     const result = { segments: [], contactedBall: null, contactedPocket: null, termination: 'none', transitions: 0 };
+    let remaining=Number.isFinite(options.maxDistance)?Math.max(0,options.maxDistance):Infinity;
     if (!cue || M.length2(aim) <= EPSILON) return result;
 
     let tileIndex = cue.tileIndex;
     let point = { ...cue.position };
     let ray = aim;
     const seen = new Set([aimRayStateKey(tileIndex, point, ray)]);
-    while (result.segments.length <= maximumTransitions) {
-      const edge = nextAimEdge(state, cue, tileIndex, point, ray);
+    while (result.segments.length <= maximumTransitions && remaining>EPSILON) {
+      const edge = nextAimEdge(state, cue, tileIndex, point, ray, options.wallRadius);
       if (!edge) {
         result.termination = 'none';
         break;
       }
-      const ballHit = firstAimBall(state, cue, tileIndex, point, ray, edge.distance);
-      const pocketHit = firstAimPocket(state, cue, tileIndex, point, ray, edge.distance);
+      const ballHit = options.ignoreContacts?null:firstAimBall(state, cue, tileIndex, point, ray, Math.min(edge.distance,remaining));
+      const pocketHit = options.ignoreContacts?null:firstAimPocket(state, cue, tileIndex, point, ray, Math.min(edge.distance,remaining));
       const hit = ballHit && (!pocketHit || ballHit.distance <= pocketHit.distance) ? ballHit : pocketHit;
-      const distance = hit ? hit.distance : edge.distance;
+      const distance = hit ? hit.distance : Math.min(edge.distance,remaining);
       const end = M.add2(point, M.scale2(ray, distance));
       result.segments.push({
         tileIndex,
         from: { ...point },
         to: { ...end },
         hit: !!hit,
-        boundary: !hit && !edge.transition
+        boundary: !hit && !edge.transition && distance>=edge.distance-EPSILON
       });
       if (hit && hit === ballHit) {
         result.contactedBall = {
@@ -3135,6 +3136,8 @@
         result.termination = 'pocket';
         break;
       }
+      remaining-=distance;
+      if (remaining<=EPSILON) {result.termination='distance';break;}
       if (!edge.transition) {
         result.termination = 'wall';
         break;
@@ -3281,6 +3284,24 @@
     );
   }
 
+  function drawLightAimSegments(ctx,geometry,state,segments,startDistance=0) {
+    let travelled=0;
+    segments.forEach(segment=>{
+      const delta=M.sub2(segment.to,segment.from),distance=M.length2(delta);
+      const start=Math.max(0,startDistance-travelled);
+      travelled+=distance;
+      if (distance<=start+EPSILON) return;
+      const from=localToCanvas(segment.tileIndex,M.add2(segment.from,M.scale2(delta,start/distance)),geometry,state.atlas);
+      const to=localToCanvas(segment.tileIndex,segment.to,geometry,state.atlas);
+      if (!from||!to) return;
+      ctx.save();
+      if (clipToTile(ctx,geometry,state,segment.tileIndex)) {
+        ctx.beginPath();ctx.moveTo(from.x,from.y);ctx.lineTo(to.x,to.y);ctx.stroke();
+      }
+      ctx.restore();
+    });
+  }
+
   function drawAim(ctx, geometry, state, view) {
     if (state.phase !== 'ready') return;
     const cue = state.balls.find((ball) => ball.active && ball.kind === 'cue');
@@ -3297,20 +3318,30 @@
       ctx.strokeStyle = 'rgba(255,255,255,0.78)';
       ctx.lineWidth = Math.max(1.2, scale * 0.018);
       ctx.setLineDash(view.assistance === 'expert' ? [] : [7, 5]);
-      ctx.beginPath();
-      ctx.moveTo(center.x, center.y);
-      ctx.lineTo(center.x + aim.x * length, center.y + aim.y * length);
-      ctx.stroke();
+      if (view.lightCover) {
+        const trace=traceAim(state,aim,{maxDistance:length/scale,ignoreContacts:true,wallRadius:0});
+        drawLightAimSegments(ctx,geometry,state,trace.segments);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(center.x, center.y);
+        ctx.lineTo(center.x + aim.x * length, center.y + aim.y * length);
+        ctx.stroke();
+      }
     }
     ctx.setLineDash([]);
     const pull = (0.42 + (view.dragPower || 0) * 0.8) * scale;
     ctx.strokeStyle = '#c9a66b';
     ctx.lineWidth = Math.max(4, scale * 0.065);
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(center.x - aim.x * pull, center.y - aim.y * pull);
-    ctx.lineTo(center.x - aim.x * (pull + scale * 1.25), center.y - aim.y * (pull + scale * 1.25));
-    ctx.stroke();
+    if (view.lightCover) {
+      const trace=traceAim(state,M.scale2(aim,-1),{maxDistance:pull/scale+1.25,ignoreContacts:true,wallRadius:0});
+      drawLightAimSegments(ctx,geometry,state,trace.segments,pull/scale);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(center.x - aim.x * pull, center.y - aim.y * pull);
+      ctx.lineTo(center.x - aim.x * (pull + scale * 1.25), center.y - aim.y * (pull + scale * 1.25));
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

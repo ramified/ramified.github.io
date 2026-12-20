@@ -35,8 +35,14 @@ async function run() {
       const {data}=await client.send('Page.captureScreenshot',{format:'png'});
       fs.writeFileSync(path.join(output,name+'.png'),Buffer.from(data,'base64'));
     };
-    const start=async (mode,id)=>{
-      assert(await read(`(async()=>{const p=RamifiedMinigames.player;return await p.beginSetup(${JSON.stringify(mode)},{presetId:${JSON.stringify(id)}})&&(${mode==='gomoku'?"(n=>{n.value='torus';n.dispatchEvent(new Event('change',{bubbles:true}));return true})(document.querySelector('#boundary-glue-mode'))":'true'})&&p.commitSetup(${mode==='sokoban'?JSON.stringify({sokobanLevelId:id}):'{}'})})()`));
+    const start=async (mode,id,boundary=mode==='gomoku'?'torus':null,boardSize=null)=>{
+      // A computer reply (e.g. Chinese Checkers) may still be animating; setup is refused until it settles.
+      await ready();
+      assert(await read(`(async()=>{const p=RamifiedMinigames.player;if(!await p.beginSetup(${JSON.stringify(mode)},{presetId:${JSON.stringify(id)}}))return false;
+        if(${JSON.stringify(boardSize)}){const n=document.querySelector('#gomoku-board-size');n.value=${JSON.stringify(boardSize)};n.dispatchEvent(new Event('change',{bubbles:true}));}
+        if(${JSON.stringify(boundary)}){const n=document.querySelector('#boundary-glue-mode');n.value=${JSON.stringify(boundary)};n.dispatchEvent(new Event('change',{bubbles:true}));}
+        if(${JSON.stringify(mode)}==='gomoku'||${JSON.stringify(mode)}==='connect-four'){const n=document.querySelector(${JSON.stringify(mode)}==='gomoku'?'#gomoku-white-controller':'#connect-four-yellow-controller');n.value='human';n.dispatchEvent(new Event('change',{bubbles:true}));}
+        return p.commitSetup(${mode==='sokoban'?JSON.stringify({sokobanLevelId:id}):'{}'})})()`));
       await ready(); await delay(120);
     };
     const open=async()=>{await read('RamifiedMinigames.player.settings()');await waitFor(()=>visible('.fullscreen-settings-dialog'),5000,'settings');await click('#fullscreen-settings-display-tab');};
@@ -45,6 +51,14 @@ async function run() {
     const select=mode=>read(`(()=>{const n=document.querySelector('#fullscreen-wrapped-view-mode');n.value='${mode}';n.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     const view=async mode=>{await open();await select(mode);await close();};
     const light=()=>read('(()=>{const l=RamifiedMinigames.__test.getLightView();return l&&{point:l.point,camera:l.camera,placing:l.placing}})()');
+    const assertLightHintLayout=async mode=>{
+      assert(await read(`(()=>{const n=document.querySelector('#study-light-board-hint'),r=n.getBoundingClientRect();
+        if(!n.getClientRects().length||getComputedStyle(n).visibility!=='visible')return false;
+        return ['#mosaic-canvas','#study-status','#study-hud','#player-toolbar','#player-actions summary'].every(s=>{
+          const el=document.querySelector(s);if(!el?.getClientRects().length||getComputedStyle(el).visibility!=='visible')return true;
+          const q=el.getBoundingClientRect();return r.right<=q.left||r.left>=q.right||r.bottom<=q.top+.5||r.top>=q.bottom-.5;
+        });})()`),`${mode}: move hint does not overlap board, status, or controls`);
+    };
     const frame=()=>read('RamifiedMinigames.__test.getLightView().frame');
     const animating=()=>read('RamifiedMinigames.__test.getLightView().animating');
     const controlled=()=>read('RamifiedMinigames.__test.getLightView().controlled');
@@ -60,7 +74,7 @@ async function run() {
     const move=point=>mouse(client,'mouseMoved',point.x,point.y,1);
     const release=point=>mouse(client,'mouseReleased',point.x,point.y,0);
     const touch=(type,points)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:points.map((p,id)=>({...p,id}))});
-    const place=async point=>{const p=await screen(point.x,point.y);await press(p);await release(p);await delay(80);if(await animating())await waitFor(async()=>!await animating(),2000,'round light return');};
+    const place=async(point,keepMoving=false)=>{const p=await screen(point.x,point.y);await press(p);await release(p);await delay(80);if(await animating())await waitFor(async()=>!await animating(),2000,'round light return');if(!keepMoving&&(await light()).placing)await click('#fullscreen-place-light');};
     const pointNear=(a,b)=>{assert(Math.abs(a.x-b.x)<.035);assert(Math.abs(a.y-b.y)<.035);};
     const resize=async(width,height)=>{await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(150);};
     const getCamera=()=>read('RamifiedMinigames.__test.getBoardViewCamera()');
@@ -125,7 +139,7 @@ async function run() {
     await start('gomoku','boundary-glue-board');
     await open();
     assert(await visible('#fullscreen-wrapped-view-row'));
-    assert.deepEqual(await optionValues(),['usual','wrapped']);
+    assert.deepEqual(await optionValues(),['usual','wrapped','light-distinct','light-seamless','light-circle']);
     assert(!await visible('#boundary-glue-wrapped-view-row'));
     // Reproduce the previous stylesheet rule for the before capture if the
     // pre-build screenshot has not already been captured.
@@ -169,6 +183,7 @@ async function run() {
     const dragStart=await screen(initial.x+.35,initial.y+.35);
     const dragEnd=await screen(initial.x,initial.y);
     await press(dragStart);await move(dragEnd);await release(dragEnd);
+    assert((await light()).placing);await click('#fullscreen-place-light');
     assert.equal(await moves(),0);assert(!(await light()).placing);
     pointNear((await light()).point,{x:initial.x-.35,y:initial.y-.35});
     await click('#fullscreen-place-light');await place(initial);
@@ -274,6 +289,7 @@ async function run() {
     for(let i=0;i<32;i++)await move({x:a.x+Math.sin(i/5)*24,y:a.y+Math.cos(i/5)*24});
     await release(a);
     const times=await read('RamifiedMinigames.__test.stopLightRenderTiming()');
+    assert((await light()).placing);await click('#fullscreen-place-light');
     times.sort((a,b)=>a-b);
     const fanMedian=(times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2;
     console.log(`curling-on-cube drag: median ${fanMedian.toFixed(2)} ms, max ${times.at(-1).toFixed(2)} ms (${times.length} renders)`);
@@ -530,7 +546,8 @@ async function run() {
       if(await visible('#player-confirm-new'))await click('#player-confirm-new');
     }
     await waitFor(()=>read('document.querySelector("#player-menu").hidden'),5000,'resumed');
-    assert.equal(await read("localStorage.getItem('ramified-minigames-light-view-v1')"),'light-seamless');
+    // Preferences are kept per board profile; the default entry covers glued presets.
+    assert.equal(await read("(v=>{try{return JSON.parse(v).default}catch(e){return v}})(localStorage.getItem('ramified-minigames-light-view-v1'))"),'light-seamless');
     await start('sokoban','curling-on-cube');
     await open();
     assert.equal(await read('document.querySelector("#fullscreen-wrapped-view-mode").value'),'light-seamless');
@@ -652,6 +669,7 @@ async function run() {
             }
             await release(a);
             const times=(await read('RamifiedMinigames.__test.stopLightRenderTiming()')).sort((a,b)=>a-b);
+            assert((await light()).placing);await click('#fullscreen-place-light');
             return (times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2;
           };
           for(const minimum of [false,true]){
@@ -714,7 +732,7 @@ async function run() {
       }
       assert(Math.abs((await frame())[1])===1);
       const crossingFrame=await frame();
-      if(releaseAtEnd)await release(await screen(8.5,2.7));
+      if(releaseAtEnd){await release(await screen(8.5,2.7));assert((await light()).placing);await click('#fullscreen-place-light');}
       return crossingFrame;
     };
     const rotated=await rotatedDrag({pixels:true});
@@ -772,10 +790,204 @@ async function run() {
     await view('light-seamless');await resize(390,844);await screenshot('fan-triangle-mobile');
     await resize(1280,900);await view('light-circle');
     await client.send('Page.reload',{ignoreCache:true});await ready();
+    // The home page must be left through the player shell, which owns menu visibility and focus.
+    if(await visible('#player-new'))await click('#player-new');
     if(await visible('#player-continue'))await click('#player-continue');
+    else {
+      if(await read('document.querySelector("[data-game-mode=sokoban]").hidden'))await click('#player-games-next');
+      await click('[data-game-mode=sokoban]');
+      await click('#player-level-3');
+      if(await visible('#player-confirm-new'))await click('#player-confirm-new');
+    }
+    await waitFor(()=>read('document.querySelector("#player-menu").hidden && document.activeElement.id === "mosaic-canvas"'),5000,'resumed board focus');
     await start('sokoban','curling-on-cube');await open();
     assert.equal(await read('document.querySelector("#fullscreen-wrapped-view-mode").value'),'light-circle');
     await close();
+    for(const mode of ['gomoku','go','reversi','lianliankan','2048']) {
+      await resize(1280,900);
+      await start(mode,'boundary-glue-board',mode==='2048'?'klein-bottle':'torus');
+      assert(!await visible('#player-menu'),`${mode}: player menu is closed`);
+      assert(await read('document.activeElement.id === "mosaic-canvas"'),`${mode}: board has focus`);
+      await view('usual');
+      if(mode==='2048') await read(`(()=>{const t=RamifiedMinigames.__test,g=t.getGame();const index=RamifiedMinigames.emptyExistingIndices(g)[0];g.bombs=[{index,kind:'red',value:128}];t.setGame(g)})()`);
+      await view('wrapped');await view('usual');
+      const before=await board();await screenshot(`${mode}-usual`);
+      for(const lightMode of ['light-distinct','light-seamless','light-circle']) {
+        await view(lightMode);
+        if((await light()).placing){await assertLightHintLayout(mode);await screenshot(`${mode}-placing`);await place((await light()).point);}
+        assert(await visible('#fullscreen-toggle-light'));
+        await screenshot(`${mode}-${lightMode}`);
+        await key('l','KeyL');
+        assert.equal(await light(),null,`${mode}: ${lightMode} shortcut turns the light off`);
+        assert.equal(await board(),before,`${mode}: ${lightMode} off pixels`);
+        await key('l','KeyL');
+      }
+      await view('light-seamless');
+      await wheel(await center(),1500,2);
+      assert((await getCamera()).scale<1);
+      const info=await read(`(()=>{const e=RamifiedMinigames,t=e.__test,g=t.getGame(),l=t.getLightView(),geom=t.getGeometry(),c=l.camera;
+        const legal=i=>${mode==='gomoku'?'e.placeGomokuStone(g,i).changed':mode==='go'?'e.placeGoStone(g,i).changed':mode==='reversi'?'e.placeReversiDisc(g,i).changed':mode==='lianliankan'?'!!g.board.cells[i].tile':'g.bombs.some(b=>b.index===i)'};
+        for(let i=0;i<g.preset.rows*g.preset.cols;i++){if(!legal(i))continue;const p={x:i%g.preset.cols+.5,y:Math.floor(i/g.preset.cols)+.5};
+          for(const region of l.regions){if(RamifiedLightView.equal(region.T,RamifiedLightView.IDENTITY))continue;const q=RamifiedLightView.apply(region.T,p);
+            const x=geom.width/2+c.x+c.scale*((geom.lightOffsetX||0)+geom.margin+q.x*geom.size-geom.width/2),y=geom.height/2+c.y+c.scale*((geom.lightOffsetY||0)+geom.margin+q.y*geom.size-geom.height/2);
+            if(x<4||y<4||x>geom.width-4||y>geom.height-4)continue;const hit=RamifiedLightView.regionAt(l.regions,q);
+            if(hit&&RamifiedLightView.equal(hit.T,region.T)){window.__lightRegionBefore=l.regions;return{i,q};}}}return null})()`);
+      assert(info,`${mode}: visible legal duplicate`);
+      const copy=await screen(info.q.x,info.q.y);
+      await press(copy);await release(copy);await delay(80);
+      assert(await read(`(()=>{const g=RamifiedMinigames.__test.getGame(),i=${info.i};return ${mode==='gomoku'||mode==='go'?'g.stones.some(s=>s.index===i)':mode==='reversi'?'g.discs.some(s=>s.index===i)':mode==='lianliankan'?'g.selectedIndex===i':'!g.bombs.some(b=>b.index===i)'}})()`),`${mode}: click maps to the real cell`);
+      assert(await read('window.__lightRegionBefore===RamifiedMinigames.__test.getLightView().regions'));
+      await screenshot(`${mode}-copy-click`);
+      await waitFor(()=>visible('#fullscreen-place-light'),5000,`${mode} placement available`);
+      const dimensions=await read('(()=>{const {cols,rows}=RamifiedMinigames.__test.getGame().preset;return{cols,rows}})()');
+      const edgeStart={x:dimensions.cols-.5,y:1.5},edgeEnd={x:dimensions.cols+.4,y:1.5};
+      await click('#fullscreen-place-light');await place(edgeStart,true);
+      assert((await light()).placing,`${mode}: explicit move tool remains active after tapping`);
+      await press(await screen(edgeStart.x,edgeStart.y));await move(await screen(edgeEnd.x,edgeEnd.y));await release(await screen(edgeEnd.x,edgeEnd.y));
+      assert((await light()).placing,`${mode}: explicit move tool remains active after dragging`);
+      assert.equal(await read('document.querySelector("#fullscreen-place-light").getAttribute("aria-pressed")'),'true');
+      await click('#fullscreen-place-light');
+      assert(!(await light()).placing);
+      assert.notDeepEqual(await frame(),identity,`${mode}: the lamp crossed a glued edge`);
+      pointNear(await lampWorld(),edgeEnd);
+      await screenshot(`${mode}-crossing`);
+      await resetCamera();
+      await resize(390,844);
+      for(const lightMode of ['light-distinct','light-seamless','light-circle']) {
+        await view(lightMode);
+        await click('#fullscreen-place-light');await assertLightHintLayout(mode);
+        await screenshot(`${mode}-${lightMode}-mobile`);
+        await click('#fullscreen-place-light');
+        assert(await read(`(()=>{const r=document.querySelector('#fullscreen-action-shell').getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1})()`));
+        if(mode==='2048') assert(await read(`(()=>{const hud=document.querySelector('#study-hud').getBoundingClientRect();return [...document.querySelectorAll('#fullscreen-action-shell button:not([hidden])')].filter(n=>n.getClientRects().length).every(n=>{const r=n.getBoundingClientRect();return r.bottom<=hud.top||r.top>=hud.bottom||r.right<=hud.left||r.left>=hud.right})})()`),'score HUD remains unobstructed');
+      }
+      await view('usual');
+    }
+    await resize(1280,900);
+    await start('fide-chess','between-two-fires');
+    await view('usual');
+    const chessOrdinary=await board();await screenshot('fide-chess-usual');
+    for(const mode of ['light-distinct','light-seamless','light-circle']) {
+      await view(mode);
+      if((await light()).placing)await place((await light()).point);
+      await screenshot(`fide-chess-${mode}`);
+      await key('l','KeyL');assert.equal(await board(),chessOrdinary,`chess: ${mode} off pixels`);
+      await key('l','KeyL');
+    }
+    await view('light-seamless');await wheel(await center(),1500,2);
+    const chessMove=await read(`(()=>{const e=RamifiedMinigames,t=e.__test,g=t.getGame(),l=t.getLightView(),geom=t.getGeometry(),c=l.camera;
+      function copy(i,duplicate){const p={x:i%g.preset.cols+.5,y:Math.floor(i/g.preset.cols)+.5};
+        for(const {T} of l.regions){if(duplicate===RamifiedLightView.equal(T,RamifiedLightView.IDENTITY))continue;const q=RamifiedLightView.apply(T,p);
+          const x=geom.width/2+c.x+c.scale*((geom.lightOffsetX||0)+geom.margin+q.x*geom.size-geom.width/2),y=geom.height/2+c.y+c.scale*((geom.lightOffsetY||0)+geom.margin+q.y*geom.size-geom.height/2);
+          const hit=RamifiedLightView.regionAt(l.regions,q);if(x>4&&x<geom.width-4&&y>4&&y<geom.height-4&&hit&&RamifiedLightView.equal(hit.T,T))return q;}}
+      for(const piece of g.pieces.filter(p=>p.side===g.turn)){const from=copy(piece.index,true);if(!from)continue;
+        for(const m of e.fideChessLegalMovesFromIndex(g,piece.index)){const to=copy(m.to,true)||copy(m.to,false);if(to){const r=e.moveFideChessPiece(g,piece.index,m.to);if(r.changed)return {from,to,pieces:r.state.pieces};}}}return null})()`);
+    assert(chessMove,'chess has visible legal copy move');
+    const from=await screen(chessMove.from.x,chessMove.from.y),to=await screen(chessMove.to.x,chessMove.to.y);
+    await press(from);await move(to);await release(to);await delay(400);
+    assert.deepEqual(await read('RamifiedMinigames.__test.getGame().pieces'),chessMove.pieces,'chess copy move equals ordinary move');
+    await screenshot('fide-chess-copy-move');await ready();
+    await resize(390,844);await screenshot('fide-chess-mobile');
+    await resize(1280,900);await start('connect-four','connect-four-mobius-strip');
+    await view('usual');const connectOrdinary=await board();await screenshot('connect-four-usual');
+    for(const mode of ['light-distinct','light-seamless','light-circle']) {
+      await view(mode);if((await light()).placing)await place((await light()).point);
+      await screenshot(`connect-four-${mode}`);
+      await key('l','KeyL');assert.equal(await board(),connectOrdinary,`Connect Four: ${mode} off pixels`);await key('l','KeyL');
+    }
+    await view('light-seamless');await wheel(await center(),1500,2);
+    const connectMove=await read(`(()=>{const e=RamifiedMinigames,t=e.__test,g=t.getGame(),l=t.getLightView(),geom=t.getGeometry(),c=l.camera;
+      for(const i of g.holes){const expected=e.placeConnectFourToken(g,i);if(!expected.changed)continue;
+        const p={x:i%g.preset.cols+.5,y:Math.floor(i/g.preset.cols)+.5};
+        for(const {T} of l.regions){if(RamifiedLightView.equal(T,RamifiedLightView.IDENTITY))continue;const q=RamifiedLightView.apply(T,p);
+          const x=geom.width/2+c.x+c.scale*((geom.lightOffsetX||0)+geom.margin+q.x*geom.size-geom.width/2),y=geom.height/2+c.y+c.scale*((geom.lightOffsetY||0)+geom.margin+q.y*geom.size-geom.height/2);
+          const hit=RamifiedLightView.regionAt(l.regions,q);if(x>4&&x<geom.width-4&&y>4&&y<geom.height-4&&hit&&RamifiedLightView.equal(hit.T,T))return {q,tokens:expected.state.tokens};}}return null})()`);
+    assert(connectMove,'Connect Four has a legal duplicate input hole');
+    const hole=await screen(connectMove.q.x,connectMove.q.y);await press(hole);await release(hole);
+    assert.deepEqual(await read('RamifiedMinigames.__test.getGame().tokens'),connectMove.tokens,'Connect Four uses same drop as ordinary hole');
+    await screenshot('connect-four-copy-drop');await ready();
+    await resize(390,844);await screenshot('connect-four-mobile');
+    await resize(1280,900);await start('chinese-checkers','hex-strip-9-9');
+    await view('usual');const checkersOrdinary=await board();await screenshot('chinese-checkers-usual');
+    for(const mode of ['light-distinct','light-seamless','light-circle']) {
+      await view(mode);if((await light()).placing)await place((await light()).point);
+      await screenshot(`chinese-checkers-${mode}`);
+      await key('l','KeyL');assert.equal(await board(),checkersOrdinary,`Checkers: ${mode} off pixels`);await key('l','KeyL');
+    }
+    await view('light-seamless');await wheel(await center(),1500,2);
+    const checkersMove=await read(`(()=>{const e=RamifiedMinigames,t=e.__test,g=t.getGame(),l=t.getLightView(),geom=t.getGeometry(),c=l.camera;
+      function copy(i,duplicate){const p=RamifiedLightView.cellCenter(g.preset,{x:i%g.preset.cols,y:Math.floor(i/g.preset.cols)});
+        for(const {T} of l.regions){if(duplicate===RamifiedLightView.equal(T,RamifiedLightView.IDENTITY))continue;const q=RamifiedLightView.apply(T,p);
+          const x=geom.width/2+c.x+c.scale*((geom.lightOffsetX||0)+geom.margin+q.x*geom.size-geom.width/2),y=geom.height/2+c.y+c.scale*((geom.lightOffsetY||0)+geom.margin+q.y*geom.size-geom.height/2);
+          const hit=RamifiedLightView.regionAt(l.regions,q);if(x>4&&x<geom.width-4&&y>4&&y<geom.height-4&&hit&&RamifiedLightView.equal(hit.T,T))return q;}}
+      for(const marble of g.marbles.filter(m=>m.color===g.turn)){const from=copy(marble.index,true);if(!from)continue;
+        for(const [i,m] of e.chineseCheckerMoveMap(g,marble.index)){if(m.kind!=='step')continue;const to=copy(i,true)||copy(i,false);
+          if(to){const r=e.placeChineseCheckerMarble(g,marble.index,i,{stepwise:true});if(r.changed)return {from,to,marbles:r.state.marbles};}}}return null})()`);
+    assert(checkersMove,'Chinese Checkers has visible legal copy move');
+    const checkersFrom=await screen(checkersMove.from.x,checkersMove.from.y),checkersTo=await screen(checkersMove.to.x,checkersMove.to.y);
+    await press(checkersFrom);await release(checkersFrom);await press(checkersTo);await release(checkersTo);
+    assert.deepEqual(await read('RamifiedMinigames.__test.getGame().marbles'),checkersMove.marbles,'checkers copy move equals ordinary move');
+    await screenshot('chinese-checkers-copy-move');await ready();await resize(390,844);await screenshot('chinese-checkers-mobile');
+    await resize(1280,900);await start('hex','hex-klein-bottle-5-5');
+    await view('usual');const hexOrdinary=await board();await screenshot('hex-usual');
+    for(const mode of ['light-distinct','light-seamless','light-circle']) {
+      await view(mode);if((await light()).placing)await place((await light()).point);
+      await screenshot(`hex-${mode}`);
+      await key('l','KeyL');assert.equal(await board(),hexOrdinary,`Hex: ${mode} off pixels`);await key('l','KeyL');
+    }
+    await view('light-seamless');await wheel(await center(),1500,2);
+    const hexMove=await read(`(()=>{const e=RamifiedMinigames,t=e.__test,g=t.getGame(),l=t.getLightView(),geom=t.getGeometry(),c=l.camera;
+      for(let i=0;i<g.preset.rows*g.preset.cols;i++){const expected=e.placeHexTile(g,i);if(!expected.changed)continue;
+        const p=RamifiedLightView.cellCenter(g.preset,{x:i%g.preset.cols,y:Math.floor(i/g.preset.cols)});
+        for(const {T} of l.regions){if(RamifiedLightView.equal(T,RamifiedLightView.IDENTITY))continue;const q=RamifiedLightView.apply(T,p);
+          const x=geom.width/2+c.x+c.scale*((geom.lightOffsetX||0)+geom.margin+q.x*geom.size-geom.width/2),y=geom.height/2+c.y+c.scale*((geom.lightOffsetY||0)+geom.margin+q.y*geom.size-geom.height/2);
+          const hit=RamifiedLightView.regionAt(l.regions,q);if(x>4&&x<geom.width-4&&y>4&&y<geom.height-4&&hit&&RamifiedLightView.equal(hit.T,T))return {q,tiles:expected.state.tiles};}}return null})()`);
+    assert(hexMove,'Hex duplicate legal cell');const hexPoint=await screen(hexMove.q.x,hexMove.q.y);
+    await press(hexPoint);await release(hexPoint);assert.deepEqual(await read('RamifiedMinigames.__test.getGame().tiles'),hexMove.tiles,'Hex duplicate matches ordinary move');
+    await screenshot('hex-copy-move');await resize(390,844);await screenshot('hex-mobile');
+    await resize(1280,900);
+    const geometryDragMedian=async(mode,id,boundary)=>{
+      await start(mode,id,boundary,mode==='gomoku'?15:null);await view('light-seamless');
+      if((await light()).placing)await place((await light()).point);
+      await click('#fullscreen-place-light');const p=await lampWorld(),a=await screen(p.x,p.y);
+      await read('RamifiedMinigames.__test.startLightRenderTiming()');await press(a);
+      for(let i=0;i<32;i++)await move({x:a.x+Math.sin(i/5)*17,y:a.y+Math.cos(i/5)*17});
+      await release(a);const times=(await read('RamifiedMinigames.__test.stopLightRenderTiming()')).sort((a,b)=>a-b);
+      await click('#fullscreen-place-light');return times[Math.floor(times.length/2)];
+    };
+    const squareMedian=await geometryDragMedian('gomoku','boundary-glue-board','torus');
+    const hexMedian=await geometryDragMedian('hex','classic-hex',null);
+    console.log(`Large hexagonal drag median ${hexMedian.toFixed(2)} ms, square median ${squareMedian.toFixed(2)} ms`);
+    assert(hexMedian<16||hexMedian<=10*squareMedian,'hexagonal drag remains in the same order of magnitude as square');
+    await start('billiards','rubik-s-cube-2-2-2');await view('usual');
+    const cueFixture=await read(`(()=>{const e=RamifiedMinigames,t=e.__test,n=TopologicalBilliardsNative,g=n.cloneState(t.getGame());
+      const door=RamifiedLightView.buildDoors(g.preset,t).find(d=>Math.abs(d.M[1])===1),cue=g.balls.find(b=>b.kind==='cue');
+      cue.tileIndex=(door.edge.row-1)*g.preset.cols+door.edge.col-1;cue.position={x:0,y:0};t.setGame(g);e.player.refreshPresentation();
+      const ball=RamifiedLightView.cellCenter(g.preset,{x:cue.tileIndex%g.preset.cols,y:Math.floor(cue.tileIndex/g.preset.cols)});return {ball,pull:{x:ball.x-.3,y:ball.y-.15}};})()`);
+    const ordinaryCue=await screen(cueFixture.ball.x,cueFixture.ball.y),ordinaryPull=await screen(cueFixture.pull.x,cueFixture.pull.y);
+    await press(ordinaryCue);await move(ordinaryPull);const ordinaryAim=await read('RamifiedMinigames.__test.getBilliardsAim()');await release(ordinaryPull);await ready();
+    const ordinaryShot=await read('TopologicalBilliardsNative.stateExport(RamifiedMinigames.__test.getGame())');
+    await click('#fullscreen-undo-step');await ready();
+    const billiardsOrdinary=await board();await screenshot('billiards-usual');
+    for(const mode of ['light-distinct','light-seamless','light-circle']) {
+      await view(mode);if((await light()).placing)await place((await light()).point);
+      await screenshot(`billiards-${mode}`);await key('l','KeyL');
+      assert.equal(await board(),billiardsOrdinary,`Billiards: ${mode} off pixels`);await key('l','KeyL');
+    }
+    await view('light-seamless');await wheel(await center(),1500,2);
+    const billiardsCopy=await read(`(()=>{const t=RamifiedMinigames.__test,l=t.getLightView(),geom=t.getGeometry(),c=l.camera;
+      for(const {T} of l.regions){if(Math.abs(T[1])<.5)continue;const q=RamifiedLightView.apply(T,${JSON.stringify(cueFixture.ball)});
+        const x=geom.width/2+c.x+c.scale*((geom.lightOffsetX||0)+geom.margin+q.x*geom.size-geom.width/2),y=geom.height/2+c.y+c.scale*((geom.lightOffsetY||0)+geom.margin+q.y*geom.size-geom.height/2);
+        const hit=RamifiedLightView.regionAt(l.regions,q);if(x>8&&x<geom.width-8&&y>8&&y<geom.height-8&&hit&&RamifiedLightView.equal(hit.T,T))return {q,end:RamifiedLightView.apply(T,${JSON.stringify(cueFixture.pull)})};}return null})()`);
+    assert(billiardsCopy,'Billiards cue appears in rotated copy');
+    const copiedCue=await screen(billiardsCopy.q.x,billiardsCopy.q.y),copiedPull=await screen(billiardsCopy.end.x,billiardsCopy.end.y);
+    await press(copiedCue);await move(copiedPull);const copiedAim=await read('RamifiedMinigames.__test.getBilliardsAim()');
+    pointNear(copiedAim.aim,ordinaryAim.aim);assert(Math.abs(copiedAim.power-ordinaryAim.power)<.015);
+    await screenshot('billiards-copy-aim');await release(copiedPull);await ready();
+    const copiedShot=await read('TopologicalBilliardsNative.stateExport(RamifiedMinigames.__test.getGame())');
+    assert.equal(copiedShot.turn,ordinaryShot.turn);assert.equal(copiedShot.score,ordinaryShot.score);
+    for(const ball of copiedShot.balls){const expected=ordinaryShot.balls.find(b=>b.id===ball.id);assert.equal(ball.tileIndex,expected.tileIndex);assert.equal(ball.active,expected.active);pointNear(ball.position,expected.position);}
+    await screenshot('billiards-copy-shot');await resize(390,844);await screenshot('billiards-mobile');
     assert.deepEqual(errors,[]);
     console.log('Light view browser interactions, view preferences, screenshots and viewport checks passed');
   }finally{
