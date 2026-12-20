@@ -835,6 +835,7 @@
   let lightConsumedPointer = null;
   let lightRegions = null;
   let lightTextures = null;
+  let lightCircleTexture = null;
   let lightRenderTimes = null;
   let wrappedPanGesture = null;
   const wrappedTouchPointers = new Map();
@@ -9810,7 +9811,7 @@ function wrappedViewCamera(profile = wrappedViewProfile()) {
 }
 
 function normalizeLightViewMode(value) {
-  return ['light-distinct', 'light-seamless'].includes(value) ? value : 'usual';
+  return ['light-distinct', 'light-seamless', 'light-circle'].includes(value) ? value : 'usual';
 }
 
 function lightViewIsAvailable(preset = game?.preset || selectedPreset()) {
@@ -9969,7 +9970,7 @@ function syncWrappedViewUi() {
   const control = refs.fullscreenWrappedViewMode;
   if (control && LightView && refs.placeLight && control.options) {
     const options = lightAvailable
-      ? [['usual','wrapped.usual','usual'],['light-distinct','lightView.distinct','light: dim copies'],['light-seamless','lightView.seamless','light: identical copies']]
+      ? [['usual','wrapped.usual','usual'],['light-distinct','lightView.distinct','fan light: dim copies'],['light-seamless','lightView.seamless','fan light: identical copies'],['light-circle','lightView.circle','round light']]
       : [['usual','wrapped.usual','usual'],['wrapped','wrapped.wrapped','wrapped']];
     if (Array.from(control.options).map(option=>option.value).join('|') !== options.map(option=>option[0]).join('|')) {
       control.replaceChildren(...options.map(([value,key,fallback])=>{
@@ -12346,7 +12347,12 @@ function tileFromCanvasEvent(event) {
   const displayPoint = canvasDisplayPointFromEvent(event);
   if (lightViewIsActive()) {
     if (!displayPoint) return null;
-    const hit = LightView.regionAt(lightRegions || [], lightUnitPoint(displayPoint));
+    const point=lightUnitPoint(displayPoint);
+    const circle=lightViewPreference==='light-circle' ? lightViewState().circle : null;
+    if (circle && Math.hypot(point.x-circle.point.x,point.y-circle.point.y)>circle.result.radius) {
+      return tileFromCanvasPoint({x:geometry.margin+point.x*geometry.size,y:geometry.margin+point.y*geometry.size});
+    }
+    const hit = LightView.regionAt(lightRegions || [], point);
     return hit ? tileFromCanvasPoint({x:geometry.margin+hit.point.x*geometry.size,y:geometry.margin+hit.point.y*geometry.size}) : null;
   }
   if (wrappedViewIsActive()) return wrappedTileFromDisplayPoint(displayPoint);
@@ -15867,7 +15873,7 @@ function render() {
   ctx.fillStyle = explosionMode ? '#fff0ee' : '#fffdf8';
   ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
-  function drawFundamentalBoard(copy = null, ctx = refs.ctx) {
+  function drawFundamentalBoard(copy = null, ctx = refs.ctx, ordinaryLightBoard = false) {
     ctx.save();
     applyGeometryDisplayTransform(ctx, geometry);
     const sharedDisplayGame = isPlacementGame(game) || isBilliardsGame(game);
@@ -15885,7 +15891,7 @@ function render() {
         if (cell) {
           drawTile(ctx, geometry, cell.row, cell.col, visualBlocked.has(index), explosionMode, displayStyle, {
             markRemoved: visualRemoved.has(index),
-            lightCover
+            lightCover: lightCover && !ordinaryLightBoard
           });
         }
       });
@@ -15902,8 +15908,8 @@ function render() {
     // In the universal cover these edges are physically adjacent on the canvas,
     // so the ordinary glued-boundary arrows are drawn only in the final
     // fundamental-chart context overlay, above every repeated card.
-    if (!wrappedCover && !lightCover) drawGlueEdges(ctx, geometry, preset, hoveredGlue);
-    if (!wrappedCover && !lightCover && shouldShowBoardCoordinates()) drawBoardCoordinates(ctx, geometry, preset, removed, vertexDisplay);
+    if (!wrappedCover && (!lightCover || ordinaryLightBoard)) drawGlueEdges(ctx, geometry, preset, hoveredGlue);
+    if (!wrappedCover && (!lightCover || ordinaryLightBoard) && shouldShowBoardCoordinates()) drawBoardCoordinates(ctx, geometry, preset, removed, vertexDisplay);
     if (isLianliankanGame(game)) {
       drawLianliankanGame(ctx, geometry, game);
     } else if (isBilliardsGame(game) && Billiards) {
@@ -16088,13 +16094,33 @@ function render() {
     const camera=state.camera;
     const viewportWidth=width, viewportHeight=height;
     const min=lightUnitPoint({x:0,y:0}), max=lightUnitPoint({x:width,y:height});
+    const round=lightViewPreference==='light-circle';
+    const reach=Math.max(...[min.x,max.x].flatMap(x=>[min.y,max.y].map(y=>Math.hypot(x-state.point.x,y-state.point.y))));
+    let circle=null;
+    if (round) {
+      const cached=state.circle;
+      if (!cached || cached.point.x!==state.point.x || cached.point.y!==state.point.y ||
+          (!Number.isFinite(cached.result.radius) && reach>cached.reach)) {
+        state.circle={point:{...state.point},reach,result:LightView.lightCircle(state.doors,state.point,reach)};
+      }
+      circle=state.circle.result;
+    }
+    const fullCircle=round && circle.radius>=reach;
+    const partialCircle=round && !fullCircle;
+    const bounds={minX:min.x,minY:min.y,maxX:max.x,maxY:max.y};
+    if (partialCircle) {
+      bounds.minX=Math.max(min.x,state.point.x-circle.radius);
+      bounds.minY=Math.max(min.y,state.point.y-circle.radius);
+      bounds.maxX=Math.min(max.x,state.point.x+circle.radius);
+      bounds.maxY=Math.min(max.y,state.point.y+circle.radius);
+    }
     width=geometry.lightBoardWidth||width;
     height=geometry.lightBoardHeight||height;
     const pixelsPerUnit=geometry.size*camera.scale*geometry.cssScale;
-    const key=[state.point.x,state.point.y,min.x,min.y,max.x,max.y,pixelsPerUnit].join(',');
+    const key=[state.point.x,state.point.y,min.x,min.y,max.x,max.y,pixelsPerUnit,round].join(',');
     if (state.cacheKey!==key) {
       state.cacheKey=key;
-      state.regions=LightView.buildRegions(state.doors,state.point,{minX:min.x,minY:min.y,maxX:max.x,maxY:max.y},{pixelsPerUnit});
+      state.regions=bounds.minX<bounds.maxX && bounds.minY<bounds.maxY ? LightView.buildRegions(state.doors,state.point,bounds,{pixelsPerUnit}) : [];
       const groups=new Map();
       for (const region of state.regions) {
         const key=region.T.join(',');
@@ -16109,7 +16135,7 @@ function render() {
         }
       }
       state.groups=groups;
-      state.boundaries=LightView.buildBoundaries(state.doors,state.point,state.regions,pixelsPerUnit);
+      state.boundaries=LightView.buildBoundaries(state.doors,state.point,state.regions,pixelsPerUnit,round?'glue':'all');
     }
     lightRegions=state.regions;
     if (!lightTextures) lightTextures=Array.from({length:2},()=>document.createElement('canvas'));
@@ -16130,6 +16156,23 @@ function render() {
       dimCtx.filter='saturate(0.55) brightness(0.86)';
       dimCtx.drawImage(board,0,0,width,height);
       dimCtx.filter='none';
+    }
+    const mainCtx=ctx;
+    if (partialCircle) {
+      ctx.fillStyle='#fffdf8';
+      ctx.fillRect(0,0,viewportWidth,viewportHeight);
+      ctx.save();
+      applyLightCamera(ctx);
+      drawFundamentalBoard(null,ctx,true);
+      ctx.restore();
+      ctx.fillStyle='rgba(38,30,20,.27)';
+      ctx.fillRect(0,0,viewportWidth,viewportHeight);
+      if (!lightCircleTexture) lightCircleTexture=document.createElement('canvas');
+      resizeCanvasBacking(lightCircleTexture,refs.canvas.width,refs.canvas.height);
+      ctx=lightCircleTexture.getContext('2d');
+      ctx.setTransform(geometry.backingScaleX,0,0,geometry.backingScaleY,0,0);
+      ctx.imageSmoothingEnabled=true;
+      ctx.imageSmoothingQuality='high';
     }
     ctx.clearRect(0,0,viewportWidth,viewportHeight);
     ctx.save();
@@ -16206,6 +16249,24 @@ function render() {
       ctx.stroke();
     }
     ctx.globalCompositeOperation='source-over';
+    if (round) {
+      const radius=fullCircle?reach:circle.radius;
+      const {x,y}=state.point;
+      // Fill the partition's remaining transparent pixels before multiplying light.
+      ctx.save();
+      ctx.globalCompositeOperation='destination-over';
+      ctx.fillStyle='#fffdf8';
+      ctx.fillRect(bounds.minX,bounds.minY,bounds.maxX-bounds.minX,bounds.maxY-bounds.minY);
+      ctx.restore();
+      const warm=ctx.createRadialGradient(x,y,0,x,y,radius);
+      warm.addColorStop(0,'rgba(255,205,80,.55)');
+      warm.addColorStop(.45,'rgba(255,222,130,.32)');
+      warm.addColorStop(1,'rgba(255,236,180,.14)');
+      ctx.globalCompositeOperation='multiply';
+      ctx.fillStyle=warm;
+      ctx.fillRect(bounds.minX,bounds.minY,bounds.maxX-bounds.minX,bounds.maxY-bounds.minY);
+      ctx.globalCompositeOperation='source-over';
+    }
     const lineGroups=new Map();
     function collect(lines, glue) {
       for (const line of lines) {
@@ -16217,20 +16278,20 @@ function render() {
       }
     }
     collect(state.boundaries.radial,false);
-    if (distinct) collect(state.boundaries.glue,true);
+    if (distinct || round) collect(state.boundaries.glue,true);
     ctx.lineJoin='round';
     ctx.lineCap='butt';
     for (const {glue,level,color,lines} of lineGroups.values()) {
       ctx.beginPath();
       for (const {a,b} of lines) {ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);}
-      const lineWidth=distinct?(level===0?(glue?3:1.6):(glue?1.7:1)):1.25;
-      if (distinct && level===0) {
+      const lineWidth=distinct || round?(level===0?(glue?3:1.6):(glue?1.7:1)):1.25;
+      if ((distinct || round) && level===0) {
         ctx.strokeStyle='#fffdf8';
         ctx.lineWidth=(lineWidth+2)/pixelsPerUnit;
         ctx.stroke();
       }
       ctx.strokeStyle=color;
-      ctx.globalAlpha=distinct?[1,.6,.4,.25][level]:.75;
+      ctx.globalAlpha=round?1:distinct?[1,.6,.4,.25][level]:.75;
       ctx.lineWidth=lineWidth/pixelsPerUnit;
       ctx.stroke();
     }
@@ -16240,6 +16301,36 @@ function render() {
     ctx.fillStyle='#fffdf8';
     ctx.fillRect(0,0,viewportWidth,viewportHeight);
     ctx.restore();
+    if (partialCircle) {
+      const {x,y}=state.point;
+      mainCtx.save();
+      applyLightCamera(mainCtx);
+      mainCtx.translate(geometry.margin,geometry.margin);
+      mainCtx.scale(geometry.size,geometry.size);
+      mainCtx.beginPath();
+      mainCtx.arc(x,y,circle.radius,0,2*Math.PI);
+      mainCtx.save();
+      mainCtx.clip();
+      mainCtx.setTransform(geometry.backingScaleX,0,0,geometry.backingScaleY,0,0);
+      mainCtx.drawImage(lightCircleTexture,0,0,viewportWidth,viewportHeight);
+      mainCtx.restore();
+      mainCtx.strokeStyle='#fffdf8';
+      mainCtx.lineWidth=4/pixelsPerUnit;
+      mainCtx.stroke();
+      mainCtx.strokeStyle='#1a1612';
+      mainCtx.lineWidth=2/pixelsPerUnit;
+      mainCtx.stroke();
+      for (const corner of circle.corners) {
+        mainCtx.beginPath();
+        mainCtx.arc(corner.x,corner.y,4/pixelsPerUnit,0,2*Math.PI);
+        mainCtx.fillStyle='#1a1612';
+        mainCtx.fill();
+        mainCtx.strokeStyle='#fffdf8';
+        mainCtx.lineWidth=1.5/pixelsPerUnit;
+        mainCtx.stroke();
+      }
+      mainCtx.restore();
+    }
   }
 
   function drawWrappedUniversalCover(ctx, width, height, drawFundamentalBoard) {
@@ -35854,6 +35945,7 @@ const api = {
     getLightView() { return lightViewIsActive() ? {point:lightViewState().point, camera:lightViewState().camera, placing:!!lightPlacement, regions:lightRegions} : null; },
     getBoardViewCamera() { return boardViewHasCamera() ? {...wrappedViewCamera()} : null; },
     getLightBoundaries() { return lightViewIsActive() ? lightViewState().boundaries : null; },
+    getLightCircle() { return lightViewIsActive() && lightViewPreference==='light-circle' ? lightViewState().circle?.result ?? null : null; },
     getHistoryLengths() { return {undo:undoStack.length,redo:redoStack.length}; },
     glueFirstArrowReversed, glueSecondArrowReversed, glueColor,
     wrappedViewDefaultScale: WRAPPED_VIEW_DEFAULT_SCALE,

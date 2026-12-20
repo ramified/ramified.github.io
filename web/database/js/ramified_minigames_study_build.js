@@ -214,10 +214,10 @@ for (const [asset, version] of Object.entries({
   html = html.replace(new RegExp(`${asset.replaceAll('.', '\\.')}\\?v=[^"\\s]+`), `${asset}?v=${version}`);
 }
 // The board-view selector is shared by wrapped and light views.
-const LIGHT_VIEW_BUILD = '20261220-light-view-2';
+const LIGHT_VIEW_BUILD = '20261220-circle-light-1';
 html = html.replaceAll('aria-label="Board view (usual or wrapped)"', 'aria-label="Board view"');
 html = html.replace(/(<select id="fullscreen-wrapped-view-mode"[\s\S]*?)(<\/select>)/,
-  '$1  <option value="light-distinct" data-i18n="lightView.distinct">light: dim copies</option>\n                  <option value="light-seamless" data-i18n="lightView.seamless">light: identical copies</option>\n                $2');
+  '$1  <option value="light-distinct" data-i18n="lightView.distinct">fan light: dim copies</option>\n                  <option value="light-seamless" data-i18n="lightView.seamless">fan light: identical copies</option>\n                  <option value="light-circle" data-i18n="lightView.circle">round light</option>\n                $2');
 html = html.replace('<button class="fullscreen-action-button" id="fullscreen-undo-step"', `<button class="fullscreen-action-button" id="fullscreen-toggle-light" type="button" aria-pressed="false" aria-label="Light on/off (L)" title="Light on/off (L)" data-i18n-aria-label="lightView.toggle" data-i18n-title="lightView.toggle" hidden>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2Z"/></svg>
           </button>

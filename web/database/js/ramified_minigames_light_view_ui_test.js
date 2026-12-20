@@ -135,12 +135,12 @@ async function run() {
     await view('wrapped');
     await start('sokoban','classic-fans-glue');
     await open();
-    assert.deepEqual(await optionValues(),['usual','light-distinct','light-seamless']);
+    assert.deepEqual(await optionValues(),['usual','light-distinct','light-seamless','light-circle']);
     for(const locale of ['zh-CN','en']){
       await read(`SiteI18n.setLocale('${locale}')`);
       await delay(50);
       const texts=await read('[...document.querySelector("#fullscreen-wrapped-view-mode").options].map(o=>o.textContent)');
-      assert.equal(texts[1],locale==='en'?'light: dim copies':'\u706f\u5149\uff1a\u533a\u5206\u526f\u672c');
+      assert.deepEqual(texts.slice(1),locale==='en'?['fan light: dim copies','fan light: identical copies','round light']:['扇形灯：区分副本','扇形灯：无差别','圆形灯']);
     }
     await close();
     const ordinary=await board();
@@ -524,6 +524,155 @@ async function run() {
     await start('sokoban','curling-on-cube');
     await open();
     assert.equal(await read('document.querySelector("#fullscreen-wrapped-view-mode").value'),'light-seamless');
+    await close();
+    // Sample the round light against the actual ordinary board. Flat
+    // neighborhoods avoid antialiasing of the differently tiled cover.
+    const captureOrdinary=()=>read('('+function(){
+      const n=document.querySelector('#mosaic-canvas'),g=RamifiedMinigames.__test.getGeometry();
+      window.__circleOrdinary={image:n.getContext('2d').getImageData(0,0,n.width,n.height),g:{margin:g.margin,size:g.size,width:g.width,height:g.height}};
+    }.toString()+')()');
+    const checkCirclePixels=async(cross=false,part='all')=>{
+      const counts=await read('('+function(torus,part){
+        const api=RamifiedMinigames.__test,g=api.getGeometry(),l=api.getLightView(),circle=api.getLightCircle();
+        const n=document.querySelector('#mosaic-canvas'),image=n.getContext('2d').getImageData(0,0,n.width,n.height);
+        const ordinary=window.__circleOrdinary,doors=RamifiedLightView.buildDoors(api.getGame().preset,api);
+        const unit=(x,y)=>({x:(g.width/2+(x*g.width/n.width-g.width/2-l.camera.x)/l.camera.scale-(g.lightOffsetX||0)-g.margin)/g.size,
+          y:(g.height/2+(y*g.height/n.height-g.height/2-l.camera.y)/l.camera.scale-(g.lightOffsetY||0)-g.margin)/g.size});
+        const pixel=(im,x,y)=>x<0||y<0||x>=im.width||y>=im.height?[255,253,248]:Array.from(im.data.slice((y*im.width+x)*4,(y*im.width+x)*4+3));
+        const flat=(im,x,y,rgb)=>[-2,0,2].every(dx=>[-2,0,2].every(dy=>pixel(im,x+dx,y+dy).every((v,k)=>Math.abs(v-rgb[k])<=1)));
+        const distance=(p,a,b)=>{
+          const dx=b.x-a.x,dy=b.y-a.y,f=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy)));
+          return Math.hypot(p.x-a.x-f*dx,p.y-a.y-f*dy);
+        };
+        const reach=Math.max(...[0,n.width].flatMap(x=>[0,n.height].map(y=>{const p=unit(x,y);return Math.hypot(p.x-l.point.x,p.y-l.point.y);})));
+        const scale=g.size*g.cssScale*l.camera.scale;
+        const radius=Math.min(reach,circle.radius);
+        const stops=[[0,[255,205,80],.55],[.45,[255,222,130],.32],[1,[255,236,180],.14]];
+        const counts={skipped:0,inside:0,outside:0,copy:0,blank:0,mismatches:[]};
+        if(torus && (Number.isFinite(circle.radius)||circle.corners.length||api.getLightBoundaries().radial.length))throw Error('torus has circle boundary');
+        // A lamp beside a door lights barely half a cell: sample it densely.
+        const step=radius*scale<60?1:5;
+        for(let y=5;y<image.height-5;y+=step)for(let x=5;x<image.width-5;x+=step){
+          const p=unit(x+.5,y+.5),r=Math.hypot(p.x-l.point.x,p.y-l.point.y);
+          if(r<.36||Math.abs(r-circle.radius)*scale<7)continue;
+          const inside=r<circle.radius;
+          if(part===(inside?'outside':'inside'))continue;
+          if(inside&&api.getLightBoundaries().glue.some(line=>distance(p,line.a,line.b)*scale<6))continue;
+          // A ray exactly through a grid corner is ambiguous: trace both sides.
+          const [hit,twin]=inside?[-1e-6,1e-6].map(e=>RamifiedLightView.traceLight(doors,l.point,
+            {x:p.x-e*(p.y-l.point.y),y:p.y+e*(p.x-l.point.x)})):[null,null];
+          if(inside&&(!hit||!twin||Math.hypot(hit.point.x-twin.point.x,hit.point.y-twin.point.y)>1e-3)){counts.skipped++;continue;}
+          const local=hit?hit.point:p;
+          // Ordinary tiles leave tiny gutters, while the lit copies overlap.
+          if(inside&&[local.x,local.y].some(v=>Math.abs(v-Math.round(v))*scale<6))continue;
+          const ox=Math.floor((ordinary.g.margin+local.x*ordinary.g.size)*ordinary.image.width/ordinary.g.width);
+          const oy=Math.floor((ordinary.g.margin+local.y*ordinary.g.size)*ordinary.image.height/ordinary.g.height);
+          const rgb=pixel(ordinary.image,ox,oy);
+          if(!flat(ordinary.image,ox,oy,rgb))continue;
+          let expected;
+          if(!inside){
+            expected=rgb.map((v,k)=>.73*v+.27*[38,30,20][k]);
+            counts.outside++;
+            if(ox<0||oy<0||ox>=ordinary.image.width||oy>=ordinary.image.height)counts.blank++;
+          }else{
+            const f=Math.min(1,r/radius),i=f<.45?0:1,[a,c,alpha]=stops[i],[b,d,beta]=stops[i+1],t=(f-a)/(b-a);
+            expected=rgb.map((v,k)=>v*((1-t)*(1-alpha+alpha*c[k]/255)+t*(1-beta+beta*d[k]/255)));
+            counts.inside++;
+            if(hit.T.join(',')!==RamifiedLightView.IDENTITY.join(','))counts.copy++;
+          }
+          const actual=pixel(image,x,y),tolerance=inside?5:3;
+          if(actual.some((v,k)=>Math.abs(v-expected[k])>tolerance)&&counts.mismatches.length<10)counts.mismatches.push({p,local,inside,rgb,actual,expected});
+        }
+        return counts;
+      }.toString()+')('+cross+','+JSON.stringify(part)+')');
+      assert(!counts.mismatches.length,JSON.stringify(counts));
+      if(part!=='outside')assert(counts.inside>0&&counts.copy>0,JSON.stringify(counts));
+      assert(counts.skipped<=.02*(counts.inside+counts.outside),JSON.stringify(counts));
+      if(cross)assert.equal(counts.outside,0);
+      else if(part!=='inside')assert(counts.outside>0,JSON.stringify(counts));
+    };
+    await resize(1280,900);
+    for(const id of boardIds){
+      await start('sokoban',id);await view('light-circle');
+      if((await light()).placing)await key('Escape');
+      await resetCamera();
+      await click('#fullscreen-place-light');await place(await playerPoint());
+      await screenshot('circle-'+id);
+      if(['classic-fans-glue','curling-on-cube','cross'].includes(id)){
+        if(id!=='cross') {
+          const nearDoor=id==='curling-on-cube'?{x:10.5,y:3.2}:await read('('+function(){
+            const api=RamifiedMinigames.__test,game=api.getGame(),d=RamifiedLightView.buildDoors(game.preset,api)[0];
+            return {x:(d.a.x+d.b.x)/2-.22*d.n.x,y:(d.a.y+d.b.y)/2-.22*d.n.y};
+          }.toString()+')()');
+          await click('#fullscreen-place-light');await place(nearDoor);
+        }
+        const saved=await light();
+        await view('light-distinct');const fanImage=await board();
+        await view('light-circle');await view('light-distinct');assert.equal(await board(),fanImage);
+        await view('usual');const ordinaryImage=await board();await captureOrdinary();
+        await view('light-circle');assert.deepEqual(await light(),saved);
+        // The strip beyond a one-cell door is too thin to sample unzoomed.
+        // Zooming redraws fine marks, so compare the outside unzoomed.
+        if(id==='classic-fans-glue'){
+          await checkCirclePixels(false,'outside');
+          await wheel(await screen(saved.point.x,saved.point.y),-450,2);
+          await checkCirclePixels(false,'inside');
+          await resetCamera();
+        }else await checkCirclePixels(id==='cross');
+        await key('l','KeyL');assert.equal(await board(),ordinaryImage);
+        if(id==='curling-on-cube')await screenshot('circle-curling-on-cube-off');
+        await key('l','KeyL');assert.deepEqual(await light(),saved);
+        if(id==='curling-on-cube'){
+          await screenshot('circle-curling-on-cube-near-glue');
+          const circle=await read('RamifiedMinigames.__test.getLightCircle()');
+          await wheel(await center(),-300,2);await pan(30,20);
+          assert.deepEqual(await read('RamifiedMinigames.__test.getLightCircle()'),circle);
+          await resetCamera();
+          // The CPU may be throttled, so a fan light measured at the same
+          // moment is the reference when the absolute target is missed.
+          const dragMedian=async(mode,shot)=>{
+            await view(mode);
+            if(!(await light()).placing)await click('#fullscreen-place-light');
+            const a=await screen(10.5,4.5);
+            await read('RamifiedMinigames.__test.startLightRenderTiming()');
+            await press(a);
+            for(let i=0;i<32;i++){
+              await move({x:a.x+Math.sin(i/5)*17,y:a.y+Math.cos(i/5)*17});
+              if(i===12&&shot)await screenshot('circle-curling-on-cube-drag');
+            }
+            await release(a);
+            const times=(await read('RamifiedMinigames.__test.stopLightRenderTiming()')).sort((a,b)=>a-b);
+            return (times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2;
+          };
+          for(const minimum of [false,true]){
+            if(minimum)await wheel(await center(),3600,2);
+            const fan=await dragMedian('light-distinct'),round=await dragMedian('light-circle',!minimum);
+            console.log(`${minimum?'Minimum':'Default'} zoom drag: round light median ${round.toFixed(2)} ms, fan light median ${fan.toFixed(2)} ms`);
+            if(!minimum)assert(round<16||round<=1.25*fan,`round light render median ${round} ms, fan light ${fan} ms`);
+          }
+          await resetCamera();
+          assert.notEqual((await read('RamifiedMinigames.__test.getLightCircle()')).radius,circle.radius);
+          await resize(390,844);await screenshot('circle-curling-on-cube-mobile');await resize(1280,900);
+        }
+      }
+    }
+    // Push cargo through a glued edge, then sample the ordinary and unfolded
+    // positions after the same live animation has completed.
+    await start('sokoban','curling-on-cube');await view('light-circle');await resetCamera();
+    if((await light()).placing)await key('Escape');
+    await read('('+function(){
+      const api=RamifiedMinigames,state=api.cloneGameState(api.__test.getGame());
+      state.ice.clear();state.players[0].index=58;state.boxes.find(b=>b.index===58).index=59;
+      api.__test.setGame(state);api.player.refreshPresentation();
+    }.toString()+')()');
+    await click('#fullscreen-place-light');await place({x:11.75,y:4});
+    await key('ArrowRight');await ready();
+    assert(await read('RamifiedMinigames.__test.getGame().players[0].index===59&&RamifiedMinigames.__test.getGame().boxes.some(b=>b.index===48)'));
+    await key('l','KeyL');await captureOrdinary();await key('l','KeyL');await checkCirclePixels();
+    await client.send('Page.reload',{ignoreCache:true});await ready();
+    if(await visible('#player-continue'))await click('#player-continue');
+    await start('sokoban','curling-on-cube');await open();
+    assert.equal(await read('document.querySelector("#fullscreen-wrapped-view-mode").value'),'light-circle');
     await close();
     assert.deepEqual(errors,[]);
     console.log('Light view browser interactions, view preferences, screenshots and viewport checks passed');

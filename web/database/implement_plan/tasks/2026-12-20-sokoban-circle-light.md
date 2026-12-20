@@ -1,6 +1,6 @@
 # 推箱子「圆形灯」
 
-状态：规格已写，待实现。前置：`2026-12-20-sokoban-light-view.md`（下称「原规格」）的两轮改动已在工作区，本任务在其上增量修改。
+状态：已实现，已验收，未提交。前置：`2026-12-20-sokoban-light-view.md`（下称「原规格」）的两轮改动已在提交 96ff5dc 中，本任务在其上增量修改。
 
 草图：`implement_plan/ui_review_screens/2026-12-20-circle-light/curling-on-cube-circle-warm.png`（以它为外观基准；草图没有画分歧点标记）。
 
@@ -129,6 +129,14 @@ lightCircle(doors, light, reach) -> {radius, corners}
 
 报告写到 `implement_plan/tasks/2026-12-20-sokoban-circle-light.report.md`，不超过一页：改了哪些文件、各命令结果、性能数字、与规格不同之处、没有验证的内容。
 
-## 返工
+## 验收（主会话）
 
-（暂无）
+5.3 的命令全部通过（浏览器测试由主会话运行）。产品代码没有返工，只修正了 `ramified_minigames_light_view_ui_test.js`：
+
+- classic-fans-glue 门后的亮带太窄，取不到样：圆外按原尺寸比较，圆内放大后比较。
+- 恰好穿过格点角的射线有歧义：从两侧各追一次，结果一致才比较，跳过的点不得超过 2%。
+- 性能：CPU 降频时同一份代码会慢约 3 倍。低于 16 ms，或不慢于同一时刻扇形灯的 1.25 倍即通过。
+
+`curling-on-cube` 拖灯每帧中位数：机器全速时圆形灯 6.5 ms、扇形灯 8 ms；降频时约 20 和 24 ms。缩到最小（降频时）：圆形灯 11.7 ms，扇形灯 118 ms。
+
+未验证：真实手机和 iPad。

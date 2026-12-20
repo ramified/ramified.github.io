@@ -265,27 +265,29 @@
     if (range.hi-at>EPS) result.push({lo:at,hi:range.hi});
     return result;
   }
-  function buildBoundaries(doors,light,regions,pixelsPerUnit=Infinity) {
+  function buildBoundaries(doors,light,regions,pixelsPerUnit=Infinity,mode='all') {
     const edges=[], seams=new Map();
-    const reach=regions.reduce((best,r)=>Math.max(best,...r.polygon.map(p=>Math.hypot(p.x-light.x,p.y-light.y))),0);
-    const depths=new Map(regions.map(r=>[r.T.join(','),r.depth]));
+    const reach=mode==='glue'?0:regions.reduce((best,r)=>Math.max(best,...r.polygon.map(p=>Math.hypot(p.x-light.x,p.y-light.y))),0);
+    const depths=mode==='glue'?null:new Map(regions.map(r=>[r.T.join(','),r.depth]));
     for (const region of regions) {
       const {T,polygon,depth}=region;
-      const key=T.join(',');
-      const center=polygon.reduce((sum,p)=>({x:sum.x+p.x/polygon.length,y:sum.y+p.y/polygon.length}),{x:0,y:0});
-      const heading=subtract(center,light);
-      const spread=polygon.map(p=>subtract(p,light)).filter(p=>Math.hypot(p.x,p.y)>EPS)
-        .map(p=>Math.atan2(cross(heading,p),dot(heading,p)));
-      const visible=!region.approximate && Math.max(...spread)-Math.min(...spread)>=ANGLE_NOISE;
-      if (visible) for (let i=0;i<polygon.length;i++) {
-        const a=subtract(polygon[i],light), b=subtract(polygon[(i+1)%polygon.length],light);
-        const ra=Math.hypot(a.x,a.y), rb=Math.hypot(b.x,b.y);
-        if (Math.abs(cross(a,b))>EPS*Math.max(1,ra*rb) || dot(a,b)<-EPS) continue;
-        const far=ra>rb?a:b, length=Math.max(ra,rb);
-        if (length<EPS) continue;
-        const dir={x:far.x/length,y:far.y/length};
-        edges.push({angle:Math.atan2(dir.y,dir.x),lo:Math.min(ra,rb),hi:length,side:Math.sign(cross(dir,heading)),key,depth});
+      if (mode!=='glue' && !region.approximate) {
+        const key=T.join(',');
+        const center=polygon.reduce((sum,p)=>({x:sum.x+p.x/polygon.length,y:sum.y+p.y/polygon.length}),{x:0,y:0});
+        const heading=subtract(center,light);
+        const spread=polygon.map(p=>subtract(p,light)).filter(p=>Math.hypot(p.x,p.y)>EPS)
+          .map(p=>Math.atan2(cross(heading,p),dot(heading,p)));
+        if (Math.max(...spread)-Math.min(...spread)>=ANGLE_NOISE) for (let i=0;i<polygon.length;i++) {
+          const a=subtract(polygon[i],light), b=subtract(polygon[(i+1)%polygon.length],light);
+          const ra=Math.hypot(a.x,a.y), rb=Math.hypot(b.x,b.y);
+          if (Math.abs(cross(a,b))>EPS*Math.max(1,ra*rb) || dot(a,b)<-EPS) continue;
+          const far=ra>rb?a:b, length=Math.max(ra,rb);
+          if (length<EPS) continue;
+          const dir={x:far.x/length,y:far.y/length};
+          edges.push({angle:Math.atan2(dir.y,dir.x),lo:Math.min(ra,rb),hi:length,side:Math.sign(cross(dir,heading)),key,depth});
+        }
       }
+      if (mode==='radial') continue;
       for (const door of doors) {
         const a=apply(T,door.a), b=apply(T,door.b), delta=subtract(b,a);
         let lo=0, hi=1;
@@ -308,7 +310,7 @@
         seams.get(seamKey).intervals.push({lo:Math.min(start,end),hi:Math.max(start,end),depth});
       }
     }
-    const radial=radialBoundaries(doors,edges,depths,light,MIN_SECTOR_PIXELS/(reach*pixelsPerUnit),MIN_SECTOR_PIXELS/pixelsPerUnit);
+    const radial=mode==='glue'?[]:radialBoundaries(doors,edges,depths,light,MIN_SECTOR_PIXELS/(reach*pixelsPerUnit),MIN_SECTOR_PIXELS/pixelsPerUnit);
     const glue=[];
     for (const {horizontal,fixed,pair,intervals} of seams.values()) {
       const merged=mergeIntervals(intervals,active=>active.length?Math.min(...active.map(i=>i.depth)):null);
@@ -316,6 +318,48 @@
         b:horizontal?{x:hi,y:fixed}:{x:fixed,y:hi},depth,pair});
     }
     return {radial,glue};
+  }
+
+  function lightCircle(doors,light,reach) {
+    // At a nearly aligned grid corner, the partition can report a tiny
+    // spurious radial edge (including on a torus). Check that its two rays
+    // really disagree beyond the corner and cannot be joined across a door.
+    function divergentCorner(point,distance) {
+      const angle=Math.atan2(point.y-light.y,point.x-light.x);
+      const radius=distance*1.001;
+      const sample=offset=>({x:light.x+radius*Math.cos(angle+offset),y:light.y+radius*Math.sin(angle+offset)});
+      const a=sample(-ANGLE_NOISE),b=sample(ANGLE_NOISE);
+      const left=traceLight(doors,light,a),right=traceLight(doors,light,b);
+      if (!left || !right || left.T.join(',')===right.T.join(',')) return false;
+      const joins=(from,to,p,q)=>doors.some(door=>{
+        if (compose(from.T,door.M).join(',')!==to.T.join(',')) return false;
+        const u=apply(from.T,door.a),v=apply(from.T,door.b),d=subtract(q,p),e=subtract(v,u);
+        const den=cross(d,e);
+        if (Math.abs(den)<EPS*EPS) return false;
+        const t=cross(subtract(u,p),e)/den,s=cross(subtract(u,p),d)/den;
+        return t>=-EPS&&t<=1+EPS&&s>=-EPS&&s<=1+EPS;
+      });
+      return !joins(left,right,a,b)&&!joins(right,left,b,a);
+    }
+    for (let half=2;;half*=2) {
+      const bounds={minX:light.x-half,minY:light.y-half,maxX:light.x+half,maxY:light.y+half};
+      const regions=buildRegions(doors,light,bounds,{pixelsPerUnit:60});
+      // Door endpoints are grid vertices under every integer isometry.
+      const candidates=buildBoundaries(doors,light,regions,60,'radial').radial.map(({a})=>({x:Math.round(a.x),y:Math.round(a.y),a}))
+        .filter(({x,y,a})=>Math.hypot(x-a.x,y-a.y)<=1e-3)
+        .map(({x,y})=>({point:{x,y},distance:Math.hypot(x-light.x,y-light.y)}))
+        .filter(({point,distance})=>distance<=half && divergentCorner(point,distance));
+      if (candidates.length) {
+        const radius=Math.min(...candidates.map(c=>c.distance));
+        const corners=[];
+        for (const {point,distance} of candidates) {
+          if (Math.abs(distance-radius)>1e-3 || corners.some(p=>Math.hypot(p.x-point.x,p.y-point.y)<=1e-3)) continue;
+          corners.push(point);
+        }
+        return {radius,corners};
+      }
+      if (half>=reach) return {radius:Infinity,corners:[]};
+    }
   }
 
   function regionAt(regions,point) {
@@ -387,5 +431,5 @@
     }
     return nearestPoint;
   }
-  return {buildDoors,traceLight,buildRegions,buildBoundaries,regionAt,clampLight,apply,inverse,compose,IDENTITY,MAX_DEPTH,MAX_REGIONS,MIN_SECTOR_PIXELS,LIGHT_CLEARANCE};
+  return {buildDoors,traceLight,buildRegions,buildBoundaries,lightCircle,regionAt,clampLight,apply,inverse,compose,IDENTITY,MAX_DEPTH,MAX_REGIONS,MIN_SECTOR_PIXELS,LIGHT_CLEARANCE};
 });
