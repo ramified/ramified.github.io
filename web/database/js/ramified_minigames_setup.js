@@ -158,6 +158,23 @@
     return String(fallback || '').replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_match, name) => String(parameters && parameters[name] != null ? parameters[name] : ''));
   }
 
+  function localizedSokobanIssue(issue) {
+    switch (issue) {
+      case 'add at least one Sokoban target or exit':
+        return tk('setup.sokobanNeedGoal', 'add at least one Sokoban target or exit');
+      case 'add at least one Sokoban box or energy bridge':
+        return tk('setup.sokobanNeedCargo', 'add at least one Sokoban box or energy bridge');
+      case 'a Sokoban exit is blocked by a wall, sea, or removed tile':
+        return tk('setup.sokobanExitBlocked', 'a Sokoban exit is blocked by a wall, sea, or removed tile');
+      case 'Sokoban exits and targets overlap':
+        return tk('setup.sokobanExitTargetOverlap', 'Sokoban exits and targets overlap');
+      case 'Sokoban exits outnumber players':
+        return tk('setup.sokobanExitCount', 'Sokoban exits outnumber players');
+      default:
+        return issue;
+    }
+  }
+
   function localizedGameName(mode) {
     const keyByMode = {
       [GAME_MODES.LIANLIANKAN]: 'games.lianliankan',
@@ -4794,7 +4811,7 @@ function onlineDisplaySettingsFromSnapshot(snapshot) {
     }
     if (selectedGameMode() === GAME_MODES.SOKOBAN) {
       const preview = isSokobanGame(game) ? game : createSokobanState(selectedPreset(), selectedGameOptions({ glueRng: Math.random }));
-      const issue = sokobanSetupIssue(preview);
+      const issue = localizedSokobanIssue(sokobanSetupIssue(preview));
       if (issue) {
         showSetupAlert(issue);
         syncStatus('finish Sokoban setup', issue, 'warn');
@@ -11369,7 +11386,11 @@ function canvasStartPromptCopy(state) {
   } else if (mode === GAME_MODES.CHINESE_CHECKERS) {
     rules = 'Select one of your marbles, then move or jump through connected cells. Race into the opposite camp.';
   } else if (mode === GAME_MODES.SOKOBAN) {
-    rules = 'Move every player together. Push one box at a time onto the targets across the glued board.';
+    rules = state?.exits?.size
+      ? state.targets.size
+        ? tk('player.sokobanExitTargetGoal', 'Cover all targets and move players onto all exits.')
+        : tk('player.sokobanExitGoal', 'Move players onto all exits.')
+      : tk('setup.sokobanRules', 'Move every player together. Push one box at a time onto the targets across the glued board.');
   } else if (mode === GAME_MODES.FIDE_CHESS) {
     rules = fideChessPresetHasNQueensGenerator(state && state.preset)
     ? 'Rearrange all queens so no queen threatens another across the transported square-board routes.'
@@ -13901,6 +13922,7 @@ function cloneLastMove(value) {
         .map((box) => sokobanBoxExport(game, box, preset.cols))
         .sort((a, b) => a.index - b.index || a.z - b.z || a.id - b.id),
         targets: sokobanTileSetEntries(game.targets, preset.cols),
+        exits: sokobanTileSetEntries(game.exits, preset.cols),
         walls: sokobanTileSetEntries(game.walls, preset.cols),
         sea: sokobanTileSetEntries(game.sea, preset.cols),
         ice: sokobanTileSetEntries(game.ice, preset.cols),
@@ -14205,6 +14227,9 @@ function cloneLastMove(value) {
       return `${counts.white} white, ${counts.black} black, ${state.removed.size} removed`;
     }
     if (isSokobanGame(state)) {
+      if (state.exits?.size) return tk('runtime.sokobanExitSummary', 'Players {{players}} · Boxes {{boxes}} · Targets {{targets}} · Exits {{exits}}', {
+        players: state.players.length, boxes: state.boxes.length, targets: state.targets.size, exits: state.exits.size
+      });
       return `${state.players.length} player${state.players.length === 1 ? '' : 's'}, ${state.boxes.length} box${state.boxes.length === 1 ? '' : 'es'}, ${state.targets.size} target${state.targets.size === 1 ? '' : 's'}`;
     }
     return `${state.boxes.length} box${state.boxes.length === 1 ? '' : 'es'}, ${state.removed.size} removed`;
@@ -14571,6 +14596,7 @@ function cloneLastMove(value) {
     if (normalizeStatusGameMode(payload) === GAME_MODES.SOKOBAN) {
       const walls = normalizeStatusSokobanTileSet(normalizeStatusSokobanEntries(payload, preset, 'walls'), preset, removed);
       const targets = normalizeStatusSokobanTileSet(normalizeStatusSokobanEntries(payload, preset, 'targets'), preset, removed);
+      const exits = normalizeStatusSokobanTileSet(normalizeStatusSokobanEntries(payload, preset, 'exits'), preset, new Set());
       const sea = normalizeStatusSokobanTileSet(normalizeStatusSokobanEntries(payload, preset, 'sea'), preset, removed);
       const ice = normalizeStatusSokobanTileSet(normalizeStatusSokobanEntries(payload, preset, 'ice'), preset, removed);
       const bridgeState = normalizeStatusSokobanEnergyBridges(normalizeStatusSokobanEntries(payload, preset, 'energyBridges'), preset, removed, sea);
@@ -14629,6 +14655,7 @@ function cloneLastMove(value) {
         players,
         nextPlayerId,
         targets,
+        exits,
         walls,
         sea,
         ice,
@@ -15743,7 +15770,7 @@ function syncStatusForCurrentGame(options = {}) {
   }
   if (isSokobanGame(game)) {
     if (game.phase === 'setup') {
-      const issue = sokobanSetupIssue(game);
+      const issue = localizedSokobanIssue(sokobanSetupIssue(game));
       syncStatus(localizedPreviewTitle(game.preset, GAME_MODES.SOKOBAN), issue ? `${previewInfo(game.preset)}; ${issue}` : previewInfo(game.preset), issue ? 'warn' : 'setup');
       return;
     }
@@ -18448,6 +18475,7 @@ function render() {
     drawSokobanIndexSet(ctx, geom, state.sea, 'sea', 1);
     drawSokobanIndexSet(ctx, geom, state.targets, 'target');
     drawSokobanIndexSet(ctx, geom, state.ice, 'ice', 1);
+    drawSokobanIndexSet(ctx, geom, state.exits, 'exit');
     drawSokobanEnergyBeams(ctx, geom, displayState);
     sokobanBridgeEntries(displayState)
     .forEach((entry) => drawSokobanEnergyBridge(ctx, geom, entry.index, objectScale, {
@@ -18519,6 +18547,7 @@ function render() {
     if (!(indices instanceof Set) || !indices.size) return;
     Array.from(indices).sort((a, b) => a - b).forEach((index) => {
       if (kind === 'target') drawSokobanTarget(ctx, geom, index);
+      else if (kind === 'exit') drawSokobanExit(ctx, geom, index);
       else if (kind === 'sea') drawSokobanSea(ctx, geom, index, objectScale);
       else if (kind === 'ice') drawSokobanIce(ctx, geom, index, objectScale);
       else if (kind === 'energyBridge') drawSokobanEnergyBridge(ctx, geom, index, objectScale);
@@ -18555,6 +18584,26 @@ function render() {
     ctx.lineTo(cell.x + geom.radius * 0.28, cell.y);
     ctx.moveTo(cell.x, cell.y - geom.radius * 0.28);
     ctx.lineTo(cell.x, cell.y + geom.radius * 0.28);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSokobanExit(ctx, geom, index) {
+    const cell = geom.cells[index];
+    if (!cell) return;
+    const r = geom.radius;
+    ctx.save();
+    ctx.fillStyle = '#ddd5c9';
+    ctx.strokeStyle = '#6c6257';
+    ctx.lineWidth = Math.max(1.3, r * 0.05);
+    ctx.beginPath();
+    ctx.arc(cell.x, cell.y, r * 0.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#8a7f72';
+    ctx.lineWidth = Math.max(1, r * 0.035);
+    ctx.beginPath();
+    ctx.arc(cell.x, cell.y, r * 0.6, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -25542,8 +25591,8 @@ function initializeFideChessOpening(state) {
     const start = createSokobanMoveSession(game, dir);
     if (!start.ok) {
       playSoundEffect('sokoban-blocked');
-      game.debugMessage = start.message || 'move rejected';
-      syncStatus('Sokoban blocked', start.message || 'move rejected', phaseBadge(game.phase));
+      game.debugMessage = localizedSokobanIssue(start.message) || 'move rejected';
+      syncStatus('Sokoban blocked', game.debugMessage, phaseBadge(game.phase));
       startSokobanBounceAnimation(game, dir, { message: start.message });
       if (!currentAnimation) render();
       syncControls();
@@ -29885,7 +29934,7 @@ function gameWarnings(state) {
   if (isPlacementGame(state)) return [];
   if (isLianliankanGame(state)) return [];
   if (isSokobanGame(state)) {
-    const issue = sokobanSetupIssue(state);
+    const issue = localizedSokobanIssue(sokobanSetupIssue(state));
     return issue ? [{ kind: 'sokoban-setup', message: issue }] : [];
   }
   const stackWarning = stackWarningText(state);
@@ -32909,6 +32958,7 @@ function stateSummary(state) {
       .map((box) => ({ id: box.id, index: box.index, z: sokobanBoxZ(state, box) }))
       .sort((a, b) => a.index - b.index || a.z - b.z || a.id - b.id),
       targets: Array.from(state.targets || []).sort((a, b) => a - b),
+      exits: Array.from(state.exits || []).sort((a, b) => a - b),
       walls: Array.from(state.walls || []).sort((a, b) => a - b),
       sea: Array.from(state.sea || []).sort((a, b) => a - b),
       ice: Array.from(state.ice || []).sort((a, b) => a - b),

@@ -15,6 +15,73 @@ function nearMatrix(a,b) {
   a.forEach((value,i)=>assert(Math.abs(value-b[i])<1e-7,`${a} != ${b}`));
 }
 
+function testExits() {
+  const core = require('./ramified_sokoban_core.js');
+  const engine = require('./ramified_minigames_setup.js');
+  for (const [rules, normalize] of [[core, core.normalizeSokobanPreset], [engine, engine.normalizePresetPayload]]) {
+    const level = (sokoban, extra = {}) => rules.beginSokobanGame(normalize({
+      id: 'exit-fixture', label: 'Exit fixture', gameTypes: ['Sokoban'], rows: 4, cols: 5,
+      sokoban: { players: '2,1', ...sokoban }, ...extra
+    }));
+    const move = (state, dir) => {
+      const result = rules.moveSokobanPlayers(state, rules.DIRS[dir]);
+      assert(result.changed, result.message);
+      return result.state;
+    };
+
+    // Exit-only level, including normalization and independent state cloning.
+    const walk = level({ exits: '2,3' });
+    assert.deepStrictEqual([...walk.exits], [7]);
+    assert.equal(rules.sokobanSetupIssue(walk), '');
+    assert.equal(rules.sokobanSolved(walk), false);
+    const halfway = move(walk, 'E');
+    assert.equal(halfway.winner, '');
+    const arrived = move(halfway, 'E');
+    assert.equal(arrived.winner, 'solved');
+    assert.notStrictEqual(arrived.exits, walk.exits);
+    assert.deepStrictEqual([...arrived.exits], [...walk.exits]);
+
+    // Both goals are required, even if a player reaches the exit first.
+    const mixed = level({ boxes: '2,2', targets: '2,3', exits: '3,1' });
+    const exitFirst = move(mixed, 'S');
+    assert.equal(exitFirst.winner, '');
+    const targetFirst = move(mixed, 'E');
+    assert.equal(targetFirst.winner, '');
+    assert.equal(move(move(targetFirst, 'W'), 'S').winner, 'solved');
+    const bridge = level({ energyBridges: '2,2', targets: '2,2', exits: '3,1' });
+    assert.equal(move(bridge, 'S').winner, 'solved');
+
+    const boxOnExit = move(level({ boxes: '2,2', exits: '2,3' }), 'E');
+    assert.equal(boxOnExit.boxes[0].index, 7);
+    assert.equal(boxOnExit.winner, '');
+
+    const glued = level({ exits: '1,3' }, { glue: 'g0:2,1,W=1,3,N' });
+    assert.equal(move(glued, 'W').winner, 'solved');
+
+    const multi = level({ players: '1,1; 3,1', exits: '1,2; 3,2' });
+    assert.equal(move(multi, 'E').winner, 'solved');
+    multi.players[0].index = 1;
+    assert.equal(rules.sokobanSolved(multi), false);
+
+    const blocked = 'a Sokoban exit is blocked by a wall, sea, or removed tile';
+    const issues = [
+      [{}, {}, 'add at least one Sokoban target or exit'],
+      [{ targets: '1,2', exits: '2,2' }, {}, 'add at least one Sokoban box or energy bridge'],
+      [{ exits: '1,2', walls: '1,2' }, {}, blocked],
+      [{ exits: '1,2', sea: '1,2' }, {}, blocked],
+      [{ exits: '1,2' }, { removed: '1,2' }, blocked],
+      [{ exits: '1,2; 1,3' }, {}, 'Sokoban exits outnumber players'],
+      [{ exits: '1,2', targets: '1,2', boxes: '1,3' }, {}, 'Sokoban exits and targets overlap']
+    ];
+    for (const [decorations, extra, issue] of issues) {
+      const state = level(decorations, extra);
+      assert.equal(rules.sokobanSetupIssue(state), issue);
+      assert.equal(rules.moveSokobanPlayers(state, rules.DIRS.E).message, issue);
+    }
+  }
+  console.log('Sokoban exits: walk, combined goals, bridge, box, seam, multiple players and 7 setup cases passed in core and game');
+}
+
 async function testOrientations(h,engine) {
   let seed=20261220, crossings=0, rotations=0, mirrors=0;
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);
@@ -127,6 +194,7 @@ async function testOrientations(h,engine) {
 }
 
 async function run() {
+  testExits();
   assert.deepStrictEqual(ids, ['classic-fans', 'pedestrian', 'classic-fans-glue', 'ice-test', 'curling-on-cube', 'easy-energy-bridge', 'energy-test', 'cross', 'expand', 'orbox-b', 'orbox-b-glued', 'loop', 'curling', 'remote-rotate', 'remote-control', 'islands', 'expand2', 'expand3', 'bridges-blocking']);
   for (const level of levels) {
     assert(level.file.startsWith('sokoban/'));
@@ -159,6 +227,19 @@ async function run() {
 
   const h = createHeadlessDomHarness({ playerShell: true, gameMode: 'gomoku', preset: 'boundary-glue-board' });
   const engine = h.context.window.RamifiedMinigames, player = engine.player;
+  const exitPreset = engine.normalizePresetPayload({
+    id: 'exit-save-fixture', label: 'Exit save fixture', gameTypes: ['Sokoban'], rows: 3, cols: 4,
+    sokoban: { players: '2,1', exits: '2,3' }
+  });
+  const exitState = engine.moveSokobanPlayers(engine.beginSokobanGame(exitPreset), engine.DIRS.E).state;
+  engine.__test.setGame(exitState);
+  const exitSave = JSON.parse(JSON.stringify(player.snapshot()));
+  assert.equal(exitSave.payload.exits.length, 1);
+  assert.equal(exitSave.payload.preset.sokoban.exits.length, 1);
+  await player.restore(exitSave);
+  assert.equal([...engine.__test.getGame().exits].join(','), '6');
+  assert.equal(engine.moveSokobanPlayers(engine.__test.getGame(), engine.DIRS.E).state.winner, 'solved');
+  console.log('Sokoban exits: preset and live exit survive player save/restore');
   for (const id of ids) {
     assert.strictEqual(await player.beginSetup('sokoban', { presetId: id }), true, id + ': load');
     assert.strictEqual(engine.sokobanSetupIssue(engine.__test.getGame()), '', id + ': valid setup');

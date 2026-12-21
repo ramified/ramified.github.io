@@ -63,7 +63,7 @@
     BILLIARDS: 'billiards'
   };
 
-  const SOKOBAN_DECORATION_FIELDS = ['players', 'boxes', 'targets', 'sea', 'walls', 'ice', 'energyBridges'];
+  const SOKOBAN_DECORATION_FIELDS = ['players', 'boxes', 'targets', 'exits', 'sea', 'walls', 'ice', 'energyBridges'];
 
   const SOKOBAN_SURFACE_Z = 0;
 
@@ -1032,6 +1032,7 @@
     if (field === 'players') return ['players', 'player', 'sokobanPlayers', 'sokobanPlayer'];
     if (field === 'boxes') return ['boxes', 'box', 'sokobanBoxes', 'sokobanBox'];
     if (field === 'targets') return ['targets', 'target', 'goals', 'goal', 'sokobanTargets', 'sokobanGoals'];
+    if (field === 'exits') return ['exits', 'exit', 'sokobanExits', 'sokobanExit'];
     if (field === 'sea') return ['sea', 'water', 'ocean', 'sokobanSea', 'sokobanWater'];
     if (field === 'walls') return ['walls', 'wall', 'sokobanWalls', 'sokobanWall'];
     if (field === 'ice') return ['ice', 'icyGround', 'icy', 'sokobanIce'];
@@ -1058,7 +1059,8 @@
     const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     const decorations = createEmptySokobanDecorations();
     SOKOBAN_DECORATION_FIELDS.forEach((field) => {
-      decorations[field] = normalizeSokobanTileSet(firstSokobanFieldValue(source, field), preset, removed);
+      // Preserve invalid exit placements so setup validation can report them.
+      decorations[field] = normalizeSokobanTileSet(firstSokobanFieldValue(source, field), preset, field === 'exits' ? new Set() : removed);
     });
     const bridgeState = normalizeStatusSokobanEnergyBridges(firstSokobanFieldValue(source, 'energyBridges'), preset, removed, decorations.sea);
     decorations.energyBridges = bridgeState.energyBridges;
@@ -1087,7 +1089,7 @@
     };
     decorations.walls.forEach((index) => {
       SOKOBAN_DECORATION_FIELDS.forEach((field) => {
-        if (field !== 'walls' && field !== 'energyBridges') decorations[field].delete(index);
+        if (field !== 'walls' && field !== 'energyBridges' && field !== 'exits') decorations[field].delete(index);
       });
       removeBridgeIndex(index);
     });
@@ -1123,6 +1125,7 @@
       nextPlayerId: players.reduce((max, player) => Math.max(max, player.id + 1), 1),
       nextBoxId: boxes.reduce((max, box) => Math.max(max, box.id + 1), 1),
       targets: decorations.targets,
+      exits: decorations.exits,
       walls: decorations.walls,
       sea: decorations.sea,
       ice: decorations.ice,
@@ -2153,9 +2156,14 @@
   }
 
   function sokobanSolved(state) {
-    if (!isSokobanGame(state) || !(state.targets instanceof Set) || !state.targets.size) return false;
+    if (!isSokobanGame(state)) return false;
+    const targets = state.targets || new Set();
+    const exits = state.exits || new Set();
+    if (!targets.size && !exits.size) return false;
     const covered = new Set(sokobanSurfaceCargoIndices(state));
-    return Array.from(state.targets).every((index) => covered.has(index));
+    const playerTiles = new Set((state.players || []).map((player) => player.index));
+    return Array.from(targets).every((index) => covered.has(index))
+      && Array.from(exits).every((index) => playerTiles.has(index));
   }
 
   function sokobanCargoIndices(state) {
@@ -2181,8 +2189,15 @@
   function sokobanSetupIssue(state) {
     if (!isSokobanGame(state)) return '';
     if (!Array.isArray(state.players) || !state.players.length) return 'add at least one Sokoban player';
-    if (!sokobanCargoIndices(state).length) return 'add at least one Sokoban box or energy bridge';
-    if (!(state.targets instanceof Set) || !state.targets.size) return 'add at least one Sokoban target';
+    const targets = state.targets || new Set();
+    const exits = state.exits || new Set();
+    if (!targets.size && !exits.size) return 'add at least one Sokoban target or exit';
+    if (targets.size && !sokobanCargoIndices(state).length) return 'add at least one Sokoban box or energy bridge';
+    for (const index of exits) {
+      if (sokobanTileBlocked(state, index) || sokobanTileIsSea(state, index)) return 'a Sokoban exit is blocked by a wall, sea, or removed tile';
+      if (targets.has(index)) return 'Sokoban exits and targets overlap';
+    }
+    if (exits.size > state.players.length) return 'Sokoban exits outnumber players';
     const playerTiles = new Set();
     for (const player of state.players) {
       if (sokobanPlayerTileBlocked(state, player.index)) return 'a Sokoban player is blocked by a wall, sea, or removed tile';
@@ -2900,6 +2915,7 @@
       players: setup.players,
       nextPlayerId: setup.nextPlayerId,
       targets: setup.targets,
+      exits: setup.exits,
       walls: setup.walls,
       sea: setup.sea,
       ice: setup.ice,
@@ -2941,6 +2957,7 @@
       players: (source.players || []).map((player) => ({ id: player.id, index: player.index, ...(!boxOrientationIsIdentity(player.orientation) ? {orientation:cloneBoxOrientation(player.orientation)} : {}) })),
       nextPlayerId: source.nextPlayerId || 1,
       targets: new Set(source.targets || []),
+      exits: new Set(source.exits || []),
       walls: new Set(source.walls || []),
       sea: new Set(source.sea || []),
       ice: new Set(source.ice || []),

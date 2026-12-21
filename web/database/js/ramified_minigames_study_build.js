@@ -233,8 +233,8 @@ html = html.replace('<script src="js/ramified_minigames_study_engine.js', `<scri
 for (const asset of ['js/ramified_minigames_study_engine.js','js/ramified_minigames_study_player.js','js/i18n/ramified_minigames_locales.js','css/ramified_minigames_study.css']) {
   html = html.replace(new RegExp(`${asset.replaceAll('.', '\\.')}\\?v=[^"\\s]+`), `${asset}?v=${LIGHT_VIEW_BUILD}`);
 }
-const SOKOBAN_CORE_BUILD = '20261221-sokoban-core-1';
-for (const asset of ['js/ramified_sokoban_core.js', 'js/ramified_minigames_study_engine.js']) {
+const SOKOBAN_CORE_BUILD = '20261221-sokoban-exit-1';
+for (const asset of ['js/ramified_sokoban_core.js', 'js/ramified_minigames_study_engine.js', 'js/ramified_minigames_study.js', 'js/i18n/ramified_minigames_locales.js']) {
   html = html.replace(new RegExp(`${asset.replaceAll('.', '\\.')}\\?v=[^"\\s]+`), `${asset}?v=${SOKOBAN_CORE_BUILD}`);
 }
 // Read the English fallbacks from the same catalog used at runtime.

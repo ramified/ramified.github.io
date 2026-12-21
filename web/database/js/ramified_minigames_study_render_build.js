@@ -21,9 +21,12 @@ module.exports = function buildStudyAdapter(source) {
     sokobanPresentation() {
       if (!isSokobanGame(game) || game.phase === 'setup' || playerSetupSession) return null;
       const cargo = new Set(sokobanSurfaceCargoIndices(game));
+      const exits = game.exits || new Set();
+      const players = new Set(game.players.map(player => player.index));
       return {
         moves: game.moves || 0, targets: game.targets.size,
         covered: [...game.targets].filter(index => cargo.has(index)).length,
+        exits: exits.size, occupiedExits: [...exits].filter(index => players.has(index)).length,
         bridges: sokobanBridgeEntries(game).length > 0,
         glued: !!game.preset.gluedEdges?.length && !lightViewIsActive(),
         canUndo: undoStack.length > 0

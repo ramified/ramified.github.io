@@ -6,7 +6,8 @@ const path = require('path');
 const { startServer, launchBrowser, stopBrowser, waitFor, evaluate, mouse, delay } = require('./math_workspace_drag_regression_test.js');
 
 async function run() {
-  const study = process.argv.includes('--study');
+  const exits = process.argv.includes('--exits');
+  const study = exits || process.argv.includes('--study');
   const server = await startServer(); let session;
   try {
     const page = study ? 'ramified_minigames.html' : 'ramified_minigames_classic.html';
@@ -33,10 +34,11 @@ async function run() {
       await client.send('Input.dispatchKeyEvent', { type:'keyUp',key,code,windowsVirtualKeyCode:virtualKey });
     };
     const shot = async name => {
-      if (!process.env.RAMIFIED_UI_SCREENSHOTS) return;
-      fs.mkdirSync(process.env.RAMIFIED_UI_SCREENSHOTS, { recursive:true });
+      const directory = process.env.RAMIFIED_UI_SCREENSHOTS || (exits ? path.join(os.tmpdir(), 'ramified-sokoban-exit-screenshots') : '');
+      if (!directory) return;
+      fs.mkdirSync(directory, { recursive:true });
       const { data } = await client.send('Page.captureScreenshot', { format:'png' });
-      fs.writeFileSync(path.join(process.env.RAMIFIED_UI_SCREENSHOTS, name+'.png'), Buffer.from(data,'base64'));
+      fs.writeFileSync(path.join(directory, name+'.png'), Buffer.from(data,'base64'));
     };
     const progress = () => read(`JSON.parse(localStorage.getItem(${study ? "'design-study:' + " : ''}RamifiedSaveSlots.SAVE_KEY))?.slots[0]?.sokoban`);
     const saveContents = () => read(`(() => { const s=JSON.parse(localStorage.getItem(RamifiedSaveSlots.SAVE_KEY))?.slots[0]?.game; if(s)delete s.payload.exportedAt; return s; })()`);
@@ -61,6 +63,35 @@ async function run() {
     await chooseGame('[data-game-mode="sokoban"]');
     if (study) {
       await levelSelect(1);
+      if (exits) {
+        // Build a level in memory and restore it through the real game page.
+        // Moving right puts one player and one box on separate exits.
+        assert(await read(`(async () => {
+          const e = RamifiedMinigames;
+          const preset = e.normalizePresetPayload({
+            id: 'exit-fixture', label: 'Exit fixture', gameTypes: ['Sokoban'], rows: 4, cols: 5,
+            sokoban: { players: '2,1; 4,1', boxes: '2,2', targets: '1,4', exits: '2,3; 4,2' }
+          });
+          e.__test.setGame(e.beginSokobanGame(preset));
+          return await e.player.restore(JSON.parse(JSON.stringify(e.player.snapshot())));
+        })()`));
+        await client.send('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
+        await waitFor(() => read('!document.querySelector("#study-sokoban-hud").hidden'), 5000, 'exit goal');
+        assert.match(await read('document.querySelector("#study-sokoban-goal").textContent'), /exits/);
+        await click('#study-sokoban-directions [data-move-dir="E"]');
+        await waitFor(() => read('RamifiedMinigames.player.state().canPrepare && RamifiedMinigames.__test.getGame().moves === 1'), 5000, 'exit move');
+        assert(await read(`(() => {
+          const g = RamifiedMinigames.__test.getGame();
+          return g.exits.size === 2 && g.exits.has(g.players[1].index) && g.exits.has(g.boxes[0].index) && !g.winner;
+        })()`));
+        await waitFor(() => read('document.querySelector("#study-sokoban-progress").textContent.includes("Exits 1/2")'), 5000, 'exit occupancy');
+        await shot('sokoban-exits-player-and-box');
+        await read("SiteI18n.setLocale('zh-CN')");
+        await waitFor(() => read('document.querySelector("#study-sokoban-progress").textContent.includes("出口 1/2")'), 5000, 'Chinese exit occupancy');
+        assert.deepEqual(errors, []);
+        console.log('Sokoban exits UI: in-memory level restore, real move, player and box on exits, bilingual HUD and screenshot passed');
+        return;
+      }
       await client.send('Emulation.setDeviceMetricsOverride', {width:320,height:844,deviceScaleFactor:1,mobile:false});
       await waitFor(() => read('!document.querySelector("#study-sokoban-hud").hidden'), 5000, 'level goal');
       assert.match(await read('document.querySelector("#study-sokoban-goal").textContent'), /targets/);

@@ -115,9 +115,18 @@
         return;
       }
       if (moveRow.parentElement !== directions) directions.append(moveRow);
-      const goal = puzzle.bridges ? tk('player.sokobanBridgeGoal', 'Cover all targets with boxes or bridge blocks.')
-        : tk('player.sokobanGoal', 'Push boxes onto all the targets.');
-      const progress = tk('player.sokobanProgress', 'Targets {{covered}}/{{total}} · Moves {{moves}}', { ...puzzle, total: puzzle.targets });
+      let goal, progress;
+      if (puzzle.exits && puzzle.targets) {
+        goal = tk('player.sokobanExitTargetGoal', 'Cover all targets and move players onto all exits.');
+        progress = tk('player.sokobanExitTargetProgress', 'Targets {{covered}}/{{total}} · Exits {{occupiedExits}}/{{exits}} · Moves {{moves}}', { ...puzzle, total: puzzle.targets });
+      } else if (puzzle.exits) {
+        goal = tk('player.sokobanExitGoal', 'Move players onto all exits.');
+        progress = tk('player.sokobanExitProgress', 'Exits {{occupiedExits}}/{{exits}} · Moves {{moves}}', puzzle);
+      } else {
+        goal = puzzle.bridges ? tk('player.sokobanBridgeGoal', 'Cover all targets with boxes or bridge blocks.')
+          : tk('player.sokobanGoal', 'Push boxes onto all the targets.');
+        progress = tk('player.sokobanProgress', 'Targets {{covered}}/{{total}} · Moves {{moves}}', { ...puzzle, total: puzzle.targets });
+      }
       if (byId('study-sokoban-goal').textContent !== goal) byId('study-sokoban-goal').textContent = goal;
       if (byId('study-sokoban-progress').textContent !== progress) byId('study-sokoban-progress').textContent = progress;
       byId('study-sokoban-bridge').hidden = !puzzle.bridges;
