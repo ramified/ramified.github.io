@@ -3,6 +3,12 @@ const fs = require('fs');
 const vm = require('vm');
 
 const game = require('./ramified_minigames_setup.js');
+const coreSource = fs.readFileSync(require.resolve('./ramified_sokoban_core.js'), 'utf8');
+
+function runSetupInContext(source, context) {
+  vm.runInNewContext(coreSource, context, { filename: 'ramified_sokoban_core.js' });
+  vm.runInContext(source, context, { filename: 'ramified_minigames_setup.js' });
+}
 // Rules fixtures must not silently fall back when a catalog entry is retired.
 const CLASSIC_4X4 = { id: 'test-classic-4x4', label: 'Classic test board', lattice: 'square', rows: 4, cols: 4, removedTiles: [], cutEdges: [], gluedEdges: [] };
 const presetRegistrySource = require('../presets/ramified_minigames/presets.js');
@@ -4075,7 +4081,7 @@ function testCardHeadersCollapse() {
       addEventListener() {}
     }
   };
-  vm.runInNewContext(source, context);
+  runSetupInContext(source, context);
   assert.strictEqual(typeof clickHandler, 'function');
   clickHandler({ target: { closest: () => null } });
   assert.strictEqual(collapsed, true);
@@ -5071,7 +5077,7 @@ function createHeadlessDomHarness(options = {}) {
   };
   let randoms = (options.randoms || [0.5, 0.5, 0, 0.1, 0.2, 0.1, 0.3, 0.1]).slice();
   context.Math.random = () => (randoms.length ? randoms.shift() : 0.1);
-  vm.runInNewContext(source, context);
+  runSetupInContext(source, context);
   return {
     elements, canvas, moveButtons, documentListeners, windowListeners, calls, context,
     advanceTimers,
@@ -7136,7 +7142,7 @@ async function testHeadlessDomStepControls() {
   };
   let randoms = [0, 0.1, 0.2, 0.1];
   context.Math.random = () => (randoms.length ? randoms.shift() : 0.1);
-  vm.runInNewContext(source, context);
+  runSetupInContext(source, context);
 
   assert.strictEqual(typeof canvas.listeners.mousemove, 'function');
   assert.strictEqual(typeof canvas.listeners.mouseleave, 'function');

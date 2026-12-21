@@ -12,7 +12,9 @@ function loadBrowserApi() {
     URLSearchParams,
     performance: { now: () => 0 }
   };
-  vm.runInNewContext(source, sandbox, { filename: 'ramified_minigames_setup.js' });
+  const core = fs.readFileSync(require.resolve('./ramified_sokoban_core.js'), 'utf8');
+  vm.runInNewContext(core, sandbox, { filename: 'ramified_sokoban_core.js' });
+  vm.runInContext(source, sandbox, { filename: 'ramified_minigames_setup.js' });
   return sandbox.window.RamifiedMinigames;
 }
 

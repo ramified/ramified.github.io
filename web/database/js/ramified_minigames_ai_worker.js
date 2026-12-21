@@ -1,7 +1,8 @@
 'use strict';
 
 importScripts(
-  'ramified_minigames_setup.js?v=20260909-3',
+  'ramified_sokoban_core.js?v=20261221-sokoban-core-1',
+  'ramified_minigames_setup.js?v=20261221-sokoban-core-1',
   'ramified_minigames_ai.js?v=20260908-3'
 );
 
