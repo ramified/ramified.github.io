@@ -1197,15 +1197,25 @@
       const signature = JSON.stringify([panel.definition.slicingScene ? nodes.filter(key => !get(key)) : nodes,assets.map(asset => [keyOf(asset), asset.name])]);
       if (panel.sceneSignature !== signature) {
         panel.controls.replaceChildren();
+        const lists = {};
+        if (panel.definition.slicingScene) for (const [kind, text] of [['object', 'Objects'], ['frame', 'Other frames']]) {
+          if (!assets.some(asset => (asset.kind === 'frame') === (kind === 'frame'))) continue;
+          const row = element('div', 'workspace-field workspace-field-inline workspace-scene-choice-row');
+          row.setAttribute('role', 'group'); row.setAttribute('aria-label', text);
+          lists[kind] = element('div', 'workspace-object-scene-choices');
+          row.append(element('span', 'input-label', text), lists[kind]); panel.controls.append(row);
+        }
         for (const asset of assets) {
           const label = element('label', 'workspace-check workspace-card-option'), check = element('input'); check.type = 'checkbox'; check.dataset.sceneAsset = keyOf(asset);
           check.addEventListener('change', () => { const nodes = new Set(panel.computation.refs.nodes); if (check.checked) nodes.add(keyOf(asset)); else nodes.delete(keyOf(asset)); panel.computation.refs.nodes = [...nodes]; refreshPanel(panel); });
-          label.append(check, element('span', '', asset.plainName || asset.name)); panel.controls.append(label);
+          label.append(check, element('span', '', asset.plainName || asset.name)); (lists[asset.kind === 'frame' ? 'frame' : 'object'] || panel.controls).append(label);
         }
         for (const key of panel.computation.refs.nodes.filter(key => !get(key))) panel.controls.append(button('Remove missing ' + key, () => { panel.computation.refs.nodes = panel.computation.refs.nodes.filter(value => value !== key); panel.sceneSignature = ''; refreshPanel(panel); }));
         panel.sceneSignature = signature;
       }
       panel.controls.querySelectorAll('[data-scene-asset]').forEach(check => { check.checked = panel.computation.refs.nodes.includes(check.dataset.sceneAsset); });
+      // Nothing to choose while the only asset is shown. Never hide a checkbox that has focus.
+      panel.controls.classList.toggle('is-single-choice', !!panel.definition.slicingScene && assets.length === 1 && nodes.length === 1 && nodes[0] === keyOf(assets[0]) && !panel.controls.contains(document.activeElement));
     }
     function placeSceneControls(panel, inMenu) {
       const host = panel.propertyRenderer?.host;

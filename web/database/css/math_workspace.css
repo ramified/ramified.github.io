@@ -130,6 +130,9 @@ html { scrollbar-gutter: stable; }
 .workspace-object-panel[data-panel-role='view'] .workspace-object-native { min-height: 0; }
 .workspace-form-fields.workspace-object-scene-choices { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .workspace-object-scene-choices .workspace-card-option { width: auto; padding: 4px 0; }
+.workspace-scene-choice-row { width: 100%; margin: 0; }
+.workspace-scene-choice-row > .workspace-object-scene-choices { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.workspace-object-scene-choices.is-single-choice[slot] { display: none; }
 .workspace-object-panel:is([data-panel-type='geometry-view'],[data-panel-type='slicing-scene']) .workspace-object-references { grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); flex-shrink: 0; }
 .workspace-object-panel:is([data-panel-type='geometry-view'],[data-panel-type='slicing-scene']) .workspace-object-scene-choices { flex-shrink: 0; align-items: center; }
 .workspace-object-panel:is([data-panel-type='geometry-view'],[data-panel-type='slicing-scene']) .workspace-object-scene-choices:not([slot]) { max-height: 92px; overflow: auto; }

@@ -613,8 +613,9 @@ Promise.resolve().then(() => {
   const args = process.argv.slice(2);
   const index = args.indexOf('--tutorial');
   const tutorial = index < 0 ? 'young-lr' : args.splice(index, 2)[1];
-  assert(['young-lr', 'hodge-ci', 'cube'].includes(tutorial), 'Unknown tutorial');
+  assert(['young-lr', 'hodge-ci', 'cube', 'tropical'].includes(tutorial), 'Unknown tutorial');
   const runSeeds = seeds(args);
+  if (tutorial === 'tropical') return require('./math_workspace_tutorial_tropical_ui_test.js').run({ seeds: runSeeds });
   if (tutorial === 'cube') return require('./math_workspace_tutorial_cube_ui_test.js').run({ seeds: runSeeds });
   return tutorial === 'hodge-ci' ? require('./math_workspace_tutorial_hodge_ci_ui_test.js').run({ seeds: runSeeds }) : run(runSeeds);
 }).catch(error => {

@@ -376,7 +376,7 @@ async function run(){
     assert(inside(mobile.slider,...mobile.viewport),'phone depth slider stays in viewport');
     const tapControl=async selector=>{const p=await controlPoint(selector);await touch('touchStart',[{...p,id:0}]);await touch('touchEnd',[]);await settle();};
     const mobileRect=await rect();await tapControl(summary);await waitFor(shown);
-    assert(await read(()=>{const r=editor().shadow.querySelector('.workspace-young-display-options-controls').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;}),'phone options stay in viewport');
+    await waitFor(()=>read(()=>{const r=editor().shadow.querySelector('.workspace-young-display-options-controls').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;}),2000,'phone options stay in viewport');
     assert.deepEqual(await rect(),mobileRect);
     const phoneAxes=(await viewState()).viewport.showAxes;await tapControl('#show-axes');assert.equal((await viewState()).viewport.showAxes,!phoneAxes);
     await keypress('Escape','Escape',27);await waitFor(async()=>!await shown());

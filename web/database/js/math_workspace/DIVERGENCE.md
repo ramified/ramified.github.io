@@ -232,3 +232,20 @@ Young diagram Display options popover for secondary controls.
 The workspace scene Display options include a persisted Depth effect toggle.
 The copied explorer skips midpoint-depth shading when it is off; old view
 settings default to on. The live standalone calculator is unaffected.
+
+### 2026-12-24 · Tropical polynomial projection
+
+The copied slicing explorer projects tropical edges and finite vertices in
+dimensions 2–8 and accepts signed integer exponents. Region labels follow
+the notation chosen in Modify, which is saved with the polynomial. The workspace scene adapter provides a saved Surface
+outline option and a status line for empty or oversized projections. New
+workspace polynomials include every coordinate of their ambient space.
+
+### 2026-12-24 · Tropical terms and labels
+
+The workspace preserves first-occurrence term order and region colours when
+terms are appended. A region label that would cover the Frame's arrows is drawn
+just below them. Picking still uses the centroid. In dimension 3 the picture
+shows the equation of the slice plane.
+Restored rays keep their length, so a Frame's arrows stay the same after Back
+or after reopening a workspace.

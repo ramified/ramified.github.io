@@ -547,64 +547,146 @@
     }]
   };
 
-  const cube = state => state.assets.get(state.keys.cube);
-  const cubeInput = state => state.panels.find(panel => !panel.closed && panel.definition.id === 'polytope-input'
-    && panel.assetKey === state.keys.cube);
-  const cubeView = state => state.panels.find(panel => !panel.closed && panel.definition.id === 'geometry-view'
-    && panel.computation.refs.nodes?.includes(state.keys.cube));
-  const cubeFrame = state => state.assets.get(cubeView(state)?.computation.refs.frame);
-  const cubeCanvas = state => native(cubeView(state), 'slice-viewport');
-  const cubeZoom = state => native(cubeView(state), 'screen-zoom');
-  const cubeDepth = state => native(cubeView(state), 'move-slice');
-  const cubeShadow = state => cubeView(state)?.propertyRenderer?.editor?.shadow;
-  const cubeSummary = state => $('.workspace-young-display-options > summary', cubeShadow(state));
-  const cubeMenu = state => $('.workspace-young-display-options-controls', cubeShadow(state));
-  const cubeProjection = state => $('[data-layer-control="visibleProjection"]', cubeShadow(state));
-  const cubeSlice = state => $('[data-layer-control="visibleSlice"]', cubeShadow(state));
   const labelOf = control => control?.closest('label') || control;
-  const cubeAvoid = state => [cubeView(state)?.node, cubeCanvas(state), labelOf(cubeDepth(state)), cubeMenu(state)].filter(Boolean);
-  const cubeResult = state => [cubeCanvas(state)].filter(Boolean);
-  const cubeDimension = state => cubeInput(state)?.dimension;
-  const cubeDimensionControls = state => [cubeDimension(state)].filter(Boolean);
-  const cubeEarlyDrag = state => path => path.includes(cubeCanvas(state)) ? "Hold on — you'll turn it in a moment." : undefined;
   const singleView = () => $('#workspace-split-view');
   const assetsClose = () => $('[data-canvas-tab-close="assets"]');
-  const cubeAlone = state => cubeShown(state) && singleView()?.getAttribute('aria-pressed') === 'false';
-  const cubeShown = state => shown(cubeView(state)?.node) && shown(cubeCanvas(state));
-  const cubeBasis = state => cubeFrame(state)?.data.basis;
-  const cubeAngle = (before, after) => {
+  const identity3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  function sceneAngle(before, after) {
     if (!before || !after) return 0;
     // Relative rotation angle for two orthonormal 3D frames, from the trace.
     const trace = before.reduce((sum, row, i) => sum + row.reduce((dot, value, j) => dot + value * after[i][j], 0), 0);
     return Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2))) * 180 / Math.PI;
-  };
-  const identity3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  function turnCube(state) {
-    const a = Math.PI / 6, b = 25 * Math.PI / 180;
-    const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
-    const frame = cubeFrame(state);
-    const rotation = [[ca, sa * sb, -sa * cb], [0, cb, sb], [sa, -ca * sb, ca * cb]];
-    const basis = frame.data.basis.map(row => rotation[0].map((_, j) =>
-      row.reduce((sum, value, i) => sum + value * rotation[i][j], 0)));
-    state.api.update(frame, { sliceViewEdit: true, data: { ...frame.data,
-      basis } });
   }
-  function createCube(state, data = {}) {
-    const record = state.api.create('polytope', 'P', data);
-    state.keys.cube = state.api.assetKey(record);
-    state.seen.add(state.keys.cube);
-    return record;
-  }
-  const openCube = state => state.api.openPanel('geometry-view', state.keys.cube, 'main');
-  function setCubeRange(control, value) {
+  function setSceneRange(control, value) {
     control.value = String(value);
     control.dispatchEvent(new Event('input', { bubbles: true }));
     control.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  const cubeEditing = {
-    keepFocus: true, backTo: 'done', avoid: cubeAvoid, unmasked: cubeResult,
-    placementAnchor: state => cubeView(state)?.node
-  };
+  // Resolve by the lesson's asset key on every lookup. Back can replace the entire scene.
+  function sceneLesson(role, kind, name, label) {
+    const key = state => state.keys[role];
+    const record = state => state.assets.get(key(state));
+    const input = state => state.panels.find(panel => !panel.closed && panel.definition.id === kind + '-input'
+      && panel.assetKey === key(state));
+    const dimension = state => input(state)?.dimension;
+    const view = state => state.panels.find(panel => !panel.closed && panel.definition.id === 'geometry-view'
+      && panel.computation.refs.nodes?.includes(key(state)));
+    const frame = state => state.assets.get(view(state)?.computation.refs.frame);
+    const canvas = state => native(view(state), 'slice-viewport');
+    const depth = state => native(view(state), 'move-slice');
+    const control = selector => state => view(state)?.propertyRenderer?.editor?.shadow?.querySelector(selector);
+    const projection = control('[data-layer-control="visibleProjection"]');
+    const slice = control('[data-layer-control="visibleSlice"]');
+    const menu = control('.workspace-young-display-options-controls');
+    const result = state => [canvas(state)].filter(Boolean);
+    const visible = state => shown(view(state)?.node) && shown(canvas(state));
+    const earlyDrag = state => path => path.includes(canvas(state)) ? "Hold on — you'll turn it in a moment." : undefined;
+    const avoid = state => [view(state)?.node, canvas(state), labelOf(depth(state)), menu(state)].filter(Boolean);
+    const editing = { keepFocus: true, backTo: 'done', avoid, unmasked: result, placementAnchor: state => view(state)?.node };
+    function refresh(state) {
+      if (!record(state)) delete state.keys[role];
+      for (const [id, asset] of state.assets) {
+        if (!key(state) && !state.seen.has(id) && asset.kind === kind) state.keys[role] = id;
+        state.seen.add(id);
+      }
+    }
+    function create(state, data = {}) {
+      const asset = state.api.create(kind, name, data);
+      state.keys[role] = state.api.assetKey(asset);
+      state.seen.add(key(state));
+    }
+    const open = state => state.api.openPanel('geometry-view', key(state), 'main');
+    const createStep = {
+      done: state => !!record(state), detour: createDetour,
+      avoid: () => [assetsView()],
+      target: state => createObjectCue(kind, label, label, 'a ' + label, true, !!record(state)),
+      waitingHint: 'Create a ' + label + ' first.',
+      perform(state) {
+        create(state);
+        state.api.openPanel(kind + '-input', key(state), 'side');
+        $('#workspace-create-dialog[open]')?.close();
+      }
+    };
+    const dimensionStep = {
+      done: state => record(state)?.data.ambientDimension === 3,
+      target: state => ({ ...cue(dimension(state), 'Set Dimension to 3.', undefined, []), placementAnchor: input(state)?.node }),
+      workArea: state => [dimension(state)].filter(Boolean),
+      doneSpotlight: dimension,
+      avoid: state => [input(state)?.node, dimension(state)],
+      waitingHint: 'Set Dimension to 3 first.',
+      perform(state) { const field = dimension(state); field.value = '3'; field.dispatchEvent(new Event('input', { bubbles: true })); }
+    };
+    const openStep = {
+      done: visible,
+      target(state) {
+        if (visible(state)) return { ...cue(canvas(state), '', undefined, []), outline: [canvas(state)], areaHint: earlyDrag(state) };
+        const tile = assetTile(key(state));
+        const action = state.api.selected().join() === key(state) && menuItem('Open', 'asset-item');
+        return action ? menuCue(action, 'Choose Open.', tile) : cue(tile, (coarse() ? 'Double-tap ' : 'Double-click ') + name + ' to open it.');
+      },
+      avoid: state => [assetsView(), view(state)?.node],
+      unmasked: result,
+      waitingHint: 'Open ' + name + ' first.',
+      perform: open
+    };
+    const rotation = {
+      enter(state, restoredDone) {
+        state.basisStart = frame(state)?.data.basis.map(row => [...row]);
+        state.turned = restoredDone;
+      },
+      done: state => (state.turned ||= sceneAngle(state.basisStart, frame(state)?.data.basis) >= 10),
+      perform(state) {
+        const a = Math.PI / 6, b = 25 * Math.PI / 180;
+        const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+        const f = frame(state);
+        const matrix = [[ca, sa * sb, -sa * cb], [0, cb, sb], [sa, -ca * sb, ca * cb]];
+        const basis = f.data.basis.map(row => matrix[0].map((_, j) =>
+          row.reduce((sum, value, i) => sum + value * matrix[i][j], 0)));
+        state.api.update(f, { sliceViewEdit: true, data: { ...f.data, basis } });
+      }
+    };
+    function moveStep(layer, layerName, doneText) {
+      const step = {
+        ...editing,
+        enter(state, restoredDone) {
+          const slider = depth(state);
+          let last = Number(slider.value);
+          state.sceneMoved = restoredDone;
+          // Neither rotating nor moving with one layer off counts.
+          const onInput = () => {
+            const value = Number(slider.value);
+            if (projection(state).checked && slice(state).checked && value !== last) state.sceneMoved = true;
+            last = value;
+          };
+          slider.addEventListener('input', onInput);
+          return () => slider.removeEventListener('input', onInput);
+        },
+        done: state => state.sceneMoved,
+        target: state => layer(state)?.checked
+          ? cue(labelOf(depth(state)), 'Now drag Move slice.', undefined, [])
+          : cue(labelOf(layer(state)), 'Tick ' + layerName + ' again, then drag Move slice.', undefined, []),
+        workArea: state => [labelOf(layer(state)), labelOf(depth(state)), canvas(state)].filter(Boolean),
+        doneSpotlight: state => step.target(state).element,
+        doneText,
+        waitingHint: state => layer(state)?.checked ? 'Drag Move slice.' : 'Tick ' + layerName + ' first.',
+        perform(state) {
+          if (!layer(state).checked) layer(state).click();
+          const slider = depth(state);
+          setSceneRange(slider, Number(slider.value) === 0 ? 0.6 : 0);
+        }
+      };
+      return step;
+    }
+    return { key, record, input, dimension, view, canvas, depth, control, projection, slice, menu, result, visible, earlyDrag,
+      avoid, editing, refresh, create, open, createStep, dimensionStep, openStep, rotation, moveStep };
+  }
+
+  const cubeScene = sceneLesson('cube', 'polytope', 'P', 'Polytope');
+  const { view: cubeView, canvas: cubeCanvas, depth: cubeDepth, projection: cubeProjection, slice: cubeSlice,
+    menu: cubeMenu, result: cubeResult, visible: cubeShown, earlyDrag: cubeEarlyDrag, avoid: cubeAvoid, editing: cubeEditing } = cubeScene;
+  const cubeZoom = state => native(cubeView(state), 'screen-zoom');
+  const cubeSummary = cubeScene.control('.workspace-young-display-options > summary');
+  const cubeAlone = state => cubeShown(state) && singleView()?.getAttribute('aria-pressed') === 'false';
   const cubeLayers = [
     {
       ...cubeEditing,
@@ -634,50 +716,18 @@
         if (cubeProjection(state).checked) cubeProjection(state).click();
       }
     },
-    {
-      ...cubeEditing,
-      enter(state, restoredDone) {
-        const depth = cubeDepth(state);
-        let last = Number(depth.value);
-        state.cubeMoved = restoredDone;
-        // Observe the slider itself so rotation or movement with Projection off cannot finish this step.
-        const onInput = () => {
-          const value = Number(depth.value);
-          if (cubeProjection(state).checked && cubeSlice(state).checked && value !== last) state.cubeMoved = true;
-          last = value;
-        };
-        depth.addEventListener('input', onInput);
-        return () => depth.removeEventListener('input', onInput);
-      },
-      done: state => state.cubeMoved,
-      target: state => cubeProjection(state)?.checked
-        ? cue(labelOf(cubeDepth(state)), 'Now drag Move slice.', undefined, [])
-        : cue(labelOf(cubeProjection(state)), 'Tick Projection again, then drag Move slice.', undefined, []),
-      workArea: state => [labelOf(cubeProjection(state)), labelOf(cubeDepth(state)), cubeCanvas(state)].filter(Boolean),
-      doneText: "The slice changes; the projection doesn't. Most geometric objects have both.",
-      waitingHint: state => cubeProjection(state)?.checked ? 'Drag Move slice.' : 'Tick Projection first.',
-      perform(state) {
-        if (!cubeProjection(state).checked) cubeProjection(state).click();
-        const depth = cubeDepth(state);
-        setCubeRange(depth, Number(depth.value) === 0 ? 0.6 : 0); // 0.6 still cuts the cube
-      }
-    }
+    cubeScene.moveStep(cubeProjection, 'Projection', "The slice changes; the projection doesn't. Most geometric objects have both.")
   ];
   // Keep the focus on the last cued control through completion, including after an equivalent action.
   for (const step of cubeLayers) step.doneSpotlight = state => step.target(state).element;
   const cubeTurn = {
     ...cubeEditing,
-    enter(state, restoredDone) {
-      state.cubeBasisStart = cubeBasis(state)?.map(row => [...row]);
-      state.cubeTurned = restoredDone;
-    },
-    done: state => (state.cubeTurned ||= cubeAngle(state.cubeBasisStart, cubeBasis(state)) >= 10),
-    target: state => cue(cubeCanvas(state), coarse() && cubeAngle(identity3, state.cubeBasisStart) > 0.1
+    ...cubeScene.rotation,
+    target: state => cue(cubeCanvas(state), coarse() && sceneAngle(identity3, state.basisStart) > 0.1
       ? 'Drag the cube to turn it.' : 'A square? Drag it to turn it.', undefined, []),
     workArea: cubeResult,
     waitingHint: 'Turn the cube first.',
-    doneText: 'It was a cube all along. Keep turning, or press Next.',
-    perform: turnCube
+    doneText: 'It was a cube all along. Keep turning, or press Next.'
   };
   const cubeTutorial = {
     id: 'cube', createKind: 'polytope',
@@ -686,49 +736,11 @@
     resultTitle: 'One cube, two ways to see it. ✨',
     resultInstruction: 'Drag the cube to turn it.',
     resources: ['slice'],
-    refresh(state) {
-      if (!cube(state)) delete state.keys.cube;
-      for (const [key, record] of state.assets) {
-        if (!state.keys.cube && !state.seen.has(key) && record.kind === 'polytope') state.keys.cube = key;
-        state.seen.add(key);
-      }
-    },
+    refresh: cubeScene.refresh,
     steps: [
-      {
-        done: state => !!cube(state), detour: createDetour,
-        avoid: () => [assetsView()],
-        target: state => createObjectCue('polytope', 'Polytope', 'Polytope', 'a Polytope', true, !!cube(state)),
-        waitingHint: 'Create a Polytope first.',
-        perform(state) {
-          createCube(state);
-          state.api.openPanel('polytope-input', state.keys.cube, 'side');
-          $('#workspace-create-dialog[open]')?.close();
-        }
-      },
-      {
-        done: state => cube(state)?.data.ambientDimension === 3,
-        target: state => ({ ...cue(cubeDimension(state), 'Set Dimension to 3.', undefined, []), placementAnchor: cubeInput(state)?.node }),
-        workArea: cubeDimensionControls,
-        doneSpotlight: cubeDimension,
-        avoid: state => [cubeInput(state)?.node, ...cubeDimensionControls(state)],
-        waitingHint: 'Set Dimension to 3 first.',
-        doneText: 'That makes it a cube. Press Next.',
-        perform(state) { const field = cubeDimension(state); field.value = '3'; field.dispatchEvent(new Event('input', { bubbles: true })); }
-      },
-      {
-        done: cubeShown,
-        target(state) {
-          if (cubeShown(state)) return { ...cue(cubeCanvas(state), '', undefined, []), outline: [cubeCanvas(state)], areaHint: cubeEarlyDrag(state) };
-          const tile = assetTile(state.keys.cube);
-          const open = state.api.selected().join() === state.keys.cube && menuItem('Open', 'asset-item');
-          return open ? menuCue(open, 'Choose Open.', tile) : cue(tile, coarse()
-            ? 'Double-tap P to open it.' : 'Double-click P to open it.');
-        },
-        avoid: state => [assetsView(), cubeView(state)?.node],
-        unmasked: cubeResult,
-        waitingHint: 'Open P first.',
-        perform: openCube
-      },
+      cubeScene.createStep,
+      { ...cubeScene.dimensionStep, doneText: 'That makes it a cube. Press Next.' },
+      cubeScene.openStep,
       {
         when: state => state.api.panelsFit('assets', 'geometry-view'),
         done: cubeAlone,
@@ -759,20 +771,20 @@
         doneSpotlight: state => cubeMenu(state)?.matches(':popover-open') ? cubeZoom(state) : coarse() ? cubeCanvas(state) : cubeSummary(state),
         waitingHint: 'Change the zoom first.',
         doneText: 'Zoom in or out any time. Press Next.',
-        perform: state => setCubeRange(cubeZoom(state), 1.7)
+        perform: state => setSceneRange(cubeZoom(state), 1.7)
       },
       cubeTurn,
       ...cubeLayers
     ],
     result(state) {
-      createCube(state, { ambientDimension: 3 });
-      openCube(state);
+      cubeScene.create(state, { ambientDimension: 3 });
+      cubeScene.open(state);
     },
     showResult(state) {
       state.api.focusPanels([cubeView(state)]);
       state.api.revealPanel(cubeView(state));
-      turnCube(state);
-      setCubeRange(cubeZoom(state), 1.7);
+      cubeScene.rotation.perform(state);
+      setSceneRange(cubeZoom(state), 1.7);
     },
     // The note must clear the slider under the picture too.
     readResult: state => ({ output: labelOf(cubeDepth(state)) }),
@@ -782,6 +794,236 @@
     },
     walkthroughSteps: [{ ...cubeTurn, target: state => cue(cubeCanvas(state), 'Drag the cube to turn it.', undefined, []),
       doneText: 'Keep turning, or press Next.' }, ...cubeLayers]
+  };
+
+  const tropical = sceneLesson('tropical', 'tropical', 'T', 'Tropical polynomial');
+  const modifyRoot = state => tropical.input(state)?.activeRenderer?.editor?.inspectorShadow;
+  const notation = (state, mode) => modifyRoot(state)?.querySelector(`[data-tropical-notation="${mode}"]`);
+  const notations = state => ['u', 'affine', 'tropical'].map(mode => notation(state, mode)).filter(Boolean);
+  const polynomialBox = state => modifyRoot(state)?.querySelector('[data-tropical-input]');
+  const applyPolynomial = state => modifyRoot(state)?.querySelector('[data-tropical-apply]');
+  const polynomialControls = state => [polynomialBox(state), applyPolynomial(state)].filter(Boolean);
+  const tropicalScene = {
+    ...tropical.editing,
+    protect: state => [...tropical.result(state), labelOf(tropical.slice(state)), labelOf(tropical.depth(state))].filter(Boolean),
+    clearOnPhone: true,
+    place: 'the picture'
+  };
+  const discoverDepth = {
+    ...tropicalScene,
+    enter(state, restoredDone) {
+      const depth = tropical.depth(state);
+      state.foundThird = restoredDone;
+      const moved = () => { if (Number(depth.value) > 0) state.foundThird = true; };
+      depth.addEventListener('input', moved);
+      return () => depth.removeEventListener('input', moved);
+    },
+    done: state => state.foundThird,
+    target(state) {
+      const depth = tropical.depth(state);
+      return { ...cue(labelOf(depth), Number(depth.value) < 0 ? 'Not on this side. Try the other way.'
+        : 'Four terms, but only three colours. Drag Move slice to find x₃.', undefined, []), areaHint: tropical.earlyDrag(state) };
+    },
+    workArea: state => [labelOf(tropical.depth(state))],
+    doneText: state => Number(tropical.depth(state).value) > 0
+      ? 'There is x₃, in place of 0. Keep sliding, or press Next.' : 'Slide right to see x₃ again, or press Next.',
+    waitingHint: 'Drag Move slice to the right.',
+    perform: state => setSceneRange(tropical.depth(state), 0.84)
+  };
+
+  const signedVariables = [
+    ['x_1', '1,0,0'], ['x_2', '0,1,0'], ['x_3', '0,0,1'],
+    ['-x_1', '-1,0,0'], ['-x_2', '0,-1,0'], ['-x_3', '0,0,-1']
+  ];
+  const polynomialText = constant => `max{${constant}, ${signedVariables.map(([name]) => name).join(', ')}}`;
+  // The parser merges duplicate exponents. Compare the resulting terms, including
+  // coefficients and convention, without depending on spelling or list order.
+  function polynomialMatch(state, text, constant) {
+    const asset = tropical.record(state);
+    const { ambientDimension, tropicalConvention } = asset.data;
+    const cache = state.polynomialCache ||= new Map();
+    const key = JSON.stringify([constant, ambientDimension, tropicalConvention, text]);
+    if (cache.has(key)) return cache.get(key);
+    let match;
+    try {
+      const parsed = window.MathWorkspaceSlicing.math('validate', { asset: { ...asset, data: { ...asset.data, tropicalInput: text } } });
+      const terms = new Map(parsed.terms.map(term => [term.exponent.join(), term.coefficient]));
+      const expected = [[String(constant), '0,0,0', constant], ...signedVariables];
+      const missing = expected.filter(([, exponent, value = 0]) => terms.get(exponent) !== value);
+      const subset = parsed.tropicalConvention === 'max' && terms.size + missing.length === expected.length;
+      match = { correct: subset && !missing.length, other: !subset,
+        missing: parsed.tropicalConvention === 'max' ? missing.map(([name]) => name).filter(name => name !== String(constant)) : [] };
+    } catch {
+      match = { unreadable: true };
+    }
+    // Keep only recent drafts and the stored value.
+    if (cache.size >= 8) cache.delete(cache.keys().next().value);
+    cache.set(key, match);
+    return match;
+  }
+  function pictureHint(state) {
+    const rect = tropical.canvas(state)?.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop || 0;
+    const bottom = top + (viewport?.height ?? window.innerHeight);
+    if (rect && Math.min(bottom, rect.bottom) - Math.max(top, rect.top) < rect.height / 2) {
+      return coarse() ? ' Swipe down to the picture.' : ' Scroll up to the picture.';
+    }
+    return '';
+  }
+  function polynomialStep(constant) {
+    const stored = state => polynomialMatch(state, tropical.record(state).data.tropicalInput, constant);
+    const instruction = () => constant
+      ? `Change 0 to 1, then ${activate().toLowerCase()} apply tropical.`
+      : `Add -x_1, -x_2, -x_3 to the list, then ${activate().toLowerCase()} apply tropical.`;
+    const step = {
+      ...tropical.editing,
+      placementAnchor: state => tropical.input(state)?.node,
+      protect: state => [...polynomialControls(state), ...tropical.result(state)],
+      clearOnPhone: true,
+      showDoneOffscreen: true,
+      place: 'the polynomial',
+      escapeTarget: polynomialBox,
+      enter(state, restoredDone) {
+        state.openedCube = restoredDone;
+        state.polynomialFeedback = '';
+        // Observe the product's apply gestures before it can replace the form.
+        // Draft text, composition, caret and Escape restoration belong to the editor.
+        const root = modifyRoot(state);
+        const observe = event => {
+          const box = polynomialBox(state);
+          const apply = event.type === 'click' && event.target === applyPolynomial(state)
+            || event.type === 'keydown' && event.target === box && event.key === 'Enter' && (event.ctrlKey || event.metaKey);
+          if (apply) {
+            const match = polynomialMatch(state, box.value, constant);
+            state.polynomialFeedback = match.unreadable ? "That can't be read yet. Check the commas and braces."
+              : match.missing.length && !state.openedCube
+                ? 'Still missing: ' + match.missing.join(', ') + '.' + (match.other ? ' Check the commas.' : '') : '';
+          } else if (event.target === box && (event.type === 'input' || event.key === 'Escape')) {
+            state.polynomialFeedback = '';
+          }
+        };
+        const events = ['click', 'keydown', 'input'];
+        for (const type of events) root.addEventListener(type, observe, true);
+        return () => { for (const type of events) root.removeEventListener(type, observe, true); };
+      },
+      done(state) {
+        const correct = stored(state).correct;
+        if (constant && correct) state.openedCube = true;
+        return !!correct || !!(constant && state.openedCube);
+      },
+      target(state) {
+        const box = polynomialBox(state);
+        const ready = polynomialMatch(state, box?.value, constant).correct;
+        const text = ready ? `Now ${activate().toLowerCase()} apply tropical.` : state.polynomialFeedback || instruction();
+        return { ...cue(ready ? applyPolynomial(state) : box, text, undefined, []), areaHint: tropical.earlyDrag(state) };
+      },
+      workArea: polynomialControls,
+      doneSpotlight: state => step.target(state).element,
+      unmasked: state => [...tropical.result(state), ...polynomialControls(state)],
+      doneText(state) {
+        if (state.polynomialFeedback) return state.polynomialFeedback;
+        if (constant && state.openedCube && !stored(state).correct) return 'See it change? Keep trying, or press Next.';
+        return (constant ? 'The point opens into a cube. Inside it, 1 is the largest.'
+          : 'Seven terms now, but no slice shows them all.') + pictureHint(state);
+      },
+      waitingHint: state => step.target(state).text,
+      perform(state) {
+        polynomialBox(state).value = polynomialText(constant);
+        applyPolynomial(state).click();
+      }
+    };
+    return step;
+  }
+
+  const turnTropical = {
+    ...tropicalScene,
+    enter(state, restoredDone) {
+      tropical.rotation.enter(state, restoredDone);
+      if (!restoredDone) state.turnCue = 'slice';
+    },
+    done(state) {
+      const turned = tropical.rotation.done(state);
+      return turned && tropical.projection(state)?.checked && !tropical.slice(state)?.checked;
+    },
+    target(state) {
+      const slice = tropical.slice(state);
+      // A turn before the untick is equally valid. Retain the last ring on completion.
+      if (slice.checked || !state.turned) state.turnCue = slice.checked ? 'slice' : 'canvas';
+      return state.turnCue === 'slice'
+        ? cue(labelOf(slice), state.turned ? 'Now untick 2D slice.' : 'Untick 2D slice, then drag to turn it.', undefined, [])
+        : cue(tropical.canvas(state), 'Now drag to turn it.', undefined, []);
+    },
+    workArea: state => [labelOf(tropical.slice(state)), tropical.canvas(state)],
+    doneSpotlight: state => turnTropical.target(state).element,
+    doneText: 'On each line, three terms tie. At the centre, all seven do.',
+    waitingHint: state => tropical.slice(state).checked ? 'Untick 2D slice.' : 'Drag the picture to turn it.',
+    perform(state) {
+      if (tropical.slice(state).checked) tropical.slice(state).click();
+      if (!state.turned) tropical.rotation.perform(state);
+    }
+  };
+  const moveTropical = {
+    ...tropicalScene,
+    ...tropical.moveStep(tropical.slice, '2D slice', 'The corners of the slice slide along the edges. ✨')
+  };
+  const tropicalTutorial = {
+    id: 'tropical', createKind: 'tropical',
+    title: 'Regions of a tropical polynomial',
+    blurb: 'See which term is the largest where, then open a point into a cube.',
+    resultTitle: 'Where 1 is the largest: a cube. ✨',
+    resultInstruction: 'Drag the picture to turn it.',
+    resources: ['slice'],
+    refresh: tropical.refresh,
+    steps: [
+      tropical.createStep,
+      {
+        ...tropical.dimensionStep,
+        target(state) {
+          const instruction = tropical.dimensionStep.target(state);
+          // Typing without selecting the old value gives 43.
+          return Number(tropical.dimension(state)?.value) > 9 ? { ...instruction, text: 'Just 3. Delete the other digit.' } : instruction;
+        },
+        doneText: 'Now it has three variables. Press Next.'
+      },
+      {
+        done: state => tropical.record(state)?.data.tropicalNotationMode === 'affine',
+        target: state => cue(notation(state, 'affine'), `${activate()} affine to read it as a maximum.`, undefined, []),
+        workArea: notations,
+        doneSpotlight: state => notation(state, 'affine'),
+        placementAnchor: state => tropical.input(state)?.node,
+        unmasked: state => [...notations(state), polynomialBox(state)],
+        protect: state => [...notations(state), polynomialBox(state)],
+        clearOnPhone: true,
+        waitingHint: 'Choose affine first.',
+        doneText: 'Its value is the largest of 0, x₁, x₂ and x₃. Press Next.',
+        perform: state => notation(state, 'affine').click()
+      },
+      { ...tropical.openStep, protect: tropical.result, clearOnPhone: true, place: 'T in Assets',
+        doneText: 'At x₃ = 0, each colour shows which term is the largest. Press Next.' },
+      discoverDepth,
+      polynomialStep(0),
+      turnTropical,
+      polynomialStep(1),
+      moveTropical
+    ],
+    result(state) {
+      tropical.create(state, { ambientDimension: 3, tropicalNotationMode: 'affine', tropicalInput: polynomialText(1) });
+      state.api.openPanel('tropical-input', tropical.key(state), 'side');
+      tropical.open(state);
+    },
+    showResult(state) {
+      state.api.focusPanels([tropical.view(state), tropical.input(state)]);
+      state.api.promoteSidePanel(tropical.input(state));
+      state.api.revealPanel(tropical.view(state));
+      tropical.rotation.perform(state);
+    },
+    readResult: state => ({ output: labelOf(tropical.depth(state)) }),
+    prepareWalkthrough(state) {
+      if (!tropical.visible(state)) return 'Open the tropical polynomial display first.';
+      if (!tropical.projection(state).checked || !tropical.slice(state).checked) return 'Turn on Projection and 2D slice first.';
+    },
+    walkthroughSteps: [{ ...turnTropical, doneText: 'On each line, three terms tie. At each dot, four do.' }, moveTropical]
   };
 
   const tutorials = [{
@@ -861,7 +1103,7 @@
       const output = lrOutput(state);
       return { output, equation: outputEquation(output) };
     }
-  }, ciTutorial, cubeTutorial];
+  }, ciTutorial, cubeTutorial, tropicalTutorial];
 
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
 

@@ -51,6 +51,15 @@
     return true;
   }
   function choice(value, allowed, fallback, label) { const result=value??fallback; if(!allowed.includes(result)) throw new Error('Unsupported '+label+'.'); return result; }
+  function tropicalDefaults(n, convention) {
+    const indices=Array.from({length:n},(_,i)=>i+1), variables=indices.map(i=>'x_'+i);
+    return [
+      convention+'(0,'+indices.map(i=>'x'+i).join(',')+')',
+      convention+'{0, '+variables.join(', ')+'}',
+      'p^0 + '+indices.map(i=>'u'+i).join(' + '),
+      '0 ⊕ '+variables.join(' ⊕ ')
+    ];
+  }
   function normalize(kind,type,source={}) {
     if (kind==='variety' && type==='toric') return { dimension:String(source.dimension??4), fan:String(source.fan||''), cone:String(source.cone||'') };
     if(!subtypes[kind]?.some(([value])=>value===type)) throw new Error('Unsupported slicing asset subtype.');
@@ -85,7 +94,15 @@
     }
     if(kind==='voronoi') return {...base,lattice:String(source.lattice||''),point:String(source.point||'')};
     if(kind==='formula') { const formula=String(source.formula??'x1^2 + x2^2 <= 1').trim(); if(!formula) throw new Error('Enter a formula.'); return {...base,formula}; }
-    if(kind==='tropical') { const tropicalInput=String(source.tropicalInput??'max(0,x1,x2)').trim(); if(!tropicalInput) throw new Error('Enter a tropical polynomial.'); return {...base,tropicalInput,tropicalConvention:choice(source.tropicalConvention,['max','min'],'max','tropical convention')}; }
+    if(kind==='tropical') {
+      const tropicalConvention=choice(source.tropicalConvention,['max','min'],'max','tropical convention');
+      if(source.tropicalInput==null&&n>256) throw new Error('Supply explicit data for a space of dimension greater than 256.');
+      const tropicalInput=String(source.tropicalInput??tropicalDefaults(n,tropicalConvention)[0]).trim();
+      if(!tropicalInput) throw new Error('Enter a tropical polynomial.');
+      // The notation belongs to the polynomial, so that the panel and every view write it alike.
+      const tropicalNotationMode=choice(source.tropicalNotationMode,['u','affine','tropical'],'u','tropical notation');
+      return {...base,tropicalInput,tropicalConvention,...(tropicalNotationMode==='u'?{}:{tropicalNotationMode})};
+    }
     if(kind==='cone') {
       const generators=source.generators??[];
       if(!Array.isArray(generators)) throw new Error('Supply a list of cone generators.');
@@ -107,6 +124,10 @@
   function resize(asset, next) {
     const n=dimension(next),old=asset.data.ambientDimension,d=clone(asset.data);
     if(n>8) throw new Error('The current input editor supports dimensions 2–8.');
+    if(asset.kind==='tropical'&&old<=256) {
+      const mode=tropicalDefaults(old,d.tropicalConvention).indexOf(d.tropicalInput);
+      if(mode!==-1) d.tropicalInput=tropicalDefaults(n,d.tropicalConvention)[mode];
+    }
     const resizeVector=(v,label,nonzero=x=>Math.abs(number(x))>1e-12)=>{ if(n<old&&v.slice(n).some(nonzero)) throw new Error(label+' has nonzero coordinates outside the new space. Supply replacement data explicitly.'); return Array.from({length:n},(_,i)=>v[i]??0); };
     if(d.position) d.position=resizeVector(d.position,'Point'); if(d.center) d.center=resizeVector(d.center,'Center'); if(d.vector) d.vector=resizeVector(d.vector,'Vector'); if(d.latticePoint) d.latticePoint=resizeVector(d.latticePoint,'Lattice point');
     for(const field of ['basis','basisRows']) if(d[field]) {
@@ -524,7 +545,7 @@
       }
       if(key!==frame) add(kind,subtype,data,object.name,key.slice(key.indexOf(':')+1));
       if(kind!=='lie'&&!nodes.includes(key)) nodes.push(key);
-      const viewData={};for(const field of ['showDistricts','tropicalDistrictLabelDensity','tropicalNotationMode','showChambers','weylLabelMode','weylElementDisplayMode','weylLabelDensity','showLatticePoints','latticeBoundShape','latticeBoundRadius']) if(Object.hasOwn(d,field)) viewData[field]=d[field];
+      const viewData={};for(const field of ['showDistricts','tropicalDistrictLabelDensity','showChambers','weylLabelMode','weylElementDisplayMode','weylLabelDensity','showLatticePoints','latticeBoundShape','latticeBoundRadius']) if(Object.hasOwn(d,field)) viewData[field]=d[field];
       layers.push([key,{style:clone(object.style||{}),labels:!!object.labels,visibleProjection:object.visibleProjection!==false,visibleSlice:!!object.visibleSlice,data:viewData}]);
     }
     return {records,frame,nodes,layers,viewport:clone(value.viewport||{}),legacy:true};

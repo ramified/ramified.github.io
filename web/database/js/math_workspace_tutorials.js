@@ -142,13 +142,13 @@
     && a?.right === b?.right && a?.bottom === b?.bottom;
   const isVisible = element => element?.checkVisibility({ visibilityProperty: true });
 
-  function pageScrollInstruction(target) {
-    if (!isVisible(target) || visibleRect(target)) return;
+  function pageScrollInstruction(target, screen = viewport(), place = 'continue') {
+    if (!isVisible(target)) return;
     const { top, bottom } = target.getBoundingClientRect();
-    if (bottom > 0 && top < innerHeight) return;
-    const above = bottom <= 0;
+    if (bottom > screen.top && top < screen.bottom) return;
+    const above = bottom <= screen.top;
     const touch = matchMedia('(pointer: coarse)').matches;
-    return touch ? `Swipe ${above ? 'down' : 'up'} to continue.` : `Scroll ${above ? 'up' : 'down'} to continue.`;
+    return touch ? `Swipe ${above ? 'down' : 'up'} to ${place}.` : `Scroll ${above ? 'up' : 'down'} to ${place}.`;
   }
 
   function reachableCue(element) {
@@ -340,6 +340,34 @@
     if (otherTarget < target || otherTarget === target && otherProtected < protectedArea) bar.dataset.dock = opposite;
   }
 
+  function phoneScreen() {
+    const visual = window.visualViewport;
+    return visual ? { top: visual.offsetTop, bottom: visual.offsetTop + visual.height } : viewport();
+  }
+
+  // A picture above an editor can occupy both dock edges. In that case use
+  // the gap between them, staying in the visible viewport above the keyboard.
+  function placeClearPhoneGuide(bar, screen, targets, protectedAreas) {
+    bar.style.maxHeight = bar.style.maxWidth = '';
+    bar.dataset.side = '';
+    bar.classList.remove('workspace-tutorial-guide-tight');
+    bar.dataset.dock ||= 'bottom';
+    const { width, height, top } = bar.getBoundingClientRect();
+    const first = screen.top + 8, last = Math.max(first, screen.bottom - height - 8);
+    // Rings are drawn just outside their targets.
+    const outset = area => ({ left: area.left - 4, top: area.top - 4, right: area.right + 4, bottom: area.bottom + 4 });
+    targets = targets.map(outset);
+    const areas = [...targets, ...protectedAreas.map(outset)];
+    const overlap = (y, rects) => rects.reduce((sum, area) => sum + overlapArea(8, y, width, height, area), 0);
+    const candidates = [top, last, first, ...areas.flatMap(area => [area.bottom + 5, area.top - height - 5])]
+      .filter(y => y >= first && y <= last);
+    const y = candidates.find(y => !overlap(y, areas)) ?? candidates.sort((a, b) =>
+      overlap(a, targets) - overlap(b, targets) || overlap(a, areas) - overlap(b, areas))[0];
+    bar.dataset.dock = y === last ? 'bottom' : 'top';
+    const offset = y - (bar.dataset.dock === 'bottom' ? innerHeight - 8 - height : 8);
+    bar.style.translate = offset ? `0 ${offset}px` : '';
+  }
+
   function focusInTextField() {
     let active = document.activeElement;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
@@ -448,6 +476,7 @@
       index = step;
       anchor = placement = undefined;
       line.style.minHeight = '';
+      bar.style.translate = '';
       delete bar.dataset.dock; // Each step starts at the bottom edge again.
       enterStep(restoredDone);
       refresh();
@@ -542,6 +571,9 @@
         dismissingMenu = false;
         if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) return;
         if (event.key === 'Escape') {
+          // Give an editor that owns Escape the first chance to cancel its draft.
+          const field = steps[index].escapeTarget?.(state);
+          if (field && event.composedPath().includes(field)) return;
           block(event);
           if (event.repeat) return;
           clearPress();
@@ -718,13 +750,16 @@
         const protectedRects = [...protectedAreas, ...(step.avoid?.(state) || []).map(rect),
           ...(currentCue.avoid || []).map(rect), ...allowedTargets.filter(node => !bar.contains(node)).map(rect)].filter(Boolean);
         // Keep placement through completion; the next step can choose a side again.
-        if (!placement || !placement.docked || !completed || !sameRect(placement.menuRect, menuRect) || placement.completed && (!sameRect(placement.rect, anchorRect) || !sameRect(placement.bounds, bounds))) {
+        if (step.clearOnPhone) {
+          placeClearPhoneGuide(bar, phoneScreen(), reserved, protectedAreas);
+        } else if (!placement || !placement.docked || !completed || !sameRect(placement.menuRect, menuRect) || placement.completed && (!sameRect(placement.rect, anchorRect) || !sameRect(placement.bounds, bounds))) {
           placeDockedGuide(bar, reserved, protectedRects, !placement?.docked);
         }
         placement = { anchor, bounds, rect: anchorRect, menuRect, completed, docked };
       } else if (!placement || placement.docked || (!typeGrid && placement.anchor !== anchor) || !sameRect(placement.bounds, bounds)
         || !sameRect(placement.rect, anchorRect) || !sameRect(placement.menuRect, menuRect) || protectedAreas.some(overlaps)) {
         delete bar.dataset.dock;
+        bar.style.translate = '';
         const avoid = new Set([currentCue.menu, ...(step.avoid?.(state) || []), ...(currentCue.avoid || []),
           anchor, target, ...outlinedNodes, ...allowedTargets]);
         const reserved = [...avoid].filter(node => node && !bar.contains(node)).map(rect).filter(Boolean);
@@ -795,7 +830,8 @@
       const doneText = typeof step.doneText === 'function' ? step.doneText(state) : step.doneText;
       const { text, emphasis } = lockedMenu ? step.detour : done && !cue.menu
         ? { text: doneText || copy.done(primaryLabel), emphasis: step.tip ? undefined : primaryLabel } : cue;
-      const scrollText = !cue.scrollArea && pageScrollInstruction(target);
+      const scrollText = !cue.scrollArea && !(done && step.showDoneOffscreen)
+        && pageScrollInstruction(target, step.clearOnPhone ? phoneScreen() : viewport(), step.place);
       const docked = innerWidth <= 620;
       dockSize.hidden = !docked;
       if (docked) {

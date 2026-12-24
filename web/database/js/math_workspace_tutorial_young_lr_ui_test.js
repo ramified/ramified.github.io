@@ -270,6 +270,9 @@ async function run() {
     ] }, { title: 'Two ways to see a cube', links: [
       ['Show me the result', 'math_workspace.html?tutorial=cube&mode=result', ''],
       ['Guide me', 'math_workspace.html?tutorial=cube&mode=guide', '']
+    ] }, { title: 'Regions of a tropical polynomial', links: [
+      ['Show me the result', 'math_workspace.html?tutorial=tropical&mode=result', ''],
+      ['Guide me', 'math_workspace.html?tutorial=tropical&mode=guide', '']
     ] }]);
     assert.deepEqual(errors, [], 'catalog console');
     const workspaceMarkup = await (await fetch(origin + workspace)).text();

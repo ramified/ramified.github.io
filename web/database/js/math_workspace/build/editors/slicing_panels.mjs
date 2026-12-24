@@ -122,15 +122,24 @@ handleCanvasPointerMove=function(event){
 function __sceneDepthRange(t) {
   // The view box sets the range, not the objects: one thumb position is the same depth in every view.
   // A Frame placed outside the box widens it. Whole numbers keep 0 and both ends on a step.
+  if(__sliceSceneUI?.depthHeld) return Number(__sliceSceneUI.depth.max);
   return Math.ceil(Math.max(state.viewport.boxRadius,Math.abs(t)-1e-9));
 }
+// In dimension 3 the slice is the plane q·x = t, where q is a unit normal and t is the Move slice value.
+function __planeEquation(q,t) {
+  const text=x=>(Math.round(x*100)/100||0).toFixed(2);
+  const terms=q.map((c,i)=>Number(text(c))?text(c).replace('1.00','')+'x'+'₁₂₃'[i]:'').filter(Boolean);
+  return (terms.join(' + ').replace(/\+ -/g,'- ')+' = '+text(t)).replace(/-/g,'−');
+}
 function __syncSceneDepth() {
-  const {depth,depthRow,depthValue}=__sliceSceneUI,hidden=state.ambientDim<3;
+  const {depth,depthRow,depthValue,equation}=__sliceSceneUI,hidden=state.ambientDim<3;
   const resized=depthRow.hidden!==hidden;
   depthRow.hidden=hidden;
   depth.disabled=hidden||!__sceneObjects().some(o=>o.visibleSlice);
+  equation.textContent='';
   if(!hidden){
-    const t=dot(state.p,orthonormalizeFrameColumns(state.frame,state.ambientDim).frame[2]);
+    const q=orthonormalizeFrameColumns(state.frame,state.ambientDim).frame[2],t=dot(state.p,q);
+    if(state.ambientDim===3&&!depth.disabled)equation.textContent=__planeEquation(q,t);
     depthValue.textContent=(Math.round(t*100)/100||0).toFixed(2);
     if(!__sliceSceneUI.depthHeld){
       const r=__sceneDepthRange(t);
@@ -156,7 +165,12 @@ function __bindSceneDepth(depth) {
     pending={value:Number(depth.value),key:__key(__sliceFrame)};
     if(frame===null)frame=requestAnimationFrame(flush);
   });
-  const finish=()=>{flush();__sliceSceneUI.depthHeld=false;__syncSceneDepth();};
+  const finish=()=>{
+    flush();__sliceSceneUI.depthHeld=false;
+    const previous=depth.max;
+    __syncSceneDepth();
+    if(previous!==depth.max)draw();
+  };
   depth.addEventListener('change',finish);
   depth.addEventListener('pointerup',finish);
   depth.addEventListener('pointercancel',finish);
@@ -276,11 +290,11 @@ function __sliceNative(asset,all) {
   Object.assign(data,__sliceInputModes.get(key)||{});
   // Enumeration extent and label rendering belong to this view.
   if(layer.data) Object.assign(data,layer.data);
-  return {id:key,name:asset.name,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection??!isProjectionlessSourceType(type),visibleSlice:layer.visibleSlice??supportsExact2DSliceType(type),labels:!!layer.labels,style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
+  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection??!isProjectionlessSourceType(type),visibleSlice:layer.visibleSlice??supportsExact2DSliceType(type),labels:!!layer.labels,style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
 }
 function __rememberSliceViews() {
   for(const object of state.objects) {
-    const data={}; for(const key of ['showDistricts','tropicalDistrictLabelDensity','tropicalNotationMode','showChambers','weylLabelMode','weylElementDisplayMode','weylLabelDensity','showLatticePoints','latticeBoundShape','latticeBoundRadius']) if(Object.hasOwn(object.data,key)) data[key]=object.data[key];
+    const data={}; for(const key of ['showDistricts','tropicalDistrictLabelDensity','showChambers','weylLabelMode','weylElementDisplayMode','weylLabelDensity','showLatticePoints','latticeBoundShape','latticeBoundRadius']) if(Object.hasOwn(object.data,key)) data[key]=object.data[key];
     // Dependency-only objects remain hidden without overwriting the user's layer choices.
     const previous=__sliceLayers.get(object.id)||{};
     __sliceLayers.set(object.id,{...previous,style:{...object.style},labels:object.labels,data,...(!object.__dependency?{visibleProjection:object.visibleProjection,visibleSlice:object.visibleSlice}:{})});
@@ -330,6 +344,8 @@ renderAll = function() {
     if(__sliceSceneUI) {
       __sliceSceneUI.depthEffect.checked=state.viewport.showDepthEffect!==false;
       __sliceSceneUI.depthEffectLabel.hidden=state.ambientDim<3;
+      __sliceSceneUI.surfaceOutline.checked=!!state.viewport.showSurfaceOutline;
+      __sliceSceneUI.surfaceOutlineLabel.hidden=state.ambientDim<3||!visible.some(o=>objectTypeKey(o)==='tropical-polynomial');
       const object=state.objects.find(object=>object.id===__key(__sliceFrame));
       for(const control of __sliceSceneUI.frameControls) {control.checked=!!object?.[control.dataset.frameControl];control.disabled=!object;}
       __sliceSceneUI.clear.disabled=!visible.length;
@@ -436,9 +452,12 @@ function __sliceView(value) {
       if(__panelConfig.operation==='slicing-display'||__panelConfig.operation==='slicing-debug') {
         __sliceApply(value.context,value.ref,value.binding); __sliceApplying=true;
       }
-      Object.assign(state.viewport,{showDepthEffect:true},value.viewport||{});
-      for(const [key,layer] of value.layers||[]) {
-        __sliceLayers.set(key,__copySlice(layer)); const o=state.objects.find(o=>o.id===key); if(!o) continue;
+      Object.assign(state.viewport,{showDepthEffect:true,showSurfaceOutline:false},value.viewport||{});
+      for(const [key,saved] of value.layers||[]) {
+        const layer=__copySlice(saved);
+        // Older views kept their own notation; it belongs to the polynomial.
+        if(layer.data) delete layer.data.tropicalNotationMode;
+        __sliceLayers.set(key,layer); const o=state.objects.find(o=>o.id===key); if(!o) continue;
         Object.assign(o,{style:{...o.style,...layer.style},labels:!!layer.labels});if(!o.__dependency) Object.assign(o,{visibleProjection:!!layer.visibleProjection,visibleSlice:!!layer.visibleSlice});Object.assign(o.data,layer.data||{});
       }
       renderAll();
@@ -513,22 +532,26 @@ __editor.setAssetAdapter({
     }
     if(config.mode==='scene') {
       const group=(title,key)=>{const node=document.createElement('div');node.className='workspace-scene-control-group';node.dataset.sceneControlGroup=key;node.setAttribute('role','group');node.setAttribute('aria-label',title);return node;};
-      const view=group('View','view'),layers=group('Geometric objects','objects');
+      const view=group('View','view');
       const zoom=$('screen-zoom'),reset=$('reset-screen'),axes=$('show-axes').closest('label');
       const zoomLabel=document.createElement('label');zoomLabel.append(document.createTextNode('Zoom'),zoom);
       const depthEffectLabel=document.createElement('label'),depthEffect=document.createElement('input');
       depthEffect.type='checkbox';depthEffect.id='show-depth-effect';depthEffect.checked=state.viewport.showDepthEffect!==false;
       depthEffect.addEventListener('change',()=>{state.viewport.showDepthEffect=depthEffect.checked;renderAll();});
       depthEffectLabel.append(depthEffect,document.createTextNode('Depth effect'));
-      view.append(zoomLabel,axes,depthEffectLabel);
-      const frame=group('Frame','frame'),frameSlot=document.createElement('slot');frameSlot.name='scene-references';
+      const surfaceOutlineLabel=document.createElement('label'),surfaceOutline=document.createElement('input');
+      surfaceOutline.type='checkbox';surfaceOutline.id='show-surface-outline';
+      surfaceOutline.addEventListener('change',()=>{state.viewport.showSurfaceOutline=surfaceOutline.checked;renderAll();});
+      surfaceOutlineLabel.append(surfaceOutline,document.createTextNode('Surface outline'));
+      view.append(zoomLabel,axes,depthEffectLabel,surfaceOutlineLabel);
+      const frame=group('Frame and labels','frame'),frameSlot=document.createElement('slot');frameSlot.name='scene-references';
       const frameControls=[];
       for(const [text,key]of [['Basis vectors','visibleProjection'],['Frame labels','labels']]) {
         const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.frameControl=key;check.setAttribute('aria-label','Frame: '+text);
         check.addEventListener('change',()=>{const object=state.objects.find(object=>object.id===__key(__sliceFrame));if(object)object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));frame.append(label);frameControls.push(check);
       }
       const toolbarLayers=group('Geometric objects','layers');
-      for(const [text,key]of [['Projection','visibleProjection'],['2D slice','visibleSlice'],['Object labels','labels']]){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.layerControl=key;check.setAttribute('aria-label','Geometric objects: '+text);check.addEventListener('change',()=>{for(const object of __sceneObjects())object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));(key==='labels'?layers:toolbarLayers).append(label);}
+      for(const [text,key]of [['Projection','visibleProjection'],['2D slice','visibleSlice'],['Object labels','labels']]){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.layerControl=key;check.setAttribute('aria-label','Geometric objects: '+text);check.addEventListener('change',()=>{for(const object of __sceneObjects())object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));(key==='labels'?frame:toolbarLayers).append(label);}
       const choicesSlot=document.createElement('slot');choicesSlot.name='scene-choices';
       const actions=group('Geometric object actions','actions');
       const action=(text,key,title)=>{const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.dataset.sceneAction=key;button.textContent=text;button.title=title;button.setAttribute('aria-label',title);button.addEventListener('click',()=>options.onOverviewAction?.(key));actions.append(button);return button;};
@@ -536,11 +559,17 @@ __editor.setAssetAdapter({
       const canvas=$('slice-viewport');
       canvas.dataset.workspaceScene='true';
       canvas.removeAttribute('aria-describedby');
+      const note=document.createElement('span');
+      note.id='tropical-projection-note';note.className='slice-card-note';note.setAttribute('role','status');
+      const equation=document.createElement('span'),corner=document.createElement('div');
+      equation.id='slice-equation';equation.className='slice-motion-value';
+      corner.style.cssText='position:absolute;inset:auto 8px 6px;display:flex;flex-wrap:wrap;justify-content:space-between;pointer-events:none;white-space:nowrap';
+      corner.append(note,equation);canvas.parentElement.append(corner);
       __bindSceneGestures(canvas);
       const depthRow=document.createElement('label'),depth=document.createElement('input'),depthValue=document.createElement('output');
       depthRow.className='slice-control-line workspace-scene-depth';
       depth.type='range';depth.id='move-slice';depthValue.className='slice-motion-value';depthRow.append(document.createTextNode('Move slice'),depth,depthValue);
-      __sliceSceneUI={frameControls,clear,collect,depth,depthRow,depthValue,depthEffect,depthEffectLabel,depthHeld:false};
+      __sliceSceneUI={frameControls,clear,collect,depth,depthRow,depthValue,equation,depthEffect,depthEffectLabel,surfaceOutline,surfaceOutlineLabel,depthHeld:false};
       __bindSceneDepth(depth);
       reset.textContent='Reset view';
       reset.addEventListener('click',event=>{
@@ -555,7 +584,7 @@ __editor.setAssetAdapter({
       __panelStyle('.workspace-native-surface .workspace-native-toolbar{justify-content:flex-start;align-items:center;gap:6px 10px}.workspace-scene-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-width:0}.workspace-scene-control-group label:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin:0}.workspace-scene-control-group input[type="checkbox"]{margin:0}.workspace-scene-control-group #screen-zoom{width:110px;min-width:70px;flex:initial}.workspace-scene-control-group .btn{padding:3px 8px}#reset-screen{margin-left:auto}');
       __panelStyle('.workspace-native-content:has(>.workspace-scene-depth){display:flex;flex-direction:column}.workspace-native-content>.slice-stage-wrap{flex:1;min-height:0!important;height:auto!important}.workspace-scene-depth{flex:none;flex-wrap:nowrap;padding:4px 0}.workspace-scene-depth .slice-motion-value{min-width:5ch;font-variant-numeric:tabular-nums}');
       const surface=__editor.mountObjectSurfaces({content:[canvas.parentElement,depthRow],toolbar:[toolbarLayers,reset]});
-      const details=__mountDisplayOptions(surface.toolbar,surface.shell,[view,frameSlot,frame,layers,choicesSlot,actions]);
+      const details=__mountDisplayOptions(surface.toolbar,surface.shell,[view,frameSlot,frame,choicesSlot,actions]);
       reset.before(details);
       $('clear-canvas').hidden=true;
     }

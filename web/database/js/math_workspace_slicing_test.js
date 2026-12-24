@@ -7,6 +7,30 @@ assert.throws(()=>slicing.normalize('frame','frame',{ambientDimension:3,basis:[[
 assert.throws(()=>slicing.normalize('frame','frame',{ambientDimension:3,basis:[[1,0],[0,1],[0,0]]}),/exactly 3/);
 assert.throws(()=>slicing.resize(f,2),/outside/);
 assert.deepEqual(slicing.resize(f,4).basis,[[2,1,0,0],[0,3,0,0],[0,0,4,0],[0,0,0,1]]);
+for(let n=2;n<=8;n++) {
+  const expected='max(0,'+Array.from({length:n},(_,i)=>'x'+(i+1)).join(',')+')';
+  assert.equal(asset('tropical','t',{ambientDimension:n}).data.tropicalInput,expected);
+}
+for(const tropicalConvention of ['max','min']) {
+  for(const [three,four] of [
+    ['(0,x1,x2,x3)','(0,x1,x2,x3,x4)'].map(s=>tropicalConvention+s),
+    ['{0, x_1, x_2, x_3}','{0, x_1, x_2, x_3, x_4}'].map(s=>tropicalConvention+s),
+    ['p^0 + u1 + u2 + u3','p^0 + u1 + u2 + u3 + u4'],
+    ['0 ⊕ x_1 ⊕ x_2 ⊕ x_3','0 ⊕ x_1 ⊕ x_2 ⊕ x_3 ⊕ x_4']
+  ]) {
+    const make=(ambientDimension,tropicalInput)=>asset('tropical','t',{ambientDimension,tropicalConvention,tropicalInput});
+    assert.deepEqual(slicing.resize(make(4,four),3),make(3,three).data);
+    assert.deepEqual(slicing.resize(make(3,three),4),make(4,four).data);
+  }
+}
+for(const tropicalNotationMode of ['affine','tropical']) assert.equal(asset('tropical','t',{ambientDimension:3,tropicalNotationMode}).data.tropicalNotationMode,tropicalNotationMode,'the chosen notation is saved');
+assert(!('tropicalNotationMode' in asset('tropical','t',{ambientDimension:3,tropicalNotationMode:'u'}).data),'older polynomials and the default notation look the same');
+assert.throws(()=>asset('tropical','t',{ambientDimension:3,tropicalNotationMode:'x'}),/tropical notation/);
+for(const tropicalInput of ['max(0,x1,x2)','max(1,x1,x2,x3)','p^0 + u2 + u3']) {
+  const stored=asset('tropical','t',{ambientDimension:3,tropicalInput});
+  assert.equal(stored.data.tropicalInput,tropicalInput);
+  assert.equal(slicing.resize(stored,4).tropicalInput,tropicalInput);
+}
 const sphere=asset('sphere','s',{ambientDimension:3}),point=asset('point','p',{ambientDimension:3}),lattice=asset('lattice','l',{ambientDimension:3}),voronoi=asset('voronoi','v',{ambientDimension:3,lattice:'lattice:l',point:'point:p'});
 assert.deepEqual(slicing.issues(voronoi,[voronoi,lattice,point]),[]);
 assert(slicing.issues(voronoi,[voronoi,lattice]).some(s=>s.includes('Cell center')));

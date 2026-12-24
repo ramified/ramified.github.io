@@ -130,7 +130,8 @@ function fixture(search = '', { reducedMotion = true, guideHeight = 40, width = 
         const node = Object.assign(new Element(text), { className });
         if (className === 'workspace-tutorial-guide') node.getBoundingClientRect = () => {
           const dock = node.dataset.dock;
-          const left = dock ? 8 : 40, top = dock === 'top' ? 8 : dock === 'bottom' ? height - 8 - guideHeight : 40;
+          const dy = parseFloat(node.style.translate?.split(' ')[1]) || 0;
+          const left = dock ? 8 : 40, top = (dock === 'top' ? 8 : dock === 'bottom' ? height - 8 - guideHeight : 40) + dy;
           const barWidth = dock ? width - 16 : 100;
           return { left, top, right: left + barWidth, bottom: top + guideHeight, width: barWidth, height: guideHeight };
         };
@@ -169,7 +170,7 @@ function fixture(search = '', { reducedMotion = true, guideHeight = 40, width = 
   const byId = id => document.getElementById(id);
   const guide = () => byId('workspace-tutorial-guide');
   return {
-    opener, choice, outside, input, click, frame, guide, opens: () => opens, begins: () => begins,
+    window, opener, choice, outside, input, click, frame, guide, opens: () => opens, begins: () => begins,
     step, steps, errors,
     restoreCount: () => restoreCount,
     holdRestore() { finishRestore = true; return () => { finishRestore(); finishRestore = null; }; },
@@ -948,6 +949,247 @@ async function nativePopoverAndStepEntry() {
   console.log('PASS native popover reservation, Escape and Next, step entry and restored-done lifecycle');
 }
 
+async function tropicalProgress() {
+  const explorer = fs.readFileSync(path.join(__dirname, 'math_workspace/sources/js/higher_dimensional_slice_explorer.js'), 'utf8');
+  const compile = vm.runInNewContext(explorer.slice(0, explorer.indexOf('  window.SiteImportExportPageAdapter ='))
+    + 'return compileTropicalPolynomial; })();', { document: {} });
+  let touch = false, parses = 0;
+  const window = { innerHeight: 720, MathWorkspaceSlicing: { math(action, { asset: { data } }) {
+    assert.equal(action, 'validate');
+    parses++;
+    return compile(data.tropicalInput, data.tropicalConvention, data.ambientDimension);
+  } } };
+  const root = new Element();
+  const control = () => {
+    const node = new Element();
+    node.closest = () => null;
+    root.append(node);
+    return node;
+  };
+  const button = control(), tile = control();
+  const document = { querySelector: s => s === '[data-asset-key="T"]' ? tile : null, querySelectorAll: () => [button] };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'), {
+    window, document, CSS: { escape: s => s }, matchMedia: () => ({ matches: touch })
+  });
+  const catalog = window.MathWorkspaceTutorialCatalog.tutorials;
+  const t = catalog[catalog.findIndex(item => item.id === 'cube') + 1];
+  assert.equal(t.id, 'tropical');
+  assert.equal(t.createKind, 'tropical');
+  assert.equal(t.title, 'Regions of a tropical polynomial');
+  assert.deepEqual(Array.from(t.resources), ['slice']);
+  assert.equal(t.steps.length, 9);
+  assert.equal(t.walkthroughSteps.length, 2);
+  assert.equal(t.walkthroughSteps[0].doneText, 'On each line, three terms tie. At each dot, four do.');
+  assert.equal(t.walkthroughSteps[1], t.steps[8]);
+  assert(t.steps.slice(4).every(step => step.keepFocus && step.backTo === 'done'));
+  const [create, dimension, notation, open, discover, add, turn, expand, move] = t.steps;
+  const ids = { 'slice-viewport': control(), 'move-slice': control() };
+  const canvas = ids['slice-viewport'], depth = ids['move-slice'];
+  const projection = control(), slice = control();
+  const shadow = { getElementById: id => ids[id], querySelector: s => ({
+    '[data-layer-control="visibleProjection"]': projection, '[data-layer-control="visibleSlice"]': slice
+  })[s] };
+  const form = new Map(), listeners = new Map();
+  const inspectorShadow = {
+    querySelector: s => form.get(s),
+    addEventListener: (type, f) => listeners.set(type, f),
+    removeEventListener: (type, f) => { if (listeners.get(type) === f) listeners.delete(type); }
+  };
+  const input = { node: control(), dimension: control(), definition: { id: 'tropical-input' }, assetKey: 'T',
+    activeRenderer: { editor: { inspectorShadow } } };
+  const view = { node: control(), definition: { id: 'geometry-view' }, computation: { refs: { nodes: ['T'], frame: 'F' } },
+    propertyRenderer: { editor: { shadow } } };
+  const data = { ambientDimension: 4, tropicalConvention: 'max', tropicalInput: 'max(0,x1,x2,x3)' };
+  const basis = degrees => { const a = degrees * Math.PI / 180; return [[Math.cos(a),0,-Math.sin(a)],[0,1,0],[Math.sin(a),0,Math.cos(a)]]; };
+  const frame = { data: { basis: basis(0) } };
+  const state = { keys: {}, seen: new Set(), assets: new Map([['F', frame]]), panels: [input], api: { selected: () => ['T'] } };
+  for (touch of [false, true]) assert.equal(create.target(state).text, (touch ? 'Tap' : 'Click') + ' New object, then choose Tropical polynomial.');
+  state.assets.set('T', { kind: 'tropical', data });
+  t.refresh(state);
+  assert(create.done(state));
+  input.dimension.value = '3';
+  assert(!dimension.done(state));
+  data.ambientDimension = 3;
+  assert(dimension.done(state));
+  const rebuild = () => {
+    for (const mode of ['u', 'affine', 'tropical']) form.set(`[data-tropical-notation="${mode}"]`, control());
+    form.set('[data-tropical-input]', Object.assign(control(), { value: data.tropicalInput }));
+    form.set('[data-tropical-apply]', control());
+  };
+  rebuild();
+  const affine = notation.target(state).element;
+  for (touch of [false, true]) {
+    assert.equal(notation.target(state).text, (touch ? 'Tap' : 'Click') + ' affine to read it as a maximum.');
+    assert.equal(open.target(state).text, touch ? 'Double-tap T to open it.' : 'Double-click T to open it.');
+    assert.equal(open.target(state).element, tile);
+  }
+  for (const mode of ['affine','tropical','u','affine']) {
+    data.tropicalNotationMode = mode;
+    rebuild();
+    assert.equal(notation.done(state), mode === 'affine');
+    assert.equal(notation.workArea(state).length, 3);
+    assert.notEqual(notation.doneSpotlight(state), affine);
+    assert.equal(notation.target(state).element, notation.workArea(state)[1]);
+  }
+  state.panels.push(view);
+  assert(open.done(state));
+  assert.equal(open.target(state).areaHint([canvas]), "Hold on — you'll turn it in a moment.");
+  slice.checked = projection.checked = true;
+  const slide = n => { depth.value = String(n); depth.dispatchEvent(new Event('input')); };
+  slide(0);
+  let leave = discover.enter(state, false);
+  assert.deepEqual(Array.from(discover.workArea(state)), [depth]);
+  assert.equal(discover.target(state).text, 'Four terms, but only three colours. Drag Move slice to find x₃.');
+  slide(-1);
+  assert(!discover.done(state));
+  assert.equal(discover.target(state).text, 'Not on this side. Try the other way.');
+  slide(0.02);
+  assert(discover.done(state));
+  assert.match(discover.doneText(state), /There is x₃/);
+  slide(0);
+  assert(discover.done(state));
+  assert.match(discover.doneText(state), /Slide right/);
+  leave();
+  leave = discover.enter(state, true);
+  assert(discover.done(state));
+  leave();
+  const box = () => form.get('[data-tropical-input]'), apply = () => form.get('[data-tropical-apply]');
+  const draft = text => {
+    box().value = text;
+    listeners.get('input')({ type: 'input', target: box() });
+  };
+  const submit = (modifier = '') => {
+    if (modifier) listeners.get('keydown')({ type: 'keydown', key: 'Enter', [modifier]: true, target: box() });
+    else listeners.get('click')({ type: 'click', target: apply() });
+    let parsed;
+    try { parsed = compile(box().value, data.tropicalConvention, 3); } catch { return; }
+    data.tropicalInput = parsed.normalizedTropicalAffine;
+    data.tropicalConvention = parsed.tropicalConvention;
+    rebuild();
+  };
+  const seven = 'max{ -x3, x1, 0, x_2, -x_1, x3, -x2 }', one = seven.replace('0','1');
+  leave = add.enter(state, false);
+  for (touch of [true,false]) assert.equal(add.target(state).text, 'Add -x_1, -x_2, -x_3 to the list, then ' + (touch?'tap':'click') + ' apply tropical.');
+  assert.deepEqual(Array.from(add.workArea(state)), [box(),apply()]);
+  assert.equal(add.escapeTarget(state), box());
+  draft('max{0,');
+  assert(!add.done(state));
+  assert(!add.target(state).text.includes("can't"));
+  submit();
+  assert.equal(add.target(state).text, "That can't be read yet. Check the commas and braces.");
+  assert.equal(box().value, 'max{0,');
+  draft('max{0,x1,x2,x3,-x1}');
+  assert.match(add.target(state).text, /^Add/);
+  submit('ctrlKey');
+  assert.equal(add.target(state).text, 'Still missing: -x_2, -x_3.');
+  draft('max{0,x1,x2,x3,-x1,-x2}');
+  submit();
+  assert.equal(add.target(state).text, 'Still missing: -x_3.');
+  draft('max{0,x1,x2,x3,-x1,-x2 -x3}');
+  submit();
+  assert.equal(add.target(state).text, 'Still missing: -x_2, -x_3. Check the commas.');
+  for (const wrong of [seven.replace('max','min'), seven.replace('0','2'), seven.replace('0','0, x1+x2')]) {
+    draft(wrong); submit();
+    assert(!add.done(state));
+    assert.match(add.target(state).text, /^Add/);
+  }
+  draft(seven);
+  assert(!add.done(state));
+  assert.equal(add.target(state).element, apply());
+  assert.equal(add.target(state).text, 'Now click apply tropical.');
+  const count = parses;
+  for (let i = 0; i < 10; i++) { add.done(state); add.target(state); }
+  assert.equal(parses, count);
+  submit('metaKey');
+  assert(add.done(state));
+  assert.equal(add.doneSpotlight(state), apply());
+  assert.equal(add.doneText(state), 'Seven terms now, but no slice shows them all.');
+  canvas.getBoundingClientRect = () => ({ top: -220, bottom: 100, height: 320 });
+  assert.match(add.doneText(state), /Scroll up to the picture\.$/);
+  touch = true;
+  assert.match(add.doneText(state), /Swipe down to the picture\.$/);
+  draft('max(0,x1)'); submit();
+  assert(!add.done(state));
+  draft(seven); submit();
+  leave();
+  leave = add.enter(state, true);
+  assert(add.done(state));
+  leave();
+  assert.equal(listeners.size,0);
+
+  for (const turnFirst of [true,false]) {
+    slice.checked = true;
+    frame.data.basis = basis(25);
+    turn.enter(state, false);
+    assert.equal(turn.target(state).element, slice);
+    if (!turnFirst) slice.checked = false;
+    frame.data.basis = basis(34);
+    assert(!turn.done(state));
+    if (!turnFirst) assert.equal(turn.target(state).text, 'Now drag to turn it.');
+    frame.data.basis = basis(36);
+    if (turnFirst) { assert(!turn.done(state)); slice.checked = false; }
+    assert(turn.done(state));
+    assert.equal(turn.doneSpotlight(state), turnFirst ? slice : canvas);
+    frame.data.basis = basis(25);
+    assert(turn.done(state));
+    slice.checked = true;
+    assert(!turn.done(state));
+    slice.checked = false;
+    turn.enter(state, true);
+    assert(turn.done(state));
+  }
+  leave = expand.enter(state, false);
+  assert.equal(expand.target(state).text, 'Change 0 to 1, then tap apply tropical.');
+  draft(one.replace('-x2','x2')); submit();
+  assert(!expand.done(state));
+  assert.equal(expand.target(state).text, 'Still missing: -x_2.');
+  draft(one);
+  assert.equal(expand.target(state).text, 'Now tap apply tropical.');
+  assert(!expand.done(state));
+  submit();
+  assert(expand.done(state));
+  assert.match(expand.doneText(state), /Swipe down to the picture\.$/);
+  draft(seven); submit();
+  assert(expand.done(state));
+  assert.equal(expand.doneText(state), 'See it change? Keep trying, or press Next.');
+  leave();
+  leave = expand.enter(state, true);
+  assert(expand.done(state));
+  leave();
+  leave = move.enter(state, false);
+  assert.equal(move.target(state).text, 'Tick 2D slice again, then drag Move slice.');
+  slide(0.7);
+  slice.checked = true;
+  assert.equal(move.target(state).element, depth);
+  slide(0.7);
+  assert(!move.done(state));
+  slide(0);
+  assert(move.done(state));
+  leave();
+
+  const f = fixture('', { width: 360, height: 640, guideHeight: 120 });
+  f.step.escapeTarget = () => f.opener;
+  f.step.clearOnPhone = true;
+  f.step.protect = () => [f.opener, f.outside];
+  f.opener.getBoundingClientRect = () => ({ left: 10, right: 350, top: 466, bottom: 632 });
+  f.outside.getBoundingClientRect = () => ({ left: 10, right: 350, top: 0, bottom: 180 });
+  await f.start();
+  const clear = bottom => {
+    const bar = f.guide().getBoundingClientRect();
+    assert(bar.top > 180 && bar.bottom < bottom, 'the bar clears the picture, editor and keyboard');
+  };
+  clear(466);
+  f.window.visualViewport = { offsetTop: 140, height: 280 };
+  f.frame();
+  clear(420);
+  assert.equal(f.guide().children[1].textContent, 'Swipe up to continue.');
+  assert(f.input('keydown', f.opener, { key: 'Escape' }));
+  assert(f.guide(), 'the editor owns Escape in its field');
+  f.input('keydown', f.outside, { key: 'Escape' });
+  assert(!f.guide());
+  console.log('PASS tropical guide, edit feedback and caching, rotation orders, Back, phone placement and editor Escape');
+}
+
 function cubeProgress() {
   const window = {}, root = new Element(), controls = new Map();
   let touch = false;
@@ -1250,4 +1492,5 @@ function lrProgress() {
 }
 
 run().then(urlMode).then(triggeredClickHint).then(completedStep).then(backToCompletedStep).then(backToActionStep).then(deadEnd).then(backCue).then(fullInstructionHeight).then(dockedGuide).then(conditionalSteps).then(optionalTip).then(finalTip).then(equivalentMenu).then(completedCreate).then(rebuiltTabActivation).then(pickerScrollGuard).then(nonRepeatingHints).then(lrProgress).then(tutorialMath).then(nativePopoverAndStepEntry).then(cubeProgress)
+  .then(tropicalProgress)
   .catch(error => { console.error(error); process.exitCode = 1; });

@@ -93,6 +93,7 @@
   const VORONOI_PROJECTION_COMBINATION_CAP = 120000;
   const VORONOI_PROJECTION_VERTEX_CAP = 2400;
   const VORONOI_PROJECTION_EDGE_CAP = 8000;
+  const TROPICAL_PROJECTION_COMBINATION_CAP = 100000;
   const VORONOI_LLL_ITERATION_CAP = 900;
   const VORONOI_COSET_ENUMERATION_CAP = 120000;
   const VORONOI_RELEVANT_VECTOR_CAP = 2048;
@@ -143,6 +144,7 @@
   const weylRootSystemCache = new Map();
   const latticeProjectionStatsCache = new Map();
   const voronoiProjectionCache = new Map();
+  const tropicalProjectionCache = new Map();
   const voronoiRelevantVectorCache = new Map();
   const finiteRootSetCache = new Map();
   const finiteWeylKlCalculatorCache = new Map();
@@ -190,6 +192,7 @@
       zoom: 1,
       showAxes: true,
       showDepthEffect: true,
+      showSurfaceOutline: false,
       showGrid: true,
       showLabels: false,
       showBox: true,
@@ -1056,7 +1059,7 @@
   }
 
   function defaultTropicalInput(n = state.ambientDim) {
-    return n >= 2 ? "p^0 + u1 + u2" : "p^0 + u1";
+    return ["p^0", ...Array.from({ length: n }, (_, index) => `u${index + 1}`)].join(" + ");
   }
 
   function parseTropicalRational(rawValue, label = "coefficient") {
@@ -1066,7 +1069,10 @@
   }
 
   function formatTropicalCoefficient(value) {
-    return fmt(value, 6);
+    // Notation changes write this text back to the asset. Keep the full
+    // value and expand scientific notation for the rational parser.
+    const text = String(value);
+    return text.includes("e") ? value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 17 }) : text;
   }
 
   function formatTropicalCoefficientTex(value) {
@@ -1096,7 +1102,7 @@
   function tropicalTermToText(term) {
     const monomial = tropicalMonomialLabel(term.exponent);
     if (monomial === "1") return tropicalCoefficientToken(term.coefficient);
-    if (Math.abs(term.coefficient) <= 1e-12) return monomial;
+    if (!term.coefficient) return monomial;
     return `${tropicalCoefficientToken(term.coefficient)} ${monomial}`;
   }
 
@@ -1117,7 +1123,7 @@
   function tropicalTermToTex(term) {
     const monomial = tropicalMonomialTex(term?.exponent || [], "u");
     if (monomial === "1") return tropicalCoefficientTokenTex(term?.coefficient || 0);
-    if (Math.abs(term?.coefficient || 0) <= 1e-12) return monomial;
+    if (!term?.coefficient) return monomial;
     return `${tropicalCoefficientTokenTex(term.coefficient)}${monomial}`;
   }
 
@@ -1125,28 +1131,27 @@
     return terms.map(tropicalTermToTex).join(" + ");
   }
 
-  function tropicalAffineTermToText(term) {
+  function formatTropicalAffineTerm(term, tex) {
     const parts = [];
     const coefficient = finiteNumber(term?.coefficient, 0);
     const exponent = Array.isArray(term?.exponent) ? term.exponent : [];
-    if (Math.abs(coefficient) > 1e-12 || !exponent.some(Boolean)) parts.push(formatTropicalCoefficient(coefficient));
+    if (coefficient || !exponent.some(Boolean)) parts.push(tex ? formatTropicalCoefficientTex(coefficient) : formatTropicalCoefficient(coefficient));
     exponent.forEach((power, index) => {
       if (!power) return;
-      parts.push(power === 1 ? `x_${index + 1}` : `${power}x_${index + 1}`);
+      const sign = parts.length ? (power < 0 ? " - " : " + ") : (power < 0 ? "-" : "");
+      const magnitude = Math.abs(power);
+      const variable = tex ? `x_{${index + 1}}` : `x_${index + 1}`;
+      parts.push(sign + (magnitude === 1 ? "" : magnitude) + variable);
     });
-    return parts.join(" + ") || "0";
+    return parts.join("");
+  }
+
+  function tropicalAffineTermToText(term) {
+    return formatTropicalAffineTerm(term, false);
   }
 
   function tropicalAffineTermToTex(term) {
-    const parts = [];
-    const coefficient = finiteNumber(term?.coefficient, 0);
-    const exponent = Array.isArray(term?.exponent) ? term.exponent : [];
-    if (Math.abs(coefficient) > 1e-12 || !exponent.some(Boolean)) parts.push(formatTropicalCoefficientTex(coefficient));
-    exponent.forEach((power, index) => {
-      if (!power) return;
-      parts.push(power === 1 ? `x_{${index + 1}}` : `${power}x_{${index + 1}}`);
-    });
-    return parts.join(" + ") || "0";
+    return formatTropicalAffineTerm(term, true);
   }
 
   function tropicalTermsToAffineText(terms, convention = "max") {
@@ -1163,7 +1168,7 @@
     const coefficient = formatTropicalCoefficient(finiteNumber(term?.coefficient, 0));
     const monomial = tropicalMonomialLabel(term?.exponent || [], "x", { underscore: true });
     if (monomial === "1") return coefficient;
-    if (Math.abs(finiteNumber(term?.coefficient, 0)) <= 1e-12) return monomial;
+    if (!term?.coefficient) return monomial;
     return `${coefficient}\u2297${monomial}`;
   }
 
@@ -1171,7 +1176,7 @@
     const coefficient = formatTropicalCoefficientTex(finiteNumber(term?.coefficient, 0));
     const monomial = tropicalMonomialTex(term?.exponent || [], "x");
     if (monomial === "1") return coefficient;
-    if (Math.abs(finiteNumber(term?.coefficient, 0)) <= 1e-12) return monomial;
+    if (!term?.coefficient) return monomial;
     return `${coefficient}\\otimes ${monomial}`;
   }
 
@@ -1192,7 +1197,9 @@
     return data?.normalizedTropical || tropicalTermsToText(terms);
   }
 
-  function tropicalTermDisplay(term, mode = "u", convention = "max") {
+  function tropicalTermDisplay(source, mode = "u", convention = "max") {
+    // Region labels are for reading; the editable text keeps every digit.
+    const term = { ...source, coefficient: Number(fmt(finiteNumber(source?.coefficient, 0), 6)) };
     const notation = normalizeTropicalNotationMode(mode);
     if (notation === "affine") return {
       plain: tropicalAffineTermToText(term),
@@ -1215,6 +1222,7 @@
       .replace(/\\left\b|\\right\b/g, "")
       .replace(/\\\{/g, "{")
       .replace(/\\\}/g, "}")
+      .replace(/([ux])_\{(\d+)\}/gi, "$1_$2")
       .replace(/\\(?:oplus|vee)\b|⊕|\boplus\b/gi, "+")
       .replace(/\\(?:otimes|odot)\b|⊗|\botimes\b/gi, "*")
       .replace(/\\cdot\b|·/g, "*");
@@ -1299,11 +1307,8 @@
       index += raw.length;
     }
     const value = integer ? Number(raw) : parseTropicalRational(raw, `${label} power`);
-    if (integer) {
-      if (!Number.isInteger(value) || value < 0) throw new Error(`${label} powers must be nonnegative integers.`);
-      return { value, nextIndex: index };
-    }
-    return { value, nextIndex: index };
+    if (integer && (!raw || !Number.isInteger(value))) throw new Error(`${label} powers must be integers.`);
+    return { value: value || 0, nextIndex: index };
   }
 
   function parseTropicalTextTerm(rawTerm, n = state.ambientDim) {
@@ -1377,27 +1382,18 @@
       if (term.exponent.length !== n) throw new Error(`Tropical exponent vectors need ${n} entries.`);
       const exponent = term.exponent.map((value, index) => {
         const parsed = Number(value);
-        if (!Number.isInteger(parsed) || parsed < 0) throw new Error(`Tropical exponent ${index + 1} must be a nonnegative integer.`);
-        return parsed;
+        if (!Number.isInteger(parsed)) throw new Error(`Tropical exponent ${index + 1} must be an integer.`);
+        return parsed || 0;
       });
       const key = exponent.join(",");
       const existing = merged.get(key);
       if (!existing || (mode === "max" ? coefficient > existing.coefficient : coefficient < existing.coefficient)) {
-        merged.set(key, { coefficient, exponent, label: tropicalMonomialLabel(exponent) });
+        merged.set(key, { coefficient: coefficient || 0, exponent, label: tropicalMonomialLabel(exponent) });
       }
     }
-    const normalized = Array.from(merged.values());
-    if (!normalized.length) throw new Error("Tropical polynomial needs at least one term.");
-    normalized.sort((left, right) => {
-      const degreeLeft = left.exponent.reduce((total, value) => total + value, 0);
-      const degreeRight = right.exponent.reduce((total, value) => total + value, 0);
-      if (degreeLeft !== degreeRight) return degreeLeft - degreeRight;
-      for (let index = 0; index < n; index += 1) {
-        if (left.exponent[index] !== right.exponent[index]) return right.exponent[index] - left.exponent[index];
-      }
-      return left.coefficient - right.coefficient;
-    });
-    return normalized;
+    if (!merged.size) throw new Error("Tropical polynomial needs at least one term.");
+    // Replacing a coefficient in the Map preserves the first occurrence and its region colour.
+    return Array.from(merged.values());
   }
 
   function parseTropicalJsonTerms(rawInput, convention, n = state.ambientDim) {
@@ -1456,9 +1452,7 @@
       if (variableMatch) {
         const coordinate = Number(variableMatch[1]) - 1;
         if (coordinate < 0 || coordinate >= n) throw new Error(`Unknown affine tropical symbol ${variableMatch[0]}; current ambient dimension is ${n}.`);
-        const amount = sign * scalar;
-        if (!Number.isInteger(amount) || amount < 0) throw new Error("Affine tropical slopes must be nonnegative integers.");
-        exponent[coordinate] += amount;
+        exponent[coordinate] += sign * scalar;
         index += variableMatch[0].length;
       } else if (hasNumber) {
         coefficient += sign * scalar;
@@ -1468,6 +1462,7 @@
       sawPiece = true;
     }
     if (!sawPiece) throw new Error("Empty affine tropical term.");
+    if (!exponent.every(Number.isInteger)) throw new Error("Affine tropical slopes must be integers.");
     return { coefficient, exponent, label: tropicalMonomialLabel(exponent) };
   }
 
@@ -3907,7 +3902,7 @@
   }
 
   function isProjectionlessSourceType(typeKey) {
-    return typeKey === "formula-set" || typeKey === "tropical-polynomial" || typeKey === "weyl-chambers" || typeKey === "dynkin-type";
+    return typeKey === "formula-set" || typeKey === "weyl-chambers" || typeKey === "dynkin-type";
   }
 
   function makeObjectForType(typeKey, name = "", options = {}) {
@@ -7404,13 +7399,21 @@
     textarea.spellcheck = false;
     textarea.value = tropicalNotationText(data, data.tropicalNotationMode);
     textarea.setAttribute("aria-label", "Tropical polynomial");
-    textarea.placeholder = "p^0 + u1 + u2";
+    textarea.placeholder = defaultTropicalInput();
     const apply = document.createElement("button");
     apply.className = "slice-btn";
     apply.type = "button";
     apply.dataset.tropicalApply = "true";
     apply.textContent = "apply tropical";
-    const applyCurrent = () => applyTropicalInput(object, textarea.value, data.tropicalConvention, data.tropicalNotationMode);
+    const problem = document.createElement("div");
+    problem.className = "slice-toric-warning";
+    problem.setAttribute("role", "alert");
+    problem.hidden = true;
+    textarea.addEventListener("input", () => { problem.hidden = true; });
+    const applyCurrent = () => {
+      problem.textContent = applyTropicalInput(object, textarea.value, data.tropicalConvention, data.tropicalNotationMode) || "";
+      problem.hidden = !problem.textContent;
+    };
     apply.addEventListener("click", applyCurrent);
     textarea.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -7419,6 +7422,7 @@
       } else if (event.key === "Escape") {
         event.preventDefault();
         textarea.value = tropicalNotationText(data, data.tropicalNotationMode);
+        problem.hidden = true;
         textarea.blur();
       }
     });
@@ -7465,7 +7469,7 @@
       densityModes.append(button);
     });
 
-    panel.append(modes, notationModes, textarea, apply, districtToggle, densityModes);
+    panel.append(modes, notationModes, textarea, apply, problem, districtToggle, densityModes);
     container.appendChild(panel);
   }
 
@@ -7615,8 +7619,6 @@
       const candidate = compileTropicalPolynomial(rawInput, convention, state.ambientDim);
       const selectedNotation = normalizeTropicalNotationMode(notationMode || object.data?.tropicalNotationMode);
       object.kind = "tropical";
-      object.visibleProjection = false;
-      object.visibleSlice = true;
       object.data = {
         ...object.data,
         ...candidate,
@@ -7638,6 +7640,7 @@
     } catch (error) {
       state.lastWarning = `Tropical input rejected: ${error.message}`;
       updateDebug();
+      return error.message;
     }
   }
 
@@ -8196,8 +8199,6 @@
       const previousDimension = data.ambientDimension || state.ambientDim;
       try {
         object.kind = "tropical";
-        object.visibleProjection = false;
-        object.visibleSlice = true;
         object.data = normalizeTropicalPolynomialData(data, state.ambientDim);
         object.data.name = object.name;
         if (previousDimension !== state.ambientDim) {
@@ -8205,8 +8206,6 @@
         }
       } catch (error) {
         object.kind = "tropical";
-        object.visibleProjection = false;
-        object.visibleSlice = true;
         object.data = { ...makeTropicalPolynomialData(state.ambientDim), name: object.name };
         return `Tropical polynomial reset while resizing: ${error.message}`;
       }
@@ -8564,6 +8563,7 @@
           return {
             origin: Array.isArray(ray.origin) ? resizeVector(ray.origin.map(Number), normalized.ambientDimension) : undefined,
             direction: Array.isArray(ray.direction) ? resizeVector(ray.direction.map(Number), normalized.ambientDimension) : Array(normalized.ambientDimension).fill(0),
+            ...(Number.isFinite(ray.length) ? { length: ray.length } : {}),
             label: ray.label,
           };
         });
@@ -10919,7 +10919,7 @@
         counts.projectionObjects += 1;
         const drawable = drawableData(object);
         counts.points += drawable.points.length;
-        counts.edges += drawable.edges.length;
+        counts.edges += drawable.segments?.length ?? drawable.edges.length;
         counts.rays += drawable.rays.length;
         if (objectTypeKey(object) === "lattice") {
           const lattice = drawable.lattice || {};
@@ -11056,9 +11056,14 @@
     if (state.viewport.showBox) drawViewportBound(ctx, view);
     if (state.viewport.showAxes) drawAxes(ctx, view);
 
+    let projectionHint = "";
     for (const object of state.objects) {
-      if (object.visibleProjection) drawObject(ctx, view, object, { registerPick: true });
+      if (!object.visibleProjection) continue;
+      const hint = drawObject(ctx, view, object, { registerPick: true });
+      if (hint && !projectionHint) projectionHint = hint;
     }
+    const note = $("tropical-projection-note");
+    if (note && note.textContent !== projectionHint) note.textContent = projectionHint;
 
     for (const object of state.objects) {
       if (object.visibleSlice && canDrawExact2DSlice(object)) drawExactSliceObject(ctx, view, object, { registerPick: true });
@@ -11180,7 +11185,26 @@
     if (options.preview) ctx.setLineDash([6 * view.ratio, 5 * view.ratio]);
     applyViewportCanvasClip(ctx, view);
 
+    if (data.outline) {
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.4;
+      ctx.lineWidth = lineWidth * 0.5;
+      for (const [a, b] of data.outline) {
+        const start = projectAmbient(a, view), end = projectAmbient(b, view);
+        line(ctx, start.x, start.y, end.x, end.y);
+      }
+      ctx.restore();
+    }
+
     let edges = data.edges;
+    // Clip endpoints participate in depth shading, never in vertex drawing or picking.
+    if (data.segments) {
+      edges = data.segments.map(([a, b]) => {
+        const index = projected.length;
+        projected.push(projectAmbient(a, view), projectAmbient(b, view));
+        return [index, index + 1];
+      });
+    }
     const depthEffect = $("slice-viewport").hasAttribute("data-workspace-scene") && state.ambientDim >= 3 && state.viewport.showDepthEffect !== false;
     if (depthEffect) {
       const depths = projected.map(point => dot(point.ambient, state.frame[2]));
@@ -11206,7 +11230,11 @@
       const tipAmbient = add(ray.origin, scale(normalize(resizeVector(ray.direction, state.ambientDim)), rayLength));
       const tip = projectAmbient(tipAmbient, view);
       line(ctx, origin.x, origin.y, tip.x, tip.y);
-      drawArrowHead(ctx, origin, tip, Math.max(7 * view.ratio, lineWidth * 2.4));
+      const headSize = Math.max(7 * view.ratio, lineWidth * 2.4);
+      drawArrowHead(ctx, origin, tip, headSize);
+      if (rawData.objectType === "workspace-frame") {
+        view.hasFrame = true;
+      }
       const originKey = `ray-origin:${origin.ambient.map((value) => fmt(value, 6)).join(",")}`;
       if (!rayOriginKeys.has(originKey)) {
         rayOriginKeys.add(originKey);
@@ -11225,7 +11253,9 @@
 
     const pointLabels = Array.isArray(data.pointLabels) ? data.pointLabels : [];
     const pointTexLabels = Array.isArray(data.pointTexLabels) ? data.pointTexLabels : [];
-    projected.forEach((point, index) => {
+    projected.length = data.points.length;
+    projected.forEach((point, i) => {
+      const index = data.pointIndices?.[i] ?? i;
       const pickLabel = pointLabels[index] || `v_${index + 1}`;
       const displayLabel = pointLabels[index] || String(index);
       const displayTex = pointTexLabels[index] || labelToTex(displayLabel);
@@ -11237,6 +11267,7 @@
     });
 
     ctx.restore();
+    return data.projectionHint;
   }
 
   function toricProjectionEntries(object, analysis) {
@@ -12197,6 +12228,182 @@
     return segments;
   }
 
+  function tropicalChoiceCount(count, n) {
+    if (count < n) return 0;
+    let choices = 1;
+    for (let k = 1; k <= n; k += 1) choices = choices * (count - k + 1) / k;
+    return choices;
+  }
+
+  // The n tied terms give n-1 equations. Eliminate one coordinate per
+  // independent row, leaving a free coordinate t along the line.
+  function tropicalTieLine(terms, indices, rows, pivots) {
+    const n = indices.length;
+    const base = terms[indices[0]];
+    for (let i = 0; i < n - 1; i += 1) {
+      const term = terms[indices[i + 1]];
+      const row = rows[i];
+      for (let j = 0; j < n; j += 1) row[j] = term.exponent[j] - base.exponent[j];
+      row[n] = base.coefficient - term.coefficient;
+      for (let k = 0; k < i; k += 1) {
+        const pivot = pivots[k];
+        const factor = row[pivot] / rows[k][pivot];
+        if (!factor) continue;
+        for (let j = 0; j <= n; j += 1) row[j] -= factor * rows[k][j];
+        row[pivot] = 0;
+      }
+      let pivot = 0;
+      for (let j = 1; j < n; j += 1) if (Math.abs(row[j]) > Math.abs(row[pivot])) pivot = j;
+      if (Math.abs(row[pivot]) < 1e-12) return null;
+      pivots[i] = pivot;
+    }
+    const origin = Array(n).fill(0);
+    let free = 0;
+    while (pivots.includes(free)) free += 1;
+    const direction = Array(n).fill(0);
+    direction[free] = 1;
+    for (let i = n - 2; i >= 0; i -= 1) {
+      const row = rows[i], pivot = pivots[i];
+      origin[pivot] = (row[n] - dot(row, origin)) / row[pivot];
+      direction[pivot] = -dot(row, direction) / row[pivot];
+    }
+    return { origin, direction };
+  }
+
+  function computeTropicalCells(terms, convention, n) {
+    const result = { edges: [], vertices: [], capped: false };
+    if (tropicalChoiceCount(terms.length, n) > TROPICAL_PROJECTION_COMBINATION_CAP) {
+      result.capped = true;
+      return result;
+    }
+    const sign = convention === "min" ? -1 : 1;
+    const rows = Array.from({ length: n - 1 }, () => new Float64Array(n + 1));
+    const pivots = Array(n - 1);
+    const seenEdges = new Set(), seenVertices = new Set();
+    const indices = terms.map((_, i) => i);
+    forEachIndexSubset(indices, n, (choice) => {
+      const line = tropicalTieLine(terms, choice, rows, pivots);
+      if (!line) return;
+      const { origin, direction } = line;
+      const base = terms[choice[0]];
+      const tied = [];
+      let lo = -Infinity, hi = Infinity;
+      for (let i = 0; i < terms.length; i += 1) {
+        // On this line the base must dominate term i: a*t + b >= 0.
+        const term = terms[i];
+        let a = 0, b = base.coefficient - term.coefficient;
+        for (let j = 0; j < n; j += 1) {
+          const delta = base.exponent[j] - term.exponent[j];
+          a += delta * direction[j];
+          b += delta * origin[j];
+        }
+        if (Math.abs(a) < 1e-10) {
+          if (sign * b < -1e-10) return;
+          if (Math.abs(b) < 1e-10) tied.push(i);
+        } else if (sign * a > 0) lo = Math.max(lo, -b / a);
+        else hi = Math.min(hi, -b / a);
+        if (hi - lo <= 1e-10) return;
+      }
+      const key = tied.join(",");
+      if (seenEdges.has(key)) return;
+      seenEdges.add(key);
+      result.edges.push({ origin, direction, lo, hi });
+      for (const t of [lo, hi]) {
+        if (!Number.isFinite(t)) continue;
+        const point = add(origin, scale(direction, t));
+        const vertexKey = vectorKey(point, 9);
+        if (seenVertices.has(vertexKey)) continue;
+        seenVertices.add(vertexKey);
+        result.vertices.push(point);
+      }
+    }, { count: 0, cap: TROPICAL_PROJECTION_COMBINATION_CAP });
+    return result;
+  }
+
+  function clipTropicalEdge({ origin, direction, lo, hi }, bounds) {
+    for (const { axis, center, radius } of bounds) {
+      const offset = dot(origin, axis) - center;
+      const slope = dot(direction, axis);
+      if (Math.abs(slope) < 1e-12) {
+        if (Math.abs(offset) > radius + 1e-10) return null;
+        continue;
+      }
+      const a = (-radius - offset) / slope, b = (radius - offset) / slope;
+      lo = Math.max(lo, Math.min(a, b));
+      hi = Math.min(hi, Math.max(a, b));
+      if (hi - lo <= 1e-10) return null;
+    }
+    return [add(origin, scale(direction, lo)), add(origin, scale(direction, hi))];
+  }
+
+  function tropicalSurfaceOutline(terms, convention, n, radius) {
+    const h = radius / Math.sqrt(n);
+    const facets = [];
+    let choices = 0;
+    for (let k = 0; k < n; k += 1) {
+      for (const value of [-h, h]) {
+        const restricted = normalizeTropicalTerms(terms.map(({ coefficient, exponent }) => ({
+          coefficient: coefficient + value * exponent[k],
+          exponent: exponent.filter((_, j) => j !== k),
+        })), convention, n - 1);
+        choices += tropicalChoiceCount(restricted.length, n - 1);
+        if (choices > TROPICAL_PROJECTION_COMBINATION_CAP) return { capped: true, segments: [] };
+        facets.push({ k, value, restricted });
+      }
+    }
+    const bounds = identityFrame(n - 1).map(axis => ({ axis, center: 0, radius: h }));
+    const segments = [];
+    for (const { k, value, restricted } of facets) {
+      for (const edge of computeTropicalCells(restricted, convention, n - 1).edges) {
+        const segment = clipTropicalEdge(edge, bounds);
+        if (!segment) continue;
+        for (const point of segment) point.splice(k, 0, value);
+        segments.push(segment);
+      }
+    }
+    return { capped: false, segments };
+  }
+
+  function tropicalProjectionData(object) {
+    const { terms, tropicalConvention } = object.data;
+    const n = state.ambientDim, radius = state.viewport.boxRadius;
+    const key = JSON.stringify([n, tropicalConvention, terms]);
+    let cells = tropicalProjectionCache.get(key);
+    if (!cells) {
+      cells = computeTropicalCells(terms, tropicalConvention, n);
+      if (tropicalProjectionCache.size >= 16) tropicalProjectionCache.delete(tropicalProjectionCache.keys().next().value);
+      tropicalProjectionCache.set(key, cells);
+    }
+    const data = { points: [], edges: [], rays: [], pointIndices: [], segments: [] };
+    if (!cells.capped && n >= 3 && state.viewport.showSurfaceOutline) {
+      if (cells.outlineRadius !== radius) {
+        cells.outline = tropicalSurfaceOutline(terms, tropicalConvention, n, radius);
+        cells.outlineRadius = radius;
+      }
+      data.outline = cells.outline.segments;
+    }
+    const name = object.plainName || object.name;
+    if (cells.capped) data.projectionHint = `${name} has too many terms to project.`;
+    else if (!cells.edges.length) data.projectionHint = `${name} has no edges to project.`;
+    else if (data.outline && cells.outline.capped) data.projectionHint = `${name} has too many terms for Surface outline.`;
+    // Move slice translates p along q3. That entire slider range is visible
+    // in the projection, independent of the current slice depth.
+    const bounds = state.frame.map((axis, k) => {
+      const center = dot(state.p, axis);
+      return k === 2 ? { axis, center: 0, radius: __sceneDepthRange(center) } : { axis, center, radius };
+    });
+    cells.vertices.forEach((point, index) => {
+      if (bounds.some(({ axis, center, radius }) => Math.abs(dot(point, axis) - center) > radius + 1e-10)) return;
+      data.points.push(point);
+      data.pointIndices.push(index);
+    });
+    for (const edge of cells.edges) {
+      const segment = clipTropicalEdge(edge, bounds);
+      if (segment) data.segments.push(segment);
+    }
+    return data;
+  }
+
   function exactTropicalSlice(object) {
     const data = object.data || {};
     const terms = normalizeTropicalTerms(resizeTropicalTerms(data.terms || [], state.ambientDim), data.tropicalConvention, state.ambientDim);
@@ -12416,6 +12623,9 @@
         if (slice.labelKeySet && !slice.labelKeySet.has(district.key)) continue;
         if (!slice.labelKeySet && !district.labelEligible) continue;
         const point = projectFramePoint(district.anchor, view);
+        // The Frame's arrows run right and up from the centre: draw a label on them just below.
+        const centre = projectFramePoint([0, 0], view);
+        if (view.hasFrame && Math.abs(point.x - centre.x) < view.scale && Math.abs(point.y - centre.y) < 15 * view.ratio) point.y = centre.y + 15 * view.ratio;
         const display = tropicalTermDisplay(district.term || { coefficient: 0, exponent: [] }, slice.notationMode, slice.convention);
         addCanvasMathLabel(view, point, display.plain, display.tex, {
           centered: true,
@@ -14255,9 +14465,8 @@
     return Math.max(state.viewport.boxRadius, norm(state.p) + size * Math.sqrt(state.ambientDim) + 2, 8);
   }
 
-  function clipPolygonByHalfPlane(polygon, a, b, c) {
+  function clipPolygonByHalfPlane(polygon, a, b, c, tolerance = sliceTolerance()) {
     const output = [];
-    const tolerance = sliceTolerance();
     const value = (point) => a * point[0] + b * point[1] - c;
     for (let index = 0; index < polygon.length; index += 1) {
       const current = polygon[index];
@@ -14514,7 +14723,8 @@
         })),
       };
     }
-    if (type === "formula-set" || type === "tropical-polynomial" || type === "weyl-chambers" || type === "dynkin-type") {
+    if (type === "tropical-polynomial") return tropicalProjectionData(object);
+    if (type === "formula-set" || type === "weyl-chambers" || type === "dynkin-type") {
       return { points: [], edges: [], rays: [] };
     }
     if (type === "regular-polytope") {
@@ -15185,6 +15395,7 @@
     label.style.top = `${projected.y / view.ratio + offsetY}px`;
     setMathText(label, plain, tex);
     overlay.append(label);
+    return label;
   }
 
   function clearCanvasMathLabels() {
@@ -15341,7 +15552,7 @@
       state.frame = Array.isArray(imported.frame) ? imported.frame.map((vector) => resizeVector(vector.map((value) => finiteNumber(value, 0)), state.ambientDim)) : identityFrame(state.ambientDim);
       // Workspace Frames keep their own basis (autoSchmidt is off there).
       if (state.autoSchmidt || state.frame.length !== state.ambientDim) resizeFrame(state.frame, state.ambientDim);
-      state.viewport = { ...state.viewport, ...(imported.viewport || {}) };
+      state.viewport = { ...state.viewport, showSurfaceOutline: false, ...(imported.viewport || {}) };
       state.viewport.boundShape = normalizeViewportBoundShape(state.viewport.boundShape);
       state.addType = OBJECT_TYPES.some((type) => type.key === imported.addType) ? imported.addType : "cartesian-frame";
       state.addRegularFamily = normalizeRegularFamily(imported.addRegularFamily || state.addRegularFamily || "hypercube", state.ambientDim);
@@ -15463,6 +15674,7 @@
       zoom: 1,
       showAxes: true,
       showDepthEffect: true,
+      showSurfaceOutline: false,
       showGrid: true,
       showLabels: false,
       showBox: true,
