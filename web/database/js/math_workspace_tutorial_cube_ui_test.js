@@ -355,12 +355,12 @@ async function run({ seeds = [], touchFlow } = {}) {
       else { await click(slice); await expect(sliceStep, false); await click(projection); }
       placement(await expect(sliceStep, true)); await screenshot(`${width}x${height}-slice-only-after`); await backCompleted(sliceStep);
       await waiting(moveStep);
-      await range(depth, 0.7);
+      await range(depth, 0.6);
       await expect(moveStep, false);
       await click(projection); await expect(moveStep, false);
       const sliceBefore = await expect(moveStep, false);
       await screenshot(`${width}x${height}-move-slice-before`);
-      await range(depth, 0.3); placement(await expect(moveStep, true));
+      await range(depth, 0.4); placement(await expect(moveStep, true));
       assert.deepEqual((await frame()).bar, sliceBefore.bar, 'slice completion leaves the bar still');
       await screenshot(`${width}x${height}-move-slice-after`);
       await range(depth, 0.6); await expect(moveStep, true);
@@ -404,7 +404,7 @@ async function run({ seeds = [], touchFlow } = {}) {
       if ((await state()).slice) await click(slice);
       await expect(2, true); await click(next);
       await click(slice); await click(projection); await expect(3, true); await click(next);
-      await click(projection); await range(depth, 0.75); await expect(4, true);
+      await click(projection); await range(depth, 0.6); await expect(4, true);
       const final = await state(); await click(next); await waitFor(async () => !(await frame()));
       assert.deepEqual(await state(), final);
     }

@@ -659,7 +659,7 @@
       perform(state) {
         if (!cubeProjection(state).checked) cubeProjection(state).click();
         const depth = cubeDepth(state);
-        setCubeRange(depth, Number(depth.value) === 0 ? Number(depth.max) / 2 : 0);
+        setCubeRange(depth, Number(depth.value) === 0 ? 0.6 : 0); // 0.6 still cuts the cube
       }
     }
   ];

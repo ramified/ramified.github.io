@@ -163,6 +163,35 @@ async function run(){
     });
     assert.equal(await read(()=>editor().readObjectResult().objects.find(o=>o.asset===key(cube)).slice.vertices.length),6,'corner-on cube slice');
     await reset();
+
+    // The view box sets the range, so one thumb position is the same depth whatever is displayed.
+    const slider=()=>read(()=>{const el=editor().shadow.getElementById('move-slice');return {min:+el.min,max:+el.max,value:+el.value,text:el.parentElement.querySelector('output').textContent};});
+    const place=position=>read(position=>api.updateObjectAsset(frame(),{data:{...frame().data,position}}),position);
+    assert.deepEqual(await slider(),{min:-4,max:4,value:0,text:'0.00'},'slider spans the view box');
+    for(const [name,code,t,text] of [['End',35,4,'4.00'],['Home',36,-4,'-4.00']]){
+      await read(()=>editor().shadow.getElementById('move-slice').focus());
+      for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:code});
+      await settle();
+      assert.deepEqual(await slider(),{min:-4,max:4,value:t,text},name+' reaches the end');
+      close((await data()).position,[0,0,t],name+' moves the slice to the end');
+    }
+    await mouse(client,'mousePressed',depth.x,depth.y,1);await mouse(client,'mouseMoved',depth.x+40,depth.y,1);await settle();
+    const held=await slider(),heldDepth=(await data()).position[2];
+    await mouse(client,'mouseReleased',depth.x+40,depth.y,0);await settle();
+    assert(heldDepth>0);assert.equal(held.text,heldDepth.toFixed(2),'the number follows the slider while it is held');
+    await place([0,0,0.7]);await settle();
+    const alone=await slider();assert.equal(alone.text,'0.70');
+    await read(()=>{
+      window.farSphere=api.createObjectAsset('sphere',{type:'sphere',data:{ambientDimension:3,center:[0,0,3],radius:.5}});
+      view.computation.refs.nodes=[key(cube),key(farSphere)];panels.refresh();
+    });
+    await ready();
+    assert.deepEqual(await slider(),alone,'a second object leaves the slider still');
+    await read(()=>{view.computation.refs.nodes=[key(cube)];panels.refresh();});await ready();
+    await place([0,0,5.2]);await settle();
+    assert.deepEqual(await slider(),{min:-6,max:6,value:5.2,text:'5.20'},'a frame outside the box widens the range');
+    await reset();
+    assert.deepEqual(await slider(),{min:-4,max:4,value:0,text:'0.00'},'reset restores the range');
     const vertex=await read(()=>{
       const el=canvas(),r=el.getBoundingClientRect(),p=editor().objectIO('geometry').picks.find(p=>p.objectId===key(cube));
       return {x:r.x+p.x*r.width/el.width,y:r.y+p.y*r.height/el.height};

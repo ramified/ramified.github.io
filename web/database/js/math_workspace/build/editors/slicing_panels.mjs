@@ -119,36 +119,23 @@ handleCanvasPointerMove=function(event){
   const canvas=$('slice-viewport');
   if(__sliceSceneUI&&canvas.style.cursor==='default'&&__sceneCanRotate())canvas.style.cursor='grab';
 };
-function __sceneDepthRange(q3,t) {
-  const c=add(state.p,scale(q3,-t));
-  let r=0,finite=false;
-  for(const object of __sceneObjects()){
-    if(!object.visibleProjection&&!object.visibleSlice)continue;
-    const type=objectTypeKey(object);
-    if(['lattice','formula-set','tropical-polynomial','toric-cone','toric-fan','weyl-chambers'].includes(type))continue;
-    if(type==='sphere'){
-      finite=true;r=Math.max(r,norm(add(object.data.center,scale(c,-1)))+object.data.radius);
-    }else{
-      const geometry=drawableData(object);
-      for(const point of geometry.points){finite=true;r=Math.max(r,norm(add(point,scale(c,-1))));}
-      if(['vector','matrix'].includes(type)){
-        for(const ray of geometry.rays){
-          finite=true;r=Math.max(r,norm(add(ray.origin,scale(c,-1))),norm(add(add(ray.origin,ray.direction),scale(c,-1))));
-        }
-      }
-    }
-  }
-  return Math.max(Math.abs(t),finite?Math.min(r,state.viewport.boxRadius):state.viewport.boxRadius,1e-6);
+function __sceneDepthRange(t) {
+  // The view box sets the range, not the objects: one thumb position is the same depth in every view.
+  // A Frame placed outside the box widens it. Whole numbers keep 0 and both ends on a step.
+  return Math.ceil(Math.max(state.viewport.boxRadius,Math.abs(t)-1e-9));
 }
 function __syncSceneDepth() {
-  const {depth,depthRow}=__sliceSceneUI,hidden=state.ambientDim<3;
+  const {depth,depthRow,depthValue}=__sliceSceneUI,hidden=state.ambientDim<3;
   const resized=depthRow.hidden!==hidden;
   depthRow.hidden=hidden;
   depth.disabled=hidden||!__sceneObjects().some(o=>o.visibleSlice);
-  if(!hidden&&!__sliceSceneUI.depthHeld){
-    const q3=orthonormalizeFrameColumns(state.frame,state.ambientDim).frame[2],t=dot(state.p,q3);
-    const r=__sceneDepthRange(q3,t);
-    depth.min=String(-r);depth.max=String(r);depth.step=String(r/100);depth.value=String(t);
+  if(!hidden){
+    const t=dot(state.p,orthonormalizeFrameColumns(state.frame,state.ambientDim).frame[2]);
+    depthValue.textContent=(Math.round(t*100)/100||0).toFixed(2);
+    if(!__sliceSceneUI.depthHeld){
+      const r=__sceneDepthRange(t);
+      depth.min=String(-r);depth.max=String(r);depth.step='0.02';depth.value=String(t);
+    }
   }
   if(resized)resizeCanvas();
 }
@@ -550,10 +537,10 @@ __editor.setAssetAdapter({
       canvas.dataset.workspaceScene='true';
       canvas.removeAttribute('aria-describedby');
       __bindSceneGestures(canvas);
-      const depthRow=document.createElement('label'),depth=document.createElement('input');
+      const depthRow=document.createElement('label'),depth=document.createElement('input'),depthValue=document.createElement('output');
       depthRow.className='slice-control-line workspace-scene-depth';
-      depth.type='range';depth.id='move-slice';depthRow.append(document.createTextNode('Move slice'),depth);
-      __sliceSceneUI={frameControls,clear,collect,depth,depthRow,depthEffect,depthEffectLabel,depthHeld:false};
+      depth.type='range';depth.id='move-slice';depthValue.className='slice-motion-value';depthRow.append(document.createTextNode('Move slice'),depth,depthValue);
+      __sliceSceneUI={frameControls,clear,collect,depth,depthRow,depthValue,depthEffect,depthEffectLabel,depthHeld:false};
       __bindSceneDepth(depth);
       reset.textContent='Reset view';
       reset.addEventListener('click',event=>{
@@ -566,7 +553,7 @@ __editor.setAssetAdapter({
         __publishSceneFrame();
       },true);
       __panelStyle('.workspace-native-surface .workspace-native-toolbar{justify-content:flex-start;align-items:center;gap:6px 10px}.workspace-scene-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-width:0}.workspace-scene-control-group label:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin:0}.workspace-scene-control-group input[type="checkbox"]{margin:0}.workspace-scene-control-group #screen-zoom{width:110px;min-width:70px;flex:initial}.workspace-scene-control-group .btn{padding:3px 8px}#reset-screen{margin-left:auto}');
-      __panelStyle('.workspace-native-content:has(>.workspace-scene-depth){display:flex;flex-direction:column}.workspace-native-content>.slice-stage-wrap{flex:1;min-height:0!important;height:auto!important}.workspace-scene-depth{flex:none;flex-wrap:nowrap;padding:4px 0}');
+      __panelStyle('.workspace-native-content:has(>.workspace-scene-depth){display:flex;flex-direction:column}.workspace-native-content>.slice-stage-wrap{flex:1;min-height:0!important;height:auto!important}.workspace-scene-depth{flex:none;flex-wrap:nowrap;padding:4px 0}.workspace-scene-depth .slice-motion-value{min-width:5ch;font-variant-numeric:tabular-nums}');
       const surface=__editor.mountObjectSurfaces({content:[canvas.parentElement,depthRow],toolbar:[toolbarLayers,reset]});
       const details=__mountDisplayOptions(surface.toolbar,surface.shell,[view,frameSlot,frame,layers,choicesSlot,actions]);
       reset.before(details);
