@@ -323,11 +323,11 @@ async function run(runSeeds) {
             return input.getRootNode().activeElement === input;
           }, control), `${role} ${selector} accepts focus`);
         }
-        // Display options opens a top-layer popover over the bar, so it stays outside the work area.
+        // This step edits the diagram. Display options stays outside its work area.
         const options = diagramControl(panel, '.workspace-young-display-options > summary');
         await click(options);
         assert.equal(await read(control => tutorialProbe.find(control).getRootNode()
-          .querySelector('.workspace-young-display-options-controls')?.matches(':popover-open') ?? false, options), false,
+          .querySelector('.workspace-young-display-options')?.open ?? false, options), false,
           `${role} display options stay closed`);
         const { row, col, rows } = await toggle(role);
         await cell(role, row, col);
@@ -611,10 +611,19 @@ async function run(runSeeds) {
 
 Promise.resolve().then(() => {
   const args = process.argv.slice(2);
-  const index = args.indexOf('--tutorial');
-  const tutorial = index < 0 ? 'young-lr' : args.splice(index, 2)[1];
-  assert(['young-lr', 'hodge-ci', 'cube', 'tropical'].includes(tutorial), 'Unknown tutorial');
+  const index = args.findIndex(arg => arg === '--tutorial' || arg.startsWith('--lesson='));
+  const tutorial = index < 0 ? 'young-lr' : args[index] === '--tutorial'
+    ? args.splice(index, 2)[1] : args.splice(index, 1)[0].slice('--lesson='.length);
+  const characters = ['irreducible', 'mirrors', 'verma', 'tensor-products', 'plethysm'];
+  const chambers = ['weyl-chambers', 'kl-polynomials'];
+  assert(['young-lr', 'hodge-ci', 'cube', 'tropical', ...characters, ...chambers].includes(tutorial), 'Unknown tutorial');
   const runSeeds = seeds(args);
+  if (chambers.includes(tutorial)) return require('./math_workspace_tutorial_weyl_ui_test.js').run({ lesson: tutorial, seeds: runSeeds });
+  if (characters.includes(tutorial)) {
+    const viewports = ['1280x720'];
+    if (tutorial === 'tensor-products' || tutorial === 'plethysm') viewports.push('390x740');
+    return require('./math_workspace_tutorial_verma_ui_test.js').run({ lesson: tutorial, seeds: runSeeds, viewports });
+  }
   if (tutorial === 'tropical') return require('./math_workspace_tutorial_tropical_ui_test.js').run({ seeds: runSeeds });
   if (tutorial === 'cube') return require('./math_workspace_tutorial_cube_ui_test.js').run({ seeds: runSeeds });
   return tutorial === 'hodge-ci' ? require('./math_workspace_tutorial_hodge_ci_ui_test.js').run({ seeds: runSeeds }) : run(runSeeds);

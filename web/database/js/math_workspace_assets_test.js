@@ -555,7 +555,7 @@ assert(source.includes('captureAssetProperties'), 'property-card edits must rema
 assert(source.includes('if (!session || session.applyingAssets) return false;'), 'native projection and Card opening must not be mistaken for a mathematical Card command');
 assert(source.includes('boundInstanceKey') && source.includes('bindingToken'), 'a Property Card callback must be tied to its stable Slot/Instance binding');
 assert(source.includes("This property card could not be displayed."), 'opening a property Card must fail visibly instead of silently doing nothing');
-assert(source.includes("objectWorkspace?.open(type, assetKey(record), 'side')"), 'New opens a side Input panel for the newly created object');
+assert(source.includes("objectWorkspace?.open(type, assetKey(record), 'side', { created: true })"), 'New opens a side Input panel unless another one is open');
 assert(source.includes('objectWorkspace.find(modifyType, assetKey(asset))'), 'Modify reuses the Input panel bound to the object');
 assert(!api.assetsCardState.slots.has('input'), 'the targetless Input slot has been retired');
 assert(source.includes('function createDefaultAsset'), 'New Assets commands must create a visible default object immediately');

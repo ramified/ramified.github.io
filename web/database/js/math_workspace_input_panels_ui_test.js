@@ -107,6 +107,18 @@ async function run(){
     });
     for(const layout of layouts){assert.equal(layout.overlap,false,JSON.stringify(layout));assert(layout.minWidth>=41,JSON.stringify(layout));if(layout.width===240&&layout.cols===8)assert.equal(layout.scrolls,true,'large matrices scroll before cells become too narrow');}
     const narrowShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-matrix-narrow.png'),Buffer.from(narrowShot.data,'base64'));
+    await read(()=>{
+      window.data=a=>api.localAssetSnapshot().assets.find(x=>x.id===a.id).data;
+      window.a2=api.createObjectAsset('lie',{data:{family:'A',rank:2}});window.weights=api.createObjectAsset('lattice',{data:{ambientDimension:2,basisMode:'dynkin',lie:key(a2)}});
+      window.choice=panels.open('lattice-input',key(weights),'side').latticeMode;
+      window.word=api.createObjectAsset('strands',{data:{lie:key(a2),generators:[{family:'coxeter',index:1}]}});window.clearWord=panels.open('strands-input',key(word),'side').controls.querySelector('.workspace-form-actions button');
+    });
+    assert.equal(await read(()=>choice.value),'root','older Lie lattices open as root lattices');
+    await read(()=>{choice.value='weight';choice.dispatchEvent(new Event('change',{bubbles:true}));});
+    assert.deepEqual(await read(()=>[data(weights).basisMode,data(weights).dynkinLatticeKind,data(weights).lie===key(a2),choice.value]),['dynkin','weight',true,'weight']);
+    assert.equal(await read(()=>clearWord.checkVisibility()&&clearWord.textContent),'clear');
+    await read(()=>clearWord.click());
+    assert.equal(await read(()=>data(word).generators.length),0);
     console.log('math_workspace_input_panels_ui_test: flat inputs, independent displays, linked matrix preservation, panel reuse, drafts and derived matrices passed');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}
 }

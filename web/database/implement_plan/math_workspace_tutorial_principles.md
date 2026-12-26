@@ -6,7 +6,7 @@ tutorial (`js/math_workspace_tutorial_catalog.js`) or the tutorial engine (`js/m
 
 ## Modes
 - **Show me the result** runs the example, arranges its panels and shows a short note with a "Show me how"
-  button. The workspace stays open for exploration.
+  button. Choose a state along the guide where the user can play. "Show me how" continues from that state.
 - **Guide me** and **Show me how** are restricted. Only the highlighted target and the guide bar accept input.
   The primary button is the only way forward. Steps never auto-advance. The tutorial points to actions the
   user takes to build the result. Opening, hiding or promoting panels, switching views and arranging the
@@ -14,13 +14,14 @@ tutorial (`js/math_workspace_tutorial_catalog.js`) or the tutorial engine (`js/m
   tutorial. Any renaming belongs to the user.
 - Tutorials open in their own tab. Guide me and Show me the result start from a blank workspace in that tab.
   Show me how continues from the displayed example. Ending a tutorial leaves the workspace as the user left it.
+  A postscript is an ordinary tutorial with a `parent`. It continues in that workspace, or starts from the parent's result when opened from the catalogue.
 - Cue, hint and completion copy only refer to objects the user has reached in the flow.
 
 ## The bar (Driver.js / Apple TipKit density)
 - Top row: muted `1/N` and an icon × (`aria-label="Close tutorial"`). Escape does the same as ×.
 - One instruction line.
 - Bottom row: `‹ Back` (hidden on step 1) and one primary `Next`. On the final step of either restricted mode,
-  `Done` removes the bar and spotlight and leaves the result in the workspace.
+  `Done` removes the bar and spotlight, leaves the result in place and offers a postscript if the tutorial has one.
 - No visible Skip. Skip is the Alt+Shift+→ shortcut and the API, for tests and debugging.
 - Hints appear only when triggered and disappear after about 2 s. Examples: "Try the highlighted spot." after
   a blocked click outside every highlight (a wrong click inside a highlight gets a cue-specific hint, see
@@ -37,6 +38,7 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   result appears.
 - Never scroll to reveal a cue in a restricted tutorial. If a picker option is out of view, ring the list and
   say how to scroll or swipe to it. Return to the option once it is fully visible.
+  Elsewhere a target counts as out of view when less than half of it shows.
 - Watch for layout shifts caused by the page itself, not by the tutorial. Examples:
   - MathJax typesetting after load: the guide waits in `layoutSettled()`.
   - A panel that collapses its output when inputs change: prefer keeping stale output, dimmed.
@@ -62,6 +64,11 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
 - **The spotlight and the clickable set are separate.** The spotlight says where to look; `workArea` and
   `cue.allow` say what may be clicked. A wide spotlight (the whole canvas) must not open everything inside it.
   Pass `allow: []` when the work area already covers the action.
+  Every lit control must work. A lit control that ignores a click looks broken.
+  A step that uses Display options lights one block, from the picture to the end of the menu, with no grey gap.
+  The outline marks the one control to use. Clearing the picture must have a cue back.
+  Pictures and results may be lit without accepting clicks. A field that is lit only to be read answers a click with a hint.
+  What the user changes too early is brought back by the later step; a later step that is already right opens as done.
 - Accept equivalent product paths. For an Assets tile, support double-click, right-click then Open, and
   Enter on the focused tile. Raise the relevant menu above the dim layer and allow only the lesson's action.
 - Show the primary path and at most one alternative in the instruction and spotlight. When the user opens a
@@ -72,11 +79,11 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
 - **Keep the work area small and closed.** Include only what the lesson needs, and make sure every change inside
   it can be undone inside it. Not included in the LR walkthrough:
   - the Stable/Fixed switch: Fixed rank hid Compute, and the switch back was blocked;
-  - Display options: it opens a top-layer popover that covered Next.
+  - Display options, which are unrelated to the LR steps. In picture lessons, cue the disclosure first if the control is folded away. Let users scroll to the inline controls and leave them open until the user folds them.
 - **Progress, not just reachability.** The cued action must be able to complete the step. If it cannot (for
   example, the LR result is capped at 15 boxes), the cue changes to the recovery action ("That's too big to
   compute — keep λ and μ to 15 boxes in total.").
-- **Nothing may cover the bar.** Popovers and dialogs from the page can sit above it. The monkey test asserts
+- **Nothing may cover the bar.** Menus and dialogs from the page can sit above it. The monkey test asserts
   that Next is always hit-testable.
 
 ## Next before the step is done
@@ -91,6 +98,11 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
 - Do not write tutorial actions into the user's saved preferences (for example, Recent).
 
 ## Steps and copy
+- Give every instruction a verb.
+- Every lit area must be usable or answer a click with “Not used in this step.”
+- Put explanations that experts can skip in a branch whose button names what it explains.
+- Teach what to click in the main steps. Put the reason in an optional Why step immediately afterwards.
+- Mark a point in a picture with a dashed circle and call it “the dashed circle”.
 - A step belongs in the flow only if the previous step leaves a question that only this step answers. Leave
   extras such as export out of the flow.
 - Optional tips say Tip in place of the step number and leave the numbered total unchanged. The primary
@@ -133,7 +145,7 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   out." Outside click, tap or Escape restores the exact done state, and Next closes the menu and advances.
   Keep detours to a minimum ("no jailbreaks"): only gestures inside the work area. Blocked controls outside
   it, such as `+` after done, stay blocked.
-- **Product menus and popovers render above the tutorial's rings and mask,** and disabled items look disabled
+- **Product menus render above the tutorial's rings and mask,** and disabled items look disabled
   everywhere, submenu arrows included.
 - **Every menu or dialog the tutorial lets open can be closed with no side effect.** An outside click closes
   it without activating what lies under it. Escape closes the innermost layer first, and exits the tutorial

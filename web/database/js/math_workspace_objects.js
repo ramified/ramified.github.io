@@ -315,7 +315,7 @@
     const {kind,type,data}=asset||{};
     if(kind==='matrix')return data?.construction?['matrix','slice']:['matrix'];
     if(kind==='number'&&data?.hasValue)return ['matrix'];
-    if(['formula','tropical'].includes(kind))return ['slice'];
+    if(['formula','tropical','character'].includes(kind))return ['slice'];
     if(kind==='sheaf'&&['tensor','divisor-line'].includes(type))return ['complex'];
     return [];
   }
@@ -421,6 +421,47 @@
     if(definition.engine==='mosaic'&&objects.asset&&!definition.topology){missing.push(...mosaic.issues(objects.asset,assets));const space=assets.find(a=>keyOf(a)===objects.asset.data.space);if(space)objects.mosaicSpace=space;}
     return { objects, missing:[...new Set([...missing,...invalidMessages])], invalid:!!invalidMessages.length, signature: JSON.stringify([computation.rule, computation.settings, Object.entries(objects).map(([role, asset]) => [role, keyOf(asset), asset.type, asset.data, definition.scene || definition.assetView || definition.objectView || definition.id==='matrix-view' ? asset.name : null])]) };
   }
+  function formulaChange(value,at,end,token,tree,pick,diagram) {
+    const whole=!at&&end===value.length;
+    if(!pick) at=end;
+    const zero=!value.trim()||value.trim()==='0', before=value.slice(0,at);
+    const path=[];
+    for(let node=tree;node?.op;node=node.args?.find(t=>t.start<=at&&at<=t.end)) path.push(node);
+    const terms=[...value.matchAll(/(?<![\p{L}_])[VM]\s*\([^()]*\)?/giu)];
+    const here=terms.find(t=>t.index<=at&&at<=t.index+t[0].length);
+    const edit=(a,b,text,caret=text.length,length=0)=>({a,b,text,from:a+caret,to:a+caret+length});
+    if(pick) {
+      const subtract=token==='−', insert=!tree?.op&&/[+−⊗*(-]\s*$/.test(before);
+      const term=here||!insert&&terms[0];
+      const module=!subtract&&term?term[0][0].toUpperCase():'V';
+      const text=module+'('+pick(module).join(', ').replaceAll('-','−')+')';
+      if(subtract) return edit(zero?0:value.length,value.length,(zero?'− ':' − ')+text);
+      if(term) return edit(term.index,term.index+term[0].length,text);
+      return edit(zero?0:at,zero?value.length:end,text);
+    }
+    if(['V()','M()'].includes(token)) {
+      if(here&&at<here.index+here[0].length) return edit(here.index,here.index+1,token[0],at-here.index,end-at);
+      const prefix=/\)\s*$/.test(before)?' + ':'';
+      return edit(zero?0:at,zero?value.length:end,prefix+token,prefix.length+2);
+    }
+    if(token.length===1) {
+      const start=zero?0:here&&at===end?here.index+here[0].length:at;
+      return edit(start,zero?value.length:Math.max(start,end),' '+token+' ');
+    }
+    const operation=t=>t?.rows||t?.op==='⊗ⁿ';
+    let node=whole&&tree?.op?tree:path.at(-1);
+    if(!node&&here) node={start:here.index,end:here.index+here[0].length};
+    if(!operation(node)&&operation(path.at(-2))) node=path.at(-2);
+    const empty=zero||!node||(!tree?.op&&here&&!/\d/.test(here[0]));
+    const n=node?.n||2, inner=operation(node)?node.args[0]:node;
+    let body=empty?'V()':value.slice(inner.start,inner.end);
+    if(token==='⊗ⁿ'&&['+','⊗','scale'].includes(inner?.op)) body='('+body+')';
+    const exponent='^'+n;
+    const head=diagram?'S_'+(diagram.plainName||diagram.name):token[0]+exponent;
+    const text=token==='⊗ⁿ'?body+exponent:head+'('+body+')';
+    const caret=empty?text.indexOf('V()')+2:diagram?head.length+1:(token==='⊗ⁿ'?body.length:1)+1;
+    return edit(zero?0:node?.start??at,zero?value.length:node?.end??end,text,caret,empty||diagram?0:exponent.length-1);
+  }
   function mount(api) {
     const registry=panelRegistry.create(key=>!!get(key));
     const panels = new Map(), computations = new Map(), ioRenderers = new Map(), legacyViews=new Map(), dynkinFocus=new Map(),dynkinSelectionModes=new Map();
@@ -499,6 +540,8 @@
           const input=open(asset.kind+'-input',key,'side');input.structureRows?.find(row=>row.kind===part&&row.i===index)?.symbol.focus();
         },
         onRemoveDiagramAssets:keys=>{panel.computation.refs.nodes=panel.computation.refs.nodes.filter(key=>!keys.includes(key));refreshPanel(panel);},
+        onSceneAttach:(row,variant)=>attachSceneRow(panel,row,variant),
+        characterInput:key=>[...panels.values()].find(p=>p.insert&&!p.closed&&p.assetKey===key), pickWeight, onCharacterUndo:undoCharacter,
         onOverviewAction: action => overviewAction(panel,action),
         onRemoveOverviewAsset: key => removeOverviewAsset(panel,key),
         onExportOverview: format => exportCategoryOverview(panel,format),
@@ -630,7 +673,7 @@
       panel.node.dataset.density = compact ? 'compact' : 'large';
       for(const renderer of [...panel.renderers.values(),panel.propertyRenderer].filter(Boolean)) renderer.editor.setViewportDensity?.(panel.node.dataset.density);
       const visible = !panel.closed && !panel.collapsed && !panel.node.hidden && !panel.inputIssues?.length && (!panel.definition.input || !!get(panel.assetKey));
-      if (panel.definition.input && panel.definition.engine) {
+      if (panel.definition.input && panel.definition.engine && panel.definition.input!=='character') {
         if (visible && get(panel.assetKey) && !panel.activeRenderer) {
           panel.activeRenderer = createNative(panel, panel.definition.engine, 'input');
           panel.renderers.set('input', panel.activeRenderer); projectInput(panel);
@@ -703,7 +746,16 @@
         select.dataset.signature = signature;
       }
       select.value = value || '';
+      if (definition.slicingScene && spec.id==='frame'||definition.input==='character'&&spec.kind==='young') select.options[0].disabled=!!value;
       if (compact) select.title = select.selectedOptions[0]?.title || '';
+    }
+    function referenceDrop(target,receive) {
+      target.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('application/x-math-workspace-asset')) event.preventDefault(); });
+      target.addEventListener('drop', event => {
+        event.preventDefault(); let key = event.dataTransfer?.getData('application/x-math-workspace-asset') || '';
+        try { const parsed = JSON.parse(key); key = typeof parsed === 'string' ? parsed : keyOf(parsed); } catch (_) {}
+        if (get(key)) receive(key);
+      });
     }
     function referenceControl(panel, spec, definition, read, write, actions = {}) {
       const row = element('div', 'workspace-object-reference'), select = element('select', 'workspace-control'); select.dataset.objectReference = spec.id;
@@ -729,17 +781,19 @@
         refreshPanel(panel);
         if (definition.overview && value) selectOverviewAsset(panel,value);
       };
+      const beside = ['lie','field'].includes(spec.kind) || definition.input==='character'&&spec.kind==='young';
+      const openInput = (asset, created) => open(spec.kind + '-input', keyOf(asset), 'side', { beside: true, created });
       const create = () => {
         if(actions.create)return actions.create();
         const asset = api.create(spec.kind, spec.requiresField ? {data:{dataType:'rational'}} : spec.subtype ? { type: spec.subtype, ...(spec.subtype === 'grassmannian' ? {data: { r: '2', n: '4' }} : {}) } : {});
         write(keyOf(asset)); refreshPanel(panel);
         if (operandSymbol) return api.edit(refOf(asset));
-        if (['lie','field'].includes(spec.kind)) open(spec.kind+'-input', keyOf(asset), 'side');
+        if (beside) openInput(asset, true);
       };
       const edit = () => {
         if (actions.edit) return actions.edit();
         const asset = get(read());
-        if (asset) return api.edit(refOf(asset));
+        if (asset) return beside ? openInput(asset) : api.edit(refOf(asset));
       };
       select.addEventListener('change', async () => {
         const value = select.value;
@@ -751,12 +805,7 @@
         try { await (value === ':new' ? create() : edit()); }
         catch (error) { api.status(error.message, 'error'); }
       });
-      select.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('application/x-math-workspace-asset')) event.preventDefault(); });
-      select.addEventListener('drop', event => {
-        event.preventDefault(); let key = event.dataTransfer?.getData('application/x-math-workspace-asset') || '';
-        try { const parsed = JSON.parse(key); key = typeof parsed === 'string' ? parsed : keyOf(parsed); } catch (_) {}
-        if (compatible(get(key), spec, definition)) commit(key);
-      });
+      referenceDrop(select,key=>{ if(compatible(get(key),spec,definition)) commit(key); });
       // LR operands read as a formula: the asset name in the select is the label.
       row.append(operandSymbol ? select : field(spec.label, select));
       panel.selectors.push(entry);
@@ -913,8 +962,8 @@
           () => get(panel.assetKey)?.data.lie || '', value => { const asset = get(panel.assetKey); if (asset) api.update(refOf(asset), { data: { ...asset.data, lie: value } }); });
         panel.derivedLabel = element('p', 'workspace-status'); panel.controls.append(panel.derivedLabel);
         if (definition.input === 'strands') {
-          panel.repairWord = button('Clear generator word', () => { const asset = get(panel.assetKey); if (asset) api.update(refOf(asset), { data: { ...asset.data, generators: [] } }); });
-          panel.controls.append(panel.repairWord);
+          const actions = element('div', 'workspace-form-actions'); actions.append(button('clear', () => { const asset = get(panel.assetKey); if (asset) api.update(refOf(asset), { data: { ...asset.data, generators: [] } }); }));
+          panel.controls.append(actions);
         }
       } else if (definition.input === 'functor') {
         for (const endpoint of ['domain', 'codomain']) referenceControl(panel, slot(endpoint, endpoint === 'domain' ? 'Domain' : 'Codomain', 'category'), definition,
@@ -982,11 +1031,213 @@
       }
       feedback(panel,issue,!!issue);
     }
+    const characterLie = data => get(data?.lattice)?.data.lie;
+    const characterHistory=[];
+    function undoCharacter(e,keys) {
+      if(!(e.ctrlKey||e.metaKey)||e.key!=='z') return;
+      const i=characterHistory.findLastIndex(h=>keys.includes(h.key));
+      if(i<0) return;
+      const [{key,before,after}]=characterHistory.splice(i,1), asset=get(key);
+      if(asset.data.expression===after) api.update(refOf(asset),{data:{...asset.data,...before}});
+      e.preventDefault();
+    }
+    const parse=(text,data)=>slicing.parseCharacter(text,get(characterLie(data))?.data||{},snapshot.assets,data.diagrams);
+    function writeCharacter(key,text,edit) {
+      const asset=get(key), {data}=asset, tree=parse(text,data);
+      if(typeof tree==='string') return tree;
+      const {expression,diagrams}=tree, last=characterHistory.at(-1);
+      if(expression===data.expression&&String(diagrams)===String(data.diagrams)) return '';
+      try { api.update(refOf(asset),{data:{...data,expression,diagrams,shown:{}}}); }
+      catch(error) { return error.message; }
+      if(edit&&last?.edit===edit&&last.key===key) last.after=expression;
+      else characterHistory.push({key,before:{expression:data.expression,diagrams:data.diagrams,shown:{}},after:expression,edit});
+      return '';
+    }
+    function pickWeight(key,input,pick,subtract,mouse) {
+      if(input?.formulaEdit) return input.insert(subtract?'−':'',pick,mouse);
+      const asset=get(key), value=slicing.characterText(asset.data,snapshot.assets);
+      const {a,b,text}=formulaChange(value,0,0,subtract?'−':'',null,pick);
+      const next=value.slice(0,a)+text+value.slice(b);
+      return writeCharacter(key,next)||(!input?(asset.plainName||asset.name)+' = '+next:'');
+    }
+    function characterInput(panel,commit) {
+      const list=element('div','workspace-card-options'), tools=element('div','workspace-form-actions');
+      const block=element('div','workspace-character-terms workspace-form-fields'), row=element('div','workspace-check');
+      const basis=element('div','workspace-reference-additions workspace-card-context','Write in');
+      const check=label=>Object.assign(element('input'),{type:'checkbox',ariaLabel:label});
+      const all=check('Terms'), header=element('label','workspace-check'), formula=element('input','workspace-control');
+      const line=field('',formula);
+      header.append(all,'Terms'); formula.ariaLabel='Formula'; tools.hidden=true;
+      const current=()=>get(panel.assetKey)?.data, label=t=>t.module+'('+t.weight.join(', ')+')';
+      let pointed, terms=[], rendered, writing, error;
+      function preview(event) {
+        if(panel.formulaEdit) panel.formulaEdit.inserted=!event;
+        writing=true;
+        error=writeCharacter(panel.assetKey,formula.value,panel.formulaEdit);
+        writing=false;
+        feedback(panel,panel.characterNote,!!panel.characterNote);
+      }
+      root.CalculatorInputSettings.listenEditable(formula,'input',preview,{commitHandled:true});
+      formula.onblur=()=>feedback(panel,error||panel.characterNote,!!(error||panel.characterNote));
+      formula.onfocus=()=>{
+        root.CalculatorInputSettings.syncEditableValue(formula,slicing.editPowers(formula.value),{force:true});
+        formula.onclick=()=>{
+          formula.onclick=null;
+          const {value,selectionStart:at,selectionEnd:end}=formula, term=[...value.matchAll(/[VM]\([^()]*\)/g)].find(t=>t.index<at&&at<t.index+t[0].length);
+          if(at===end) formula.setSelectionRange(term?.index??0,term?term.index+term[0].length:value.length);
+        };
+        panel.formulaEdit ||= {}; tools.hidden=false;
+        document.addEventListener('pointerdown',finish,true);
+        document.addEventListener('keydown',finish,true);
+      };
+      function finish(e) {
+        const scene=e.composedPath().find(n=>n.dataset?.workspaceScene);
+        const picture=scene&&[...panels.values()].find(p=>p.propertyRenderer?.editor.shadow===scene.getRootNode());
+        if(e.type==='pointerdown' ? panel.node.contains(e.target)||picture?.computation.refs.nodes.includes(panel.assetKey)
+          : e.isComposing||!['Escape','Enter'].includes(e.key)) return;
+        if(e.key==='Escape'&&error) { error=''; root.CalculatorInputSettings.syncEditableValue(formula,rendered,{force:true}); }
+        formula.blur(); tools.hidden=true; panel.formulaEdit=null;
+        if(!error) sync(formula,rendered);
+        feedback(panel,error||panel.characterNote,!!(error||panel.characterNote));
+        document.removeEventListener('pointerdown',finish,true);
+        document.removeEventListener('keydown',finish,true);
+      }
+      block.onkeydown=e=>{
+        if(e.target!==formula||panel.formulaEdit?.inserted) undoCharacter(e,[panel.assetKey]);
+        if(e.target===formula&&e.defaultPrevented&&e.key==='z') root.CalculatorInputSettings.syncEditableValue(formula,rendered,{force:true});
+      };
+      for(const [module,name] of [['V','irreducibles V'],['M','Verma modules M']]) {
+        const choice=button(module,()=>{
+          if(choice.reason) return feedback(panel,choice.reason,true);
+          if(module!==current().basis) commit({basis:module,shown:{}});
+        },'Write in '+name);
+        basis.append(choice);
+      }
+      function highlight(row,term) {
+        if(pointed) pointed.style.background='';
+        pointed=row; panel.pointedTerm=term;
+        if(row) row.style.background='color-mix(in srgb, var(--accent) 12%, var(--surface))';
+        for(const p of panels.values()) if(p.definition.slicingScene&&p.computation.refs.nodes.includes(panel.assetKey))
+          p.propertyRenderer?.editor.objectIO('term-focus',term&&panel.assetKey+term.module+term.weight);
+      }
+      function show(terms,patch) {
+        const shown={...current().shown};
+        for(const t of terms) {
+          const key=t.module+t.weight, value={on:t.on,coefficient:t.shown??t.coefficient,...patch};
+          if(value.on&&value.coefficient===t.coefficient) delete shown[key];
+          else shown[key]=value;
+        }
+        commit({shown});
+      }
+      all.onchange=()=>show(terms,{on:all.checked});
+      const diagramSpec=slot('diagram','Diagram','young',{subtype:'partition'});
+      panel.insert=(token,pick,mouse,diagram)=>{
+        if(token==='S_λ') diagram ||= get(current().diagrams[0])||snapshot.assets.find(a=>compatible(a,diagramSpec,panel.definition))
+          ||api.create('young',{type:'partition',data:{rows:[]}});
+        const {value,selectionStart:at,selectionEnd:end}=formula;
+        const {a,b,text,from,to}=formulaChange(value,at,end,token,parse(value,current()),pick,diagram);
+        formula.setRangeText(text,a,b);
+        formula.setSelectionRange(from,to);
+        preview();
+        if(mouse) formula.focus({preventScroll:true});
+      };
+      tools.onmousedown=e=>e.preventDefault();
+      formula.addEventListener('blur',()=>{ if(!error) sync(formula,rendered); });
+      for(const tokens of [['V()','M()','+','−','⊗'],['Sⁿ','Λⁿ','⊗ⁿ','S_λ']]) {
+        const row=element('div','workspace-form-actions');
+        for(const token of tokens) {
+          row.append(button(token.replace('()','( )'),()=>panel.insert(token)));
+          if(token==='S_λ') row.lastChild.innerHTML='S<sub>λ</sub>';
+        }
+        tools.append(row);
+      }
+      referenceDrop(formula,key=>{
+        if(!compatible(get(key),diagramSpec,panel.definition)) return;
+        formula.focus({preventScroll:true});
+        panel.insert('S_λ',null,true,get(key));
+      });
+      referenceControl(panel,lie(),panel.definition,()=>characterLie(current()),value=>{
+        const parent=get(value);
+        commit({lattice:parent?keyOf(api.ensureDefault('lattice',root.MathWorkspaceDefaults.weightLattice(parent.data.rank,value))):''});
+      });
+      const actions=element('div','workspace-form-actions');
+      actions.append(button('Save as new',()=>{
+        const expression=terms.filter(t=>t.on&&(t.shown??t.coefficient)).map((t,i)=>{
+          const c=t.shown??t.coefficient;
+          return (c<0?'− ':i?'+ ':'')+(Math.abs(c)===1?'':Math.abs(c)+' ')+label(t).replaceAll('-','−');
+        }).join(' ');
+        const asset=api.create('character',{data:{...current(),expression,diagrams:[],shown:{}}});
+        open('character-input',keyOf(asset),'side');
+      }));
+      row.append(header,basis); block.append(line,tools,panel.message,row,list); panel.controls.append(block,actions);
+      const fixedRows=panel.selectors.length;
+      function diagramRows(ids) {
+        if(ids.length===panel.selectors.length-fixedRows) return;
+        for(const {row} of panel.selectors.splice(fixedRows)) row.remove();
+        ids.forEach((_,i)=>{
+          referenceControl(panel,{...diagramSpec,id:'diagram'+i},panel.definition,()=>current().diagrams[i],value=>{
+            if(!value) return;
+            const data={...current(),diagrams:current().diagrams.map((id,j)=>i===j?value:id)};
+            writeCharacter(panel.assetKey,slicing.characterText(data,snapshot.assets));
+          });
+          block.before(panel.selectors.at(-1).row);
+        });
+        refreshReferenceSelectors(panel);
+      }
+      panel.refreshCharacter=(data,name)=>{
+        const result=slicing.characterTerms(get(panel.assetKey),snapshot.assets);
+        terms=result.terms;
+        const count=terms.filter(t=>t.on).length, inM=data.basis==='M'||terms.some(t=>t.module==='M');
+        diagramRows(data.diagrams);
+        panel.characterNote=result.note;
+        actions.hidden=terms.every(t=>t.on&&t.shown===undefined);
+        all.checked=count>0&&count===terms.length; all.indeterminate=count>0&&count<terms.length;
+        line.firstChild.textContent=name+' =';
+        if(list.dataset.rows!==JSON.stringify(terms.map(label))) {
+          if(pointed) highlight();
+          list.dataset.rows=JSON.stringify(terms.map(label));
+          list.replaceChildren(...terms.map((t,i)=>{
+            const row=element('div','workspace-check workspace-card-option'), on=check(label(t)), input=element('input','workspace-control');
+            row.onpointerenter=()=>highlight(row,terms[i]);
+            row.onpointerleave=e=>{if(e.pointerType==='mouse') highlight();};
+            input.size=5; input.setAttribute('aria-label','Coefficient of '+label(t));
+            const update=patch=>show([terms[i]],patch);
+            on.onchange=()=>update({on:on.checked});
+            root.CalculatorInputSettings.listenEditable(input,'input',()=>{},{commitHandled:true});
+            input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing) input.blur();};
+            input.onchange=()=>{
+              const shown=Number(input.value), term=terms[i];
+              if(input.value.trim()&&Number.isSafeInteger(shown)) update({coefficient:shown});
+              else root.CalculatorInputSettings.syncEditableValue(input,term.shown??term.coefficient,{force:true});
+            };
+            const name=element('label','',label(t)); name.onclick=()=>on.click();
+            row.append(on,input,name);
+            if(t.module==='V') row.append(element('small'));
+            return row;
+          }));
+        }
+        terms.forEach((t,i)=>{
+          const row=list.children[i]; row.style.opacity=t.on?'':'.5';
+          row.firstChild.checked=t.on; sync(row.children[1],t.shown??t.coefficient);
+          if(t.module==='V') row.lastChild.textContent='dim '+t.dimension;
+        });
+        const text=slicing.characterText(data,snapshot.assets);
+        if(!writing&&text!==rendered&&sync(formula,text)) error='';
+        rendered=text;
+        basis.hidden=!terms.length&&!(result.note&&data.basis==='M');
+        for(const choice of basis.children) {
+          const m=choice.textContent==='M';
+          choice.ariaPressed=String(m===inM);
+          choice.reason=!m&&result.inV===false?'These terms are not a finite sum of irreducibles.':'';
+          choice.ariaDisabled=String(!!choice.reason);
+        }
+      };
+    }
     function slicingInputFields(panel) {
       const definition=panel.definition,kind=definition.input;
       const commit=patch=>{ const asset=get(panel.assetKey); if(asset) api.update(refOf(asset),{data:normalize(asset.kind,asset.type,{...asset.data,...patch})}); };
       let dimensionRow;
-      if(kind!=='variety') {
+      if(kind!=='variety'&&kind!=='character') {
         const n=element('input','workspace-control'); n.type='number'; n.min='2'; n.max='8'; n.step='1'; n.setAttribute('aria-label','Ambient dimension'); panel.dimension=n;
         const saveDimension=()=>{
           const asset=get(panel.assetKey), value=Number(n.value);
@@ -1021,8 +1272,8 @@
         type.addEventListener('change',()=>{const a=get(panel.assetKey); if(a) api.update(refOf(a),{type:type.value,data:normalize(a.kind,type.value,a.data)});}); panel.controls.append(field('Type',type));
       }
       if(kind==='lattice') {
-        const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['dynkin','Lie root / weight lattice'],['lmfdb-field',slicing.numberFieldLabel],['s-units',slicing.sUnitLabel]].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
-        mode.addEventListener('change',()=>commit({basisMode:mode.value})); panel.controls.append(field('Construction',mode));
+        const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['root','Root lattice'],['weight','Weight lattice'],['lmfdb-field',slicing.numberFieldLabel],['s-units',slicing.sUnitLabel]].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
+        mode.addEventListener('change',()=>commit(['root','weight'].includes(mode.value)?{basisMode:'dynkin',dynkinLatticeKind:mode.value}:{basisMode:mode.value})); panel.controls.append(field('Construction',mode));
       }
       const specs=kind==='variety'?[slot('fan','Fan','fan',{optional:true}),slot('cone','Affine cone','cone',{optional:true})]:['roots','weyl','lattice'].includes(kind)?[lie(),...(kind==='lattice'?[slot('matrix','Basis matrix','matrix')]:[])]:kind==='voronoi'?[slot('lattice','Lattice','lattice'),slot('point','Cell center','point')]:['fan','cone'].includes(kind)?[slot('characterLattice','Character lattice','lattice',{optional:true,emptyLabel:'None'})]:[];
       specs.forEach(spec=>referenceControl(panel,spec,definition,()=>get(panel.assetKey)?.data[spec.id]||'',value=>commit({[spec.id]:value,...(kind==='variety'?{[spec.id==='fan'?'cone':'fan']:''}:{}),...(kind==='lattice'&&spec.id==='matrix'?{basisMode:'matrix-object'}:{})}),kind==='lattice'&&spec.id==='matrix'?{
@@ -1065,6 +1316,7 @@
         mode.addEventListener('change',()=>commit({constructionMode:mode.value})); panel.controls.append(field('Construction',mode));
         panel.coneChoices=element('div','workspace-object-scene-choices'); panel.controls.append(panel.coneChoices);
       }
+      if(kind==='character') characterInput(panel,commit);
       if(kind==='cone'||kind==='fan') panel.controls.append(button('Create toric variety',()=>{const asset=get(panel.assetKey); if(!asset) return; const v=api.create('variety',{type:'toric',data:{[kind]:keyOf(asset),dimension:asset.data.ambientDimension}}); open('toric-variety-input',keyOf(v),'side');}));
     }
     function dimensionHint(derived) {
@@ -1129,9 +1381,10 @@
         panel.dimensionHint.textContent=derived?dimensionHint(derived):'';
         root.CalculatorInputSettings.syncEditableValue(panel.dimension,derived?.n??asset.data.ambientDimension,{force:changedTarget});
       }
+      panel.refreshCharacter?.(asset.data,asset.plainName||asset.name);
       if(panel.slicingType) panel.slicingType.value=asset.type;
       if(panel.latticeMode) {
-        panel.latticeMode.value=asset.data.basisMode;
+        panel.latticeMode.value=asset.data.basisMode==='dynkin'?asset.data.dynkinLatticeKind:asset.data.basisMode;
         const numberFieldMode=asset.data.basisMode==='lmfdb-field';
         const sUnitMode=asset.data.basisMode==='s-units', source=sUnitMode?slicing.sUnitSource(asset,snapshot.assets):null;
         panel.latticeEmbeddingRow.hidden=!numberFieldMode;
@@ -1171,7 +1424,7 @@
         }
         panel.coneChoices.querySelectorAll('input').forEach(check=>{check.checked=(asset.data.cones||[]).includes(check.dataset.cone);});
       }
-      const message=[panel.dimensionError,...panel.inputIssues].filter(Boolean).join(' ');
+      const message=[panel.dimensionError,...panel.inputIssues,panel.characterNote].filter(Boolean).join(' ');
       feedback(panel,message,!!message);
     }
     function ioEntries() {
@@ -1188,44 +1441,78 @@
       entries.push({ id: 'slicing-graph', label: 'Slicing experiment (new assets)', canImport: true, importOnly: true });
       return entries;
     }
-    function refreshSceneChoices(panel) {
-      panel.controls.classList.add('workspace-object-scene-choices');
-      const frame=get(panel.computation.refs.frame);
-      const assets = snapshot.assets.filter(asset => panel.definition.slicingScene ? keyOf(asset)!==keyOf(frame)&&slicing.fitsFrame(asset,frame,snapshot.assets) : ['category', 'functor'].includes(asset.kind));
-      const nodes = panel.computation.refs.nodes;
-      // Keep scene checkboxes mounted when membership changes so keyboard focus survives.
-      const signature = JSON.stringify([panel.definition.slicingScene ? nodes.filter(key => !get(key)) : nodes,assets.map(asset => [keyOf(asset), asset.name])]);
-      if (panel.sceneSignature !== signature) {
-        panel.controls.replaceChildren();
-        const lists = {};
-        if (panel.definition.slicingScene) for (const [kind, text] of [['object', 'Objects'], ['frame', 'Other frames']]) {
-          if (!assets.some(asset => (asset.kind === 'frame') === (kind === 'frame'))) continue;
-          const row = element('div', 'workspace-field workspace-field-inline workspace-scene-choice-row');
-          row.setAttribute('role', 'group'); row.setAttribute('aria-label', text);
-          lists[kind] = element('div', 'workspace-object-scene-choices');
-          row.append(element('span', 'input-label', text), lists[kind]); panel.controls.append(row);
+    const helperKey = (kind,lie,n,variant) => keyOf(api.ensureDefault(kind,slicing.helperOptions(kind,lie,n,variant)));
+    function sceneRows(panel) {
+      const {frame,nodes}=panel.computation.refs, n=get(frame)?.data.ambientDimension;
+      const groups=new Map(), others=[], frames=[];
+      for(const asset of snapshot.assets) {
+        if(asset.kind==='lie' && asset.data.rank===n && !groups.has(keyOf(asset))) groups.set(keyOf(asset),[]);
+        if(keyOf(asset)===frame||!slicing.fitsFrame(asset,get(frame),snapshot.assets)) continue;
+        if(asset.kind==='frame') { frames.push(asset);continue; }
+        const lie=get(asset.data.lie)||slicing.closure([keyOf(asset)],snapshot.assets).assets.find(a=>a.kind==='lie');
+        if(!lie) others.push(asset);
+        else {
+          const key=keyOf(lie);
+          if(!groups.has(key)) groups.set(key,[]);
+          groups.get(key).push(asset);
         }
-        for (const asset of assets) {
-          const label = element('label', 'workspace-check workspace-card-option'), check = element('input'); check.type = 'checkbox'; check.dataset.sceneAsset = keyOf(asset);
-          check.addEventListener('change', () => { const nodes = new Set(panel.computation.refs.nodes); if (check.checked) nodes.add(keyOf(asset)); else nodes.delete(keyOf(asset)); panel.computation.refs.nodes = [...nodes]; refreshPanel(panel); });
-          label.append(check, element('span', '', asset.plainName || asset.name)); (lists[asset.kind === 'frame' ? 'frame' : 'object'] || panel.controls).append(label);
-        }
-        for (const key of panel.computation.refs.nodes.filter(key => !get(key))) panel.controls.append(button('Remove missing ' + key, () => { panel.computation.refs.nodes = panel.computation.refs.nodes.filter(value => value !== key); panel.sceneSignature = ''; refreshPanel(panel); }));
-        panel.sceneSignature = signature;
       }
-      panel.controls.querySelectorAll('[data-scene-asset]').forEach(check => { check.checked = panel.computation.refs.nodes.includes(check.dataset.sceneAsset); });
-      // Nothing to choose while the only asset is shown. Never hide a checkbox that has focus.
-      panel.controls.classList.toggle('is-single-choice', !!panel.definition.slicingScene && assets.length === 1 && nodes.length === 1 && nodes[0] === keyOf(assets[0]) && !panel.controls.contains(document.activeElement));
+      const rows=[];
+      const item=a=>({key:keyOf(a),name:a.plainName||a.name,kind:a.kind,type:a.type});
+      for(const [lie,assets] of groups) {
+        const g=get(lie), list=assets.filter(a=>!a.isDefault||!slicing.helpers[a.kind]).map(item);
+        if(g.data.rank===n) for(const [kind,{name,field}] of Object.entries(slicing.helpers)) {
+          const variants=assets.filter(a=>a.kind===kind&&a.isDefault);
+          const active=variants.find(a=>nodes.includes(keyOf(a)))||variants[0];
+          // A helper without variants is the same picture as the user's own asset.
+          if(!field&&!nodes.includes(active&&keyOf(active))&&assets.some(a=>a.kind===kind&&!a.isDefault)) continue;
+          list.push({kind,name,lie,key:active?keyOf(active):kind+':'+lie,variant:active?.data[field]});
+        }
+        rows.push({title:(g.plainName||g.name)+' · '+g.data.family+g.data.rank,list});
+      }
+      if(others.length||!rows.length&&!frames.length) rows.push({title:'Objects',list:others.map(item)});
+      if(frames.length) rows.push({title:'Other frames',list:frames.map(item)});
+      return rows;
+    }
+    function attachSceneRow(panel,row,variant) {
+      const refs=panel.computation.refs, nodes=new Set(refs.nodes);
+      const key=row.lie?helperKey(row.kind,row.lie,get(refs.frame).data.ambientDimension,variant||row.variant):row.key;
+      if(variant) {
+        nodes.delete(row.key);
+        if(refs.asset===row.key) refs.asset=key;
+      }
+      nodes.add(key);
+      refs.nodes=[...nodes];
+      if(!get(key)) api.publishDefaults(); else refreshPanel(panel);
+      return key;
+    }
+    function refreshSceneChoices(panel) {
+      const {nodes}=panel.computation.refs;
+      const assets=panel.definition.slicingScene?[]:snapshot.assets.filter(a=>['category','functor'].includes(a.kind));
+      const signature=JSON.stringify([nodes,assets.map(a=>[keyOf(a),a.name])]);
+      if(panel.sceneSignature===signature) return;
+      panel.sceneSignature=signature;
+      panel.controls.replaceChildren();
+      panel.controls.classList.add('workspace-object-scene-choices');
+      for(const asset of assets) {
+        const label=element('label','workspace-check workspace-card-option'),check=element('input'),key=keyOf(asset);
+        check.type='checkbox';check.dataset.sceneAsset=key;check.checked=nodes.includes(key);
+        check.onchange=()=>{panel.computation.refs.nodes=check.checked?[...nodes,key]:nodes.filter(k=>k!==key);refreshPanel(panel);};
+        label.append(check,element('span','',asset.plainName||asset.name));panel.controls.append(label);
+      }
+      for(const key of nodes.filter(k=>!get(k))) panel.controls.append(button('Remove missing '+key,()=>{
+        panel.computation.refs.nodes=nodes.filter(k=>k!==key);refreshPanel(panel);
+      }));
     }
     function placeSceneControls(panel, inMenu) {
-      const host = panel.propertyRenderer?.host;
-      // Named slots keep the workspace's real controls and styles inside the native popover.
-      for (const [node, slot] of [[panel.references, 'scene-references'], [panel.controls, 'scene-choices']]) {
-        const parent = inMenu ? host : panel.body;
-        if (node.parentNode === parent) continue;
-        if (inMenu) { node.slot = slot; host.append(node); }
-        else { node.removeAttribute('slot'); panel.body.insertBefore(node, panel.message); }
+      const host=panel.propertyRenderer?.host;
+      const parent=inMenu?host:panel.body;
+      if(panel.references.parentNode!==parent) {
+        if(inMenu) { panel.references.slot='scene-references';host.append(panel.references); }
+        else { panel.references.removeAttribute('slot');panel.body.insertBefore(panel.references,panel.message); }
       }
+      panel.controls.hidden=inMenu;
+      if(inMenu) panel.propertyRenderer.editor.objectIO('choices',sceneRows(panel));
     }
     function ioRenderer(asset) {
       const engine = slicing.isAsset(asset) ? 'slice' : asset.kind === 'strands' ? 'strand' : asset.kind === 'dynkin' ? 'dynkin' : asset.kind === 'matrix' ? 'matrix' : 'category';
@@ -1502,13 +1789,14 @@
       panel.selectors.forEach(({ row, select, spec, definition, read, operandSymbol, addButton }) => {
         const source = definition.geometryView && get(panel.computation.refs.asset);
         const view = definition.geometryView && spec.id === 'frame'
-          ? { ...definition, frameDimension: source?.data.ambientDimension ?? Number(source && slicing.materialize(source, snapshot.assets).data.dimension) }
+          ? { ...definition, frameDimension: source && (slicing.materialize(source,snapshot.assets).data.ambientDimension ?? Number(source.data.dimension)) }
           : definition;
         const value = read();
         updateSelector(select, spec, view, value, operandSymbol);
         const hiddenByRule = !slotActive(spec, panel.computation?.settings)
           || definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
           || definition.id === 'plethysm' && spec.id === 'lambda' && panel.computation.settings.mode !== 'advanced'
+          || definition.slicingScene && spec.id === 'asset' && !!get(panel.computation.refs.frame)
           || !!definition.input && spec.id === 'asset' && !!get(panel.assetKey)
           || (definition.assetView || definition.objectView || definition.id === 'matrix-view') && spec.id !== 'frame' && !!get(value);
         const collapsed = !!addButton && !value && document.activeElement !== select;
@@ -1590,7 +1878,6 @@
               const parent = get(asset.data.lie);
               panel.inputIssues = [...rootObjectIssues(asset, parent), ...(parent ? lieEngineIssues(parent.data, panel.definition.engine) : [])];
               panel.derivedLabel.textContent = parent ? (parent.plainName || parent.name) + ' · ' + parent.data.family + parent.data.rank + (asset.kind === 'strands' && ['A','B','C','D'].includes(parent.data.family) ? ' · ' + (parent.data.family === 'A' ? 'S' + (parent.data.rank + 1) : parent.data.family + parent.data.rank) : '') : 'Choose a Lie type for this object.';
-              if (panel.repairWord) panel.repairWord.hidden = !panel.inputIssues.length || !asset.data.generators.length;
               feedback(panel, panel.inputIssues.join(' '), !!panel.inputIssues.length);
             }
           }
@@ -1629,7 +1916,6 @@
               if(legacy){const renderer=panel.propertyRenderer;renderer.applying=true;try{renderer.editor.restore(legacy.engine===renderer.engine?legacy.snapshot:{ui:legacy.snapshot.ui});}finally{renderer.applying=false;}legacyViews.delete(keyOf(bound));}
             }
             const renderer = panel.propertyRenderer;
-            if(panel.definition.slicingScene) placeSceneControls(panel, true);
             const inputsChanged = computation.signature !== context.signature;
             if (inputsChanged) {
               computation.signature = context.signature;
@@ -1648,6 +1934,7 @@
               if(panel.definition.slicing&&computation.result?.hasResult===false){computation.result=null;computation.status='pending';}
               computeFeedback(panel);
             }
+            if(panel.definition.slicingScene) placeSceneControls(panel, true);
             setRendererVisible(renderer, !panel.closed && !panel.collapsed && !panel.node.hidden, true);
           }
         }
@@ -1710,6 +1997,8 @@
     }
     function open(type, assetKey = '', location = 'side', options = {}) {
       const definition = byType.get(type); if (!definition) throw new Error('Unknown mathematical panel.');
+      // Creating an object must not take away the Modify panel in use.
+      if (options.created && [...panels.values()].some(panel => panel.location === 'side' && sideGroup(panel) === 'input' && !panel.node.classList.contains('is-pinned'))) return;
       if(definition.mosaicOwner==='mosaic-space')assetKey=keyOf(mosaic.propertyAsset(type,get(assetKey),snapshot.assets))||assetKey;
       let refs = JSON.parse(JSON.stringify(options.refs || {}));
       if (!definition.input) {
@@ -1719,7 +2008,10 @@
         else if (!options.id && !definition.slicing && definition.fromKinds?.includes(get(assetKey)?.kind)) refs.lie = get(assetKey).data.lie;
         if (definition.scene && !refs.nodes) refs.nodes = assetKey ? [assetKey] : snapshot.assets.filter(asset => ['category', 'functor'].includes(asset.kind) && !asset.isDefault).map(keyOf);
         if (definition.sheafView && !refs.nodes) refs.nodes = refs.asset ? [refs.asset] : [];
-        if (definition.slicingScene && !refs.nodes) refs.nodes = get(assetKey) && get(assetKey).kind !== 'frame' ? [assetKey] : [];
+        if (definition.slicingScene && !refs.nodes) {
+          const asset=get(assetKey);
+          refs.nodes=asset?.kind==='character'?[assetKey,asset.data.lattice].filter(Boolean):asset&&asset.kind!=='frame'?[assetKey]:[];
+        }
         if (definition.geometryView && get(refs.asset)?.kind === 'frame') refs.frame = refs.asset;
       }
       if(!options.id&&(!options.newInstance||definition.input)){
@@ -1729,6 +2021,7 @@
             const nodes=[...new Set([...(existing.computation.refs.nodes||[]),...(refs.nodes||[])])];
             if(JSON.stringify(nodes)!==JSON.stringify(existing.computation.refs.nodes)){existing.computation.refs.nodes=nodes;refreshPanel(existing);}
           }
+          if (options.beside) move(existing, location);
           if(!options.keepPickerOpen)api.closePicker();return location==='hidden'?existing:reveal(existing,location);
         }
       }
@@ -1847,7 +2140,7 @@
         if(action==='clear') { refs.nodes=[];refs.asset=''; }
         else if(action==='collect') {
           if(!frame)return;
-          refs.nodes=snapshot.assets.filter(asset=>keyOf(asset)!==refs.frame&&slicing.fitsFrame(asset,frame,snapshot.assets)).map(keyOf);
+          refs.nodes=sceneRows(panel).flatMap(group=>group.list.map(row=>row.key)).filter(get);
           if(refs.asset&&refs.asset!==refs.frame&&!refs.nodes.includes(refs.asset))refs.asset='';
         } else return;
         refreshPanel(panel);return;
@@ -1984,11 +2277,35 @@
         .finally(()=>{loadingPlaceEmbeddings=false;});
     }
     function refresh(value = api.snapshot()) {
+      const previous=snapshot;
       snapshot = value;
       refreshNumberFieldLookups();
       refreshSUnitSearches();
       loadPlaceEmbeddings();
       for (const panel of [...panels.values()]) {
+        if(panel.definition.slicingScene) {
+          const refs=panel.computation.refs, source=get(refs.asset), {lattice,ambientDimension}=source?.data||{};
+          const old=source&&previous.assets.find(a=>keyOf(a)===refs.asset)?.data;
+          if(source?.kind==='character') {
+            const lie=characterLie(source.data), oldLie=previous.assets.find(a=>keyOf(a)===old?.lattice)?.data.lie;
+            if(old&&(old.lattice!==lattice||oldLie!==lie||old.ambientDimension!==ambientDimension)) {
+              const nodes=new Set(refs.nodes);
+              if(old.lattice!==lattice&&(nodes.delete(old.lattice)||!old.lattice&&nodes.has(refs.asset))&&lattice) nodes.add(lattice);
+              if(oldLie!==lie||ambientDimension<2) for(const key of [...nodes]) {
+                const helper=get(key), spec=slicing.helpers[helper?.kind];
+                if(!spec||!helper.isDefault||helper.data.lie!==oldLie) continue;
+                nodes.delete(key);
+                if(lie&&ambientDimension>=2) nodes.add(helperKey(helper.kind,lie,ambientDimension,helper.data[spec.field]));
+                snapshot=api.snapshot();
+              }
+              refs.nodes=[...nodes];
+            }
+          }
+          if(old&&old.ambientDimension!==ambientDimension&&get(refs.frame)?.isDefault&&ambientDimension<=8) {
+            refs.frame=keyOf(api.ensureDefault('frame',{data:{ambientDimension:Math.max(2,ambientDimension)}}));
+            snapshot=api.snapshot();
+          }
+        }
         const asset = panel.definition.assetInput && get(panel.assetKey);
         const modify = capabilityFor(asset)?.modify;
         if (panel.definition.assetInput && modify !== panel.definition.id) {

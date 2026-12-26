@@ -67,7 +67,7 @@ async function sceneBrowser(kind, review, test) {
         projection: control('[data-layer-control="visibleProjection"]')?.checked,
         slice: control('[data-layer-control="visibleSlice"]')?.checked,
         depthEffect: control('#show-depth-effect')?.checked,
-        menu: !!control('.workspace-young-display-options-controls')?.matches(':popover-open'),
+        menu: !!control('.workspace-young-display-options')?.open,
         refs: view?.computation.refs, tabs: [...document.querySelectorAll('[data-canvas-tab]')].map(tab => [tab.dataset.canvasTab, tab.dataset.shownIn]) };
     });
     const frame = () => read((guide, next, canvas, depth, menu) => {
@@ -86,7 +86,8 @@ async function sceneBrowser(kind, review, test) {
         pulsing: [button, ...document.querySelectorAll('.workspace-tutorial-ring'), ...p.view()?.propertyRenderer?.editor?.shadow?.querySelectorAll('[data-tutorial-target]') || []].some(el => el.getAnimations().length),
         rings: [...document.querySelectorAll('.workspace-tutorial-ring:not([hidden])')].map(rect),
         bar: rect(bar), hit: button.contains(p.hit(n.left + n.width / 2, n.top + n.height / 2)),
-        areas: [p.find(canvas), p.find(depth)?.parentElement, p.find('.workspace-native-toolbar:has([data-layer-control])'), p.find(menu)].map(clipped).filter(Boolean),
+        areas: [p.find(canvas), p.find(depth)?.parentElement, p.find('.workspace-young-display-options > summary')].map(clipped).filter(Boolean),
+        surface: clipped(p.find('.workspace-display-row')?.parentElement),
         canvas: clipped(p.find(canvas)), holes: [...document.querySelectorAll('#workspace-tutorial-mask rect[fill="black"]')].map(hole => ({
           left: hole.x.baseVal.value, top: hole.y.baseVal.value, right: hole.x.baseVal.value + hole.width.baseVal.value,
           bottom: hole.y.baseVal.value + hole.height.baseVal.value })) };
@@ -98,9 +99,15 @@ async function sceneBrowser(kind, review, test) {
       }, 12000, `step ${step}, done=${done}`);
     }
     const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    // The mask extends over the whole scene. The guide still protects the picture,
+    // the cue and the step's required controls, even if other options scroll behind it.
+    function protectedAreas(f) {
+      const holes = f.holes.filter(h => !f.surface || Object.keys(f.surface).some(k => Math.abs(h[k] - f.surface[k]) > 1));
+      return [...f.rings, ...holes, f.canvas].filter(Boolean);
+    }
     function placement(f) {
       assert(f.hit, 'primary action is reachable');
-      for (const area of f.areas) assert(!overlaps(f.bar, area), 'guide clears the canvas, toolbar, slider and open menu');
+      for (const area of [...f.areas, ...f.rings]) assert(!overlaps(f.bar, area), 'guide clears the canvas, slider, options line and cued control');
       if (f.canvas) assert(f.holes.some(h => h.left <= f.canvas.left + 1 && h.right >= f.canvas.right - 1
         && h.top <= f.canvas.top + 1 && h.bottom >= f.canvas.bottom - 1), 'canvas remains unmasked');
     }
@@ -152,6 +159,61 @@ async function sceneBrowser(kind, review, test) {
       const at = f => ({ x: r.left + 8 + (r.width - 16) * f, y: r.top + r.height / 2 });
       await drag(at(value), at(fraction));
     }
+    // Hit-test inside the shadow root as well as against the guide's SVG mask.
+    async function displayBlock(detours = false) {
+      const summary = '.workspace-young-display-options > summary';
+      async function toggle(open) {
+        if ((await state()).menu !== open) await click(summary, true);
+        await waitFor(async () => (await state()).menu === open, 3000, 'Display options ' + open);
+      }
+      const initial = await state();
+      const scroll = await read(() => scrollY);
+      for (const open of [false, true]) {
+        await toggle(open);
+        await point('#reset-screen', 0.5, 0.5, true);
+        const samples = await read(() => {
+          const p = sceneProbe, row = p.find('.workspace-display-row'), shell = row.parentElement;
+          const reset = p.find('#reset-screen'), r = reset.getBoundingClientRect();
+          const c = p.find('#slice-viewport').getBoundingClientRect(), b = row.getBoundingClientRect();
+          return [[r.left + r.width / 2, r.top + r.height / 2], [b.left + b.width / 2, r.top + r.height / 2],
+            [c.left + c.width / 2, (c.bottom + b.top) / 2]].map(([x,y], i) =>
+            ({ x, y, hit: p.contains(i ? shell : reset, p.hit(x, y)) }));
+        });
+        const f = await frame();
+        assert(f.holes.some(h => samples.every(p => p.hit && p.x >= h.left && p.x <= h.right && p.y >= h.top && p.y <= h.bottom)),
+          'one lit block at Reset, row and gap, step ' + f.step + ', open=' + open + ' ' + JSON.stringify(samples));
+        await click('#reset-screen');
+        assert.equal((await state()).zoom, 1);
+        await toggle(true);
+        if (!open && detours) {
+          await click('[data-scene-action="clear"]', true);
+          const label = { character: 'χ', polytope: 'P', tropical: 'T' }[kind];
+          await waitFor(async () => (await frame()).text === 'Press Collect to bring ' + label + ' back.', 3000, 'Collect cue');
+          assert.deepEqual((await state()).refs.nodes, []);
+          await click('[data-scene-action="collect"]', true);
+          assert((await state()).refs.nodes.includes(initial.key));
+          if (kind !== 'character') {
+            for (const selector of [projection, slice, '[data-frame-control="labels"]', '#show-depth-effect']) {
+              const checked = () => read(s => sceneProbe.find(s).checked, selector);
+              const before = await checked();
+              await click(selector, true);
+              assert.equal(await checked(), !before, selector);
+              await click(selector, true);
+            }
+          }
+        }
+        // Put the zoom away from its default before the next real Reset click.
+        await point(zoom, 0.5, 0.5, true);
+        await range(zoom, 0.85);
+        assert.notEqual((await state()).zoom, 1);
+        await toggle(!open);
+        await click('#reset-screen', true);
+        assert.equal((await state()).zoom, 1, 'Reset view works ' + (!open ? 'open' : 'closed'));
+      }
+      await toggle(initial.menu);
+      await read(y => scrollTo(0, y), scroll);
+      await delay(250);
+    }
     async function screenshot(name, clip) {
       fs.mkdirSync(review, { recursive: true });
       const { data } = await client.send('Page.captureScreenshot', { format: 'png', clip });
@@ -162,7 +224,7 @@ async function sceneBrowser(kind, review, test) {
       await client.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: finger });
       await client.send('Emulation.setTouchEmulationEnabled', { enabled: finger, maxTouchPoints: 5 });
     }
-    await test({ client, read, viewport, navigate, state, frame, expect, placement, point, press, click, key, drag, range, screenshot });
+    await test({ client, read, viewport, navigate, state, frame, expect, placement, protectedAreas, point, press, click, key, drag, range, screenshot, displayBlock });
     assert.deepEqual(errors, []);
   } finally {
     if (session) { session.client.close(); await stopBrowser(session.browser, session.profile); }

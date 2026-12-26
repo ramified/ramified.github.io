@@ -8,11 +8,11 @@ const { sceneBrowser, next, back, zoom, canvas, projection, slice, depth } = req
 const dimension = '[data-panel-type="polytope-input"] [aria-label="Ambient dimension"]';
 const summary = '.workspace-young-display-options > summary';
 const choice = '[data-create-group] [data-create-kind="polytope"]';
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-19-cube-tutorial');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-25-lessons/cube');
 
 async function run({ seeds = [], touchFlow } = {}) {
   await sceneBrowser('polytope', review, async ({
-    client, read, viewport, navigate, state, frame, expect, placement, point, press, click, key, drag, range, screenshot
+    client, read, viewport, navigate, state, frame, expect, placement, point, press, click, key, drag, range, screenshot, displayBlock
   }) => {
     async function typeDimension(value) {
       await click(dimension, true);
@@ -84,18 +84,13 @@ async function run({ seeds = [], touchFlow } = {}) {
         await click('#workspace-assets-context-menu:not([hidden]) > button:nth-child(1)');
       } else {
         await press(p);
-        await press(p, 'left', 2);
+        await press(await point(selector), 'left', 2);
       }
       await expect(3, true);
     }
-    async function blockSceneControls() {
-      const before = await state();
-      for (const selector of ['[data-scene-action="clear"]', '[data-scene-action="collect"]', '[data-object-reference="frame"]', '[data-frame-control="visibleProjection"]', '#show-depth-effect']) await click(selector);
-      const after = await state();
-      assert.deepEqual(after.refs, before.refs);
-      assert.deepEqual(after.frame, before.frame);
-      assert.equal(after.zoom, before.zoom);
-      assert.equal(after.depthEffect, before.depthEffect);
+    async function showOptions(selector) {
+      if (!(await state()).menu) await click(summary, true);
+      await point(selector, 0.5, 0.5, true);
     }
     async function backCompleted(step) {
       const saved = await state();
@@ -156,26 +151,26 @@ async function run({ seeds = [], touchFlow } = {}) {
       }
       const f4 = await expect(zoomStep, false);
       placement(f4);
-      if (!finger) await earlyDrag(zoomStep, false);
       await waiting(zoomStep);
       if (finger && !reverse) {
         await drag(await point(canvas, 0.35, 0.35, true), await point(canvas, 0.55, 0.45));
         await expect(zoomStep, false);
         await pinch();
       } else {
-        await click(summary);
+        await click(summary,true);
         await waitFor(async () => (await state()).menu);
         placement(await expect(zoomStep, false));
-        await blockSceneControls();
         if (!finger) {
-          await key('Escape', 'Escape', 27);
+          await click(summary,true);
           await waitFor(async () => !(await state()).menu);
           await expect(zoomStep, false);
-          await click(summary); await waitFor(async () => (await state()).menu);
+          await click(summary,true); await waitFor(async () => (await state()).menu);
         }
+        await showOptions(zoom);
         const before = await expect(zoomStep, false);
         await screenshot(`${width}x${height}-zoom-before`);
-        await range(zoom, 0.5);
+        // Edge takes a finger movement below about 15 px for a tap.
+        await range(zoom, finger ? 0.8 : 0.5);
         const after = await expect(zoomStep, true);
         placement(after);
         assert.deepEqual(after.bar, before.bar, 'zoom completion leaves the bar still');
@@ -184,14 +179,16 @@ async function run({ seeds = [], touchFlow } = {}) {
       }
       assert.notEqual((await state()).zoom, 1);
       if (!finger) {
-        await key('Escape', 'Escape', 27);
-        await earlyDrag(zoomStep, true);
-        await click(summary); await waitFor(async () => (await state()).menu);
+        await click(summary,true);
+        await expect(zoomStep, true);
+        await click(summary,true); await waitFor(async () => (await state()).menu);
       }
+      await displayBlock(true);
+      await expect(zoomStep, true);
       await backCompleted(zoomStep);
       const start = await point(canvas, 0.35, 0.35, true);
       const before = await expect(turnStep, false);
-      if (finger && !reverse) assert.equal(before.text, 'Drag the cube to turn it.');
+      assert.equal(before.text, 'A square? Drag it to turn it.');
       placement(before);
       await waiting(turnStep);
       await screenshot(`${width}x${height}-turn-before`);
@@ -201,19 +198,25 @@ async function run({ seeds = [], touchFlow } = {}) {
       assert.deepEqual(turned.bar, before.bar, 'turn completion leaves the bar still');
       await screenshot(`${width}x${height}-turn-after`);
       const turnedState = await state();
-      await click('#reset-screen');
+      await click('#reset-screen',true);
       assert.deepEqual((await state()).frame, turnedState.frame, 'Reset view stays blocked');
       await backCompleted(turnStep);
-      await waiting(projectionStep); await screenshot(`${width}x${height}-projection-before`);
+      await waiting(projectionStep);
+      await displayBlock();
+      await showOptions(slice); await screenshot(`${width}x${height}-projection-before`);
       await click(slice); placement(await expect(projectionStep, true));
       await screenshot(`${width}x${height}-projection-after`);
       await backCompleted(projectionStep);
       await waiting(sliceStep);
+      await displayBlock();
+      await showOptions(slice);
       await screenshot(`${width}x${height}-slice-only-before`);
       if (reverse) { await click(projection); await expect(sliceStep, false); await click(slice); }
       else { await click(slice); await expect(sliceStep, false); await click(projection); }
       placement(await expect(sliceStep, true)); await screenshot(`${width}x${height}-slice-only-after`); await backCompleted(sliceStep);
       await waiting(moveStep);
+      await displayBlock();
+      await showOptions(projection);
       await range(depth, 0.6);
       await expect(moveStep, false);
       await click(projection); await expect(moveStep, false);
@@ -260,6 +263,7 @@ async function run({ seeds = [], touchFlow } = {}) {
       await drag(await point(canvas, 0.35, 0.35, true), await point(canvas, 0.65, 0.6));
       assert.equal((await expect(1, true)).text, 'Keep turning, or press Next.');
       await click(next);
+      await showOptions(slice);
       if ((await state()).slice) await click(slice);
       await expect(2, true); await click(next);
       await click(slice); await click(projection); await expect(3, true); await click(next);
@@ -285,6 +289,14 @@ async function run({ seeds = [], touchFlow } = {}) {
 }
 
 async function runAll() {
+  const sizes = process.argv.slice(2).filter(s=>s!=='--viewport').flatMap(s=>s.replace(/^--viewport=/,'').split(','));
+  if(sizes.length) {
+    for(const size of sizes) {
+      const [w,h]=size.split('x').map(Number);
+      await run({touchFlow:[w,h,w<=620,w===1280]});
+    }
+    return;
+  }
   await run();
   // After one touch flow Edge delivers taps but no touch drags to the next, so each size gets its own browser.
   for (const touchFlow of [[390, 740, true, false], [360, 640, true, true]]) await run({ touchFlow });

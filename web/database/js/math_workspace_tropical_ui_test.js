@@ -41,8 +41,8 @@ async function run() {
       window.editor=()=>view.propertyRenderer.editor;
       window.scene=selector=>editor().shadow.querySelector(selector);
       window.canvas=()=>scene('#slice-viewport');
-      window.layer=name=>scene('[data-layer-control="'+name+'"]');
-      window.outline=()=>scene('#show-surface-outline');
+      window.layer=name=>scene('[data-scene-asset="'+target+'"][data-layer-control="'+name+'"]');
+      window.outline=()=>scene('.workspace-scene-choice-row:has([data-scene-asset="'+target+'"]) [data-layer-control="showSurfaceOutline"]');
       window.hint=()=>scene('.slice-stage-wrap .slice-card-note[role="status"]').textContent;
       window.picks=()=>editor().objectIO('geometry').picks.filter(p=>p.objectId===target);
       window.input=selector=>modify.activeRenderer.editor.inspectorShadow.querySelector(selector);
@@ -82,15 +82,17 @@ async function run() {
     assert.deepEqual(await flags(),[true,true,false,false]);
     assert.equal(await read(()=>picks().length),1,'only the origin is a vertex');
 
-    // Display options: what to show, in two labelled rows, or nothing when there is no choice.
     const menu=async()=>{await read(()=>scene('.workspace-young-display-options > summary').click());await settle();};
-    const choices=()=>read(()=>view.controls.checkVisibility()&&Array.from(view.controls.querySelectorAll('.workspace-scene-choice-row'),row=>[row.getAttribute('aria-label'),...Array.from(row.querySelectorAll('[data-scene-asset]'),c=>c.dataset.sceneAsset.split(':')[0])]));
+    const choices=()=>read(()=>Array.from(scene('.workspace-scene-rows').children,group=>[group.ariaLabel,
+      ...Array.from(group.querySelectorAll('.workspace-scene-choice-row'),row=>row.querySelector('input').dataset.sceneAsset.split(':')[0])]));
     await menu();
-    assert.equal(await choices(),false,'a single shown object leaves nothing to choose');
+    assert.deepEqual(await choices(),[['Objects','tropical']],'one row even for a single object');
     await read(()=>scene('[data-scene-action="clear"]').click());await settle();
     assert.deepEqual(await choices(),[['Objects','tropical']],'a cleared object can be ticked again');
-    await read(()=>{const check=view.controls.querySelector('[data-scene-asset]');check.focus();check.click();});await settle();
-    assert(await read(()=>document.activeElement===view.controls.querySelector('[data-scene-asset]')&&view.controls.checkVisibility()),'ticking keeps the focused checkbox');
+    await read(()=>{const check=layer('visibleProjection');check.focus();check.click();});await settle();
+    assert(await read(()=>editor().shadow.activeElement===layer('visibleProjection')),'ticking keeps the focused checkbox');
+    assert.deepEqual(await flags(),[true,false,false,false],'only the selected picture is added');
+    await toggle('visibleSlice');
     await ready();
     await read(()=>{window.extras=[api.createObjectAsset('point',{data:{ambientDimension:3}}),api.createObjectAsset('frame',{data:{ambientDimension:3}})];});await settle();
     assert.deepEqual(await choices(),[['Objects','tropical','point'],['Other frames','frame']]);
@@ -201,9 +203,9 @@ async function run() {
     await ready();
     assert.equal(await read(()=>hint()),'T₂ has no edges to project.','the hint shows the plain name');
     await read(()=>openScene('point',3));await ready();
-    assert(await read(()=>outline().parentElement.hidden),'no outline control without tropical objects');
+    assert(await read(()=>!outline()),'no outline control without tropical objects');
     await read(()=>openScene('tropical',2));await ready();
-    assert(await read(()=>outline().parentElement.hidden),'no outline control in two dimensions');
+    assert(await read(()=>!outline()),'no outline control in two dimensions');
     await read(()=>{
       window.target=key(api.createObjectAsset('tropical',{data:{ambientDimension:4}}));
       window.modify=panels.open('tropical-input',target,'side');

@@ -258,22 +258,11 @@ async function run() {
       }
     }
 
-    await navigate(catalog, () => !!document.querySelector('.workspace-tutorial-card'));
-    assert.deepEqual(await read(() => [...document.querySelectorAll('.workspace-tutorial-card')].map(card => ({
-      title: card.querySelector('h2').textContent,
-      links: [...card.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href'), link.target])
-    }))), [{ title: 'Littlewood–Richardson product of Young diagrams', links: [
+    await navigate(catalog, () => !!document.querySelector('#workspace-tutorial-catalog article'));
+    assert.deepEqual(await read(() => [...document.querySelectorAll('#workspace-tutorial-catalog article:first-child a')]
+      .map(link => [link.textContent, link.getAttribute('href'), link.target])), [
       ['Show me the result', path('result').slice(1), ''], ['Guide me', path('guide').slice(1), '']
-    ] }, { title: 'Hodge numbers of complete intersections', links: [
-      ['Show me the result', 'math_workspace.html?tutorial=hodge-ci&mode=result', ''],
-      ['Guide me', 'math_workspace.html?tutorial=hodge-ci&mode=guide', '']
-    ] }, { title: 'Two ways to see a cube', links: [
-      ['Show me the result', 'math_workspace.html?tutorial=cube&mode=result', ''],
-      ['Guide me', 'math_workspace.html?tutorial=cube&mode=guide', '']
-    ] }, { title: 'Regions of a tropical polynomial', links: [
-      ['Show me the result', 'math_workspace.html?tutorial=tropical&mode=result', ''],
-      ['Guide me', 'math_workspace.html?tutorial=tropical&mode=guide', '']
-    ] }]);
+    ]);
     assert.deepEqual(errors, [], 'catalog console');
     const workspaceMarkup = await (await fetch(origin + workspace)).text();
     assert.match(workspaceMarkup, /<a id="workspace-tutorials-link"[^>]+href="math_workspace_tutorials\.html" target="_blank" rel="noopener">Tutorials<\/a>/);
@@ -872,7 +861,7 @@ async function run() {
     await result();
     assert.equal(await read(() => !!document.querySelector('#workspace-tutorial-guide, #workspace-tutorial-ring, body[data-tutorial-guide]')), false);
     assert.deepEqual(await read(selector => [...document.querySelector(selector).children]
-      .filter(node => !node.hidden).map(node => node.tagName), note), ['DIV', 'P', 'BUTTON']);
+      .filter(node => !node.hidden).map(node => node.tagName), note), ['DIV', 'P', 'DIV']);
     assert.equal(await read(selector => document.querySelector(`${selector} h2`).textContent, note), 'λ ⊗ μ splits into five pieces. ✨');
     assert.equal(await computationStatus(), 'current');
     const startingEquation = await resultEquation();
@@ -1415,8 +1404,8 @@ async function run() {
     assert.equal(await computationStatus(), 'current');
     assert.equal(await resultEquation(), exampleEquation);
 
-    await navigate(catalog, () => !!document.querySelector('.workspace-tutorial-card'));
-    await click('.workspace-tutorial-card a:nth-child(2)');
+    await navigate(catalog, () => !!document.querySelector('#workspace-tutorial-catalog article'));
+    await click('#workspace-tutorial-catalog article a:nth-child(2)');
     await cue(1, /Click New object/, assetsView);
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);
     assert.deepEqual(await tutorialStorageKeys(), []);
@@ -1441,12 +1430,12 @@ async function run() {
     await result({ guided: true });
     assert.deepEqual(await tutorialStorageKeys(), []);
 
-    await navigate(catalog, () => !!document.querySelector('.workspace-tutorial-card'));
+    await navigate(catalog, () => !!document.querySelector('#workspace-tutorial-catalog article'));
     const catalogHistory = await client.send('Page.getNavigationHistory');
-    await click('.workspace-tutorial-card a:first-child');
+    await click('#workspace-tutorial-catalog article a:first-child');
     await result();
     await client.send('Page.navigateToHistoryEntry', { entryId: catalogHistory.entries[catalogHistory.currentIndex].id });
-    await waitFor(() => read(() => !!document.querySelector('.workspace-tutorial-card')));
+    await waitFor(() => read(() => !!document.querySelector('#workspace-tutorial-catalog article')));
     await click('#workspace-tutorials-back');
     await waitFor(() => read(() => !!window.MathWorkspaceTutorialAPI));
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);

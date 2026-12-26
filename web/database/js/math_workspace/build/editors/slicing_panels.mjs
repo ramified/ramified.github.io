@@ -1,7 +1,7 @@
 import {chrome} from './linear_category_panels.mjs';
-import {displayOptionsPopover} from './object_panels.mjs';
+import {displayOptions} from './object_panels.mjs';
 
-export const slicingObjectPanel = chrome + displayOptionsPopover + String.raw`
+export const slicingObjectPanel = chrome + displayOptions + String.raw`
 const __sliceModel = () => window.MathWorkspaceSlicing;
 const __copySlice = value => JSON.parse(JSON.stringify(value));
 let __sliceSnapshot = {assets:[]}, __sliceRef = null, __sliceBinding = {}, __sliceFrame = null, __sliceTarget = null;
@@ -38,6 +38,36 @@ function __sceneRotate(start,dx,dy,size) {
   __publishSceneFrame();
 }
 function __bindSceneGestures(canvas) {
+  function editWeight(event,subtract=false) {
+    const {x,y}=canvasPointFromEvent(event);
+    let hit, distance=13*(window.devicePixelRatio||1);
+    for(const o of __sceneObjects()) if(o.visibleProjection||o.visibleSlice) for(const entry of o.layer?.entries||[]) {
+      if(!entry.value&&(!o.layer.lattice.visibleProjection||o.layer.lattice.data.showLatticePoints===false)) continue;
+      const d=Math.hypot(entry.x-x,entry.y-y);
+      if(d>distance||d===distance&&!hit) continue;
+      const input=options.characterInput(o.id);
+      if(d<distance||input&&(!hit.input||input.formulaEdit&&!hit.input.formulaEdit)) { hit={o,entry,input}; distance=d; }
+    }
+    canvas.focus({preventScroll:true});
+    if(!hit) return false;
+    const {o,entry,input}=hit, {dynkinType,dynkinRank}=o.layer.lattice.data;
+    if(o.style.count&&o.data.tree) { o.style.asked=entry.weight; draw(); return true; }
+    let weight=entry.weight;
+    const pick=module=>weight=module==='V'
+      ?dominantDynkinRepresentative(dynkinCartanMatrix(dynkinType,dynkinRank),entry.weight):entry.weight;
+    const note=options.pickWeight(o.id,input,pick,subtract,event.pointerType==='mouse');
+    const orbit=String(weight)!==String(entry.weight);
+    const text=note || (orbit?'('+entry.weight.join(', ')+') lies in the orbit of ('+weight.join(', ')+').':'');
+    state.characterNote=text && {id:o.id,type:dynkinType+dynkinRank,formula:!input,text};
+    draw(); return true;
+  }
+  canvas.tabIndex=-1;
+  canvas.addEventListener('keydown',e=>{
+    options.onCharacterUndo(e,__sceneObjects().map(o=>o.id));
+    if(e.defaultPrevented&&e.key==='z') { state.characterNote=null; draw(); }
+  });
+  canvas.addEventListener('contextmenu',e=>{if(e.pointerType==='mouse'&&e.button===2&&editWeight(e,true)) e.preventDefault();});
+  canvas.addEventListener('touchstart',e=>{if(e.touches.length>1)e.preventDefault();},{passive:false});
   const pointers=new Map();
   let start=null,rotation=null,dragged=false,multi=false,queued=null,frame=null,suppress=false;
   const distance=()=>{const [a,b]=pointers.values();return Math.hypot(a.x-b.x,a.y-b.y);};
@@ -100,7 +130,7 @@ function __bindSceneGestures(canvas) {
     pointers.delete(event.pointerId);
     if(canvas.hasPointerCapture(event.pointerId))canvas.releasePointerCapture(event.pointerId);
     if(!pointers.size)end();
-    if(tap)handleCanvasClick(event);
+    if(tap&&!editWeight(event))handleCanvasClick(event);
     if(event.pointerType==='mouse')handleCanvasPointerMove(event);
   });
   const cancel=event=>{if(pointers.has(event.pointerId))end();};
@@ -230,7 +260,8 @@ rebuildObjectParams=function() {
     input.addEventListener('change',()=>{object.data[key]=options?input.value:input.checked;renderAll();});row.append(input);host.append(row);
   };
   const type=objectTypeKey(object);
-  if(type==='lattice') {control('Lattice points','showLatticePoints');buildLatticeBoundControls(host,object);}
+  if(type==='lattice') control('Lattice points','showLatticePoints');
+  if(type==='lattice'||type==='character') buildLatticeBoundControls(host,object);
   if(type==='tropical-polynomial') {control('Tropical districts','showDistricts');control('District label density','tropicalDistrictLabelDensity',['all','active']);}
   if(type==='weyl-chambers') {control('Weyl chambers','showChambers');control('Weyl labels','weylLabelMode',['permutation','word','length','kl','kl-v1']);control('Weyl label density','weylLabelDensity',['all','active']);}
 };
@@ -267,7 +298,10 @@ function __sliceNative(asset,all) {
     if(d.lie) { const lie=get(d.lie); if(!lie) throw new Error('Missing Lie type.'); Object.assign(data,{dynkinSourceId:d.lie,dynkinType:lie.data.family.charAt(0),dynkinRank:lie.data.rank}); }
     if(asset.kind==='lattice') {
       if(d.basisMode==='matrix-object') data.matrixSourceId=d.matrix;
-      if(d.basisMode==='dynkin') data.basisRows=latticeBasisRowsFromDynkin(data,n);
+      if(d.basisMode==='dynkin') {
+        data.basisRows=latticeBasisRowsFromDynkin(data,data.dynkinRank);
+        if(d.dynkinLatticeKind==='weight') data.latticeBoundRadius=4;
+      }
       if(d.basisMode==='lmfdb-field') {
         const {cached}=model.numberFieldLatticeSource(asset,all);
         if(!cached) return null;
@@ -287,10 +321,14 @@ function __sliceNative(asset,all) {
   }
   const type=data.objectType,defaults=OBJECT_TYPES.find(t=>t.key===type)||OBJECT_TYPES[3];
   const layer=__sliceLayers.get(key)||{};
+  if(layer.style?.asked) {
+    const value=d=>JSON.stringify([d?.tree,d?.terms]);
+    if(value(data)!==value(state.objects.find(o=>o.id===key)?.data)) layer.style.asked=null;
+  }
   Object.assign(data,__sliceInputModes.get(key)||{});
   // Enumeration extent and label rendering belong to this view.
   if(layer.data) Object.assign(data,layer.data);
-  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection??!isProjectionlessSourceType(type),visibleSlice:layer.visibleSlice??supportsExact2DSliceType(type),labels:!!layer.labels,style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
+  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection??!isProjectionlessSourceType(type),visibleSlice:layer.visibleSlice??EXACT_SLICE_TYPES.has(type),labels:layer.labels??hasDynkinBasis(data),style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
 }
 function __rememberSliceViews() {
   for(const object of state.objects) {
@@ -333,6 +371,122 @@ function __slicePinTabs() {
   else if(op==='fan-divisors') setToricFanTab('divisors');
   if(__panelCard) __panelCard.hidden=false;
 }
+function __segments(parent,key,values,change) {
+  const choices=document.createElement('span');choices.className='slice-segmented';
+  for(const [value,text] of Object.entries(values)) {
+    const b=document.createElement('button');b.type='button';b.className='slice-segment';
+    b.dataset.choice=key;b.value=value;b.textContent=text;b.onclick=()=>change(value);choices.append(b);
+  }
+  parent.append(choices);
+  return value=>{for(const b of choices.children){
+    const active=b.value===(value||choices.firstChild.value);
+    b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));
+  }};
+}
+function __rowSettings(o,row) {
+  const labels=['labels','Labels',o], helper=row.lie&&__sliceModel().helpers[row.kind];
+  const variant=helper?.field&&[helper.field,'',o.data,helper.variants];
+  const table={
+    character:[['weightMode','',o.style,{numbers:'Numbers',dots:'Dots'}],o.data.tree&&['count','Count',o.style]],
+    lattice:[variant,hasDynkinBasis(o.data)&&['labels',o.data.dynkinLatticeKind==='root'?'α':'ω',o],['pointSize','Size',o.style,'range']],
+    roots:[variant],
+    weyl:[['wallsThrough','through',o.style,{'0':'0','−ρ':'−ρ'}],
+      ['weylLabelMode','Labels',o.data,[['word','word'],['permutation','permutation'],['length','length'],['kl','KL'],['kl-v1','KL(v=1)']]],
+      ['weylLabelDensity','',o.data,{active:'On click',all:'All'}]],
+    tropical:[labels,state.ambientDim>=3&&['showSurfaceOutline','Surface outline',state.viewport]]
+  };
+  return (table[row.kind]||[objectLabelsEnabled(o)&&labels]).filter(Boolean);
+}
+function __sceneChoices(groups) {
+  const ui=__sliceSceneUI, multi=state.ambientDim>=3;
+  const signature=JSON.stringify([multi,groups]);
+  if(signature===ui.signature) return;
+  const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
+  const focus=ui.rows.getRootNode().activeElement, restore=ui.rows.contains(focus)&&focus.ariaLabel;
+  ui.signature=signature;ui.rows.replaceChildren();ui.rows.classList.toggle('multi',multi);ui.updates=[];
+  for(const {title,list} of groups) {
+    const group=node('div');group.setAttribute('role','group');group.ariaLabel=title;
+    const heading=node('div','','workspace-scene-control-group');
+    if(multi) heading.append(node('span','Proj.','input-label'),node('span','Slice','input-label'));
+    heading.append(node('span',title,'input-label'));
+    if(!ui.rows.childElementCount) heading.append(ui.actions);
+    group.append(heading);ui.rows.append(group);
+    for(const row of list) {
+      const line=node('div','','workspace-scene-choice-row'),settings=node('div','','workspace-scene-control-group');
+      const type=row.kind==='polytope'?row.type:__sliceModel().nativeTypes[row.kind];
+      const projection=!isProjectionlessSourceType(type),slice=supportsExact2DSliceType(type);
+      const current=()=>state.objects.find(o=>!o.__dependency&&o.id===row.key);
+      const attach=variant=>{const id=options.onSceneAttach(row,variant);return state.objects.find(o=>o.id===id);};
+      const boxes=[];
+      for(const [key,text,available] of multi?[['visibleProjection','Projection',projection],['visibleSlice','2D slice',slice]]:[['visible','',true]]) {
+        const label=node('label');line.append(label);
+        if(!available) continue;
+        const check=node('input');check.type='checkbox';check.dataset.sceneAsset=row.key;check.dataset.layerControl=key;
+        if(row.lie) check.dataset.helperLie=row.lie;
+        check.ariaLabel=row.name+(text?': '+text:'');label.append(check);boxes.push(check);
+        check.onchange=()=>{
+          const on=check.checked, previous=current(), o=previous||attach();
+          if(!o)return;
+          if(!previous||!multi) {o.visibleProjection=!multi&&on&&projection;o.visibleSlice=!multi&&on&&EXACT_SLICE_TYPES.has(type);}
+          if(multi)o[key]=on;
+          renderAll();
+        };
+      }
+      const name=node('span',row.name);if(!multi)name.onclick=()=>boxes[0].click();
+      line.append(name,settings);group.append(line);
+      let bound,updates;
+      ui.updates.push(()=>{
+        const o=current(),shown=!!(o?.visibleProjection||o?.visibleSlice);
+        for(const box of boxes) box.checked=multi?!!o?.[box.dataset.layerControl]:shown;
+        settings.hidden=!shown;
+        if(!shown)return;
+        if(bound!==o.data) {
+          bound=o.data;settings.replaceChildren();updates=[];
+          for(const [key,text,model,values] of __rowSettings(o,row)) {
+            const label=node('label');settings.append(label);
+            if(Array.isArray(values)) {
+              const select=node('select');select.ariaLabel=row.name+': '+text;
+              for(const [value,name] of values) select.append(new Option(name,value));
+              label.append(text,select);select.onchange=()=>{model[key]=select.value;renderAll();};
+              updates.push(()=>select.value=model[key]);
+            } else if(values && values!=='range') {
+              if(text)label.append(text);
+              label.htmlFor='-'; // Otherwise the first button answers for the whole label.
+              const update=__segments(label,key,values,value=>{
+                if(values===__sliceModel().helpers[row.kind]?.variants) {
+                  if(value===model[key])return;
+                  const next=attach(value);
+                  next.visibleProjection=o.visibleProjection;
+                  next.visibleSlice=o.visibleSlice;
+                  next.style.pointSize=o.style.pointSize;
+                } else model[key]=value;
+                renderAll();
+              });updates.push(()=>{
+                update(model[key]);
+                // With KL labels a click chooses x, and every chamber shows its polynomial.
+                label.hidden=key==='weylLabelDensity'&&isWeylKlLabelMode(model.weylLabelMode);
+              });
+            } else {
+              const input=node('input');input.ariaLabel=key==='pointSize'?'Point size':row.name+': '+text;
+              if(values==='range') {
+                Object.assign(input,{type:'range',min:1,max:10,step:0.5});
+                label.append(text,input);input.oninput=()=>{model[key]=Number(input.value);renderAll();};
+                updates.push(()=>input.value=model[key]);
+              } else {
+                input.type='checkbox';input.dataset.layerControl=key;label.append(input,text);
+                input.onchange=()=>{model[key]=input.checked;renderAll();};
+                updates.push(()=>input.checked=!!model[key]);
+              }
+            }
+          }
+        }
+        updates.forEach(update=>update());
+      });
+    }
+  }
+  ui.updates.forEach(update=>update());
+  if(restore) [...ui.rows.querySelectorAll('input')].find(i=>i.ariaLabel===restore)?.focus({preventScroll:true});
+}
 renderAll = function() {
   if(!__panelConfig.mode||__panelConfig.mode==='kernel') return __originalSliceRender();
   if(__sliceRendering) return;
@@ -340,12 +494,13 @@ renderAll = function() {
   try {
     __originalSliceRender(); __slicePinTabs();
     const visible=__sceneObjects();
-    for(const control of document.querySelectorAll('[data-layer-control]')){const count=visible.filter(object=>!!object[control.dataset.layerControl]).length;control.checked=visible.length>0&&count===visible.length;control.indeterminate=count>0&&count<visible.length;control.disabled=!visible.length;}
     if(__sliceSceneUI) {
+      const {pointLabel,bound}=__sliceSceneUI, shown=visible.filter(o=>o.visibleProjection||o.visibleSlice);
+      const points=shown.find(o=>o.data.latticeBoundRadius!=null);
+      pointLabel.hidden=!points; if(points) bound.value=points.data.latticeBoundRadius;
+      __sliceSceneUI.updates.forEach(update=>update());
       __sliceSceneUI.depthEffect.checked=state.viewport.showDepthEffect!==false;
       __sliceSceneUI.depthEffectLabel.hidden=state.ambientDim<3;
-      __sliceSceneUI.surfaceOutline.checked=!!state.viewport.showSurfaceOutline;
-      __sliceSceneUI.surfaceOutlineLabel.hidden=state.ambientDim<3||!visible.some(o=>objectTypeKey(o)==='tropical-polynomial');
       const object=state.objects.find(object=>object.id===__key(__sliceFrame));
       for(const control of __sliceSceneUI.frameControls) {control.checked=!!object?.[control.dataset.frameControl];control.disabled=!object;}
       __sliceSceneUI.clear.disabled=!visible.length;
@@ -353,6 +508,8 @@ renderAll = function() {
       __syncSceneDepth();
       const canvas=$('slice-viewport');
       if(!__sceneDrag&&['default','grab',''].includes(canvas.style.cursor))canvas.style.cursor=__sceneCanRotate()?'grab':'default';
+      // A flat picture cannot turn, so one finger scrolls the page over it. Two fingers still zoom.
+      canvas.style.touchAction=__sceneCanRotate()?'none':'pan-x pan-y';
     }
     if(__panelConfig.operation==='lattice-character') __renderBoundCharacter();
   } finally { __sliceRendering=false; }
@@ -411,18 +568,28 @@ function __sliceApply(snapshot,ref,binding={}) {
       if(__panelConfig.mode==='scene'&&frame) selected.add(__key(frame));
       if(__panelConfig.operation==='lattice-character'&&refs.variety) selected.add(refs.variety);
       const old=new Map(state.objects.map(o=>[o.id,o]));
+      const bound=state.objects.find(o=>!o.__dependency&&o.data.latticeBoundRadius!=null)?.data.latticeBoundRadius;
       state.objects=all.filter(a=>{if(!(model.isAsset(a)||['matrix','lie'].includes(a.kind)))return false;try{const d=model.materialize(a,all).data;return (d.ambientDimension??d.rows??d.rank??Number(d.dimension))===n;}catch(_){return false;}}).flatMap(a=>{
         if(model.inputIssues(a,all).length) return [];
         let object;
-        if(unchangedTarget&&!['frame','voronoi'].includes(a.kind)&&__key(a)===__key(target)&&old.has(__key(a))) object=old.get(__key(a)); else object=__sliceNative(a,all);
+        if(__panelConfig.mode!=='scene'&&unchangedTarget&&!['frame','voronoi'].includes(a.kind)&&__key(a)===__key(target)&&old.has(__key(a))) object=old.get(__key(a)); else object=__sliceNative(a,all);
         if(!object) return [];
-        if(__panelConfig.mode==='scene'&&__key(a)===__key(frame)) {
-          const layer=__sliceLayers.get(object.id);
-          object.visibleProjection=layer?.visibleProjection??true;object.visibleSlice=false;
-        }
         object.__dependency=!selected.has(object.id); if(object.__dependency){object.visibleProjection=false;object.visibleSlice=false;}
         return [object];
       });
+      // Reusing the same W does not make its old chamber a word in the new group.
+      for(const id of new Set([state.weylKlTargetChamber?.objectId,state.activeWeylChamber?.objectId])) {
+        if(!id) continue;
+        const before=old.get(id)?.data,after=state.objects.find(o=>o.id===id&&!o.__dependency)?.data;
+        if(changedDimension||!after||before?.dynkinType!==after.dynkinType||before?.dynkinSourceId!==after.dynkinSourceId) clearWeylInteraction(id);
+      }
+      if(__panelConfig.mode==='scene'&&frame) {
+        const object=state.objects.find(o=>o.id===__key(frame)), objects=__sceneObjects();
+        if(object) object.visibleProjection=__sliceLayers.get(object.id)?.visibleProjection??(!objects.length||objects.some(o=>!['character','weyl-chambers'].includes(objectTypeKey(o))&&!hasDynkinBasis(o.data)));
+        // Among chambers alone, the axes look like more walls.
+        if(!__sliceSourceSignature) state.viewport.showAxes=!objects.length||objects.some(o=>objectTypeKey(o)!=='weyl-chambers');
+        for(const o of objects) if(bound!=null&&o.data.latticeBoundRadius!=null&&(!old.has(o.id)||old.get(o.id).__dependency)) o.data.latticeBoundRadius=bound;
+      }
       __sliceSourceSignature=sourceSignature;
     }
     const nativeTarget=primary&&state.objects.find(o=>o.id===__key(primary));
@@ -458,7 +625,7 @@ function __sliceView(value) {
         // Older views kept their own notation; it belongs to the polynomial.
         if(layer.data) delete layer.data.tropicalNotationMode;
         __sliceLayers.set(key,layer); const o=state.objects.find(o=>o.id===key); if(!o) continue;
-        Object.assign(o,{style:{...o.style,...layer.style},labels:!!layer.labels});if(!o.__dependency) Object.assign(o,{visibleProjection:!!layer.visibleProjection,visibleSlice:!!layer.visibleSlice});Object.assign(o.data,layer.data||{});
+        Object.assign(o.style,layer.style);o.labels=!!layer.labels;if(!o.__dependency) Object.assign(o,{visibleProjection:!!layer.visibleProjection,visibleSlice:!!layer.visibleSlice});Object.assign(o.data,layer.data||{});
       }
       renderAll();
     } finally {__sliceApplying=false;}
@@ -514,7 +681,7 @@ __editor.setAssetAdapter({
       card=$(config.marker)?.closest('.card');
       if(config.operation==='slicing-display') {
         const source=$('object-params').closest('.card');__showCard(source);
-        const style=document.createElement('style');style.textContent='.workspace-object-content .slice-row:has(#object-select){display:flex!important}#object-delete,#object-export{display:none!important}';__editor.inspectorShadow.append(style);
+        const style=document.createElement('style');style.textContent='.workspace-object-content .slice-row:has(#object-select){display:flex!important}#object-delete,#object-export,.slice-row:has(#box-radius-slider){display:none!important}';__editor.inspectorShadow.append(style);
       }
     }
     if(card) {
@@ -535,24 +702,25 @@ __editor.setAssetAdapter({
       const view=group('View','view');
       const zoom=$('screen-zoom'),reset=$('reset-screen'),axes=$('show-axes').closest('label');
       const zoomLabel=document.createElement('label');zoomLabel.append(document.createTextNode('Zoom'),zoom);
+      const rangeLabel=document.createElement('label'),range=$('box-radius-slider');
+      range.setAttribute('aria-label','Range');range.title='How far to draw. The right end fills the canvas.';rangeLabel.append(document.createTextNode('Range'),range);
       const depthEffectLabel=document.createElement('label'),depthEffect=document.createElement('input');
       depthEffect.type='checkbox';depthEffect.id='show-depth-effect';depthEffect.checked=state.viewport.showDepthEffect!==false;
       depthEffect.addEventListener('change',()=>{state.viewport.showDepthEffect=depthEffect.checked;renderAll();});
       depthEffectLabel.append(depthEffect,document.createTextNode('Depth effect'));
-      const surfaceOutlineLabel=document.createElement('label'),surfaceOutline=document.createElement('input');
-      surfaceOutline.type='checkbox';surfaceOutline.id='show-surface-outline';
-      surfaceOutline.addEventListener('change',()=>{state.viewport.showSurfaceOutline=surfaceOutline.checked;renderAll();});
-      surfaceOutlineLabel.append(surfaceOutline,document.createTextNode('Surface outline'));
-      view.append(zoomLabel,axes,depthEffectLabel,surfaceOutlineLabel);
+      const pointLabel=document.createElement('label'),bound=document.createElement('input');
+      Object.assign(bound,{type:'range',min:0.5,max:12,step:0.25,title:'Real distance from the origin, in every dimension.',ariaLabel:'Point bound'});
+      bound.oninput=()=>{for(const o of state.objects) if(o.data.latticeBoundRadius!=null) o.data.latticeBoundRadius=Number(bound.value);renderAll();};
+      pointLabel.append('Point bound',bound);
+      view.append(zoomLabel,rangeLabel,axes,pointLabel,depthEffectLabel);
       const frame=group('Frame and labels','frame'),frameSlot=document.createElement('slot');frameSlot.name='scene-references';
       const frameControls=[];
-      for(const [text,key]of [['Basis vectors','visibleProjection'],['Frame labels','labels']]) {
+      for(const [text,key]of [['Basis','visibleProjection'],['Labels','labels']]) {
         const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.frameControl=key;check.setAttribute('aria-label','Frame: '+text);
         check.addEventListener('change',()=>{const object=state.objects.find(object=>object.id===__key(__sliceFrame));if(object)object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));frame.append(label);frameControls.push(check);
       }
-      const toolbarLayers=group('Geometric objects','layers');
-      for(const [text,key]of [['Projection','visibleProjection'],['2D slice','visibleSlice'],['Object labels','labels']]){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.dataset.layerControl=key;check.setAttribute('aria-label','Geometric objects: '+text);check.addEventListener('change',()=>{for(const object of __sceneObjects())object[key]=check.checked;renderAll();});label.append(check,document.createTextNode(text));(key==='labels'?frame:toolbarLayers).append(label);}
-      const choicesSlot=document.createElement('slot');choicesSlot.name='scene-choices';
+      const rows=document.createElement('div');rows.className='workspace-scene-rows';
+      frame.prepend(frameSlot);
       const actions=group('Geometric object actions','actions');
       const action=(text,key,title)=>{const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.dataset.sceneAction=key;button.textContent=text;button.title=title;button.setAttribute('aria-label',title);button.addEventListener('click',()=>options.onOverviewAction?.(key));actions.append(button);return button;};
       const clear=action('Clear','clear','Remove geometric objects from this display'),collect=action('Collect','collect','Collect valid objects with the same ambient dimension as the selected frame');
@@ -561,6 +729,7 @@ __editor.setAssetAdapter({
       canvas.removeAttribute('aria-describedby');
       const note=document.createElement('span');
       note.id='tropical-projection-note';note.className='slice-card-note';note.setAttribute('role','status');
+      note.style.background='var(--surface)';
       const equation=document.createElement('span'),corner=document.createElement('div');
       equation.id='slice-equation';equation.className='slice-motion-value';
       corner.style.cssText='position:absolute;inset:auto 8px 6px;display:flex;flex-wrap:wrap;justify-content:space-between;pointer-events:none;white-space:nowrap';
@@ -569,7 +738,7 @@ __editor.setAssetAdapter({
       const depthRow=document.createElement('label'),depth=document.createElement('input'),depthValue=document.createElement('output');
       depthRow.className='slice-control-line workspace-scene-depth';
       depth.type='range';depth.id='move-slice';depthValue.className='slice-motion-value';depthRow.append(document.createTextNode('Move slice'),depth,depthValue);
-      __sliceSceneUI={frameControls,clear,collect,depth,depthRow,depthValue,equation,depthEffect,depthEffectLabel,surfaceOutline,surfaceOutlineLabel,depthHeld:false};
+      __sliceSceneUI={pointLabel,bound,frameControls,clear,collect,actions,rows,updates:[],depth,depthRow,depthValue,equation,depthEffect,depthEffectLabel,depthHeld:false};
       __bindSceneDepth(depth);
       reset.textContent='Reset view';
       reset.addEventListener('click',event=>{
@@ -581,11 +750,13 @@ __editor.setAssetAdapter({
         }
         __publishSceneFrame();
       },true);
-      __panelStyle('.workspace-native-surface .workspace-native-toolbar{justify-content:flex-start;align-items:center;gap:6px 10px}.workspace-scene-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-width:0}.workspace-scene-control-group label:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin:0}.workspace-scene-control-group input[type="checkbox"]{margin:0}.workspace-scene-control-group #screen-zoom{width:110px;min-width:70px;flex:initial}.workspace-scene-control-group .btn{padding:3px 8px}#reset-screen{margin-left:auto}');
+      __panelStyle('.workspace-scene-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px 7px;min-width:0}.workspace-scene-control-group label:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin:0}.workspace-scene-control-group input[type="checkbox"]{margin:0}.workspace-scene-control-group input[type="range"]{width:min(96px,23cqw)}.workspace-scene-control-group #screen-zoom{width:min(96px,23cqw);min-width:64px;flex:initial}.workspace-scene-control-group .btn{padding:3px 8px}[data-scene-control-group="actions"]{margin-left:auto;gap:4px}');
       __panelStyle('.workspace-native-content:has(>.workspace-scene-depth){display:flex;flex-direction:column}.workspace-native-content>.slice-stage-wrap{flex:1;min-height:0!important;height:auto!important}.workspace-scene-depth{flex:none;flex-wrap:nowrap;padding:4px 0}.workspace-scene-depth .slice-motion-value{min-width:5ch;font-variant-numeric:tabular-nums}');
-      const surface=__editor.mountObjectSurfaces({content:[canvas.parentElement,depthRow],toolbar:[toolbarLayers,reset]});
-      const details=__mountDisplayOptions(surface.toolbar,surface.shell,[view,frameSlot,frame,choicesSlot,actions]);
-      reset.before(details);
+      __panelStyle('.workspace-young-display-options-controls>div{display:grid;min-width:0;gap:6px}.workspace-scene-rows{border-top:1px solid var(--border);padding-top:6px}.workspace-scene-choice-row{display:grid;align-items:center;grid-template-columns:16px minmax(0,6em) minmax(0,1fr);gap:4px;min-height:28px}.workspace-scene-choice-row>span{overflow-wrap:anywhere}.workspace-scene-choice-row>label{display:grid;place-items:center;margin:0}.workspace-scene-rows input[type="range"]{width:48px}.workspace-scene-rows .slice-segmented{flex-wrap:wrap}.workspace-scene-rows.multi .workspace-scene-choice-row{grid-template-columns:32px 32px minmax(0,6em) minmax(0,1fr)}.workspace-scene-rows .workspace-scene-control-group{gap:4px}.workspace-scene-rows.multi [role="group"]>div:first-child>span:nth-child(-n+2){width:32px;text-align:center;font-size:.75rem}@container(min-width:680px){.workspace-young-display-options-controls{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}.workspace-scene-rows{border-top:0;border-left:1px solid var(--border);padding:0 0 0 12px}}');
+      const surface=__editor.mountObjectSurfaces({content:[canvas.parentElement,depthRow]});
+      const picture=document.createElement('div');picture.append(view,frame);
+      __mountDisplayOptions(surface.shell,[picture,rows],reset);
+      axes.style.minHeight='28px';
       $('clear-canvas').hidden=true;
     }
     if(config.assetKind==='frame'||config.operation==='frame-details') {const note=document.createElement('p');note.className='workspace-frame-note';note.textContent='Frame: point p and all ordered basis vectors. The slice is p + span(v1, v2); drawing uses an orthonormal basis of that plane.';(__panelCard?.querySelector('.card-body')||__editor.shadow.querySelector('.slice-layout')||__editor.host).append(note);}
@@ -593,13 +764,21 @@ __editor.setAssetAdapter({
   },
   apply:(snapshot,ref,properties,binding)=>__sliceApply(snapshot,ref,binding),
   collect:__collectSlice,
-  capture:()=>({viewport:{...state.viewport},layers:[...__sliceLayers.entries()]}),
+  capture:()=>{__rememberSliceViews();return {viewport:{...state.viewport},layers:[...__sliceLayers.entries()]};},
   result:__sliceResult,
   io(action,value) {
+    if(action==='choices') return __sceneChoices(value);
     if(action==='view') return __sliceView(value);
     if(action==='number-field-lattice') return __loadNumberFieldLattice(value);
     if(action==='number-field-embeddings') return __numberFieldEmbeddings(value);
-    if(action==='geometry') return {p:state.p.slice(),frame:frameRows(state.frame),selection:state.selectedVertex,picks:state.pickCandidates.map(c=>({objectId:c.objectId,ambient:c.ambient,label:c.label,x:c.x,y:c.y,vertexKey:c.vertexKey}))};
+    if(action==='geometry') return {p:state.p.slice(),frame:frameRows(state.frame),selection:state.selectedVertex,chamber:state.weylKlTargetChamber,chambers:state.weylChamberPickCandidates,picks:state.pickCandidates.map(c=>({objectId:c.objectId,ambient:c.ambient,label:c.label,x:c.x,y:c.y,vertexKey:c.vertexKey}))};
+    if(action==='character') return characterMath(value);
+    if(action==='asked') {
+      const o=__sceneObjects().find(o=>o.id===value.id);
+      if(o&&value.weight) { o.style.asked=value.weight; draw(); }
+      return o?.style.count&&o.style.asked;
+    }
+    if(action==='term-focus') { state.termFocus=value; draw(); return; }
     if(action==='lie-matrix') { const previous=state.ambientDim;state.ambientDim=value.lie.rank;try{return dynkinMatrixRows(value.lie.family.charAt(0),value.basis,value.lie.rank);}finally{state.ambientDim=previous;} }
     if(action==='validate') {
       const {asset}=value,n=asset.data.ambientDimension;if(asset.kind==='formula')return compileFormulaRelation(asset.data.formula,n);if(asset.kind==='tropical')return compileTropicalPolynomial(asset.data.tropicalInput,asset.data.tropicalConvention,n);return true;

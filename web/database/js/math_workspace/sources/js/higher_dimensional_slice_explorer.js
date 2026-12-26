@@ -73,14 +73,15 @@
     "#8a66b5",
     "#b05835",
   ];
-  const EXACT_SLICE_TYPES = new Set(["regular-polytope", "cube", "simplex", "sphere", "formula-set", "tropical-polynomial", "weyl-chambers", "voronoi-diagram", "toric-cone"]);
+  const POINT_SLICE_TYPES = new Set(["point", "vector", "lattice", "root-set"]);
+  const EXACT_SLICE_TYPES = new Set(["regular-polytope", "cube", "simplex", "sphere", "formula-set", "tropical-polynomial", "weyl-chambers", "voronoi-diagram", "toric-cone", "character"]);
   const VECTOR_INPUT_MODES = new Set(["manual", "import", "targets"]);
   const MATRIX_INPUT_MODES = new Set(["manual", "import", "targets"]);
   const MATRIX_PRESET_KINDS = new Set(["manual", "simple-roots", "fundamental-weights"]);
   const LATTICE_BASIS_MODES = new Set(["matrix-input", "matrix-object", "dynkin", "lmfdb-field"]);
   const LATTICE_DYNKIN_KINDS = new Set(["root", "weight"]);
   const EMBEDDING_COORDINATE_MODES = new Set(["raw", "minkowski"]);
-  const ROOT_SET_SIGN_MODES = new Set(["all", "positive"]);
+  const ROOT_SET_SIGN_MODES = new Set(["all", "positive", "simple"]);
   const VIEWPORT_BOUND_SHAPES = new Set(["box", "disk"]);
   const LATTICE_BOUND_SHAPES = new Set(["box", "ball"]);
   const TROPICAL_DISTRICT_LABEL_DENSITIES = new Set(["all", "active"]);
@@ -366,7 +367,13 @@
     return normalizeViewportBoundShape(shape) === "disk" ? "D^2" : "box";
   }
 
-  function viewportBoundDescription(shape = state.viewport.boundShape, radius = state.viewport.boxRadius) {
+  // Range says how far to draw; its right end (12) means as far as the canvas shows.
+  let canvasHalf = [12, 12];
+  function frameRadius() {
+    return state.viewport.boxRadius < 12 ? state.viewport.boxRadius : Math.max(...canvasHalf);
+  }
+
+  function viewportBoundDescription(shape = state.viewport.boundShape, radius = frameRadius()) {
     const normalized = normalizeViewportBoundShape(shape);
     return normalized === "disk"
       ? `D^2 radius ${fmt(radius, 2)}`
@@ -3570,6 +3577,7 @@
     if (typeKey === "matrix") return makeMatrixData(n, options);
     if (typeKey === "dynkin-type") return makeDynkinTypeData(n, options.dynkinType || defaultDynkinRawType(n));
     if (typeKey === "root-set") return makeRootSetData(n, options);
+    if (typeKey === "character") return {latticeBoundRadius:4,latticeBoundShape:"ball"};
     if (typeKey === "lattice") return makeLatticeData(n, options);
     if (typeKey === "voronoi-diagram") return makeVoronoiDiagramData(n, options);
     if (typeKey === "formula-set") return makeFormulaSetData(n);
@@ -3902,7 +3910,7 @@
   }
 
   function isProjectionlessSourceType(typeKey) {
-    return typeKey === "formula-set" || typeKey === "weyl-chambers" || typeKey === "dynkin-type";
+    return typeKey === "character" || typeKey === "formula-set" || typeKey === "weyl-chambers" || typeKey === "dynkin-type";
   }
 
   function makeObjectForType(typeKey, name = "", options = {}) {
@@ -4399,7 +4407,7 @@
   }
 
   function supportsExact2DSliceType(type) {
-    return EXACT_SLICE_TYPES.has(type);
+    return EXACT_SLICE_TYPES.has(type) || POINT_SLICE_TYPES.has(type);
   }
 
   function supportsExact2DSlice(object) {
@@ -4410,8 +4418,12 @@
     return state.sliceDim === 2 && supportsExact2DSlice(object);
   }
 
+  function hasDynkinBasis(data) {
+    return data.objectType==="lattice" && data.basisMode==="dynkin";
+  }
+
   function objectLabelsEnabled(object) {
-    return objectTypeKey(object) !== "lattice";
+    return !["character","lattice","root-set","weyl-chambers"].includes(objectTypeKey(object)) || hasDynkinBasis(object.data);
   }
 
   function shouldDrawObjectLabels(object) {
@@ -4428,7 +4440,7 @@
     projectionButton.title = projectionEnabled ? "show projection layer" : `${sourceLabel(object)} projection is unavailable in this build`;
     projectionButton.classList.toggle("active", !!object.visibleProjection);
     projectionButton.setAttribute("aria-pressed", object.visibleProjection ? "true" : "false");
-    const sliceEnabled = canDrawExact2DSlice(object);
+    const sliceEnabled = canDrawExact2DSlice(object) || hasDynkinBasis(object.data);
     if (!sliceEnabled) object.visibleSlice = false;
     sliceButton.disabled = !sliceEnabled;
     sliceButton.title = sliceEnabled ? "show exact/numeric 2D slice layer" : "2D slice is available only for supported geometric, formula, chamber, Voronoi, and toric-cone sources in 2D frame mode";
@@ -6346,6 +6358,7 @@
     [
       ["all", "all roots"],
       ["positive", "positive roots"],
+      ["simple", "simple roots"],
     ].forEach(([mode, label]) => {
       const button = document.createElement("button");
       button.className = "slice-segment";
@@ -6448,7 +6461,6 @@
   function normalizeActiveLatticeObject(object, options = {}) {
     if (!object || objectTypeKey(object) !== "lattice") return "";
     object.kind = "lattice";
-    object.labels = false;
     const data = normalizeLatticeDataInPlace(object, state.ambientDim);
     data.name = object.name;
     if (data.basisMode === "dynkin") data.showLatticePoints = true;
@@ -6904,7 +6916,8 @@
       },
     });
 
-    controls.append(modes, slider, radius, summary);
+    controls.append(modes, slider, radius);
+    if (objectTypeKey(object)!=="character") controls.append(summary);
     row.append(label, controls);
     panel.append(row);
   }
@@ -7972,6 +7985,7 @@
         data.basisRows = cloneMatrixRows(rows, state.ambientDim);
         data.latticeStatus = `linked to matrix ${source.name}`;
       } else if (data.basisMode === "dynkin") {
+        if (data.dynkinRank<2) return ""; // The workspace embeds low ranks in the plane.
         const reference = resolveDynkinReference(data, state.ambientDim);
         data.dynkinType = reference.dynkinType;
         data.dynkinRank = state.ambientDim;
@@ -8602,7 +8616,7 @@
       kind: isFormulaSet ? "formula" : isTropical ? "tropical" : isWeyl ? "weyl" : isDynkin ? "dynkin" : isRootSet ? "geometry" : isLattice ? "lattice" : isVoronoi ? "voronoi" : isToric ? "toric" : data.kind || object.kind || "geometry",
       visibleProjection: visibleProjection !== false,
       visibleSlice: !!visibleSlice,
-      labels: isLattice ? false : !!(object.labels ?? object.showLabels),
+      labels: (!isLattice || hasDynkinBasis(data)) && !!(object.labels ?? object.showLabels),
       style: {
         color: "#2f7d70",
         opacity: 0.85,
@@ -8687,14 +8701,15 @@
     return normalizeImportedSourceObject(object, state.ambientDim);
   }
 
-  function syncScalarPair(sliderId, numberId, target, key, callback) {
+  function syncScalarPair(sliderId, numberId, key) {
     const slider = $(sliderId);
     const number = $(numberId);
     const update = (raw) => {
+      // Restoring a workspace replaces the viewport the controls were bound to.
+      const target = state.viewport;
       target[key] = finiteNumber(raw, target[key]);
       slider.value = String(target[key]);
       syncInputDraft(number, target[key]);
-      if (callback) callback();
       renderAll();
     };
     slider.addEventListener("input", () => update(slider.value));
@@ -9258,8 +9273,8 @@
       }
     });
 
-    syncScalarPair("box-radius-slider", "box-radius-number", state.viewport, "boxRadius");
-    syncScalarPair("tolerance-slider", "tolerance-number", state.viewport, "tolerance");
+    syncScalarPair("box-radius-slider", "box-radius-number", "boxRadius");
+    syncScalarPair("tolerance-slider", "tolerance-number", "tolerance");
 
     $("motion-mode-controls").addEventListener("click", (event) => {
       const button = event.target.closest("[data-motion-mode]");
@@ -9860,7 +9875,7 @@
       }
       return matrix;
     }
-    if (type === "G") return [[2, -1], [-3, 2]];
+    if (type === "G") return [[2, -3], [-1, 2]]; // g2WeylRootSystem lists the long root first.
     if (type === "F") return [[2, -1, 0, 0], [-1, 2, -2, 0], [0, -1, 2, -1], [0, 0, -1, 2]];
     return eCartanMatrix(n);
   }
@@ -10241,13 +10256,19 @@
     return { points, bounds, boxSize, radiusSquared, statusNote };
   }
 
-  function buildWeightInfoFreudenthalContext(highestLabels, cartanRows) {
-    const inner = dynkinInnerProductFromCartan(cartanRows);
+  function buildWeightInfoFreudenthalContext(highestLabels, cartanRows, deadline) {
+    let inner = dynkinInnerProductFromCartan(cartanRows);
+    if (deadline) {
+      // Clear weight Gram denominators (A_n, B/C/D, exceptional) once for integer arithmetic.
+      const unit=identityFrame(cartanRows.length), factor=24*(cartanRows.length+1);
+      const gram=unit.map(u=>unit.map(v=>Math.round(factor*inner(u,v))));
+      inner=(u,v)=>characterInteger(dot(u,multiplyMatrixVector(gram,v)));
+    }
     const rho = Array(cartanRows.length).fill(1);
     const rootsDynkin = positiveRootSimpleCoordinates(cartanRows).map((root) => dynkinSimpleToLabels(root, cartanRows));
     return {
       cartanRows,
-      highest: highestLabels.slice(),
+      deadline, highest: highestLabels.slice(),
       highestKey: dynkinVectorKey(highestLabels),
       highestNorm: inner(highestLabels, highestLabels),
       highestRhoNorm: inner(add(highestLabels, rho), add(highestLabels, rho)),
@@ -10294,6 +10315,7 @@
       let sum = 0;
       for (const root of context.rootsDynkin) {
         for (let step = 1; ; step += 1) {
+          if (context.deadline && nowMs()>context.deadline) throw new RangeError(characterLimit);
           const beta = add(labels, scale(root, step));
           if (context.inner(beta, beta) > context.highestNorm + WEIGHT_INFO_EPS) break;
           if (step > 10000) throw new Error("Freudenthal recursion did not reach the norm bound; choose a smaller dominant weight.");
@@ -10301,7 +10323,9 @@
           if (!dominant) continue;
           const value = multiplicity(dominant);
           if (!value) continue;
-          sum += context.inner(beta, root) * value;
+          const product = context.inner(beta, root) * value;
+          sum += context.deadline ? characterInteger(product) : product;
+          if (context.deadline) characterInteger(2*sum);
         }
       }
       visiting.delete(key);
@@ -10313,6 +10337,288 @@
     };
     multiplicity.memo = memo;
     return multiplicity;
+  }
+
+  const characterLimit = "Too many weights. Lower the point bound.";
+  function characterInteger(x) {
+    if (!Number.isSafeInteger(x)) throw new RangeError(characterLimit);
+    return x;
+  }
+
+  // Descend along simple-root strings for weights, or just to the reflected
+  // endpoint (shifted by ρ, with alternating sign) for the Verma expansion.
+  function expandCharacter({weight,coefficient=1},cartan,deadline,weights=false) {
+    const mult=weights&&weightInfoMultiplicityFreudenthal(buildWeightInfoFreudenthalContext(weight,cartan,deadline));
+    const terms=[{module:weights?"V":"M",weight,coefficient,on:true}], seen=new Set([String(weight)]);
+    for (let start=0; start<terms.length;) {
+      const level=terms.slice(start);
+      start=terms.length;
+      for (let i=0; i<weight.length; i++) for (const t of level) {
+        const length=characterInteger(t.weight[i]+(weights?0:1));
+        for (let j=weights?1:length; j>0&&j<=length; j++) {
+          if (nowMs()>deadline) throw new RangeError(characterLimit);
+          const next=t.weight.map((v,k)=>characterInteger(v-characterInteger(j*cartan[i][k])));
+          if (seen.has(String(next))) continue;
+          seen.add(String(next));
+          const c=weights?coefficient*mult(dominantDynkinRepresentative(cartan,next)):-t.coefficient;
+          terms.push({...t,weight:next,coefficient:characterInteger(c)});
+        }
+      }
+    }
+    return terms;
+  }
+
+  function shiftedDominant(weight,coefficient,cartan) {
+    let labels=weight.map(x=>characterInteger(x+1)), i;
+    while ((i=labels.findIndex(x=>x<0))>=0) {
+      labels=reflectDynkinLabels(labels,i,cartan).map(characterInteger);
+      coefficient=-coefficient;
+    }
+    if (!labels.includes(0)) return {weight:labels.map(x=>x-1),coefficient};
+  }
+
+  function decomposeCharacter(terms, cartan) {
+    const orbits = new Map(), result = new Map();
+    const include = (weight,c) => result.set(String(weight),{weight,coefficient:characterInteger((result.get(String(weight))?.coefficient||0)+c)});
+    for (const {module,weight,coefficient} of terms) {
+      if (module==="V") { include(weight,coefficient); continue; }
+      const t=shiftedDominant(weight,coefficient,cartan);
+      if (!t) return null;
+      const key=String(t.weight), orbit=orbits.get(key), c=t.coefficient;
+      if (!orbit) { orbits.set(key,{c,count:1}); include(t.weight,c); }
+      else if (orbit.c!==c) return null;
+      else orbit.count++;
+    }
+    const order=weylGroupOrderFromCartan(cartan);
+    for (const orbit of orbits.values()) if (BigInt(orbit.count)!==order) return null;
+    return [...result.values()].filter(t=>t.coefficient);
+  }
+
+  function evaluateCharacter(tree,cartan,basis,deadline,asked,lie) {
+    const unit=[{module:"V",weight:Array(cartan.length).fill(0),coefficient:1}];
+    const integer=characterInteger, finite=x=>x.every(t=>t.module==="V");
+    function check() { if (nowMs()>deadline) throw new RangeError(characterLimit); }
+    function collect(terms) {
+      const result=new Map();
+      for (const {module,weight,coefficient} of terms) {
+        const key=module+weight;
+        result.set(key,{module,weight,coefficient:integer((result.get(key)?.coefficient||0)+coefficient)});
+      }
+      return [...result.values()].filter(t=>t.coefficient);
+    }
+    function reduce(terms) {
+      const x=collect(terms);
+      if (finite(x)) return x;
+      return decomposeCharacter(x,cartan)?.map(t=>({...t,module:"V"}))||x;
+    }
+    const weights=f=>collect(f.flatMap(t=>expandCharacter(t,cartan,deadline,true)));
+    function* act(k,f,x,sign=1) {
+      for (const t of x) for (const v of f) {
+        check();
+        const weight=t.weight.map((a,i)=>integer(a+integer(k*v.weight[i])));
+        const c=integer(sign*t.coefficient*v.coefficient);
+        if (t.module==="M") yield {module:"M",weight,coefficient:c};
+        else {
+          const term=shiftedDominant(weight,c,cartan);
+          if (term) yield {...term,module:"V"};
+        }
+      }
+    }
+    function product(x,y) {
+      if (!finite(x)&&!finite(y)) throw Error("A product of two Verma modules has infinitely many terms.");
+      return reduce(finite(y)?act(1,weights(y),x):act(1,weights(x),y));
+    }
+    function evaluate({op,weight,args,c,n,rows}) {
+      check();
+      if (weight) return [{module:op,weight,coefficient:1}];
+      if (op==="+") return reduce(args.flatMap(evaluate));
+      if (op==="⊗") return args.map(evaluate).reduce(product);
+      let x=evaluate(args[0]);
+      if (op==="()") return x;
+      if (op==="scale") return x.map(t=>({...t,coefficient:integer(c*t.coefficient)})).filter(t=>t.coefficient);
+      if (!finite(x)) throw Error("S and Λ need a finite sum of irreducibles.");
+      const size=rows?.reduce((s,r)=>s+r,0);
+      if (size>12) throw new RangeError(characterLimit);
+      const f=weights(x), memo=new Map();
+      if (op==="⊗ⁿ") {
+        for (let i=1;i<n;i++) x=collect(act(1,f,x));
+        return x;
+      }
+      function schur(beta,d) {
+        if (!d) return unit;
+        const key=String(beta);
+        if (!memo.has(key)) {
+          // A bead moving to an empty position removes a strip. Each crossing flips its sign.
+          function* strips() {
+            for (const b of beta) for (let k=1,sign=1;k<=b;k++) {
+              if (beta.includes(b-k)) { sign=-sign; continue; }
+              const next=beta.map(a=>a===b?b-k:a).sort((a,b)=>b-a);
+              yield* act(k,f,schur(next,d-k),sign);
+            }
+          }
+          memo.set(key,collect(strips()).map(t=>({...t,coefficient:integer(t.coefficient/d)})));
+        }
+        return memo.get(key);
+      }
+      return schur(rows.map((r,i)=>r+rows.length-1-i),size);
+    }
+    if (asked) {
+      const {args,rows,n}=tree, ways=[], boxes=rows?.flatMap((width,y)=>Array.from({length:width},(_,x)=>[x,y]));
+      const factors=args.map(evaluate), last=factors.findIndex(x=>!finite(x));
+      const alphabet=new Map(), height=multiplyMatrixVector(inverseMatrix(cartan),Array(cartan.length).fill(1));
+      const vectors=terms=>terms.flatMap(({weight,coefficient})=>Array.from({length:Math.min(24,coefficient)},(_,i)=>{
+        const key=weight+":"+i;
+        if (!alphabet.has(key)) alphabet.set(key,{weight,height:dot(weight,height)});
+        return alphabet.get(key);
+      })).sort((a,b)=>b.height-a.height);
+      const slots=factors.map(x=>finite(x)?vectors(weights(x)):null), count=boxes?.length??n??args.length;
+      const order=Array.from({length:count},(_,i)=>i).sort((a,b)=>(a===last)-(b===last));
+      let budget=50000;
+      function fill(path,left,d) {
+        if (d===count) { if (left.every(x=>!x)) ways.push(path.slice()); return; }
+        if (nowMs()>deadline) { budget=0; return; }
+        const i=order[d], [x,y]=boxes?.[i]||[], list=slots[i%slots.length]||
+          vectors([{weight:left,coefficient:characterMath({lie,terms:factors[i],weights:[left]}).values?.[0]}]);
+        const start=Math.max(x?list.indexOf(path[i-1]):0,y?list.indexOf(path[i-rows[y-1]])+1:0);
+        for (let j=start;j<list.length && ways.length<12 && --budget>0;j++) {
+          path[i]=list[j];
+          fill(path,subtract(left,list[j].weight),d+1);
+        }
+      }
+      if (count<=64) fill([],asked,0);
+      const repeat=String(rows)==="1,1"&&!ways.length&&slots[0].find(v=>String(scale(v.weight,2))===String(asked));
+      const used=alphabet.size<=6?[...alphabet.values()]:[...new Set(repeat?[repeat]:ways.flat())];
+      const letters=used.sort((a,b)=>b.height-a.height);
+      letters.forEach((v,i)=>v.letter=String.fromCodePoint(97+i%26)+(i>=26?Math.floor(i/26):""));
+      return {ways,boxes,repeat,letters};
+    }
+    const result=evaluate(tree), inV=finite(result);
+    if (!inV||basis==="M") {
+      const terms=collect(result.flatMap(t=>t.module==="M"?[t]:expandCharacter(t,cartan,deadline)));
+      return {terms,inV};
+    }
+    return {terms:result.map(t=>{
+      check();
+      return {...t,dimension:integer(Number(weylDimensionDynkin(t.weight,cartan)))};
+    }).sort((a,b)=>b.dimension-a.dimension),inV};
+  }
+
+  function characterMath({lie,terms=[],weights,expand,tree,basis,asked}) {
+    const {family,rank}=lie, cartan=dynkinCartanMatrix(family,rank);
+    try {
+      const deadline=nowMs()+1200;
+      if (tree) return evaluateCharacter(tree,cartan,basis,deadline,asked,lie);
+      if (expand) return {expanded:expandCharacter({weight:expand},cartan,deadline)};
+      if (!weights) return {decomposition:decomposeCharacter(terms,cartan)};
+      const values=weights.map(()=>0), requests=[], sizes=Array(rank).fill(1);
+      const inverse=inverseMatrix(transposeMatrix(cartan)), dominant=new Map();
+      for (const {module,weight,coefficient} of terms) {
+        const mult=module==="V" && weightInfoMultiplicityFreudenthal(buildWeightInfoFreudenthalContext(weight,cartan,deadline));
+        weights.forEach((v,i)=>{
+          if (nowMs()>deadline) throw new RangeError(characterLimit);
+          if (mult) {
+            if (!dominant.has(i)) dominant.set(i,dominantDynkinRepresentative(cartan,v));
+            values[i]=characterInteger(values[i]+characterInteger(coefficient*mult(dominant.get(i))));
+          } else {
+            const delta=integralVectorOrNull(multiplyMatrixVector(inverse,subtract(weight,v)));
+            if (!isNonnegativeIntVector(delta)) return;
+            delta.forEach((x,j)=>sizes[j]=Math.max(sizes[j],x+1));
+            requests.push({delta,i,coefficient});
+          }
+        });
+      }
+      if (!requests.length) return {values};
+      const roots=positiveRootSimpleCoordinates(cartan);
+      if (roots.length===rank) { // Only simple roots, hence a unique partition.
+        for (const {i,coefficient} of requests) values[i]=characterInteger(values[i]+coefficient);
+        return {values};
+      }
+      // Flatten the box, with the first simple-root coordinate contiguous.
+      let size=1, blocks=0;
+      const strides=sizes.map(n=>{const step=size;size*=n;return step;});
+      if (size*roots.length>2e8) throw new RangeError(characterLimit);
+      const table=new Float64Array(size); table[0]=1;
+      for (const root of roots) {
+        const shift=dot(strides,root);
+        function update(j,base) {
+          if (!(++blocks%1024) && nowMs()>deadline) throw new RangeError(characterLimit);
+          if (j) for (let k=root[j];k<sizes[j];k++) update(j-1,base+k*strides[j]);
+          else for (let k=base+root[0];k<base+sizes[0];k++) table[k]=characterInteger(table[k]+table[k-shift]);
+        }
+        update(rank-1,0);
+      }
+      for (const {delta,i,coefficient} of requests) values[i]=characterInteger(values[i]+characterInteger(coefficient*table[dot(strides,delta)]));
+      return {values};
+    } catch (error) {
+      if (error instanceof RangeError || /Freudenthal/.test(error.message)) return {note:tree?"This expression is too large.":characterLimit};
+      if (tree) return {note:error.message};
+      throw error;
+    }
+  }
+
+  function onSlicePlane(centered) {
+    let dist=0;
+    for (let i=2;i<state.frame.length && dist<=0.0025;i++) dist+=dot(centered,state.frame[i])**2;
+    return dist<=0.0025;
+  }
+
+  // Projection and every character on this lattice share the same pruned search.
+  function dynkinGrid(lattice,{latticeBoundRadius:r,latticeBoundShape}) {
+    const {basisRows:basis,dynkinRank:rank}=lattice.data;
+    const signature=JSON.stringify([basis,r,latticeBoundShape,state.frame,state.p,frameRadius(),state.viewport.boundShape,sliceTolerance()]);
+    if (lattice.grid?.signature===signature) return lattice.grid;
+    const vectors=[], entries=[], grid=lattice.grid={signature,vectors,entries,candidateCount:0,visible:0,enumerated:0};
+    const upper=choleskyUpperFromGram(gramMatrix(transposeMatrix(basis))), weight=Array(rank).fill(0), box=latticeBoundShape==="box";
+    const centered=Array(state.ambientDim).fill(0), radius=frameRadius();
+    function visit(j,left) {
+      if (j<0) {
+        const ambient=basis.map(row=>dot(row,weight));
+        while (ambient.length<state.ambientDim) ambient.push(0);
+        if (box&&!ambientInLatticeProjectionBound(ambient,r,latticeBoundShape)) return;
+        grid.enumerated++;
+        for (let i=0;i<ambient.length;i++) centered[i]=ambient[i]-state.p[i];
+        if (!viewportPointInside([dot(centered,state.frame[0]),dot(centered,state.frame[1])],radius)) return;
+        grid.visible++;
+        const inside=onSlicePlane(centered);
+        if (!inside&&grid.visible>LATTICE_PROJECTION_POINT_CAP) return;
+        const point={ambient,coeffs:weight.slice(),lattice:true};
+        if (grid.visible<=LATTICE_PROJECTION_POINT_CAP) vectors.push(point);
+        if (inside) entries.push(point);
+        return;
+      }
+      weight[j]=0;
+      const offset=dot(upper[j],weight), d=upper[j][j], span=Math.sqrt(Math.max(0,left));
+      // Visit the nearest coefficients first so a capped projection still includes the origin.
+      for (let step=0;step<=2*Math.ceil(span/d)&&!grid.capped;step++) {
+        const k=Math.round(-offset/d)+(step%2?(step+1)/2:-step/2);
+        if (Math.abs(offset+k*d)>span) continue;
+        if (++grid.candidateCount>LATTICE_PROJECTION_ENUMERATION_CAP) { grid.capped=true; return; }
+        weight[j]=k;
+        visit(j-1,left-(offset+k*d)**2);
+      }
+    }
+    visit(rank-1,r*r*(box?rank:1)+1e-8);
+    if (grid.visible>LATTICE_PROJECTION_POINT_CAP) grid.vectors=entries;
+    return grid;
+  }
+
+  function characterLayer(object) {
+    const lattice=state.objects.find(o=>o.id===object.data.lattice), {terms}=object.data;
+    const grid=dynkinGrid(lattice,object.data), signature=JSON.stringify([grid.signature,terms,object.data.note,object.visibleSlice]);
+    if (object.layer?.signature===signature) return object.layer;
+    const entries=grid.entries.map(({ambient,coeffs})=>({ambient,weight:coeffs}));
+    const layer=object.layer={kind:"character",signature,entries,lattice};
+    if (object.data.note) layer.note=object.data.note;
+    else if (grid.capped) layer.note=characterLimit;
+    else if (object.visibleSlice && terms.length) {
+      const {dynkinType:family,dynkinRank:rank}=lattice.data;
+      const active=terms.filter(t=>t.on && (t.shown??t.coefficient)).map(t=>({...t,coefficient:t.shown??t.coefficient}));
+      const result=characterMath({lie:{family,rank},terms:active,weights:entries.map(e=>e.weight)});
+      layer.note=result.note;
+      result.values?.forEach((value,i)=>entries[i].value=value);
+    }
+    if (grid.visible>LATTICE_PROJECTION_POINT_CAP) layer.note ||= "Too many weights: only this slice is drawn.";
+    return layer;
   }
 
   function dynkinWeightProjectionCharacter(info) {
@@ -10617,25 +10923,147 @@
     const character = dynkinWeightProjectionCharacter(info);
     if (character.status !== "computed" || !character.entries.length) return;
     const mode = state.weightInfoDimensionMode;
-    const selectedKey = dynkinVectorKey(info.gammaLabels);
+    drawWeightValues(ctx,view,character.entries,mode,dynkinVectorKey(info.gammaLabels));
+  }
+
+  const numberOutline = 1.35;
+  function numberRadius(ctx,text,ratio) {
+    ctx.font = `${Math.max(13, 13 * ratio)}px "JetBrains Mono", Consolas, monospace`;
+    return Math.max(11.5 * ratio, ctx.measureText(text).width / 2 + 7.2 * ratio);
+  }
+
+  function drawDynkinBasis(ctx,view,o) {
+    const {basisRows:basis,dynkinRank:n,dynkinLatticeKind}=o.data, {ratio}=view;
+    const kind=dynkinLatticeKind==="root"?"simple-roots":"fundamental-weights";
+    const names=dynkinMatrixColumnLabels(kind,n);
+    const numbers=state.objects.filter(c=>c.visibleSlice&&c.data.lattice===o.id).flatMap(c=>c.layer?.entries||[]);
+    const origin=projectAmbient([],view);
+    const color=OBJECT_TYPES.find(t=>t.key==="cartesian-frame").color;
+    ctx.save();
+    applyViewportCanvasClip(ctx,view);
+    ctx.strokeStyle=ctx.fillStyle=color; ctx.lineWidth=2.5*ratio;
+    const tips=transposeMatrix(basis).map(v=>projectAmbient(v,view));
+    tips.forEach((p,i)=>{
+      const x=p.x-origin.x, y=p.y-origin.y, length=Math.hypot(x,y);
+      const coincident=q=>Math.hypot(q.x-p.x,q.y-p.y)<ratio, group=tips.filter(coincident);
+      const value=numbers.find(e=>e.value&&coincident(e))?.value;
+      const circle=numberRadius(ctx,String(value||1).replace("-","−"),ratio);
+      if (length<2*circle+numberOutline*ratio) return;
+      const radius=value?circle:o.style.pointSize*ratio, tip={x:p.x-x*radius/length,y:p.y-y*radius/length};
+      line(ctx,origin.x,origin.y,tip.x,tip.y);
+      drawArrowHead(ctx,origin,tip,Math.min(11*ratio,length-radius));
+      const symbol=(kind==="simple-roots"?"α":"ω")+String.fromCharCode(0x2081+i);
+      const offsetX=(x < -1e-8 ? -1 : 1)*(radius/ratio+11.5+22*group.indexOf(p));
+      // Move the name up or down when it would touch a number next to it.
+      const near=numbers.find(e=>e.value&&!coincident(e)&&Math.abs(p.x+offsetX*ratio-e.x)<circle+10*ratio&&Math.abs(p.y-e.y)<circle+9*ratio);
+      const offsetY=near?(Math.sign(p.y-near.y)||-1)*(circle/ratio+9)-(p.y-near.y)/ratio:0;
+      addCanvasMathLabel(view,p,symbol,names[i].tex,{color,centered:true,offsetX,offsetY});
+    });
+    ctx.restore();
+  }
+
+  function drawWays(ctx,view,o) {
+    const {asked}=o.style, {tree,terms}=o.data, {lattice,entries}=o.layer, {ratio:r}=view;
+    const target=entries.find(e=>String(e.weight)===String(asked));
+    if (!target || terms.some(t=>!t.on||t.shown!=null) || o.layer.note) return;
+    const {dynkinType:family,dynkinRank:rank,basisRows}=lattice.data;
+    if (o.layer.paths?.asked!==asked) o.layer.paths={asked,...characterMath({tree,asked,lie:{family,rank}})};
+    const {ways,boxes,repeat,letters}=o.layer.paths, dim=target.value||0;
+    if (!ways) return;
+    const muted=getComputedStyle(ctx.canvas).getPropertyValue("--muted"), color=i=>repeat?muted:i%2?"#8a4f9f":"#2f7d70";
+    ctx.save();
+    Object.assign(ctx,{font:"italic bold "+14*r+"px sans-serif",textAlign:"center",textBaseline:"middle"});
+    ways.forEach((path,i)=>{
+      const sums=path.reduce((s,{weight})=>[...s,add(s.at(-1),weight)],[scale(asked,0)]);
+      const points=sums.map(w=>projectAmbient(multiplyMatrixVector(basisRows,w),view));
+      const [cx,cy]=["x","y"].map(k=>points.reduce((s,p)=>s+p[k],0)/points.length);
+      path.forEach(({letter},j)=>{
+        const p=points[j], q=points[j+1], dx=q.x-p.x, dy=q.y-p.y;
+        const length=Math.hypot(dx,dy)||1, u=dx/length, v=dy/length, end=view.circle(q);
+        const tip={x:q.x-end*u,y:q.y-end*v}, mid=(length-end+view.circle(p))/2;
+        ctx.fillStyle=ctx.strokeStyle=color(i); ctx.lineWidth=2*r;
+        line(ctx,p.x,p.y,tip.x,tip.y);
+        if (length>end) drawArrowHead(ctx,p,tip,Math.min(10*r,length-end));
+        // Letters stand outside their path, so two paths to one weight do not share the middle.
+        const x=p.x+u*mid, y=p.y+v*mid, side=(y-cy)*u<(x-cx)*v?-10*r:10*r, label=[letter,x-v*side,y+u*side];
+        ctx.strokeStyle="#fffdf8"; ctx.lineWidth=3*r;
+        ctx.strokeText(...label); ctx.fillText(...label);
+      });
+    });
+    // With few letters, each stands at its own weight.
+    if (letters.length<=6) for (const {letter,weight} of letters) {
+      const p=projectAmbient(multiplyMatrixVector(basisRows,weight),view), label=[letter,p.x-9*r,p.y-9*r];
+      ctx.strokeStyle="#fffdf8"; ctx.fillStyle=muted; ctx.lineWidth=3*r;
+      ctx.strokeText(...label); ctx.fillText(...label);
+    }
+    const row=repeat?[[repeat,repeat]]:ways, h=18*r, rows=tree.rows?.length||1, y=ctx.canvas.height-h*(rows+1)/2;
+    const order=boxes?letters.slice(0,3).map(v=>v.letter).join(" < ")+(letters.length>3?" …":""):"", more=ways.length<dim, total=(more?"… → ":row.length?"→ ":"")+dim;
+    const right=ctx.canvas.width-10*r-ctx.measureText(order).width, limit=right-ctx.measureText(total).width-h;
+    let x=10*r;
+    for (const [i,path] of row.entries()) {
+      const names=path.map(v=>v.letter), [a,b]=names, word=names.join(" ⊗ ");
+      const swap=rows===2?" − ":a===b?"":" + ";
+      const text=!boxes?word:path.length!==2?"":word+(swap&&swap+b+" ⊗ "+a)+(repeat?" = 0":"");
+      const width=boxes?h*tree.rows[0]+8*r:0, size=ctx.measureText(text).width;
+      if (x+width+size>limit-h) { if (!more) { ctx.fillStyle=muted; ctx.fillText("…",x+h/2,y); x+=h; } break; }
+      ctx.strokeStyle=ctx.fillStyle=color(i); ctx.lineWidth=r;
+      boxes?.forEach(([col,line],j)=>{
+        const left=x+h*col, top=y+h*(line-rows/2);
+        ctx.strokeRect(left,top,h,h); ctx.fillText(path[j].letter,left+h/2,top+h/2);
+      });
+      if (repeat) { ctx.strokeStyle="#b03a2e"; line(ctx,x,y+h,x+h,y-h); }
+      ctx.fillText(text,x+width+size/2,y);
+      x+=width+size+h;
+    }
+    ctx.fillStyle=muted; ctx.textAlign="left";
+    ctx.fillText(total,x,y); ctx.fillText(order,right,y);
+    ctx.restore();
+    return ways.length;
+  }
+
+  function drawTermMarks(ctx,o,ratio) {
+    const dots=o.layer.dots ||= new Map(o.layer.entries.map(e=>[String(e.weight),e]));
+    for (const {module,weight,on,coefficient,shown} of o.data.terms) {
+      const c=shown??coefficient;
+      const dot=dots.get(String(weight)), focus=state.termFocus===o.id+module+weight;
+      if (!dot || !c || (!on && !focus)) continue;
+      ctx.save();
+      const {x,y,value}=dot, color=c<0?"#b03a2e":"#1f5f9c";
+      const radius=numberRadius(ctx,String(value||0).replace("-","−"),ratio)+3*ratio;
+      ctx.beginPath();
+      ctx.arc(x,y,radius,0,2*Math.PI);
+      ctx.strokeStyle=color;
+      if (focus) { ctx.lineWidth=11*ratio; ctx.globalAlpha=0.22; ctx.stroke(); ctx.globalAlpha=1; }
+      ctx.lineWidth=(focus?3:1.75)*ratio;
+      ctx.stroke();
+      if (on) {
+        const label=[(c<0?"−":"+")+Math.abs(c),x+radius-ratio,y-radius+2*ratio];
+        ctx.font=`bold ${13*ratio}px "JetBrains Mono", Consolas, monospace`;
+        ctx.strokeStyle="#fffdf8"; ctx.lineWidth=3*ratio; ctx.strokeText(...label);
+        ctx.fillStyle=color; ctx.fillText(...label);
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawWeightValues(ctx,view,entries,mode,selectedKey=null) {
     const ratio = view.ratio || 1;
     ctx.save();
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    for (const entry of character.entries) {
+    for (const entry of entries) {
       const projected = projectAmbient(entry.ambient, view);
-      if (projected.frameCoords && !viewportPointInside(projected.frameCoords, state.viewport.boxRadius)) continue;
+      if (projected.frameCoords && !viewportPointInside(projected.frameCoords, frameRadius())) continue;
       const selected = entry.key === selectedKey;
       if (mode === "numbers") {
-        const text = String(entry.value);
-        ctx.font = `${Math.max(13, 13 * ratio)}px "JetBrains Mono", Consolas, monospace`;
-        const radius = Math.max(11.5 * ratio, ctx.measureText(text).width / 2 + 7.2 * ratio);
+        const text = String(entry.value).replace("-", "−");
+        const radius = numberRadius(ctx,text,ratio);
         ctx.beginPath();
         ctx.arc(projected.x, projected.y, radius, 0, Math.PI * 2);
-        ctx.fillStyle = "#dfeef9";
+        ctx.fillStyle = entry.value < 0 ? "#fbe3df" : "#dfeef9";
         ctx.fill();
-        ctx.strokeStyle = selected ? "#111" : "#1f5f9c";
-        ctx.lineWidth = selected ? 2.0 * ratio : 1.35 * ratio;
+        ctx.strokeStyle = entry.value < 0 ? "#b03a2e" : selected ? "#111" : "#1f5f9c";
+        ctx.lineWidth = (selected ? 2.0 : numberOutline) * ratio;
         ctx.stroke();
         ctx.fillStyle = "#111";
         ctx.fillText(text, projected.x, projected.y + 0.4 * ratio);
@@ -10643,11 +11071,8 @@
         const radius = weightInfoDimensionDotRadius(entry.value) * ratio;
         ctx.beginPath();
         ctx.arc(projected.x, projected.y, radius, 0, Math.PI * 2);
-        ctx.fillStyle = "#dfeef9";
+        ctx.fillStyle = entry.value < 0 ? "#b03a2e" : "#1f5f9c";
         ctx.fill();
-        ctx.strokeStyle = "#1f5f9c";
-        ctx.lineWidth = selected ? 2.0 * ratio : 1.35 * ratio;
-        ctx.stroke();
       }
     }
     ctx.restore();
@@ -11044,37 +11469,64 @@
     const view = {
       centerX: width / 2,
       centerY: height / 2,
-      scale: (Math.min(width, height) / (2.3 * state.viewport.boxRadius)) * state.viewport.zoom,
+      scale: (Math.min(width, height) / 9.2) * state.viewport.zoom,
       ratio,
     };
+    canvasHalf = [width / view.scale / 2, height / view.scale / 2];
     state.pickCandidates = [];
     state.tropicalDistrictPickCandidates = [];
     state.weylChamberPickCandidates = [];
     state.toricConePickCandidates = [];
 
+    const slices = state.objects.filter(o => o.visibleSlice && canDrawExact2DSlice(o))
+      .sort((a,b)=>Number(objectTypeKey(a)==="character")-Number(objectTypeKey(b)==="character"));
+    const drawSlices = walls => {
+      for (const o of slices) if ((objectTypeKey(o) === "weyl-chambers") === walls) drawExactSliceObject(ctx, view, o);
+    };
+    drawSlices(true);
     if (state.viewport.showGrid) drawGrid(ctx, view, width, height);
     if (state.viewport.showBox) drawViewportBound(ctx, view);
     if (state.viewport.showAxes) drawAxes(ctx, view);
 
     let projectionHint = "";
+    // Index occupied screen positions once so coincident roots can surround the weight.
+    const pixel=p=>Math.round(p.x)+","+Math.round(p.y);
+    const circles=new Map();
+    for (const o of state.objects) if (objectTypeKey(o)==="character" && (o.visibleProjection||o.visibleSlice)) {
+      const layer=characterLayer(o);
+      for (const entry of layer.entries) {
+        Object.assign(entry,projectAmbient(entry.ambient,view));
+        if (!entry.value) continue;
+        const radius=o.style.weightMode==="dots"?weightInfoDimensionDotRadius(entry.value)*ratio:numberRadius(ctx,String(entry.value).replace("-","−"),ratio);
+        circles.set(pixel(entry),Math.max(circles.get(pixel(entry))||0,radius));
+      }
+      const hint=state.characterNote, {dynkinType,dynkinRank}=layer.lattice.data;
+      if (hint?.id===o.id && hint.type===dynkinType+dynkinRank && !(hint.formula && options.characterInput(o.id))) projectionHint ||= hint;
+      if (o.style.count && o.data.tree && !o.style.asked) projectionHint="Click a dot to count its dimension.";
+      projectionHint=layer.note||projectionHint;
+    }
+    view.circle=p=>circles.get(pixel(p))||0;
+    view.rootRadius=p=>circles.has(pixel(p)) ? circles.get(pixel(p))+3*ratio : 0;
     for (const object of state.objects) {
+      if (object.visibleSlice && isWeylKlLabelMode(object.data.weylLabelMode) && !state.weylKlTargetChamber) projectionHint ||= "Click a chamber x to see its KL polynomials.";
       if (!object.visibleProjection) continue;
       const hint = drawObject(ctx, view, object, { registerPick: true });
       if (hint && !projectionHint) projectionHint = hint;
     }
+    const paths=slices.some(o=>o.style.count&&o.style.asked&&o.data.tree&&drawWays(ctx,view,o));
+    if (!paths) for (const o of state.objects) if ((o.visibleProjection||o.visibleSlice) && hasDynkinBasis(o.data) && shouldDrawObjectLabels(o)) drawDynkinBasis(ctx,view,o);
     const note = $("tropical-projection-note");
-    if (note && note.textContent !== projectionHint) note.textContent = projectionHint;
+    const message = projectionHint.text??projectionHint;
+    if (note && note.textContent!==message) note.textContent=message;
 
-    for (const object of state.objects) {
-      if (object.visibleSlice && canDrawExact2DSlice(object)) drawExactSliceObject(ctx, view, object, { registerPick: true });
-    }
-
+    drawSlices(false);
     drawWeightInfoDimensionOverlay(ctx, view);
 
     if (state.sourceMode === "add") drawObject(ctx, view, makePreviewObject(), { preview: true, registerPick: false });
     drawSelectedVertex(ctx, view);
 
     if (state.viewport.exactSphereGuide) drawSphereGuide(ctx, view);
+    for (const o of state.objects) if (o.layer?.kind==="character" && (o.visibleProjection||o.visibleSlice)) drawTermMarks(ctx,o,ratio);
     runtimeStats.drawMs = nowMs() - drawStart;
     queueMathTypeset();
   }
@@ -11098,7 +11550,7 @@
   }
 
   function applyViewportCanvasClip(ctx, view) {
-    const r = state.viewport.boxRadius;
+    const r = frameRadius();
     if (normalizeViewportBoundShape(state.viewport.boundShape) === "disk") {
       const center = projectY([0, 0, 0], view);
       ctx.beginPath();
@@ -11114,7 +11566,7 @@
   }
 
   function drawBox(ctx, view) {
-    const r = state.viewport.boxRadius;
+    const r = frameRadius();
     const a = projectY([-r, -r, 0], view);
     const b = projectY([r, r, 0], view);
     ctx.save();
@@ -11125,7 +11577,7 @@
   }
 
   function drawDiskBound(ctx, view) {
-    const r = state.viewport.boxRadius;
+    const r = frameRadius();
     const center = projectY([0, 0, 0], view);
     ctx.save();
     ctx.strokeStyle = "rgba(47, 125, 112, 0.32)";
@@ -11137,7 +11589,7 @@
   }
 
   function drawAxes(ctx, view) {
-    const r = state.viewport.boxRadius;
+    const r = frameRadius();
     const x0 = projectY([-r, 0, 0], view);
     const x1 = projectY([r, 0, 0], view);
     const y0 = projectY([0, -r, 0], view);
@@ -11169,7 +11621,7 @@
       drawAnalyticSphereObject(ctx, view, object, { ...options, color, alpha, pointSize, lineWidth });
       return;
     }
-    const data = drawableData(object);
+    const data = options.slice || drawableData(object);
     const projected = data.points.map((point) => projectAmbient(point, view));
     const pointMetadata = Array.isArray(data.pointMetadata) ? data.pointMetadata : [];
     const registerPick = options.registerPick !== false;
@@ -11226,7 +11678,7 @@
 
     for (const [rayIndex, ray] of data.rays.entries()) {
       const origin = projectAmbient(ray.origin, view);
-      const rayLength = finiteNumber(ray.length, state.viewport.boxRadius);
+      const rayLength = finiteNumber(ray.length, frameRadius());
       const tipAmbient = add(ray.origin, scale(normalize(resizeVector(ray.direction, state.ambientDim)), rayLength));
       const tip = projectAmbient(tipAmbient, view);
       line(ctx, origin.x, origin.y, tip.x, tip.y);
@@ -11259,9 +11711,9 @@
       const pickLabel = pointLabels[index] || `v_${index + 1}`;
       const displayLabel = pointLabels[index] || String(index);
       const displayTex = pointTexLabels[index] || labelToTex(displayLabel);
-      drawPoint(ctx, point.x, point.y, pointSize);
+      drawPoint(ctx, point.x, point.y, data.rootSet ? Math.max(pointSize,view.rootRadius(point)) : pointSize);
       if (registerPick) recordPickCandidate(object, point, pickLabel, `point:${index}`, pointSize, pointMetadata[index]);
-      if (shouldDrawObjectLabels(object) && index < 48) {
+      if (index < 48 && !hasDynkinBasis(object.data) && shouldDrawObjectLabels(object)) {
         addCanvasMathLabel(view, point, displayLabel, displayTex, { offsetX: 5, offsetY: -5, color });
       }
     });
@@ -11306,7 +11758,7 @@
     const baseColor = options.color || "#2c6f78";
     const active = state.sourceMode === "modify" && object.id === state.activeObjectId;
     const baseLineWidth = active ? Math.max(options.lineWidth * 1.35, options.lineWidth + 0.7 * view.ratio) : options.lineWidth;
-    const rayLength = Math.max(2, state.viewport.boxRadius * 1.35);
+    const rayLength = Math.max(2, frameRadius() * 1.35);
     const statusColors = {
       extremal: baseColor,
       redundant: "#8a6242",
@@ -11388,6 +11840,11 @@
 
   function drawExactSliceObject(ctx, view, object, options = {}) {
     const slice = exactSliceData(object, { profile: true });
+    if (slice.kind === "points") {
+      if (!object.visibleProjection) drawObject(ctx,view,object,{...options,slice});
+      return;
+    }
+    if (slice.kind === "character") return drawWeightValues(ctx,view,slice.entries,object.style.weightMode||"numbers");
     if (slice.kind === "empty") return;
     const style = object.style || {};
     const color = style.color || "#2f7d70";
@@ -11480,6 +11937,14 @@
     const start = options.profile ? nowMs() : 0;
     const type = objectTypeKey(object);
     let result = { kind: "empty" };
+    if (POINT_SLICE_TYPES.has(type)) {
+      const data=drawableData(object);
+      const points=[...data.points,...data.rays.map(ray=>add(ray.origin,ray.direction))];
+      const pointIndices=[];
+      points.forEach((v,i)=>{if(onSlicePlane(v.map((x,j)=>x-state.p[j]))) pointIndices.push(i);});
+      return {...data,kind:"points",points:pointIndices.map(i=>points[i]),pointIndices,rays:[]};
+    }
+    if (type === "character") return {kind:type, entries:characterLayer(object).entries.filter(e=>e.value)};
     if (type === "regular-polytope") result = exactPolytopeSlice(object, regularPolytopeSliceHalfPlanes(object, options));
     else if (type === "cube") result = exactPolytopeSlice(object, cubeSliceHalfPlanes(object));
     else if (type === "simplex") result = exactPolytopeSlice(object, simplexSliceHalfPlanes(object));
@@ -11494,7 +11959,7 @@
   }
 
   function exactPolytopeSlice(object, halfPlanes) {
-    let polygon = initialClipPolygon(sliceClipRadiusForObject(object));
+    let polygon = initialClipPolygon(sliceClipRadiusForObject(object), [Infinity, Infinity]);
     for (const plane of halfPlanes) {
       polygon = clipPolygonByHalfPlane(polygon, plane.a, plane.b, plane.c);
       if (polygon.length === 0) return { kind: "empty" };
@@ -11513,7 +11978,7 @@
   }
 
   function toricSlicePointInside(analysis, y, tolerance = sliceTolerance()) {
-    if (!viewportPointInside(y, state.viewport.boxRadius)) return false;
+    if (!viewportPointInside(y, frameRadius())) return false;
     const ambient = ambientFromFrameCoords(y);
     for (const equation of analysis.hRepresentation?.spanEquations || []) {
       if (Math.abs(dot(equation.numeric || [], ambient)) > tolerance * Math.max(1, norm(equation.numeric || []))) return false;
@@ -11540,7 +12005,7 @@
     let maxT = Infinity;
     const restrictLower = (value) => { minT = Math.max(minT, value); };
     const restrictUpper = (value) => { maxT = Math.min(maxT, value); };
-    const radius = state.viewport.boxRadius;
+    const radius = frameRadius();
     if (normalizeViewportBoundShape(state.viewport.boundShape) === "disk") {
       const projection = y0[0] * direction[0] + y0[1] * direction[1];
       const constant = y0[0] ** 2 + y0[1] ** 2 - radius ** 2;
@@ -11596,7 +12061,7 @@
           analysis,
           state.p.map(String),
           state.frame.slice(0, 2).map((vector) => vector.map(String)),
-          { clipRadius: String(state.viewport.boxRadius), limits: TORIC_ANALYSIS_LIMITS }
+          { clipRadius: String(frameRadius()), limits: TORIC_ANALYSIS_LIMITS }
         );
         const result = { kind: exact.kind, toricCone: true, analysis, exact: true, candidateChecks: exact.candidateChecks };
         if (exact.vertices) {
@@ -11655,7 +12120,7 @@
         : { kind: "empty", toricCone: true, analysis };
     }
     if (activeEquations.length) return toricLineSlice(analysis, equations);
-    let polygon = initialClipPolygon(state.viewport.boxRadius);
+    let polygon = initialClipPolygon(frameRadius());
     for (const inequality of analysis.hRepresentation?.inequalities || []) {
       const normal = inequality.normalNumeric || [];
       const a = dot(normal, state.frame[0]);
@@ -12016,7 +12481,7 @@
   }
 
   function formulaClipRadius() {
-    return Math.max(state.viewport.boxRadius, 1);
+    return Math.max(frameRadius(), 1);
   }
 
   function classifyConic(coeffs) {
@@ -12366,7 +12831,7 @@
 
   function tropicalProjectionData(object) {
     const { terms, tropicalConvention } = object.data;
-    const n = state.ambientDim, radius = state.viewport.boxRadius;
+    const n = state.ambientDim, radius = frameRadius();
     const key = JSON.stringify([n, tropicalConvention, terms]);
     let cells = tropicalProjectionCache.get(key);
     if (!cells) {
@@ -12647,16 +13112,18 @@
   }
 
   function exactWeylSlice(object) {
-    object.data = normalizeWeylChambersData(object.data || {}, state.ambientDim);
+    Object.assign(object.data, normalizeWeylChambersData(object.data, state.ambientDim));
     refreshWeylFromDynkin(object);
     const data = object.data;
     const system = weylRootSystem(data.dynkinType, state.ambientDim);
     const radius = formulaClipRadius(object);
     const tolerance = sliceTolerance();
-    const restricted = restrictWeylRootsToSlice(system.hyperplaneRoots, radius, tolerance);
-    const chambers = computeWeylChambers(system, restricted.walls, radius, data, tolerance);
+    const rho = object.style.wallsThrough === "−ρ"
+      ? fundamentalWeightMatrixRows(data.dynkinType).map(row => row.reduce((sum, x) => sum + x, 0)) : Array(state.ambientDim).fill(0);
+    const restricted = restrictWeylRootsToSlice(system.hyperplaneRoots, radius, tolerance, add(state.p, rho));
+    const chambers = computeWeylChambers(system, restricted.walls, radius, data, tolerance, rho);
     const klStatus = applyWeylKlDisplays(system, object, chambers, data);
-    const labelDensity = normalizeWeylLabelDensity(data.weylLabelDensity);
+    const labelDensity = isWeylKlLabelMode(data.weylLabelMode) ? "all" : normalizeWeylLabelDensity(data.weylLabelDensity);
     const labelKeys = selectWeylLabelKeys(chambers, labelDensity, object.id);
     const labelKeySet = new Set(labelKeys);
     return {
@@ -12929,7 +13396,7 @@
     };
   }
 
-  function restrictWeylRootsToSlice(roots, radius, tolerance) {
+  function restrictWeylRootsToSlice(roots, radius, tolerance, origin) {
     const walls = [];
     const seen = new Set();
     let skippedWalls = 0;
@@ -12937,7 +13404,7 @@
     for (const root of roots) {
       const a = dot(root, state.frame[0]);
       const b = dot(root, state.frame[1]);
-      const c = dot(root, state.p);
+      const c = dot(root, origin);
       const scaleValue = Math.max(1, Math.abs(a), Math.abs(b), Math.abs(c));
       if (Math.hypot(a, b) <= tolerance * scaleValue) {
         skippedWalls += 1;
@@ -12967,7 +13434,7 @@
     return values.map((value) => fmt(value, 7)).join(",");
   }
 
-  function computeWeylChambers(system, walls, radius, data, tolerance) {
+  function computeWeylChambers(system, walls, radius, data, tolerance, rho) {
     let cells = [{ vertices: initialClipPolygon(radius) }];
     for (const wall of walls) {
       const nextCells = [];
@@ -12987,7 +13454,7 @@
       const vertices = cleanPolygon(cell.vertices);
       const area = Math.abs(polygonArea(vertices));
       const anchor = polygonCentroid(vertices);
-      const ambient = ambientFromFrameCoords(anchor);
+      const ambient = add(ambientFromFrameCoords(anchor), rho);
       const signPattern = weylSignPattern(system.hyperplaneRoots, ambient);
       const word = weylReducedWord(system, ambient);
       const display = weylChamberDisplay(system, ambient, data.weylLabelMode);
@@ -13042,7 +13509,7 @@
     const normalizedDensity = normalizeWeylLabelDensity(density);
     const eligible = chambers.filter((chamber) => chamber.labelEligible);
     if (normalizedDensity === "all") return eligible.map((chamber) => chamber.key);
-    const active = state.activeWeylChamber;
+    const active = state.weylKlTargetChamber; // The clicked chamber, not the one under the pointer.
     return active && active.objectId === objectId && eligible.some((chamber) => chamber.key === active.chamberKey)
       ? [active.chamberKey]
       : [];
@@ -13077,6 +13544,7 @@
     ctx.lineWidth = options.lineWidth || 2 * view.ratio;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+    if (object.style.wallsThrough === "−ρ") ctx.setLineDash([6 * view.ratio, 6 * view.ratio]);
     for (const wall of slice.walls || []) {
       const start = projectFramePoint(wall.endpoints[0], view);
       const end = projectFramePoint(wall.endpoints[1], view);
@@ -13204,102 +13672,45 @@
   }
 
   function latticeProjectionData(object) {
-    const resolved = resolveLatticeBasis(object);
-    if (!resolved.ok) {
-      const empty = {
-        points: [],
-        pointMetadata: [],
-        rays: [],
-        status: resolved.warning || "invalid lattice basis",
-        capped: false,
-        enumerationCapped: false,
-        displayCapped: false,
-        enumerated: 0,
-        visible: 0,
-        drawn: 0,
-        suppressedByRootLattice: 0,
-        infoOnly: false,
-        showPoints: true,
-      };
-      latticeProjectionStatsCache.set(object.id, {
-        enumerated: 0,
-        visible: 0,
-        drawn: 0,
-        suppressedByRootLattice: 0,
-        displayCapped: false,
-        enumerationCapped: false,
-        showPoints: true,
-      });
-      return empty;
-    }
-    const data = object.data || {};
-    data.latticeBoundShape = normalizeLatticeBoundShape(data.latticeBoundShape);
-    data.latticeBoundRadius = normalizeLatticeBoundRadius(data.latticeBoundRadius);
-    const boundShape = data.latticeBoundShape;
-    const radius = data.latticeBoundRadius;
-    const rootMembership = rootLatticeMembershipTesterForWeightLattice(object);
-    const enumeration = enumerateLatticeVectors(resolved.basisRows, radius, {
-      boundShape,
-      cap: LATTICE_PROJECTION_ENUMERATION_CAP,
-      includeZero: true,
-    });
-    const projectedVectors = enumeration.vectors.filter((vector) => viewportPointInside(frameCoordsForAmbient(vector.ambient), state.viewport.boxRadius));
-    const suppressedByRootLattice = rootMembership
-      ? projectedVectors.filter((vector) => rootMembership.contains(vector.ambient)).length
-      : 0;
-    const visibleVectors = data.showLatticePoints === false
-      ? []
-      : projectedVectors.filter((vector) => !rootMembership || !rootMembership.contains(vector.ambient));
-    const drawnVectors = visibleVectors.slice(0, LATTICE_PROJECTION_POINT_CAP);
-    const points = drawnVectors.map((vector) => vector.ambient);
-    const pointMetadata = drawnVectors.map((vector) => ({
-      lattice: true,
-      coeffs: vector.coeffs.slice(),
-      length: vector.length,
-    }));
-    const displayCapped = data.showLatticePoints !== false && visibleVectors.length > LATTICE_PROJECTION_POINT_CAP;
-    const capped = enumeration.capped || displayCapped;
-    const boundText = latticeBoundDescription(data);
-    const shrinkHint = "reduce this lattice point-bound radius for complete drawing";
-    const suppressionText = suppressedByRootLattice
-      ? `${suppressedByRootLattice} shared ${rootMembership.rootLattice.name} point${suppressedByRootLattice === 1 ? "" : "s"} hidden from ${object.name}`
-      : "";
-    const status = enumeration.capped
-      ? `${object.name} lattice point search capped in ${boundText} after ${enumeration.candidateCount} candidates; ${shrinkHint}`
-      : displayCapped
-        ? `${object.name} showing ${points.length}/${visibleVectors.length} visible projected lattice points from ${enumeration.vectors.length} in ${boundText}; ${shrinkHint}`
-        : suppressionText;
-    const result = {
-      points,
-      pointMetadata,
-      rays: [],
-      status,
-      capped,
-      enumerationCapped: enumeration.capped,
-      displayCapped,
-      enumerated: enumeration.vectors.length,
-      visible: visibleVectors.length,
-      drawn: points.length,
-      suppressedByRootLattice,
-      candidateCount: enumeration.candidateCount,
-      boundShape,
-      boundRadius: radius,
-      bounds: enumeration.bounds,
-      maxShell: enumeration.maxShell,
-      complete: !capped,
-      infoOnly: !enumeration.capped && !displayCapped && !!suppressionText,
-      showPoints: data.showLatticePoints !== false,
+    const dynkin=hasDynkinBasis(object.data), resolved=dynkin?null:resolveLatticeBasis(object);
+    const data=object.data, boundShape=normalizeLatticeBoundShape(data.latticeBoundShape), radius=normalizeLatticeBoundRadius(data.latticeBoundRadius);
+    const result={points:[],pointMetadata:[],rays:[],enumerated:0,visible:0,drawn:0,suppressedByRootLattice:0,
+      showPoints:data.showLatticePoints!==false,boundShape,boundRadius:radius,displayCapped:false,enumerationCapped:false,capped:false,infoOnly:false};
+    const cacheStats=()=>{
+      const {points,pointMetadata,rays,...stats}=result;
+      latticeProjectionStatsCache.set(object.id,stats);
+      return result;
     };
-    latticeProjectionStatsCache.set(object.id, {
-      enumerated: result.enumerated,
-      visible: result.visible,
-      drawn: result.drawn,
-      suppressedByRootLattice: result.suppressedByRootLattice,
-      displayCapped: result.displayCapped,
-      enumerationCapped: result.enumerationCapped,
-      showPoints: result.showPoints,
+    if (resolved&&!resolved.ok) {
+      result.status=resolved.warning||"invalid lattice basis";
+      return cacheStats();
+    }
+    const search=dynkin?dynkinGrid(object,data):enumerateLatticeVectors(resolved.basisRows,radius,{
+      boundShape,cap:LATTICE_PROJECTION_ENUMERATION_CAP,includeZero:true
     });
-    return result;
+    const root=rootLatticeMembershipTesterForWeightLattice(object);
+    const projected=dynkin?search.vectors:search.vectors.filter(v=>viewportPointInside(frameCoordsForAmbient(v.ambient)));
+    const visible=root?projected.filter(v=>!root.contains(v.ambient)):projected;
+    const drawn=result.showPoints?visible.slice(0,LATTICE_PROJECTION_POINT_CAP):[];
+    result.points=drawn.map(v=>v.ambient);
+    result.pointMetadata=dynkin?drawn:drawn.map(v=>({...v,lattice:true}));
+    result.suppressedByRootLattice=projected.length-visible.length;
+    result.enumerated=search.enumerated??search.vectors.length;
+    result.visible=result.showPoints?(search.visible??projected.length)-result.suppressedByRootLattice:0;
+    result.drawn=drawn.length;
+    result.candidateCount=search.candidateCount;
+    result.displayCapped=result.visible>LATTICE_PROJECTION_POINT_CAP;
+    result.enumerationCapped=!!search.capped;
+    result.capped=result.displayCapped||result.enumerationCapped;
+    result.complete=!result.capped;
+    const boundText=latticeBoundDescription(data), hint="reduce this lattice point-bound radius for complete drawing";
+    if (search.capped) result.status=`${object.name} lattice point search capped in ${boundText} after ${search.candidateCount} candidates; ${hint}`;
+    else if (result.displayCapped) result.status=`${object.name} showing ${drawn.length}/${result.visible} visible projected lattice points from ${result.enumerated} in ${boundText}; ${hint}`;
+    else if (result.suppressedByRootLattice) {
+      result.infoOnly=true;
+      result.status=`${result.suppressedByRootLattice} shared ${root.rootLattice.name} point${result.suppressedByRootLattice===1?"":"s"} hidden from ${object.name}`;
+    }
+    return cacheStats();
   }
 
   function resolveVoronoiBasis(object, options = {}) {
@@ -13332,7 +13743,7 @@
     const center = finiteVector(data.latticePoint, state.ambientDim);
     const relevant = voronoiRelevantVectorsForBasis(resolved.basisRows);
     const vectors = relevant.vectors.filter((vector) => vector.length > sliceTolerance());
-    let polygon = initialClipPolygon(radius);
+    let polygon = initialClipPolygon(radius, [Infinity, Infinity]);
     const halfspaces = [];
     let skipped = 0;
     const tolerance = sliceTolerance();
@@ -14000,10 +14411,10 @@
     const data = object.data || {};
     try {
       const roots = finiteRootSet(data.dynkinType, state.ambientDim);
-      const entries = normalizeRootSetSignMode(data.rootSignMode) === "positive"
-        ? roots.positiveRoots
-        : roots.roots;
-      data.rootStatus = `${entries.length}/${roots.roots.length} ${data.rootSignMode === "positive" ? "positive " : ""}roots for ${weylDynkinLabel(data.dynkinType, state.ambientDim)}`;
+      const mode = normalizeRootSetSignMode(data.rootSignMode);
+      const entries = mode === "simple" ? roots.positiveRoots.filter(e => e.coefficients.reduce((a,b) => a+b,0) === 1)
+        : mode === "positive" ? roots.positiveRoots : roots.roots;
+      data.rootStatus = `${entries.length}/${roots.roots.length} ${mode === "all" ? "" : mode+" "}roots for ${weylDynkinLabel(data.dynkinType, state.ambientDim)}`;
       return {
         points: entries.map((entry) => entry.root),
         edges: [],
@@ -14313,7 +14724,7 @@
           const leftStep = leftMultiply(left, descent);
           const rightStep = leftMultiply(right, descent);
           if (leftStep.length < left.length) {
-            result = klPolynomial(leftStep, rightStep);
+            result = klPolynomial(leftStep, right);
           } else {
             // Standard KL recurrence for P_{left,right}(q) with a left descent of right.
             result = polynomialAdd(
@@ -14422,7 +14833,8 @@
     return hash;
   }
 
-  function initialClipPolygon(radius) {
+  // Unbounded objects end where the canvas ends, so that their labels stay in view.
+  function initialClipPolygon(radius, limit = canvasHalf) {
     const r = Math.max(1, radius);
     if (normalizeViewportBoundShape(state.viewport.boundShape) === "disk") {
       return Array.from({ length: VIEWPORT_DISK_POLYGON_SEGMENTS }, (_, index) => {
@@ -14430,10 +14842,11 @@
         return [r * Math.cos(theta), r * Math.sin(theta)];
       });
     }
-    return [[-r, -r], [r, -r], [r, r], [-r, r]];
+    const [x, y] = limit.map((half) => Math.min(r, half));
+    return [[-x, -y], [x, -y], [x, y], [-x, y]];
   }
 
-  function viewportPointInside(point, radius = state.viewport.boxRadius, shape = state.viewport.boundShape) {
+  function viewportPointInside(point, radius = frameRadius(), shape = state.viewport.boundShape) {
     const tolerance = sliceTolerance();
     const x = point?.[0] || 0;
     const y = point?.[1] || 0;
@@ -14443,7 +14856,7 @@
     return Math.abs(x) <= radius + tolerance && Math.abs(y) <= radius + tolerance;
   }
 
-  function maxLinearValueOnViewportBound(a, b, c, radius = state.viewport.boxRadius) {
+  function maxLinearValueOnViewportBound(a, b, c, radius = frameRadius()) {
     if (normalizeViewportBoundShape(state.viewport.boundShape) === "disk") {
       return Math.hypot(a, b) * radius - c;
     }
@@ -14462,7 +14875,7 @@
     const size = type === "sphere"
       ? positiveNumber(data.radius, 1)
       : positiveNumber(data.scale, 1);
-    return Math.max(state.viewport.boxRadius, norm(state.p) + size * Math.sqrt(state.ambientDim) + 2, 8);
+    return Math.max(frameRadius(), norm(state.p) + size * Math.sqrt(state.ambientDim) + 2, 8);
   }
 
   function clipPolygonByHalfPlane(polygon, a, b, c, tolerance = sliceTolerance()) {
@@ -14688,7 +15101,7 @@
         rays: entries.map((entry) => ({
           origin: Array(state.ambientDim).fill(0),
           direction: entry.numeric,
-          length: state.viewport.boxRadius,
+          length: frameRadius(),
           label: entry.label,
         })),
       };
@@ -14701,7 +15114,7 @@
         rays: (analysis?.rays || []).map((ray) => ({
           origin: Array(state.ambientDim).fill(0),
           direction: ray.numeric,
-          length: state.viewport.boxRadius,
+          length: frameRadius(),
           label: `${ray.label} (${ray.divisorLabel})`,
         })),
       };
@@ -14757,7 +15170,7 @@
           return {
             origin: resizeVector((ray.origin || origin).map((value) => finiteNumber(value, 0)), state.ambientDim),
             direction: resizeVector((ray.direction || []).map((value) => finiteNumber(value, 0)), state.ambientDim),
-            length: finiteNumber(ray.length, state.viewport.boxRadius),
+            length: finiteNumber(ray.length, frameRadius()),
             label: ray.label,
           };
         })
@@ -14865,7 +15278,7 @@
   }
 
   function recordPickCandidate(object, projected, label, vertexKey, radius, metadata = null) {
-    if (projected.frameCoords && !viewportPointInside(projected.frameCoords, state.viewport.boxRadius)) return;
+    if (projected.frameCoords && !viewportPointInside(projected.frameCoords, frameRadius())) return;
     const pointMetadata = metadata && typeof metadata === "object" ? metadata : null;
     state.pickCandidates.push({
       objectId: object.id,
@@ -14928,7 +15341,7 @@
       area: kind === "polygon" ? Math.abs(polygonArea(frameVertices)) : 0,
       view: { centerX: view.centerX, centerY: view.centerY, scale: view.scale },
       boundShape: state.viewport.boundShape,
-      boundRadius: state.viewport.boxRadius,
+      boundRadius: frameRadius(),
       analysis: slice.analysis,
     });
   }
@@ -15384,7 +15797,7 @@
   function addCanvasMathLabel(view, projected, plain, tex, options = {}) {
     const overlay = $("slice-label-overlay");
     if (!overlay || !projected || !Number.isFinite(projected.x) || !Number.isFinite(projected.y)) return;
-    if (projected.frameCoords && !viewportPointInside(projected.frameCoords, state.viewport.boxRadius)) return;
+    if (projected.frameCoords && !viewportPointInside(projected.frameCoords, frameRadius())) return;
     const label = document.createElement("span");
     label.className = "slice-canvas-label";
     if (options.centered) label.classList.add("centered");

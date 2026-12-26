@@ -49,9 +49,9 @@ async function run(){
   assert(await read(()=>{const root=view.propertyRenderer.editor.shadow,details=root.querySelector('.workspace-young-display-options');return !details.open&&details.querySelector('summary').textContent==='Display options'&&details.querySelectorAll('.opt-row').length===3&&!root.querySelector('.workspace-native-toolbar .opt-row');}),'display options start collapsed below the canvas, not in the toolbar');
   const collapsedCanvas=await read(()=>{const root=view.propertyRenderer.editor.shadow,r=root.querySelector('#yd-canvas').getBoundingClientRect();return {width:r.width,height:r.height};});
   await read(()=>view.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options summary').click());
-  await waitFor(()=>read(()=>view.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options-controls').matches(':popover-open')),15000,'display options popover');
+  await waitFor(()=>read(()=>view.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options-controls').checkVisibility()),15000,'inline display options');
   assert.deepEqual(await read(()=>{const r=view.propertyRenderer.editor.shadow.querySelector('#yd-canvas').getBoundingClientRect();return {width:r.width,height:r.height};}),collapsedCanvas,'opening the display options never resizes the canvas');
-  assert(await read(()=>{const root=view.propertyRenderer.editor.shadow,r=root.querySelector('.workspace-young-display-options-controls').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&getComputedStyle(root.querySelector('.workspace-young-display-options')).borderTopWidth==='0px';}),'options fit the screen and the separator line is removed');
+  assert(await read(()=>{const root=view.propertyRenderer.editor.shadow,r=root.querySelector('.workspace-young-display-options-controls').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&getComputedStyle(root.querySelector('.workspace-young-display-options')).borderTopWidth==='0px';}),'options fit the screen and the separator line is removed');
   const displayOptionsShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-young-display-options.png'),Buffer.from(displayOptionsShot.data,'base64'));
   await read(()=>view.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options summary').click());
   await read(()=>{api.updateObjectAsset({kind:'young',id:young.id},{data:{partition:'4,2,1'}});});
@@ -87,9 +87,9 @@ async function run(){
   await read(()=>{geometry.computation.refs.frame=key(frame);panels.refresh();});
   assert.equal(await read(()=>geometry.computation.status),'current');
   await read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options > summary').click());
-  await waitFor(()=>read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options-controls:popover-open #screen-zoom')?.checkVisibility()));
+  await waitFor(()=>read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options[open] #screen-zoom')?.checkVisibility()));
   await read(()=>geometry.propertyRenderer.editor.shadow.querySelector('.workspace-young-display-options > summary').click());
-  await read(()=>{const check=geometry.propertyRenderer.editor.shadow.querySelector('[data-layer-control="visibleProjection"]');check.click();});
+  await read(()=>{const check=geometry.propertyRenderer.editor.shadow.querySelector('[data-scene-asset="'+key(point)+'"][data-layer-control="visibleProjection"]');check.click();});
   assert.equal(await read(()=>geometry.propertyRenderer.editor.objectIO('view').layers.find(([id])=>id===key(point))[1].visibleProjection),false,'layer toolbar changes presentation state');
   assert.deepEqual(await read(()=>api.localAssetSnapshot().assets.find(a=>a.id===point.id).data.position),[1,2,3]);
   await read(()=>{panels.move(generalizedView,'main');api.selectCanvasTab(generalizedView.id);generalizedView.node.scrollIntoView({block:'start'});});

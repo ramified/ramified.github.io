@@ -157,20 +157,19 @@
     const ids = visibleCanvasIds(), preferred = ids.length ? Math.max(...ids.map(canvasHeightFor)) : DEFAULT_CANVAS_HEIGHT;
     const available = Math.max(MIN_CANVAS_HEIGHT, Math.floor(window.innerHeight - (view.getBoundingClientRect().top + window.scrollY) - 16));
     const outerHeight = ids.some(id=>canvasHeightModeFor(id)==='manual') ? preferred : Math.min(preferred, available);
-    view.style.setProperty('--workspace-view-height', `${outerHeight}px`);
-    const focusedHeight = outerHeight;
+    const extra = node => parseFloat(node?.style.getPropertyValue('--options-height')) || 0;
+    const tallest = Math.max(0, ...ids.map(id => extra(canvases.get(id)?.node)));
+    view.style.setProperty('--workspace-base-height', outerHeight + 'px');
+    view.style.setProperty('--workspace-view-height', (outerHeight + tallest) + 'px');
     resizer.setAttribute('aria-label',splitShown?'Resize both canvas panes':'Resize canvas');
-    resizer.setAttribute('aria-valuenow', String(focusedHeight));
+    resizer.setAttribute('aria-valuenow', String(outerHeight));
     resizer.setAttribute('aria-disabled', String(!activeCanvasId));
     resizer.tabIndex = activeCanvasId ? 0 : -1;
-    const applyPaneHeights = () => {
-      const chromeHeight = Math.max(0, view.getBoundingClientRect().height - panes.getBoundingClientRect().height);
-      ids.forEach((id) => {
-        const node = canvases.get(id)?.node;
-        if (node) node.style.setProperty('--workspace-session-pane-height', `${Math.max(0, outerHeight - chromeHeight)}px`);
-      });
-    };
-    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(applyPaneHeights); else setTimeout(applyPaneHeights, 0);
+    // Measure against each slot's own content box, including in a split view.
+    for (const id of ids) {
+      const node = canvases.get(id)?.node;
+      if (node) node.style.setProperty('--workspace-session-pane-height', `calc(100% - ${tallest - extra(node)}px)`);
+    }
   }
   function setCanvasHeight(id, height) {
     const next = clampCanvasHeight(height);
@@ -185,7 +184,7 @@
   function resizeVisibleCanvases(height){
     for(const id of visibleCanvasIds())if(id)setCanvasHeight(id,height);
   }
-  function visibleCanvasHeight(){return document.querySelector('.workspace-view-card')?.getBoundingClientRect().height || canvasHeightFor(activeCanvasId);}
+  function visibleCanvasHeight(){return Number($('#workspace-canvas-resizer').getAttribute('aria-valuenow')) || canvasHeightFor(activeCanvasId);}
   function beginCanvasResize(event) {
     if (!activeCanvasId || event.button !== 0) return;
     event.preventDefault();
@@ -1755,7 +1754,7 @@
   }
   function updateSlicingDimensions(record, next) {
     const key = assetKey(record), affected = new Set([key]);
-    if (!['lie','matrix','roots','weyl','lattice','voronoi','cone','fan','field','place'].includes(next.kind)) return affected;
+    if (!['lie','matrix','roots','weyl','character','lattice','voronoi','cone','fan','field','place'].includes(next.kind)) return affected;
     const oldData=record.data, data=next.data;
     const dimensions=next.kind==='field' ? ['dataType','numberFieldSymbol','numberFieldPolynomial'] : ['rank','rows','cols','ambientDimension'];
     if (!['place','lattice'].includes(next.kind)&&dimensions.every(field=>oldData[field]===data[field])
@@ -2704,7 +2703,7 @@
         }
       }
     }
-    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',place:'\\mathfrak{p}',cone:'\\sigma',fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
+    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone:'\\sigma',fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
     // Index the whole expression for subscripted and compound variety names.
     const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type);
     const numberedBase = grouped ? `(${base})` : base;
@@ -2725,6 +2724,7 @@
     const firstVariety = assetState.snapshot.assets.find((asset) => asset.kind === 'variety');
     const source = options.data || (firstVariety && kind === 'sheaf' && isDirectSheafType(type) ? { base: assetKey(firstVariety) } : firstVariety && kind === 'map' && type === 'ordinary' ? { domain: assetKey(firstVariety), codomain: assetKey(firstVariety) } : {});
     const supplied = options.defaults === false ? source : window.MathWorkspaceDefaults.assetData(kind, type, source, ensureDefaultDependency);
+    if(kind==='character'&&supplied.lattice) supplied.ambientDimension=assetByKey(supplied.lattice)?.data.ambientDimension??supplied.ambientDimension;
     let data = normalizedAssetData(kind, type, supplied);
     if(kind==='lattice'&&data.basisMode==='s-units') {
       const {rank}=slicing.sUnitSource({kind,data},assetState.snapshot.assets);
@@ -2755,10 +2755,12 @@
     const type = options.type || ASSET_SUBTYPES[kind][0][0];
     const source = window.MathWorkspaceDefaults.assetData(kind, type, options.data || {}, ensureDefaultDependency);
     const data = normalizedAssetData(kind, type, source);
-    const existing = assetState.snapshot.assets.find(asset => asset.kind === kind && asset.type === type && JSON.stringify(normalizedAssetData(kind, type, asset.data)) === JSON.stringify(data));
+    const existing = assetState.snapshot.assets.find(asset => asset.kind === kind && asset.type === type &&
+      (!(options.defaultOnly||data.dynkinLatticeKind==='weight')||asset.isDefault) && JSON.stringify(normalizedAssetData(kind, type, asset.data)) === JSON.stringify(data));
     return existing || createDefaultAsset(kind, { type, data, defaults: false, isDefault: true, select: false });
   }
   function creationDependencies(kind) {
+    if(kind==='character') return [];
     const type = ASSET_SUBTYPES[kind][0][0], requested = [];
     // Inspect the constructor without creating defaults or changing the workspace.
     const template = window.MathWorkspaceDefaults.assetData(kind, type, {}, (parentKind, options) => {
@@ -2793,7 +2795,7 @@
     closeAssetsContextMenu();
     const record = createObjectAsset(kind, options);
     const type = window.MathWorkspaceObjects.capabilityFor(record).modify;
-    const panel = objectWorkspace?.open(type, assetKey(record), 'side');
+    const panel = objectWorkspace?.open(type, assetKey(record), 'side', { created: true });
     return () => panel?.name?.focus();
   }
   function updateObjectAsset(ref, patch = {}) {
@@ -3511,6 +3513,7 @@
     document.addEventListener('pointerdown', (event) => { if (!$('#workspace-card-picker').hidden && !$('#workspace-card-picker').contains(event.target) && !$('#workspace-add-card').contains(event.target)) closeCardPicker(); }, true);
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]') && closeCardPicker()) { event.preventDefault(); $('#workspace-add-card').focus(); } });
     document.querySelectorAll('[data-pane]').forEach((pane) => pane.addEventListener('pointerdown', () => focusCanvasPane(pane.dataset.pane)));
+    $('#workspace-canvas-panes').addEventListener('workspace-options-resize', updateCanvasHeightLayout);
     $('#workspace-canvas-resizer').addEventListener('pointerdown', beginCanvasResize);
     $('#workspace-canvas-resizer').addEventListener('keydown', handleCanvasResizeKeydown);
     $('#workspace-assets-context-menu').addEventListener('keydown', handleContextMenuKeydown);
@@ -3653,7 +3656,7 @@
       selected: () => [...assetState.selected],
       select: selectAssetKey,
       create(kind, name, data) {
-        return createObjectAsset(kind, { name: tutorialAssetName(name), data });
+        return createObjectAsset(kind, { ...(name && { name: tutorialAssetName(name) }), data });
       },
       createVariety(type, data) { return createObjectAsset('variety', { type, data }); },
       commitInput(panel) { flushAssetInputInstance(panel.assetInput); },

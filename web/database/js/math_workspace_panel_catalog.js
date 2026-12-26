@@ -22,7 +22,7 @@
     'strands-relations': { selection: [{ kind: 'strands' }, { kind: 'lie', families: ['A','B','C','D'] }] },
     'strands-display': { views: ['strands-input'] },
     'category-diagram': { nodes: { id: 'nodes', label: 'Categories / functors', kinds: ['category','functor'], min: 1 } },
-    'slicing-scene': { nodes: { id: 'nodes', label: 'Objects to project or slice', kinds: ['frame','polytope','sphere','point','vector','roots','lattice','voronoi','formula','tropical','weyl','cone','fan','matrix','variety'], subtypes: { variety: ['toric'] }, excludeInput: 'frame', min: 1 } },
+    'slicing-scene': { nodes: { id: 'nodes', label: 'Objects to project or slice', kinds: ['frame','polytope','sphere','point','vector','roots','lattice','voronoi','formula','tropical','weyl','character','cone','fan','matrix','variety'], subtypes: { variety: ['toric'] }, excludeInput: 'frame', min: 1 } },
     'branching': { defaultRule: 'diag-gl' }
   };
   function create({ assets = {}, definitions = [], nativePanels = {}, resolveRefs = (id, refs) => refs } = {}) {

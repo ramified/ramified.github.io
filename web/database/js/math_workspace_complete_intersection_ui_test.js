@@ -147,7 +147,7 @@ async function run() {
       [...document.querySelectorAll('#workspace-assets-context-menu button')].find(button => button.textContent === 'New…').click();
       document.querySelector('[data-create-kind="variety"]').click();
       window.api = MathWorkspaceAssetsTest;
-      window.inputAssetRef = api.state.snapshot.assets.find(a => api.assetKey(a) === api.state.anchor);
+      openAssetInput(api.state.snapshot.assets.find(a => api.assetKey(a) === api.state.anchor));
       window.field = name => inputQuery('[data-assets-field="' + name + '"]');
       window.current = () => api.localAssetSnapshot().assets.find(a => a.id === inputInstance()?.targetRef.id);
       const type = inputQuery('[data-assets-subtype]'); type.value = 'complete-intersection'; type.dispatchEvent(new Event('change', { bubbles: true }));

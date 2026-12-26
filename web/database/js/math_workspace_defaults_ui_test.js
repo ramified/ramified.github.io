@@ -88,7 +88,8 @@ async function run() {
     assert.equal(await read(() => derivedView.computation.status), 'current', 'toric frames use the dimension of the referenced fan');
     assert.equal(await read(() => get(derivedView.computation.refs.frame).data.ambientDimension), 3);
     assert.equal(await read(() => get(r.data.lie).data.rank), 4);
-    assert.equal(await read(() => weyl.data.lie), await read(() => r.data.lie));
+    assert.deepEqual(await read(() => get(weyl.data.lie).data), { family: 'A', rank: 2 });
+    assert.equal(await read(() => weyl.data.ambientDimension), 2);
     assert.equal(await read(() => get(l.data.matrix).data.rows), 2);
     assert.deepEqual(await read(() => MathWorkspaceSlicing.issues(l, api.localAssetSnapshot().assets)), []);
     const beforeInvalid = await read(() => api.localAssetSnapshot());

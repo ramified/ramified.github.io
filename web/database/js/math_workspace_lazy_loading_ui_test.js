@@ -70,8 +70,9 @@ async function run() {
     ], 'Lie rank is a subscript and the fallback glyphs are not clipped while MathJax is unavailable');
     assert.equal(await count('matrix'), 0);
     await clickDownloadButton('Cancel creation');
+    const fields = await count('field');
     await choose('field');
-    assert(await hasPanel('field-input'), 'another type can be created while the cancelled request is still loading');
+    assert.equal(await count('field'), fields + 1, 'another type can be created while the cancelled request is still loading');
     await client.send('Fetch.continueRequest', { requestId: heldMatrix });
     await waitFor(() => read(() => !!MathWorkspaceNativeEditors.factories.matrix), 15000, 'cached matrix editor');
     assert.equal(await count('matrix'), 0);

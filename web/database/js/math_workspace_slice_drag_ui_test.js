@@ -146,11 +146,13 @@ async function run(){
     await reset();await check(defaultFrame(3),'reset default');
     await drag(90,0,{finger:true});await drag(0,65,{finger:true});
     await reset();
+    await read(()=>editor().shadow.querySelector('.workspace-young-display-options').open=true);await settle();
     const layer=await read(()=>{const el=editor().shadow.querySelector('[data-layer-control="visibleSlice"]'),r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
     await click(layer.x,layer.y);
     assert(await read(()=>editor().shadow.getElementById('move-slice').disabled),'slice-off disables depth');
     await click(layer.x,layer.y);
     assert(await read(()=>!editor().shadow.getElementById('move-slice').disabled));
+    await read(()=>editor().shadow.querySelector('.workspace-young-display-options').open=false);await settle();
     const depth=await read(()=>{const el=editor().shadow.getElementById('move-slice'),r=el.getBoundingClientRect();return {x:r.x+r.width*.65,y:r.y+r.height/2};});
     await click(depth.x,depth.y);
     const moved=await data(),q=orthonormal(moved.basis)[2],t=dot(moved.position,q),c=add(moved.position,scale(q,-t));
@@ -281,7 +283,7 @@ async function run(){
     assert.equal(await read(()=>editor().objectIO('view').viewport.showDepthEffect),false,'Reset view preserves depth option');
 
     await read(()=>openCube(4,'hypercube','slicing-scene'));await ready();
-    assert(await read(()=>editor().shadow.querySelector('.workspace-native-toolbar .workspace-young-display-options')),'slicing-scene has the same options toolbar');
+    assert(await read(()=>editor().shadow.querySelector('.workspace-native-content + .workspace-display-row .workspace-young-display-options')),'slicing-scene has the same options toolbar');
     const four=await data();await drag(65,40);
     close(orthonormal((await data()).basis)[3],orthonormal(four.basis)[3],'q4 stays fixed');
     await read(()=>openCube(2));await ready();
@@ -298,9 +300,9 @@ async function run(){
     });
     await ready();
     const summary='.workspace-young-display-options > summary';
-    const shown=()=>read(()=>editor().shadow.querySelector('.workspace-young-display-options-controls').matches(':popover-open'));
+    const shown=()=>read(()=>editor().shadow.querySelector('.workspace-young-display-options-controls').checkVisibility());
     const controlPoint=selector=>read(selector=>{
-      const node=editor().shadow.querySelector(selector)||view.node.querySelector(selector);
+      const node=editor().shadow.querySelector(selector)||view.node.querySelector(selector)||document.querySelector(selector);
       node.scrollIntoView({block:'nearest',inline:'nearest'});
       const r=node.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};
     },selector);
@@ -314,7 +316,7 @@ async function run(){
     const layerState=async(key,asset)=>{const state=await viewState();return state.layers.find(([id])=>id===asset)[1][key];};
     const layoutFrameKey=await read(()=>key(layoutFrame)),cubeKey=await read(()=>key(cube)),pointKey=await read(()=>key(extraPoint));
     const bounds=()=>read(()=>{
-      const root=editor().shadow,bar=root.querySelector('.workspace-native-toolbar');
+      const root=editor().shadow,bar=root.querySelector('.workspace-display-row');
       const r=node=>node.getBoundingClientRect().toJSON();
       return {bar:r(bar),children:[...bar.querySelectorAll('label, summary, #reset-screen')].filter(node=>node.checkVisibility()).map(r),slider:r(root.querySelector('#move-slice')),viewport:[innerWidth,innerHeight]};
     });
@@ -324,36 +326,50 @@ async function run(){
     assert(Math.max(...desktop.children.map(r=>r.top))<Math.min(...desktop.children.map(r=>r.bottom)),'toolbar has one line');
     assert((await rect()).h>340,'canvas is taller than the previous 340 CSS px');
     assert(await read(()=>!editor().shadow.querySelector('.workspace-young-display-options').open),'options start closed');
-    assert(await read(()=>!view.references.querySelector('[data-object-reference="frame"]').checkVisibility()),'frame select starts inside the closed menu');
+    assert(await read(()=>!view.references.querySelector('[data-object-reference="frame"]').checkVisibility()),'frame select starts folded');
     assert(await read(()=>editor().shadow.querySelector('#slice-hud').children.length===0),'general canvas badges removed');
+    const outer=()=>read(()=>document.querySelector('.workspace-view-card').getBoundingClientRect().height);
+    const folded=await outer();
     const initialRect=await rect(),initialFrame=await data(),initialView=await viewState();
     await toggleOptions(true);
     assert.deepEqual(await rect(),initialRect,'opening options does not resize canvas');await check(initialFrame,'opening options preserves frame');
-    await keypress('Escape','Escape',27);await waitFor(async()=>!await shown());
-    assert.deepEqual((await viewState()).viewport,initialView.viewport);assert.deepEqual((await viewState()).layers,initialView.layers);await check(initialFrame,'Escape preserves frame');
+    assert(await outer()>folded);
+    await toggleOptions(false);
+    assert.equal(await outer(),folded);
+    assert.deepEqual((await viewState()).viewport,initialView.viewport);assert.deepEqual((await viewState()).layers,initialView.layers);await check(initialFrame,'folding preserves frame');
     await toggleOptions(true);
     const outsideRect=await rect();await click(outsideRect.x+outsideRect.w-5,outsideRect.y+outsideRect.h-5);
-    await waitFor(async()=>!await shown());assert.deepEqual(await rect(),initialRect);
+    assert(await shown(),'clicking the picture leaves Display options open');assert.deepEqual(await rect(),initialRect);
     assert.deepEqual((await viewState()).viewport,initialView.viewport);assert.deepEqual((await viewState()).layers,initialView.layers);await check(initialFrame,'outside click preserves frame');
-    await toggleOptions(true);
+    const handle=await controlPoint('#workspace-canvas-resizer'), expanded=await outer();
+    await mouse(client,'mousePressed',handle.x,handle.y,1);
+    await mouse(client,'mouseMoved',handle.x,handle.y-45,1);
+    await mouse(client,'mouseReleased',handle.x,handle.y-45,0);await settle();
+    assert.equal(await outer(),expanded-45);
+    const dragged=await rect();
+    await toggleOptions(false);assert.equal(await outer(),folded-45);assert.equal((await rect()).h,dragged.h);
+    await toggleOptions(true);assert.equal((await rect()).h,dragged.h);
     const zoomBeforeMenu=(await viewState()).viewport.zoom;
     await read(()=>editor().shadow.getElementById('screen-zoom').focus());await keypress('ArrowRight','ArrowRight',39);
     assert((await viewState()).viewport.zoom>zoomBeforeMenu,'keyboard zoom in menu');
+    const spot=()=>read(()=>{const c=editor().objectIO('geometry').picks[0];return [c.x,c.y];}),spotBefore=await spot();
+    await read(()=>editor().shadow.querySelector('[aria-label="Range"]').focus());await keypress('ArrowUp','ArrowUp',38);assert.equal((await viewState()).viewport.boxRadius,4.25,'Range in menu');assert.deepEqual(await spot(),spotBefore,'Range does not scale');
+    await keypress('ArrowDown','ArrowDown',40);assert.equal((await viewState()).viewport.boxRadius,4);
     const axesBefore=(await viewState()).viewport.showAxes;
     await press('#show-axes');assert.equal((await viewState()).viewport.showAxes,!axesBefore);
     for(const [selector,property,key] of [['[data-frame-control="visibleProjection"]','visibleProjection',layoutFrameKey],['[data-frame-control="labels"]','labels',layoutFrameKey],['[data-layer-control="labels"]','labels',cubeKey]]){
-      const before=await layerState(property,key);await press(selector);assert.equal(await layerState(property,key),!before,selector);
+      const before=await layerState(property,key);await press(key===cubeKey?'.workspace-scene-choice-row:has([data-scene-asset="'+cubeKey+'"]) '+selector:selector);assert.equal(await layerState(property,key),!before,selector);
     }
     await press('[data-scene-asset="'+pointKey+'"]');assert(await read(()=>view.computation.refs.nodes.includes(key(extraPoint))),'object checkbox adds a member');
-    await press('[data-scene-asset="'+pointKey+'"]');assert(await read(()=>!view.computation.refs.nodes.includes(key(extraPoint))),'object checkbox removes member');
+    await press('[data-scene-asset="'+pointKey+'"]');assert(await read(()=>view.computation.refs.nodes.includes(key(extraPoint)))&&!await layerState('visibleProjection',pointKey),'unticking hides the picture and keeps its reference');
     await press('[data-scene-action="clear"]');assert.deepEqual(await read(()=>view.computation.refs.nodes),[]);
     await press('[data-scene-action="collect"]');assert(await read(()=>view.computation.refs.nodes.includes(key(extraPoint))));
     await read(()=>{window.nextFrame=api.createObjectAsset('frame',{data:{ambientDimension:3}});});
     // End chooses the last compatible frame using the native select's keyboard path.
     await read(()=>{const select=view.references.querySelector('[data-object-reference="frame"]');select.focus();});
     await keypress('End','End',35);
-    assert.equal(await read(()=>view.computation.refs.frame),await read(()=>key(nextFrame)),'Frame select works inside menu');
-    await keypress('Escape','Escape',27);await waitFor(async()=>!await shown());
+    assert.equal(await read(()=>view.computation.refs.frame),await read(()=>key(nextFrame)),'Frame select works in Display options');
+    await toggleOptions(false);
     await check(initialFrame,'display controls preserve mathematical basis');
     // A missing frame and a dimension mismatch both expose the recovery selector.
     for(const mode of ['missing','wrong dimension']){
@@ -376,17 +392,20 @@ async function run(){
     assert(inside(mobile.slider,...mobile.viewport),'phone depth slider stays in viewport');
     const tapControl=async selector=>{const p=await controlPoint(selector);await touch('touchStart',[{...p,id:0}]);await touch('touchEnd',[]);await settle();};
     const mobileRect=await rect();await tapControl(summary);await waitFor(shown);
-    await waitFor(()=>read(()=>{const r=editor().shadow.querySelector('.workspace-young-display-options-controls').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;}),2000,'phone options stay in viewport');
+    assert(await read(()=>{const r=editor().shadow.querySelector('.workspace-young-display-options-controls');return r.scrollWidth<=r.clientWidth && document.body.scrollWidth<=innerWidth;}),'no horizontal overflow on phone');
     assert.deepEqual(await rect(),mobileRect);
     const phoneAxes=(await viewState()).viewport.showAxes;await tapControl('#show-axes');assert.equal((await viewState()).viewport.showAxes,!phoneAxes);
-    await keypress('Escape','Escape',27);await waitFor(async()=>!await shown());
-    const phoneProjection=await read(()=>editor().shadow.querySelector('[data-layer-control="visibleProjection"]').checked);
-    await tapControl('[data-layer-control="visibleProjection"]');
+    const projection='[data-scene-asset="'+cubeKey+'"][data-layer-control="visibleProjection"]';
+    const slice='[data-scene-asset="'+cubeKey+'"][data-layer-control="visibleSlice"]';
+    const phoneProjection=await layerState('visibleProjection',cubeKey);
+    await tapControl(projection);
     assert.equal(await layerState('visibleProjection',cubeKey),!phoneProjection,'phone Projection toggle');
-    if(!await read(()=>editor().shadow.querySelector('[data-layer-control="visibleSlice"]').checked))await tapControl('[data-layer-control="visibleSlice"]');
-    await tapControl('[data-layer-control="visibleSlice"]');
-    assert(await read(()=>editor().shadow.getElementById('move-slice').disabled),'phone 2D slice toggle disables slider');
-    await tapControl('[data-layer-control="visibleSlice"]');
+    if(!await layerState('visibleSlice',cubeKey))await tapControl(slice);
+    await tapControl(slice);
+    assert(!await layerState('visibleSlice',cubeKey),'phone Slice toggle hides this slice');
+    await tapControl(slice);
+    await tapControl(summary);
+    await controlPoint('#move-slice');
     const phonePosition=(await data()).position;
     const phoneDepth=await read(()=>{const r=editor().shadow.getElementById('move-slice').getBoundingClientRect();return {x:r.left+r.width*.75,y:r.top+r.height/2,id:0};});
     await touch('touchStart',[phoneDepth]);await touch('touchEnd',[]);await settle();assert.notDeepEqual((await data()).position,phonePosition,'phone depth slider works by touch');

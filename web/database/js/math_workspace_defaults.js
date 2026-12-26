@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
   const keyOf = asset => asset.kind + ':' + asset.id;
+  const weightLattice = (ambientDimension, lie) => ({data:{ambientDimension, basisMode:'dynkin', dynkinLatticeKind:'weight', ...(lie?{lie}:{})}});
   // Only omitted inputs get defaults. An explicitly empty or broken reference
   // remains editable, and importing/restoring never runs this constructor.
   function assetData(kind, type, source, ensure) {
@@ -8,6 +9,7 @@
     const put = (field, parentKind, options = {}) => {
       if (!Object.hasOwn(data, field)) data[field] = keyOf(ensure(parentKind, options));
     };
+    if(['character','weyl'].includes(kind)) data.ambientDimension ??= 2;
     const n = Number(data.ambientDimension ?? data.position?.length ?? data.basis?.length ?? 4);
     if(kind==='mosaic-diagram')put('space','mosaic-space');
     if(kind==='field-extension')put('base','field',{data:{dataType:'rational'}});
@@ -19,6 +21,7 @@
       const largest = kind === 'dynkin' ? Math.max(1, ...(data.vertices || [1]), ...Object.keys(data.quiver || {}).flatMap(edge => edge.split('-').map(v => Number(v) + 1))) : Math.max(1, ...(data.generators || []).map(g => g.index));
       put('lie', 'lie', lie(Math.max(3, largest)));
     }
+    if (kind === 'character') put('lattice', 'lattice', weightLattice(n));
     if (['roots', 'weyl'].includes(kind) || kind === 'lattice' && data.basisMode === 'dynkin') put('lie', 'lie', lie(n));
     if (kind === 'matrix') {
       if (data.construction) {
@@ -58,6 +61,7 @@
       if (spec.optional || spec.requiredWhen || Object.hasOwn(refs, spec.id)) continue;
       if (spec.kind === 'frame' && definition.slicingScene) {
         const dimension = asset => {
+          if (asset.kind === 'character' || asset.data.dynkinLatticeKind==='weight') return Math.max(2,asset.data.ambientDimension);
           if (asset.kind === 'variety') return get(asset.data.fan || asset.data.cone)?.data.ambientDimension ?? Number(asset.data.dimension);
           if (asset.kind === 'matrix' && asset.data.construction) return get(asset.data.construction.lie)?.data.rank;
           return asset.data.ambientDimension ?? asset.data.rows;
@@ -85,7 +89,7 @@
     }
     return assets.filter(asset => asset.isDefault && !reachable.has(keyOf(asset))).map(keyOf);
   }
-  const api = { assetData, panelRefs, unusedDefaultKeys };
+  const api = { weightLattice, assetData, panelRefs, unusedDefaultKeys };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MathWorkspaceDefaults = api;
 }(typeof window !== 'undefined' ? window : globalThis));

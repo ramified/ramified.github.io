@@ -20,14 +20,16 @@ assert.deepEqual(creation.filter(catalog,'','','dynkin').map(entry=>entry.kind).
 assert.deepEqual(creation.filter(catalog,'','linear','matrix').map(entry=>entry.kind),['matrix']);
 assert.equal(creation.filter(catalog,'','algebraic','matrix').length,0);
 assert(creation.filter(catalog,'matrices').some(entry=>entry.kind==='matrix'));
+assert(creation.filter(catalog,'verma irreducible representation weight multiplicity weyl character','representation','geometry').some(x=>x.kind==='character'));
+assert.deepEqual(creation.filter(catalog,'weyl chambers','representation','geometry').map(x=>x.kind),['weyl']);
 const assignments=creation.subjectAssignments(catalog),defaults=assignments.settings();let updates=0;
 assert.deepEqual(defaults,{version:1,subjectsByKind:{
   filtration:['algebraic'],complex:['algebraic'],'field-extension':['linear'],
   'mosaic-space':['topology'],'mosaic-diagram':['topology'],knot:['topology'],'dual-graph':['topology'],frame:['linear','geometry'],
   polytope:['geometry'],sphere:['geometry'],point:['linear','geometry'],vector:['linear','geometry'],
   roots:['representation','geometry'],lattice:['linear','geometry'],voronoi:['geometry'],formula:['geometry'],
-  tropical:['geometry'],weyl:['representation','geometry'],cone:['geometry'],fan:['representation','algebraic','geometry'],
-  dynkin:['representation'],strands:['representation'],matrix:['linear'],field:['linear'],number:['linear','algebraic'],category:['categories'],
+  tropical:['geometry'],weyl:['representation','geometry'],character:['representation','geometry'],cone:['geometry'],fan:['representation','algebraic','geometry'],
+  dynkin:['representation'],strands:['representation'],matrix:['linear'],field:['linear'],place:['linear'],number:['linear','algebraic'],category:['categories'],
   functor:['categories'],young:['representation'],lie:['representation'],variety:['algebraic'],sheaf:['algebraic'],map:['algebraic']
 }},'defaults exactly match the approved subject configuration');
 const unsubscribe=assignments.subscribe(()=>updates++);

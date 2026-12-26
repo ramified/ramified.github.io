@@ -269,7 +269,37 @@ async function run({ seeds = [] } = {}) {
       await click(move, true);
       placement(await expect(4, true));
       splitLayout(await state());
+      // The moved card works at once. The next step brings back what was changed on it.
+      await typeDimension('4');
+      await slider(equations, 1);
+      await typeDegrees('3,');
+      await expect(4, true);
       await click(next);
+      await waitFor(async () => /Finish the Degrees list/.test((await frame()).text), 5000, 'unfinished list');
+      await typeDegrees('3, 3');
+      await waitFor(async () => /Set Dimension back to 3/.test((await frame()).text), 5000, 'changed dimension');
+      await expect(5, false);
+      await typeDimension('3');
+      await waitFor(async () => /Two equations, so two degrees/.test((await frame()).text), 5000, 'degrees other than 2, 2');
+      await expect(5, true);
+      // Already right: the last step opens as done.
+      await click(next);
+      await expect(6, true);
+      assert.equal((await state()).h21, 73);
+      await click(back);
+      await expect(5, true);
+      await click(back);
+      await expect(4, false);
+      await click(move, true);
+      await expect(4, true);
+      await click(type, true);
+      await key('Home', 'Home', 36);
+      await key('Enter', 'Enter', 13);
+      await waitFor(async () => (await state()).asset?.type !== 'complete-intersection', 10000, 'another type');
+      await click(next);
+      await waitFor(async () => /Set Type to Complete intersection/.test((await frame()).text), 5000, 'changed type');
+      await chooseCI();
+      await slider(equations, 0);
       await expect(5, false);
       await slider(equations, 3);
       await expect(5, false);

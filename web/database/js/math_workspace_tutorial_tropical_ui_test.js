@@ -5,7 +5,7 @@ const path = require('node:path');
 const { waitFor, delay } = require('./math_workspace_drag_regression_test.js');
 const { sceneBrowser, guide, next, back, canvas, slice, depth } = require('./math_workspace_tutorial_scene_ui.js');
 
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-24-tropical-tutorial');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-25-lessons/tropical');
 const sizes = ['1440x1000', '1280x720', '1140x480', '768x1024', '390x740', '360x640'];
 const create = '[data-assets-create]';
 const choice = '[data-create-group] [data-create-kind="tropical"]';
@@ -24,7 +24,7 @@ async function testSize(size, seeds) {
   const [width, height] = size.split('x').map(Number);
   const touch = width <= 768;
   await sceneBrowser('tropical', review, async ({
-    client, read, viewport, navigate, state, frame, expect, point, press, click, key, drag, range, screenshot
+    client, read, viewport, navigate, state, frame, expect, protectedAreas, point, press, click, key, drag, range, screenshot, displayBlock
   }) => {
     await viewport(width, height, touch);
     const value = selector => read(s => sceneProbe.find(s)?.value, selector);
@@ -88,7 +88,7 @@ async function testSize(size, seeds) {
     async function check(step, done, controls = []) {
       const f = await expect(step, done);
       assert(f.bar.top >= 0 && f.bar.bottom <= height + 1, 'bar fits on screen');
-      for (const area of [...f.rings, ...f.holes]) assert(!overlap(f.bar, area), 'bar clears highlight at ' + step);
+      for (const area of protectedAreas(f)) assert(!overlap(f.bar, area), 'bar clears highlight at ' + step);
       for (const s of controls) {
         const r = await rect(s);
         assert(!overlap(f.bar, r), 'bar clears ' + s + ' at step ' + step);
@@ -185,7 +185,11 @@ async function testSize(size, seeds) {
         await shot('step-' + step + '-scrolled');
       }
     }
+    const showOptions = async () => {
+      if (!(await state()).menu) await use('.workspace-young-display-options > summary');
+    };
     async function turn(step, reverse, name) {
+      await showOptions();
       if (reverse) {
         await rotate();
         await expect(step, false);
@@ -198,6 +202,7 @@ async function testSize(size, seeds) {
       return finishStep(step, rotate, [slice, canvas], name);
     }
     async function move(step, name) {
+      await showOptions();
       await use(slice);
       await reveal(depth);
       await textIs('Now drag Move slice.');
@@ -269,11 +274,13 @@ async function testSize(size, seeds) {
       await edit(6, seven);
       await labelCrop('step-6', 'x_3');
       await checkBack(6);
+      await displayBlock(true);
       await turn(7, width === 1280 || width === 390, 'step-7');
       await checkBack(7);
       await check(8, false, [box, apply, canvas]);
       await edit(8, cube);
       await checkBack(8);
+      await displayBlock();
       await move(9, 'step-9');
       assert.equal(await read(k => localStorage.getItem(k), preferenceKey), preferences);
       console.log('PASS tropical guide, Back, placement and wrong paths at ' + size);

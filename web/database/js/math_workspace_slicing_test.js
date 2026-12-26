@@ -38,6 +38,19 @@ assert.deepEqual(objects.contextFor({type:'slicing-scene',refs:{frame:'frame:f',
 point.data.ambientDimension=2;assert(slicing.issues(voronoi,[voronoi,lattice,point]).some(s=>s.includes('same ambient dimension')));point.data.ambientDimension=3;
 const lie=asset('lie','g',{family:'A',rank:3},'simple'),matrix=asset('matrix','m',{rows:2,cols:2,construction:{lie:'lie:g',basis:'simple-roots'}});
 const lieSource={n:3,source:'lie',sourceKey:'lie:g'};
+const display=coefficient=>asset('character','c',{shown:{'M1,2':{on:false,coefficient}}}).data.shown;
+for(const c of [0,-5,Number.MAX_SAFE_INTEGER]) assert.deepEqual(display(c),{'M1,2':{on:false,coefficient:c}});
+for(const c of [NaN,null,'4',1.5,Number.MAX_SAFE_INTEGER+1]) assert.deepEqual(display(c),{});
+const weights=asset('lattice','w',{ambientDimension:3,lie:'lie:g',basisMode:'dynkin',dynkinLatticeKind:'weight'});
+const chi=asset('character','c',{ambientDimension:3,lattice:'lattice:w'});
+const chiGraph=[chi,weights,lie];
+assert.deepEqual(slicing.derivedDimension(chi,chiGraph),{n:3,source:'lattice',sourceKey:'lattice:w'});
+assert.deepEqual(slicing.closure(['character:c'],chiGraph),{assets:chiGraph,missing:[]});
+assert.deepEqual(slicing.issues(chi,chiGraph),[]);
+assert(slicing.issues({...chi,plainName:''},[chi,lattice,lie]).includes('Formal character needs a weight lattice.'));
+assert(!('lie' in chi.data));
+for(const data of [lattice.data,{...weights.data,dynkinLatticeKind:'root'}])
+  assert(slicing.issues(chi,[chi,{...weights,data},lie]).some(s=>s.includes('weight lattice')));
 for(const kind of ['roots','weyl','lattice']) {
   const linked=asset(kind,'linked',{ambientDimension:4,lie:'lie:g',basisMode:'dynkin'});
   assert.deepEqual(slicing.derivedDimension(linked,[lie]),lieSource);

@@ -2,6 +2,10 @@
 const assert = require('node:assert/strict');
 const model = require('./math_workspace_objects.js');
 assert.equal(model.kindLabels.variety,'Variety');
+assert.equal(model.kindLabels.character,'Formal character');
+const data=model.normalize('character','character',{lattice:'lattice:w',expression:'V(1, 2)',shown:{'V1,2':{on:false,coefficient:3}}});
+assert.deepEqual(data,{ambientDimension:2,lattice:'lattice:w',expression:'V(1, 2)',basis:'V',diagrams:[],shown:{'V1,2':{on:false,coefficient:3}}});
+assert.deepEqual(model.normalize('character','character',JSON.parse(JSON.stringify(data))),data);
 for(const capability of Object.values(model.capabilities))for(const id of capability.properties) {
   const definition=model.definitions.find(item=>item.id===id);
   assert(!definition.input&&!definition.display&&!definition.assetView&&!definition.objectView&&!definition.scene&&!definition.slicingScene&&id!=='matrix-view','display and modify panels must not be properties');

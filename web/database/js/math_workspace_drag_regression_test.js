@@ -147,7 +147,8 @@ function installAssetInputHelpers() {
   window.newAssetInput = kind => {
     const api = MathWorkspaceAssetsTest;
     api.createAsset(kind);
-    window.inputAssetRef = api.state.snapshot.assets.find(asset => api.assetKey(asset) === api.state.anchor);
+    // Another object's open Modify stays, so open the new one.
+    window.openAssetInput(api.state.snapshot.assets.find(asset => api.assetKey(asset) === api.state.anchor));
   };
   window.inputInstance = () => MathWorkspaceAssetsTest.assetInputInstanceForRef(window.inputAssetRef);
   window.inputQuery = selector => inputPanel()?.node.querySelector(selector);

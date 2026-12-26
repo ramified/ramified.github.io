@@ -28,7 +28,7 @@ async function run(){
     });
     assert.equal(await read(()=>scene.computation.status),'current','frame-only displays have a usable canvas');
     await read(()=>root.querySelector('.workspace-young-display-options > summary').click());
-    await waitFor(()=>read(()=>root.querySelector('.workspace-young-display-options-controls').matches(':popover-open')));
+    await waitFor(()=>read(()=>root.querySelector('.workspace-young-display-options-controls').checkVisibility()));
     assert.equal(await read(()=>scene.references.querySelector('[data-object-reference="frame"]').selectedOptions[0].textContent.includes(f3.name)),true);
     assert.equal(await read(()=>root.querySelector('[data-frame-control="visibleProjection"]').checked),true,'the chosen frame has its own visible basis');
     await read(()=>act('collect'));
@@ -38,7 +38,7 @@ async function run(){
     assert.deepEqual(await read(()=>other.computation.refs.nodes),await read(()=>[key(s3)]),'collection belongs to one display');
     const once=await read(()=>scene.computation.refs.nodes);
     await read(()=>act('collect'));assert.deepEqual(await read(()=>scene.computation.refs.nodes),once,'collect is idempotent');
-    await read(()=>root.querySelector('[data-layer-control="visibleProjection"]').click());
+    await read(()=>root.querySelector('[data-scene-asset="'+key(s3)+'"][data-layer-control="visibleProjection"]').click());
     assert.equal(await read(()=>root.querySelector('[data-frame-control="visibleProjection"]').checked),true,'object layer controls preserve the frame');
     await read(()=>act('clear'));
     assert.deepEqual(await read(()=>scene.computation.refs.nodes),[]);
@@ -58,7 +58,7 @@ async function run(){
     for(const width of [1440,760]) {
       await client.send('Emulation.setDeviceMetricsOverride',{width,height:960,deviceScaleFactor:1,mobile:false});
       await read(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-      const layout=await read(()=>{const area=root.querySelector('.workspace-native-content').getBoundingClientRect(),bar=root.querySelector('.workspace-native-toolbar').getBoundingClientRect();return {height:area.height,bottom:area.bottom,top:bar.top,overflow:root.querySelector('.workspace-native-surface').scrollWidth>root.querySelector('.workspace-native-surface').clientWidth};});
+      const layout=await read(()=>{const area=root.querySelector('.workspace-native-content').getBoundingClientRect(),bar=root.querySelector('.workspace-display-row').getBoundingClientRect();return {height:area.height,bottom:area.bottom,top:bar.top,overflow:root.querySelector('.workspace-native-surface').scrollWidth>root.querySelector('.workspace-native-surface').clientWidth};});
       assert(layout.height>100,'the canvas stays usable at width '+width);assert(layout.top>=layout.bottom-1,'toolbar is below the canvas');assert.equal(layout.overflow,false);
       const shot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-geometry-collection-'+width+'.png'),Buffer.from(shot.data,'base64'));
     }
