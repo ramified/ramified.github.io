@@ -216,7 +216,7 @@
       update(outlined, unmasked) {
         const rects = [...outlined, ...unmasked];
         if (outlined.length === previousRingCount && rects.length === previous.length
-          && rects.every((rect, i) => rect.circle === previous[i].circle && sameRect(rect, previous[i]))) return;
+          && rects.every((rect, i) => rect.circle === previous[i].circle && String(rect.points) === String(previous[i].points) && sameRect(rect, previous[i]))) return;
         previous = rects;
         previousRingCount = outlined.length;
         while (rings.length > Math.max(1, outlined.length)) rings.pop().remove();
@@ -236,9 +236,16 @@
           input();
         }
         outlined.forEach((rect, i) => {
+          const width = rect.right - rect.left + 6, height = rect.bottom - rect.top + 6;
           moveBox(rings[i], rect.left - 3, rect.top - 3);
-          rings[i].style.width = `${rect.right - rect.left + 6}px`;
-          rings[i].style.height = `${rect.bottom - rect.top + 6}px`;
+          rings[i].style.width = `${width}px`;
+          rings[i].style.height = `${height}px`;
+          rings[i].replaceChildren();
+          if (!rect.points) return;
+          // A region of a picture is outlined along its own border.
+          const shape = svg('svg', { viewBox: [rect.left - 3, rect.top - 3, width, height].join(' ') });
+          shape.append(svg('polygon', { points: rect.points.join(' ') }));
+          rings[i].append(shape);
         });
         const holes = rects.map(rect => svg('rect', {
           x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top,
@@ -824,7 +831,7 @@
       const frames = currentCue.frame && outlined.length ? [{
         left: Math.min(...outlined.map(area => area.rect.left)) - 8, top: Math.min(...outlined.map(area => area.rect.top)) - 4,
         right: Math.max(...outlined.map(area => area.rect.right)) + 8, bottom: Math.max(...outlined.map(area => area.rect.bottom)) + 4
-      }].map(r => ({ ...r, width: r.right - r.left, height: r.bottom - r.top })) : outlined.map(({node, rect}) => ({...rect, circle: node.circle}));
+      }].map(r => ({ ...r, width: r.right - r.left, height: r.bottom - r.top })) : outlined.map(({node, rect}) => ({...rect, circle: node.circle, points: node.points?.()}));
       spotlight.update(frames, unmasked.map(area => area.rect));
     }
     function refresh() {

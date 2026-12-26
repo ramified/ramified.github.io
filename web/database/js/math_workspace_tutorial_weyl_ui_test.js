@@ -288,7 +288,7 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
       const other = seed === undefined ? 's1' : ['s1','s2','e','s2s1'][seed >>> 0 & 3];
       await pick(other);
       await expect(step,true);
-      await textIs('In A2 the power is length of x minus length of w. 0 means w is not below x. Press Next.');
+      await textIs('In A2, chamber w shows v^{ℓ(x)−ℓ(w)}, or 0 if w is not below x. Press Next.');
       await shot('another-after');
       await forward(step++,!how && !fromCard && (() => pick(other)));
       await reveal(edit);
@@ -308,24 +308,28 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
       await key('3','Digit3',51,0,'3');
       await key('Enter','Enter',13);
       await reveal(canvas);
-      await textIs(tap + ' the dashed circle.');
+      await textIs(tap + ' the highlighted chamber.');
       assert.equal(await chosen(),null,'a rank change clears x');
       assert.equal(await read(() => sceneProbe.find('#tropical-projection-note').textContent),'Click a chamber x to see its KL polynomials.');
       assert.deepEqual(await picture(),{});
       const ring = async () => {
         const f = await expect(step,false);
         for (const area of protectedAreas(f)) assert(f.bar.top >= area.bottom || f.bar.bottom <= area.top || f.bar.left >= area.right || f.bar.right <= area.left, 'guide clears the picture and the circle');
-        const r = f.rings[0], p = await center(target);
-        assert(r && Math.hypot((r.left+r.right)/2-p.x,(r.top+r.bottom)/2-p.y)<1.5, 'ring covers the right A3 chamber');
-        return r;
+        const p = await center(target), corners = await read(() => {
+          const shape = document.querySelector('.workspace-tutorial-ring:not([hidden]) polygon'), m = shape.getScreenCTM();
+          return [...shape.points].map(q => [q.x*m.a+m.e, q.y*m.d+m.f]);
+        });
+        const mean = i => corners.reduce((sum,q) => sum+q[i],0)/corners.length;
+        assert(corners.length>2 && Math.hypot(mean(0)-p.x,mean(1)-p.y)<1.5, 'the outline follows the right A3 chamber');
+        return corners;
       };
       const before = await ring();
       await shot('a3-before');
       await pick('e');
-      assert.deepEqual(await ring(),before,'a wrong chamber keeps the circle');
+      assert.deepEqual(await ring(),before,'a wrong chamber keeps the outline');
       await shot('a3-detour');
       const bar = (await frame()).bar;
-      await press({x:(before.left+before.right)/2, y:(before.top+before.bottom)/2});
+      await press(await center(target));
       const done = await expect(step,true);
       assert.deepEqual(done.bar,bar);
       assert.equal(await chosen(),target);

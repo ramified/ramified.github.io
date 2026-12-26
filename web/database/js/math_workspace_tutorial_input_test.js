@@ -903,7 +903,8 @@ function tutorialMath() {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'), { window, document });
   const { splitTutorialMath, writeTutorialText } = window.MathWorkspaceTutorialCatalog;
   const cases = [
-    ['s₁s₂s₁', 's_1s_2s_1'], ['v⁵ + v³', 'v^5 + v^3'],
+    ['s₁s₂s₁', 's_1s_2s_1'], ['v⁵ + v³', 'v^5 + v^3'], ['x', 'x'],
+    ['ℓ(w)', '\\ell (w)'], ['v^{ℓ(x)−ℓ(w)}', 'v^{\\ell (x)-\\ell (w)}'],
     ['λ ⊗ μ', '\\lambda \\otimes \\mu'],
     ['λ', '\\lambda'], ['μ', '\\mu'],
     ['χ', '\\chi'], ['M(λ)', 'M(\\lambda)'], ['V(λ)', 'V(\\lambda)'], ['M(-3, 4)', 'M(-3, 4)'], ['V(1, 2)', 'V(1, 2)'],
@@ -915,7 +916,7 @@ function tutorialMath() {
     assert.deepEqual(Array.from(splitTutorialMath(`Try ${plain}.`), segment => [segment.text, segment.tex]),
       [['Try ', undefined], [plain, tex], ['.', undefined]]);
   }
-  const unrelated = 'Stable (GL), 3, 3 and 1/7.';
+  const unrelated = 'Stable (GL), x₃, 3, 3 and 1/7.';
   assert.deepEqual(Array.from(splitTutorialMath(unrelated), segment => [segment.text, segment.tex]), [[unrelated, undefined]]);
   assert.deepEqual(Array.from(splitTutorialMath('Double-click P to open it. Press Next.'), segment => [segment.text, segment.tex]),
     [['Double-click ', undefined], ['P', 'P'], [' to open it. Press Next.', undefined]]);
@@ -2008,12 +2009,13 @@ function weylProgress() {
     assert.equal(text(special), 'Choose type A.');
     Object.assign(lie, { family: 'A', rank: 3 });
     geometry.chamber = null;
-    assert.equal(text(special), click + ' the dashed circle.');
+    assert.equal(text(special), click + ' the highlighted chamber.');
     geometry.chamber = chamber([1, 2, 1]);
     assert(!special.done(state));
     const ring = special.target(state).outline[0];
     assert(ring.circle && ring.checkVisibility());
-    assert.deepEqual({ ...ring.getBoundingClientRect() }, { left: 56, top: 41, right: 84, bottom: 69 });
+    assert.equal(String(ring.points()), '60,50,80,50,70,65', 'the chamber is outlined along its own border');
+    assert.deepEqual({ ...ring.getBoundingClientRect() }, { left: 60, top: 50, right: 80, bottom: 65 });
     geometry.chamber = chamber(specialWord);
     assert(special.done(state));
     assert.equal(special.doneText(state), 'Two terms: v⁵ + v³. That never happens in A2. ✨');

@@ -375,3 +375,17 @@
 - **KL（第 16 条）**：工作区和 `higher_dimensional_slice_calculator.html` 两处都改了，两边都加了测试（A3 的两个例子）。
 - **后记改名**：Irreducible representations 下面的 "Weyl chambers" 现在叫 "Mirror symmetry"（id `mirrors`）；新卡片用 id `weyl-chambers`，后记 `kl-polynomials`。
 - **规格和报告**：`implement_plan/tasks/2026-12-26-weyl-lessons.md`、`…weyl-lessons.md.report.md`
+
+## 17. KL polynomials 最后一步：虚线圆圈圈的是区域
+
+- **用户（2026-12-26）**："dashed circle是提示点状物而不是区域的"，要换成 chamber 的边界。
+- **做法**：区域沿自己的边界画实线（和其他高亮方框同一种线），文案 "Click the highlighted chamber."。虚线圆圈只留给点。规则写进了教程原则。
+- **状态**：已改。图：`implement_plan/ui_review_screens/2026-12-26-review-2/chamber-outline.png`
+
+## 18. "the power is length of x minus length of w" 不像人话
+
+- **用户（2026-12-26）**：或许可以写 v^{l(x)-l(w)}。
+- **做法**：第 3 步 "In A2, chamber w shows v^{ℓ(x)−ℓ(w)}, or 0 if w is not below x."，第 1 步先引入 ℓ(w)："The length ℓ(w) counts the walls between chamber w and e."。
+  公式和单独的 e、v、w、x 都按数学公式排版。
+- **length 那一步**（用户）：Guide me 里要有（切到 length 再切回 KL），因为用户可能想知道怎么切到 length；Show me how 略过它，只走后 2 步。
+- **状态**：已改。图：同一文件夹的 `kl-formula.png`

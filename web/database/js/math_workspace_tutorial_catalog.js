@@ -1507,16 +1507,15 @@
 
   const geometry = state => weyl.view(state).propertyRenderer.editor.objectIO('geometry');
   const chamberAt = (state, word) => geometry(state).chambers.find(c => c.objectId === weyl.key(state) && String(c.word) === word);
-  function chamberCenter(state, word) {
-    const canvas = weyl.canvas(state), r = canvas.getBoundingClientRect(), polygon = chamberAt(state, word)?.polygon;
-    if (!polygon?.length) return {};
-    const mean = i => polygon.reduce((sum, p) => sum + p[i], 0) / polygon.length;
-    return { x: r.left + mean(0) * r.width / canvas.width, y: r.top + mean(1) * r.height / canvas.height };
+  function chamberPoints(state, word) {
+    const canvas = weyl.canvas(state), r = canvas.getBoundingClientRect();
+    return (chamberAt(state, word)?.polygon || []).map(([x, y]) =>
+      [r.left + x * r.width / canvas.width, r.top + y * r.height / canvas.height]);
   }
   function clickChamber(state, word) {
-    const { x, y } = chamberCenter(state, word);
-    if (!Number.isFinite(x)) throw new Error('Chamber not visible: ' + word);
-    weyl.canvas(state).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+    const points = chamberPoints(state, word), mean = i => points.reduce((sum, p) => sum + p[i], 0) / points.length;
+    if (!points.length) throw new Error('Chamber not visible: ' + word);
+    weyl.canvas(state).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: mean(0), clientY: mean(1) }));
   }
   const tickWeyl = state => weyl.control(`[data-scene-asset="${weyl.key(state)}"]:not([data-layer-control="visibleProjection"])`)(state);
   const inRow = (state, selector) => tickWeyl(state)?.closest('.workspace-scene-choice-row')?.querySelector(selector);
@@ -1530,7 +1529,7 @@
   }
   const specialWord = '1,2,3,2,1';
   function chamberStep(mode, amount, doneText, pick) {
-    const last = pick === 'the dashed circle', another = pick === 'another chamber';
+    const last = pick === 'the highlighted chamber', another = pick === 'another chamber';
     const editors = state => last ? [weyl.input(state)?.controls, lieEditor(state)?.controls] : [];
     function needed(state) {
       const canvas = weyl.canvas(state), clicked = geometry(state).chamber;
@@ -1546,11 +1545,12 @@
         if (lieType(state)?.family !== 'A' || lieType(state).rank !== 3) return lieCue(state, weyl, 'A', 3);
         if (clicked?.objectId === weyl.key(state) && String(clicked.word) === specialWord) return;
         if (!chamberAt(state, specialWord)) return Number(weyl.depth(state)?.value) ? cue(weyl.depth(state), 'Drag Move slice back to the middle.')
-          : cue(canvas, 'Turn the slice to find the dashed circle.');
-        return { ...cue(canvas, text), outline: [pictureRing(canvas, () => {
-          const { x, y } = chamberCenter(state, specialWord);
-          return { left: x - 14, right: x + 14, top: y - 14, bottom: y + 14 };
-        })] };
+          : cue(canvas, 'Turn the slice to find the highlighted chamber.');
+        const points = () => chamberPoints(state, specialWord);
+        return { ...cue(canvas, text), outline: [{ points, ...pictureRing(canvas, () => {
+          const [xs, ys] = [0, 1].map(i => points().map(p => p[i]));
+          return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+        }) }] };
       }
       // A click makes a fresh target even if the user picks the same word again.
       if (clicked?.objectId !== weyl.key(state) || clicked === state.startChamber
@@ -1596,10 +1596,10 @@
     ...chambers, id: 'kl-polynomials', title: 'KL polynomials', parent: chambers.id,
     resultTitle: 'x = s₁s₂s₁: every chamber shows a power of v. ✨', resultInstruction: 'Click another chamber to change x.',
     steps: [
-      chamberStep('length', 'all', 'Length counts the walls between a chamber and e. Press Next.'),
+      chamberStep('length', 'all', 'The length ℓ(w) counts the walls between chamber w and e. Press Next.'),
       chamberStep('kl', null, 'Each chamber w shows its coefficient in the KL basis element of x. Press Next.', 'a chamber x'),
-      chamberStep('kl', null, 'In A2 the power is length of x minus length of w. 0 means w is not below x. Press Next.', 'another chamber'),
-      chamberStep('kl', null, 'Two terms: v⁵ + v³. That never happens in A2. ✨', 'the dashed circle')
+      chamberStep('kl', null, 'In A2, chamber w shows v^{ℓ(x)−ℓ(w)}, or 0 if w is not below x. Press Next.', 'another chamber'),
+      chamberStep('kl', null, 'Two terms: v⁵ + v³. That never happens in A2. ✨', 'the highlighted chamber')
     ],
     get walkthroughSteps() { return this.steps.slice(2); },
     showResult(state) { weyl.showWithInput(state); setLabels(state, 'kl'); clickChamber(state, '1,2,1'); }
@@ -1693,7 +1693,7 @@
 
   function splitTutorialMath(text) {
     const partition = String.raw`\(-?\d+(?:, *-?\d+)*\)`;
-    const formulas = new RegExp(String.raw`(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
+    const formulas = new RegExp(String.raw`(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
     const segments = [];
     let start = 0;
     for (const match of text.matchAll(formulas)) {
@@ -1701,7 +1701,7 @@
       const plain = match[0];
       const tex = plain.replace(/s([₁-₈])/g, (_, i) => 's_' + '₀₁₂₃₄₅₆₇₈'.indexOf(i))
         .replace(/v([²³⁴⁵])/g, (_, i) => 'v^' + '⁰¹²³⁴⁵'.indexOf(i))
-        .replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
+        .replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
         .replaceAll('⊗', '\\otimes').replaceAll('ω₁', '\\omega_1').replaceAll('ω₂', '\\omega_2').replaceAll('≥', '\\ge').replaceAll('ℙ⁵', '\\mathbb{P}^{5}');
       segments.push({ text: plain, tex });
       start = match.index + plain.length;

@@ -217,6 +217,9 @@ body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-pi
 }
 
 .workspace-tutorial-ring[data-circle] { border: 2px dashed var(--accent); border-radius: 50%; }
+.workspace-tutorial-ring[data-circle]:has(svg) { border: 0; }
+.workspace-tutorial-ring svg { display: block; width: 100%; height: 100%; }
+.workspace-tutorial-ring polygon { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; }
 @media (max-width: 640px) {
   #workspace-tutorial-catalog { margin-block: 20px; }
 }

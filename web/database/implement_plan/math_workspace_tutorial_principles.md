@@ -102,7 +102,8 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
 - Every lit area must be usable or answer a click with “Not used in this step.”
 - Put explanations that experts can skip in a branch whose button names what it explains.
 - Teach what to click in the main steps. Put the reason in an optional Why step immediately afterwards.
-- Mark a point in a picture with a dashed circle and call it “the dashed circle”.
+- Mark a point in a picture with a dashed circle and call it “the dashed circle”. Outline a region along its
+  own border with the solid line of the other highlights, and call it “the highlighted …”.
 - A step belongs in the flow only if the previous step leaves a question that only this step answers. Leave
   extras such as export out of the flow.
 - Optional tips say Tip in place of the step number and leave the numbered total unchanged. The primary
