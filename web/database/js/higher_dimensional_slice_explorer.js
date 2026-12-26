@@ -14009,7 +14009,7 @@
           const leftStep = leftMultiply(left, descent);
           const rightStep = leftMultiply(right, descent);
           if (leftStep.length < left.length) {
-            result = klPolynomial(leftStep, rightStep);
+            result = klPolynomial(leftStep, right);
           } else {
             // Standard KL recurrence for P_{left,right}(q) with a left descent of right.
             result = polynomialAdd(
