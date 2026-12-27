@@ -29,6 +29,50 @@ const cut={...space,data:{...space.data,cutEdges:[{left:{index:6,row:2,col:2},ri
 assert.equal(model.fromMosaic('dual-graph',adjacent,[cut,adjacent]).edges.length,0,'a cut turns the two spokes into external legs');
 const hexSpace={...space,data:{...space.data,lattice:'hexagonal'}},hexDiagram={...graphDiagram,data:mosaic.fromPayload('mosaic-diagram',{...hexSpace.data,diagramType:'dual',tiles:[{row:2,col:2,tile:{type:'vertex',edges:[1]}},{row:3,col:3,tile:{type:'vertex',edges:[4]}}]},key(hexSpace))};assert.equal(model.fromMosaic('dual-graph',hexDiagram,[hexSpace,hexDiagram]).edges.length,1,'hexagonal offset-row neighbors match');
 assert.deepEqual(model.normalize('dual-graph',{genera:[0],legs:[[0,-1]],edges:[[0,-1]]}).edges,[[0,-1]],'standard graphs retain arbitrary integer half-edge labels');
+require('node:child_process').execFileSync(process.execPath,[require.resolve('./build_math_workspace_topology_presets.mjs'),'--check']);
+const drawings=require('./math_workspace_topology_preset_data.js');
+assert.equal(drawings.length,5);
+for(const preset of drawings){
+  assert(preset.tiles.every(t=>t.tile.length&&t.row<=5&&t.col<=5),preset.id);
+  const source={...diagram,data:mosaic.presetDiagram(hexSpace,preset)};
+  const generated=model.fromMosaic('knot',source,[hexSpace,source]);
+  assert.deepEqual(model.definition('knot',generated),model.presets.knot.find(p=>p.id===preset.id).data,preset.label);
+}
+const {identify}=require('./math_workspace_topology_ui.js');
+function fromTiles(tiles){
+  const source={...diagram,data:mosaic.fromPayload('mosaic-diagram',{...hexSpace.data,tiles},key(hexSpace))};
+  return model.fromMosaic('knot',source,[hexSpace,source]);
+}
+assert.equal(identify({pd:[],circles:1}).name,'unknot (0_1)');
+const rings=[
+  [2,3,[[2,4],[1,3]]],[3,3,[[4,0],[3,5]]],[3,2,[[4,0],[5,1]]],[2,1,[[5,1]]],
+  [1,2,[[0,2]]],[1,3,[[0,2],[1,3]]],[2,4,[[2,4]]],[3,4,[[2,4],[3,5]]],
+  [2,2,[[0,2],[5,1]]],[1,4,[[1,3]]],[4,3,[[3,5]]],[4,2,[[4,0]]]
+].map(([row,col,tile])=>({row,col,tile}));
+assert.equal(identify(fromTiles(rings)).name,'Borromean rings (L6a4)');
+// Each crossing has two orders and two ways to reconnect without crossing.
+const trefoil=drawings.find(p=>p.id==='trefoil');
+for(let code=0;code<64;code++){
+  let n=code;
+  const tiles=trefoil.tiles.map(cell=>{
+    if(cell.tile.length!==2)return cell;
+    const [[a,b],[c,d]]=cell.tile;
+    const tile=[cell.tile,[...cell.tile].reverse(),[[a,c],[b,d]],[[a,d],[b,c]]][n%4];
+    n=Math.floor(n/4);
+    return {...cell,tile};
+  });
+  const data=fromTiles(tiles),result=identify(data);
+  assert(result.name&&!/^(Not identified|\d+ component link)$/.test(result.name),'trefoil arrangement '+code);
+  const original=global.MosaicKnotEngine.identifyPlanar(data.pd,model.knotInfo(data).components,data.circles);
+  for(const field of ['crossingCount','componentCount','pd','dt','braid'])assert.deepEqual(result[field],original[field],field+' for '+code);
+  if(original.name!==result.name){
+    const simple=require('./math_workspace_knot_operations.js').simplify(data).data;
+    const match=global.MosaicKnotEngine.identifyPlanar(simple.pd,model.knotInfo(simple).components,simple.circles);
+    for(const field of ['name','status','candidates'])assert.deepEqual(result[field],match[field],field+' for '+code);
+  }
+}
+const split={...t,circles:1};
+assert.deepEqual(identify(split),global.MosaicKnotEngine.identifyPlanar(t.pd,info.components,1),'keep the original result if simplification cannot help');
 for(const preset of model.presets.knot){const data=model.normalize('knot',preset.data);assert(data.pd.length||data.circles);assert.equal(data.tiles,undefined);}
 assert.deepEqual(model.moduliPreset(2,5).legs,[[1,2,3,4,5]]);assert(model.graphInfo(model.moduliPreset(0,3)).stable);assert.throws(()=>model.moduliPreset(0,2),/2g - 2/);assert.throws(()=>model.moduliPreset(2.5,3),/integer/);
 for(const kind of model.kinds){const d=model.normalize(kind,{rows:99,tiles:[1],boundary:'wrapped',view:{zoom:5}});assert.equal(d.rows,undefined);assert.equal(d.tiles,undefined);assert.equal(d.view,undefined);assert.equal(objects.capabilities[kind].open,kind+'-view');}

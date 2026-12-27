@@ -1102,8 +1102,7 @@
     seifertBandWidth: DEFAULT_SEIFERT_BAND_WIDTH,
     seifertSurfaceColor: DEFAULT_SEIFERT_SURFACE_COLOR,
     componentColors: [],
-    drawStyle: 'shade',
-    drawAction: 'edge',
+    drawAction: 'reorder',
     knotCodeKind: 'pd',
     wrappedViewMode: 'periodic',
     viewScale: 1,
@@ -1125,7 +1124,6 @@
     halfEdgeLabelStyle: 'number',
     clearVertexDecorations: true,
     clearHalfEdgeDecorations: true,
-    drawLayer: 'above',
     selectedTile: null,
     selectedPaletteId: '',
     drag: null,
@@ -1134,7 +1132,7 @@
     pickedComponent: null,
     pickedAnchor: null,
     pickHoverHit: null,
-    drawDebugHit: null,
+    drawPreviewHit: null,
     hoverIndex: -1,
     backgroundHoverEdge: null,
     gluedHover: null,
@@ -1398,11 +1396,7 @@
     refs.backgroundCuspMarkerScaleValue = document.getElementById('background-cusp-marker-scale-value');
     refs.editMode = document.getElementById('edit-mode');
     refs.drawAction = document.getElementById('draw-action');
-    refs.drawVertexOption = refs.drawAction
-      ? refs.drawAction.querySelector('option[value="vertex"]')
-      : null;
-    refs.drawLayer = document.getElementById('draw-layer');
-    refs.drawStyle = document.getElementById('draw-style');
+    refs.dualDrawOptions = [...refs.drawAction.querySelectorAll('option[value="edge"],option[value="vertex"]')];
     refs.halfEdgeLabelStyle = document.getElementById('half-edge-label-style');
     refs.randomHalfEdgeLabels = document.getElementById('random-half-edge-labels');
     refs.clearDecorations = document.getElementById('clear-decorations');
@@ -1627,20 +1621,11 @@
     refs.drawAction.addEventListener('change', () => {
       state.drawAction = normalizeDrawAction(refs.drawAction.value);
       cancelDrawGesture(false);
-      clearDrawDebugHit(false);
+      clearDrawPreviewHit(false);
       state.hoverIndex = -1;
       updateDrawModeControls();
       updateReport(false);
       refreshExport();
-    });
-    refs.drawLayer.addEventListener('change', () => {
-      state.drawLayer = normalizeDrawLayer(refs.drawLayer.value);
-      refreshExport();
-    });
-    refs.drawStyle.addEventListener('change', () => {
-      state.drawStyle = normalizeDrawStyle(refs.drawStyle.value);
-      state.drawDebugHit = null;
-      updateReport(false);
     });
     if (refs.backgroundAction) {
       refs.backgroundAction.addEventListener('change', () => {
@@ -2487,7 +2472,7 @@
     refs.inputMode.value = state.inputMode;
     clearDecorationClickTimer();
     state.hoverIndex = -1;
-    state.drawDebugHit = null;
+    state.drawPreviewHit = null;
     state.pickHoverHit = null;
     state.decorationHoverHit = null;
     state.backgroundHoverEdge = null;
@@ -2542,6 +2527,8 @@
     }
 
     state.diagramType = nextType;
+    state.drawAction = normalizeDrawAction();
+    state.editMode = 'rotate';
     if (!isDualGraph()) {
       state.vertexDecorations = {};
       state.halfEdgeDecorations = {};
@@ -3106,16 +3093,11 @@
         return;
       }
       if (state.inputMode === 'draw') {
+        // Knot clicks (including right clicks) are resolved on pointerup.
+        if (!isDualGraph()) return;
         const hit = hitTest(event.clientX, event.clientY);
-        if (hit >= 0) {
-          if (state.drawAction === 'edge' && isDualGraph()) {
-            toggleVertexTileAtIndex(hit);
-            updateReport(false);
-          } else if (tileExists(hit) && !isTileEmpty(state.tiles[hit])) {
-            if (state.drawAction === 'edge') cycleTilePairs(hit);
-            else applyDrawTileAction(hit, -1);
-          }
-        }
+        if (state.drawAction === 'edge') toggleVertexTileAtIndex(hit);
+        else if (hit >= 0 && !isTileEmpty(state.tiles[hit])) editExistingTile(hit, -1, state.drawAction);
         return;
       }
       if (!isTilingMode()) return;
@@ -3123,7 +3105,7 @@
       if (hit >= 0 && tileExists(hit) && !isTileEmpty(state.tiles[hit])) editExistingTile(hit, -1);
     });
     refs.canvas.addEventListener('mouseleave', () => {
-      clearDrawDebugHit(false);
+      clearDrawPreviewHit(false);
       clearPickHoverHit(false);
       state.hoverIndex = -1;
       state.decorationHoverHit = null;
@@ -3149,7 +3131,7 @@
         return;
       }
       if (state.inputMode === 'background') {
-        const debugChanged = clearDrawDebugHit(false);
+        const previewChanged = clearDrawPreviewHit(false);
         const isBilliard = isBackgroundBilliardAction();
         const billiardsHoverChanged = isBackgroundDecorationAction()
           ? updateBilliardsDecorationHover(event.clientX, event.clientY, !!event.ctrlKey)
@@ -3164,7 +3146,7 @@
         const aimChanged = isBilliard ? updateBackgroundBilliardAim(event.clientX, event.clientY, false) : false;
         const edgeChanged = !sameBackgroundEdgeHit(edge, state.backgroundHoverEdge);
         const cuspChanged = !sameBackgroundCuspHit(cusp, state.backgroundHoverCusp);
-        if (hit !== state.hoverIndex || edgeChanged || cuspChanged || state.decorationHoverHit || debugChanged || aimChanged || billiardsHoverChanged || gluedHoverChanged) {
+        if (hit !== state.hoverIndex || edgeChanged || cuspChanged || state.decorationHoverHit || previewChanged || aimChanged || billiardsHoverChanged || gluedHoverChanged) {
           state.hoverIndex = hit;
           state.backgroundHoverEdge = edge;
           state.backgroundHoverCusp = cusp;
@@ -3185,11 +3167,11 @@
         return;
       }
       if (isDecorationMode()) {
-        const debugChanged = clearDrawDebugHit(false);
+        const previewChanged = clearDrawPreviewHit(false);
         const hit = decorationHitFromPoint(event.clientX, event.clientY);
         const hoverIndex = hit && hit.type === 'vertex' ? hit.index : -1;
         const hoverChanged = !sameDecorationHit(hit, state.decorationHoverHit);
-        if (hoverIndex !== state.hoverIndex || hoverChanged || debugChanged || gluedHoverChanged) {
+        if (hoverIndex !== state.hoverIndex || hoverChanged || previewChanged || gluedHoverChanged) {
           state.hoverIndex = hoverIndex;
           state.decorationHoverHit = hit;
           syncMainCanvasCursor();
@@ -3198,18 +3180,18 @@
         return;
       }
       if (state.inputMode === 'draw') {
-        if (state.drawAction === 'edge') {
-          const debugChanged = updateDrawDebugFromPoint(event.clientX, event.clientY, false);
-          if (state.hoverIndex !== -1 || state.decorationHoverHit || debugChanged || gluedHoverChanged) {
+        if (isDrawGestureAction()) {
+          const previewChanged = updateDrawPreviewFromPoint(event.clientX, event.clientY, false);
+          if (state.hoverIndex !== -1 || state.decorationHoverHit || previewChanged || gluedHoverChanged) {
             state.hoverIndex = -1;
             state.decorationHoverHit = null;
             syncMainCanvasCursor();
             draw(analyze());
           }
         } else {
-          const debugChanged = clearDrawDebugHit(false);
+          const previewChanged = clearDrawPreviewHit(false);
           const hit = hitTest(event.clientX, event.clientY);
-          if (hit !== state.hoverIndex || state.decorationHoverHit || debugChanged || gluedHoverChanged) {
+          if (hit !== state.hoverIndex || state.decorationHoverHit || previewChanged || gluedHoverChanged) {
             state.hoverIndex = hit;
             state.decorationHoverHit = null;
             syncMainCanvasCursor();
@@ -3218,9 +3200,9 @@
         }
         return;
       }
-      const debugChanged = updateDrawDebugFromPoint(event.clientX, event.clientY, false);
+      const previewChanged = updateDrawPreviewFromPoint(event.clientX, event.clientY, false);
       const hit = hitTest(event.clientX, event.clientY);
-      if (hit !== state.hoverIndex || state.decorationHoverHit || debugChanged || gluedHoverChanged) {
+      if (hit !== state.hoverIndex || state.decorationHoverHit || previewChanged || gluedHoverChanged) {
         state.hoverIndex = hit;
         state.decorationHoverHit = null;
         syncMainCanvasCursor();
@@ -3333,7 +3315,7 @@
     state.backgroundHoverCusp = null;
     clearBackgroundBilliard(false);
     state.selectedBackgroundCusp = null;
-    state.drawDebugHit = null;
+    state.drawPreviewHit = null;
     state.pickHoverHit = null;
     state.pickedComponent = null;
     state.pickedAnchor = null;
@@ -3394,7 +3376,7 @@
     state.wrapped = nextWrapped;
     syncInputModeForBoundaryChange(oldBoundaryMode, nextBoundaryMode);
     state.hoverIndex = -1;
-    state.drawDebugHit = null;
+    state.drawPreviewHit = null;
     state.pickHoverHit = null;
     state.pickedComponent = null;
     state.pickedAnchor = null;
@@ -4238,8 +4220,6 @@
     state.backgroundOrientability = null;
     state.editMode = 'rotate';
     state.drawAction = 'edge';
-    state.drawLayer = 'above';
-    state.drawStyle = 'shade';
     state.knotCodeKind = 'pd';
     state.showErrors = true;
     state.showCoords = false;
@@ -4254,7 +4234,7 @@
     state.componentColors = [];
     state.edits = 0;
     state.hoverIndex = -1;
-    state.drawDebugHit = null;
+    state.drawPreviewHit = null;
     state.pickHoverHit = null;
     state.decorationHoverHit = null;
     state.backgroundHoverEdge = null;
@@ -4927,24 +4907,18 @@
       state.drawAction = 'vertex';
     }
     state.knotCodeKind = normalizeKnotCodeKind(payload.knotCodeKind || (payload.display && payload.display.knotCodeKind));
-    state.drawLayer = normalizeDrawLayer(payload.drawLayer);
     Object.assign(state, importedDisplaySettings(payload.display, previousDisplay));
     state.displayPickInputLocked = false;
     state.displayPickReturnMode = 'draw';
     state.homologyKnotArrowScale = 0.5;
     state.componentColors = [];
-    state.drawStyle = normalizeDrawStyle(
-      payload.drawStyle
-      || (payload.display && payload.display.drawStyle)
-      || (payload.display && payload.display.drawDebug ? 'debug' : 'shade')
-    );
     state.edits = Number.isFinite(Number(payload.edits)) ? Math.max(0, Math.trunc(Number(payload.edits))) : 0;
     state.backgroundOrientability = null;
     state.halfEdgeLabelStyle = normalizeHalfEdgeLabelStyle(payload.halfEdgeLabelStyle || (payload.display && payload.display.halfEdgeLabelStyle));
     state.clearVertexDecorations = payload.clearVertexDecorations !== false;
     state.clearHalfEdgeDecorations = payload.clearHalfEdgeDecorations !== false;
     state.hoverIndex = -1;
-    state.drawDebugHit = null;
+    state.drawPreviewHit = null;
     state.pickHoverHit = null;
     state.decorationHoverHit = null;
     state.backgroundHoverEdge = null;
@@ -4954,7 +4928,7 @@
     state.pickedComponent = null;
     state.pickedAnchor = null;
     state.selectedTile = null;
-    state.selectedPaletteId = '';
+    state.selectedPaletteId = payload.selectedPaletteId || '';
     state.tiles = importTiles(payload.tiles, rows, cols);
     state.removedTiles = hasImportedRemovedTiles(payload)
       ? importRemovedTiles(payload, rows, cols)
@@ -5014,7 +4988,6 @@
     syncSeifertSurfaceControls();
     refs.drawAction.value = state.drawAction;
     refs.knotCodeKind.value = state.knotCodeKind;
-    refs.drawStyle.value = state.drawStyle;
     if (refs.backgroundAction) refs.backgroundAction.value = state.backgroundAction;
     if (refs.backgroundDecorationKind) refs.backgroundDecorationKind.value = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
     if (refs.backgroundDecorationColor) refs.backgroundDecorationColor.value = normalizePresetPieceColor(state.backgroundDecorationColor) || 'black';
@@ -5812,13 +5785,15 @@
   }
 
   function clearBoard() {
-    const shouldRestoreInputMode = state.displayPickInputLocked && state.inputMode === 'pick';
+    const shouldRestoreInputMode = !refs.diagramUnderbar && state.displayPickInputLocked && state.inputMode === 'pick';
     const returnMode = state.displayPickReturnMode || 'draw';
     clearDecorationClickTimer();
     state.tiles = Array(state.rows * state.cols).fill(null);
-    state.removedTiles = new Set();
-    state.cutEdges = new Set();
-    state.gluedEdges = [];
+    if (!refs.diagramUnderbar) {
+      state.removedTiles = new Set();
+      state.cutEdges = new Set();
+      state.gluedEdges = [];
+    }
     clearGluedBoundaryHover();
     state.inputHoles = new Set();
     state.lianliankanEmpty = new Set();
@@ -9282,104 +9257,37 @@
     if (!state.backgroundGlueWarning && chains.first.length) updateFirstGlueChainSpaceWarning(chains.first);
   }
 
-  function rotateTile(index, steps) {
-    if (!tileExists(index) || isTileEmpty(state.tiles[index])) return;
-    const next = rotateTileValue(state.tiles[index], steps);
-    if (tilesEqual(state.tiles[index], next)) return;
-    clearStandardDualGraphInput();
-    state.tiles[index] = next;
-    state.edits += 1;
-    updateReport(false);
-  }
-
-  function editExistingTile(index, direction) {
-    if (!tileExists(index)) return;
-    if (state.editMode === 'reorder') {
-      if (direction > 0) cycleTilePairs(index);
-      else reverseTilePairs(index);
-      return;
-    }
-    if (state.editMode === 'randomize') {
-      randomizeTile(index);
-      return;
-    }
-    rotateTile(index, direction);
-  }
-
-  function cycleTilePairs(index) {
-    const tile = normalizeTile(state.tiles[index]);
-    if (tile.length < 2) return;
-    const next = tile.slice(1).concat([tile[0]]);
-    if (tilesEqual(tile, next)) return;
-    clearStandardDualGraphInput();
-    state.tiles[index] = cloneTile(next);
-    state.edits += 1;
-    updateReport(false);
-  }
-
-  function reverseTilePairs(index) {
-    const tile = normalizeTile(state.tiles[index]);
-    if (tile.length < 2) return;
-    const next = tile.slice().reverse();
-    if (tilesEqual(tile, next)) return;
-    clearStandardDualGraphInput();
-    state.tiles[index] = cloneTile(next);
-    state.edits += 1;
-    updateReport(false);
-  }
-
-  function applyDrawTileAction(index, direction) {
-    if (index < 0) return false;
+  function editExistingTile(index, direction, action = state.editMode) {
     if (!tileExists(index)) return false;
-    if (state.drawAction === 'vertex') {
-      return direction > 0 && toggleVertexTileAtIndex(index);
+    if (action === 'vertex') return direction > 0 && toggleVertexTileAtIndex(index);
+    const tile = state.tiles[index];
+    if (isTileEmpty(tile)) return false;
+    let next;
+    if (action === 'rotate') next = rotateTileValue(tile, direction);
+    else if (action === 'randomize') next = reconnectTile(tile);
+    else {
+      next = normalizeTile(tile);
+      if (action !== 'reorder' || next.length < 2) return false;
+      if (direction > 0) next.push(next.shift());
+      else if (isDualGraph()) next.reverse();
+      else next.unshift(next.pop());
     }
-    if (isTileEmpty(state.tiles[index])) return false;
-    if (state.drawAction === 'rotate') {
-      rotateTile(index, direction);
-      return true;
-    }
-    if (state.drawAction === 'reorder') {
-      if (direction > 0) cycleTilePairs(index);
-      else reverseTilePairs(index);
-      return true;
-    }
-    if (state.drawAction === 'randomize') {
-      randomizeTile(index);
-      return true;
-    }
-    return false;
-  }
-
-  function randomizeTile(index) {
-    if (!tileExists(index)) return;
-    if (isDualGraph() && isVertexTileValue(state.tiles[index])) {
-      return;
-    }
-
-    const dirs = maskToDirs(tileToMask(state.tiles[index]));
-    if (dirs.length < 2 || dirs.length % 2 !== 0) return;
-    let next = randomMatching(dirs);
-    for (let attempt = 0; attempt < 8 && tilesEqual(state.tiles[index], next); attempt += 1) {
-      next = randomMatching(dirs);
-    }
-    if (tilesEqual(state.tiles[index], next)) return;
+    if (tilesEqual(tile, next)) return false;
     clearStandardDualGraphInput();
     state.tiles[index] = next;
     state.edits += 1;
     updateReport(false);
+    return true;
   }
 
-  function randomMatching(dirs) {
-    const remaining = dirs.slice();
-    const pairs = [];
-    while (remaining.length > 1) {
-      const first = remaining.shift();
-      const mateIndex = Math.floor(Math.random() * remaining.length);
-      const second = remaining.splice(mateIndex, 1)[0];
-      pairs.push([first, second]);
-    }
-    return shuffleArray(pairs);
+  function reconnectTile(tile) {
+    const pairs = normalizeTile(tile).map(normalizePair).sort(comparePairs);
+    const dirs = maskToDirs(tileToMask(pairs));
+    if (pairs.length < 2 || dirs.length !== 2 * pairs.length) return tile;
+    // generateMatchings pairs the smallest remaining direction first.
+    const choices = generateMatchings(dirs)
+      .filter(matching => !tilesEqual(matching, pairs));
+    return shuffleArray(choices[Math.floor(Math.random() * choices.length)]);
   }
 
   function placeTile(index, tile) {
@@ -9425,7 +9333,7 @@
     const tileHit = tileHitTest(event.clientX, event.clientY, 1.02);
 
     if (!tileHit || !tileExists(tileHit.index)) {
-      updateDrawDebugFromPoint(event.clientX, event.clientY, false);
+      updateDrawPreviewFromPoint(event.clientX, event.clientY, false);
       return;
     }
 
@@ -9447,8 +9355,11 @@
       const edgeHit = edgeHitTest(event.clientX, event.clientY, 0);
       if (edgeHit && edgeHit.index === tileHit.index) {
         entryDir = edgeHit.dir;
+      } else if (!isDualGraph()) {
+        // At the exact center there is no nearest edge. The first exit can replace this guess.
+        entryDir = 0;
       } else {
-        updateDrawDebugFromPoint(event.clientX, event.clientY, false);
+        updateDrawPreviewFromPoint(event.clientX, event.clientY, false);
         return;
       }
     }
@@ -9466,7 +9377,8 @@
 
     drawState = {
       pointerId: event.pointerId,
-      origin: null,
+      reverse: !isDualGraph() && event.button === 2,
+      origin: isVertex || hasMatchingConnection(tileHit.index, entryDir) ? null : { index: tileHit.index },
       current: {
         index: tileHit.index,
         offset: copyOffsetRecord(tileHit.offset),
@@ -9484,7 +9396,9 @@
 
     if (!isVertex && entryDir != null) {
       const removed = removePairAtEdge(tile || [], entryDir);
-      state.tiles[tileHit.index] = removed.tile;
+      // A knot press may be a click. Keep both strands intact until the pointer moves.
+      if (isDualGraph()) state.tiles[tileHit.index] = removed.tile;
+      else drawState.pendingTile = removed.tile;
       drawState.current.removedEntryPair = removed.pair;
       drawState.current.removedEntryIndex = removed.pairIndex;
     }
@@ -9495,7 +9409,11 @@
   }
 
   function updateDrawGesture(event) {
-    if (!drawState) return;
+    if (!drawState || drawState.reverse) return;
+    if (drawState.pendingTile) {
+      state.tiles[drawState.current.index] = drawState.pendingTile;
+      drawState.pendingTile = null;
+    }
 
     updateUnifiedDrawPreview(event.clientX, event.clientY);
 
@@ -9577,9 +9495,16 @@
     const exitDir = detectExitDirection(event.clientX, event.clientY, drawState.current);
     if (exitDir == null) return;
 
+    // Leaving through the guessed entry restores the tile without recording a segment.
+    const firstExit = !drawState.history.length && drawState.origin?.index === drawState.current.index;
+    if (firstExit) drawState.origin.exitDir = exitDir;
     if (exitDir === drawState.current.entryDir && !drawState.current.vertexTouched) {
       if (drawState.history.length) undoLastDrawSegment();
-      else restorePendingDrawTile();
+      else {
+        const next = firstExit && nextDrawEntry(drawState.current, exitDir);
+        restorePendingDrawTile();
+        if (next) return startDrawingAtTile(next, event.clientX, event.clientY);
+      }
       updateUnifiedDrawPreview(event.clientX, event.clientY);
       return;
     }
@@ -9587,7 +9512,6 @@
     const finished = drawState.current;
     commitCurrentTile(exitDir);
     drawState.current = null;
-    drawState.completed = true;
     updateReport(false);
 
     const next = nextDrawEntry(finished, exitDir);
@@ -9650,9 +9574,7 @@
           drawState.eraseMode = 'drawing';
           const removed = removePairAtEdge(state.tiles[current.index] || [], exitDir);
           const next = removed.tile;
-          const newPair = [current.entryDir, exitDir];
-          if (state.drawLayer === 'below') next.unshift(newPair);
-          else next.push(newPair);
+          next.push([current.entryDir, exitDir]);
           state.tiles[current.index] = cloneTile(next);
         }
 
@@ -9699,7 +9621,7 @@
 
   function updateUnifiedDrawPreview(clientX, clientY, redraw = true) {
     if (!drawState || !drawState.current) {
-      updateDrawDebugFromPoint(clientX, clientY, redraw);
+      updateDrawPreviewFromPoint(clientX, clientY, redraw);
       return;
     }
 
@@ -9720,7 +9642,7 @@
           ? endpoint.dir
           : nearestDirectionForTilePoint(point, current));
 
-      setDrawDebugHit({
+      setDrawPreviewHit({
         index: current.index,
         dir: dir == null || dir < 0 ? 0 : dir,
         offset: copyOffsetRecord(current.offset),
@@ -9729,16 +9651,12 @@
         graphVertex: !!endpoint && endpoint.type === 'center'
       }, redraw);
     } else {
-      if (state.drawStyle === 'shade') {
-        setDrawDebugHit({
-          index: current.index,
-          dir: current.entryDir,
-          offset: copyOffsetRecord(current.offset),
-          point
-        }, redraw);
-      } else {
-        updateDrawDebugFromPoint(clientX, clientY, redraw);
-      }
+      setDrawPreviewHit({
+        index: current.index,
+        dir: current.entryDir,
+        offset: copyOffsetRecord(current.offset),
+        point
+      }, redraw);
     }
   }
 
@@ -9951,7 +9869,6 @@
     restoreDrawTile(segment.tileState);
     state.edits = Math.max(0, state.edits - 1);
     drawState.eraseMode = segment.eraseModeBefore || 'drawing';
-    drawState.completed = drawState.history.length > 0;
     updateReport(false);
 
     // Restore the previous tile state
@@ -9965,8 +9882,7 @@
     if (!drawState || !drawState.current) return false;
     restoreDrawTile(drawState.current);
     drawState.current = null;
-    drawState.completed = drawState.history.length > 0;
-    if (state.drawStyle === 'shade') clearDrawDebugHit(false);
+    clearDrawPreviewHit(false);
     updateReport(false);
     return true;
   }
@@ -10014,7 +9930,7 @@
       lastY: event.clientY,
       moved: false
     };
-    clearDrawDebugHit(false);
+    clearDrawPreviewHit(false);
     if (hit !== state.hoverIndex) {
       state.hoverIndex = hit;
       draw(analyze());
@@ -10039,24 +9955,28 @@
     if (!pointerState || pointerState.moved || longPressFired) return false;
     const hit = hitTest(event.clientX, event.clientY);
     if (hit < 0 || hit !== pointerState.index) return false;
-    return applyDrawTileAction(hit, 1);
+    return editExistingTile(hit, 1, state.drawAction);
   }
 
   function finishDrawGesture(event = null) {
     if (!drawState) return;
-    if (drawState.current) {
-      // If vertex was touched, the spoke was already committed, so don't restore
-      // For arc tiles or vertex tiles where vertex wasn't touched, restore the original
-      if (!drawState.current.isVertexTile || !drawState.current.vertexTouched) {
-        restoreDrawTile(drawState.current);
-      }
+    const { origin, current, eraseMode, completed, reverse } = drawState;
+    const click = !isDualGraph() && !completed && pointerState && !pointerState.moved && event
+      && Math.hypot(event.clientX - pointerState.x, event.clientY - pointerState.y) <= 10;
+    if (origin?.exitDir != null && current?.index === origin.index && eraseMode === 'drawing'
+        && !current.isVertexTile && current.entryDir !== origin.exitDir
+        && event && tileHitTest(event.clientX, event.clientY, 1.02)?.index === origin.index) {
+      commitCurrentTile(origin.exitDir);
+    } else if (current && !current.vertexTouched) {
+      restoreDrawTile(current);
     }
     drawState = null;
     if (event && isOverCanvas(event.clientX, event.clientY)) {
-      updateDrawDebugFromPoint(event.clientX, event.clientY, false);
+      updateDrawPreviewFromPoint(event.clientX, event.clientY, false);
     } else {
-      clearDrawDebugHit(false);
+      clearDrawPreviewHit(false);
     }
+    if (click && editExistingTile(pointerState.index, reverse ? -1 : 1, state.drawAction)) return;
     updateReport(false);
   }
 
@@ -10064,7 +9984,7 @@
     if (!drawState) return;
     if (drawState.current) restoreDrawTile(drawState.current);
     drawState = null;
-    clearDrawDebugHit(false);
+    clearDrawPreviewHit(false);
     if (redraw) updateReport(false);
   }
 
@@ -10414,7 +10334,8 @@
   }
 
   function handlePointerDown(event) {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const reverseClick = event.button === 2 && state.inputMode === 'draw' && !isDualGraph();
+    if (event.pointerType === 'mouse' && event.button !== 0 && !reverseClick) return;
     const localCanvasAction = homologyLocalCanvasPointerAction();
     if (localCanvasAction === 'pick' && inspectBackgroundHomologyLocalVertex(event)) {
       event.preventDefault();
@@ -10594,10 +10515,9 @@
       return;
     }
     if (drawState && event.pointerId === drawState.pointerId) {
-      const handledClick = handleDrawClick(event);
+      if (isDualGraph()) handleDrawClick(event);
       finishDrawGesture(event);
       clearPointerState(event);
-      if (handledClick) return;
       return;
     }
     if (state.inputMode === 'draw' && !isDrawGestureAction()) {
@@ -10649,6 +10569,7 @@
 
   function handlePointerCancel(event) {
     if (finishBackgroundHomologyCordDrag(event)) return;
+    if (drawState?.pointerId === event.pointerId) cancelDrawGesture();
     clearPointerState(event);
   }
 
@@ -10697,7 +10618,7 @@
       decoration,
       active: false
     } : null);
-    clearDrawDebugHit(false);
+    clearDrawPreviewHit(false);
     if (isBilliard) updateBackgroundBilliardAim(event.clientX, event.clientY, false);
     const edgeChanged = !sameBackgroundEdgeHit(edge, state.backgroundHoverEdge);
     const cuspChanged = !sameBackgroundCuspHit(cusp, state.backgroundHoverCusp);
@@ -12852,6 +12773,9 @@
       refs.statusLine.classList.remove('mosaic-status-good', 'mosaic-status-bad');
     }
 
+    if (refs.diagramUnderbar && report.openEnds) {
+      refs.statusLine.textContent = `${report.openEnds} open end${report.openEnds === 1 ? '' : 's'}`;
+    }
     syncHyperbolicMetricForReport(report);
 
     updatePickControls();
@@ -18673,7 +18597,7 @@
         drawBoardCopy(ctx, report, palette, offset, pickedLift);
       });
       if (shouldDrawSeifertBackground() && graphData && graphData.isValid) drawHalfEdgeDecorationLabels(ctx, graphData, palette);
-      drawDrawDebugOverlay(ctx, palette, report);
+      drawPreviewOverlay(ctx, palette, report);
       drawPickHoverOverlay(ctx, palette, report);
       offsets.forEach((offset) => drawHomologyLocalVertexSelection(ctx, offset));
       ctx.restore();
@@ -18687,7 +18611,7 @@
     drawBoardCopy(ctx, report, palette, { x: 0, y: 0, copyCol: 0, copyRow: 0 }, null);
     drawHyperbolicMetricHeatmap(ctx);
     if (shouldDrawSeifertBackground() && graphData && graphData.isValid) drawHalfEdgeDecorationLabels(ctx, graphData, palette);
-    drawDrawDebugOverlay(ctx, palette, report);
+    drawPreviewOverlay(ctx, palette, report);
     drawBackgroundHoverOverlay(ctx, palette);
     drawBackgroundCuspOverlay(ctx, palette, report);
     drawBackgroundBilliardOverlay(ctx, palette);
@@ -27892,19 +27816,20 @@
     ctx.restore();
   }
 
-  function drawDrawDebugOverlay(ctx, palette, report) {
-    if (state.inputMode !== 'draw' || !isDrawGestureAction() || state.drawStyle === 'none' || !state.drawDebugHit) return;
-    if (state.drawStyle === 'shade' && drawState && drawState.current) {
-      drawDrawShadeOverlay(ctx, palette, report, state.drawDebugHit);
+  function drawPreviewOverlay(ctx, palette, report) {
+    if (state.inputMode !== 'draw' || !isDrawGestureAction() || !state.drawPreviewHit) return;
+    // A click on a knot tile acts on that tile, so no edge is offered there.
+    if (!drawState && !isDualGraph() && !isTileEmpty(state.tiles[state.drawPreviewHit.index])) return;
+    if (drawState && drawState.current) {
+      drawDrawShadeOverlay(ctx, palette, report, state.drawPreviewHit);
     }
-    drawDrawDebugEdgeOverlay(ctx, palette, state.drawDebugHit);
+    drawPreviewEdges(ctx, palette, state.drawPreviewHit);
   }
 
-  function drawDrawDebugEdgeOverlay(ctx, palette, hit) {
+  function drawPreviewEdges(ctx, palette, hit) {
     const cell = geometry.cells[hit.index];
     if (!cell) return;
 
-    const lattice = getLattice();
     const radius = geometry.radius;
     const tile = {
       x: cell.x + hit.offset.x,
@@ -27917,31 +27842,10 @@
       circle(ctx, tile.x, tile.y, Math.max(5.2, radius * 0.13));
       ctx.fillStyle = palette.accent;
       circle(ctx, tile.x, tile.y, Math.max(2.8, radius * 0.07));
-
-      if (state.drawStyle === 'debug') {
-        const label = `T${hit.index + 1} (${cell.row + 1},${cell.col + 1})  V`;
-        ctx.font = `${Math.max(10, radius * 0.24)}px "JetBrains Mono", monospace`;
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'left';
-        const metrics = ctx.measureText ? ctx.measureText(label) : null;
-        const labelWidth = metrics && Number.isFinite(metrics.width) ? metrics.width : label.length * 7;
-        const boxX = tile.x - labelWidth / 2 - 5;
-        const boxY = tile.y - radius * 0.23 - 10;
-        const boxHeight = Math.max(18, radius * 0.32);
-        ctx.fillStyle = 'rgba(255,253,248,0.92)';
-        ctx.strokeStyle = palette.accent2;
-        ctx.lineWidth = 1;
-        ctx.fillRect(boxX, boxY, labelWidth + 10, boxHeight);
-        ctx.strokeRect(boxX, boxY, labelWidth + 10, boxHeight);
-        ctx.fillStyle = palette.text;
-        ctx.fillText(label, boxX + 5, boxY + boxHeight / 2);
-      }
       ctx.restore();
       return;
     }
 
-    const edge = edgePoint(tile.x, tile.y, hit.dir, edgeConnectionDistance(radius));
-    const label = `T${hit.index + 1} (${cell.row + 1},${cell.col + 1})  E ${lattice.dirNames[hit.dir]}`;
     const markers = [{ x: tile.x, y: tile.y, dir: hit.dir }];
     const neighborMarker = matchingNeighborEdgeMarker(hit);
     if (neighborMarker) markers.push(neighborMarker);
@@ -27962,37 +27866,6 @@
       );
     });
 
-    if (state.drawStyle !== 'debug') {
-      ctx.restore();
-      return;
-    }
-    ctx.strokeStyle = palette.accent2;
-    if (ctx.setLineDash) ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(tile.x, tile.y);
-    ctx.lineTo(edge.x, edge.y);
-    ctx.stroke();
-    if (ctx.setLineDash) ctx.setLineDash([]);
-
-    ctx.fillStyle = palette.accent2;
-    circle(ctx, edge.x, edge.y, Math.max(3.5, radius * 0.09));
-
-    ctx.font = `${Math.max(10, radius * 0.24)}px "JetBrains Mono", monospace`;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    const metrics = ctx.measureText ? ctx.measureText(label) : null;
-    const labelWidth = metrics && Number.isFinite(metrics.width) ? metrics.width : label.length * 7;
-    const boxX = tile.x - labelWidth / 2 - 5;
-    const boxY = tile.y - radius * 0.23 - 10;
-    const boxHeight = Math.max(18, radius * 0.32);
-    ctx.fillStyle = 'rgba(255,253,248,0.92)';
-    ctx.strokeStyle = palette.accent2;
-    ctx.lineWidth = 1;
-    ctx.fillRect(boxX, boxY, labelWidth + 10, boxHeight);
-    ctx.strokeRect(boxX, boxY, labelWidth + 10, boxHeight);
-    ctx.fillStyle = palette.text;
-    ctx.fillText(label, boxX + 5, boxY + boxHeight / 2);
     ctx.restore();
   }
 
@@ -29902,14 +29775,14 @@
     return backgroundCuspHitAtBoardPoint(clientPointToBoardPoint(clientX, clientY));
   }
 
-  function updateDrawDebugFromPoint(clientX, clientY, redraw = true) {
-    if (state.inputMode !== 'draw' || !isDrawGestureAction() || state.drawStyle === 'none') return false;
-    const hit = dualGraphDrawDebugHit(clientX, clientY) || edgeHitTest(clientX, clientY, 0);
+  function updateDrawPreviewFromPoint(clientX, clientY, redraw = true) {
+    if (state.inputMode !== 'draw' || !isDrawGestureAction()) return false;
+    const hit = dualGraphDrawPreviewHit(clientX, clientY) || edgeHitTest(clientX, clientY, 0);
     if (hit) hit.point = clientPointToBoardPoint(clientX, clientY);
-    return setDrawDebugHit(hit, redraw);
+    return setDrawPreviewHit(hit, redraw);
   }
 
-  function dualGraphDrawDebugHit(clientX, clientY) {
+  function dualGraphDrawPreviewHit(clientX, clientY) {
     if (!isDualGraph() || state.drawAction !== 'edge') return null;
     const hit = tileHitTest(clientX, clientY, 1.02);
     if (!hit || !isVertexTileValue(state.tiles[hit.index])) return null;
@@ -29938,18 +29811,8 @@
     };
   }
 
-  function updateDrawShadeFromCurrent(clientX, clientY, redraw = true) {
-    if (!isDrawGestureAction() || !drawState || !drawState.current) return false;
-    return setDrawDebugHit({
-      index: drawState.current.index,
-      dir: drawState.current.entryDir,
-      offset: { x: drawState.current.offset.x, y: drawState.current.offset.y },
-      point: clientPointToBoardPoint(clientX, clientY)
-    }, redraw);
-  }
-
-  function setDrawDebugHit(hit, redraw = true) {
-    if (state.inputMode !== 'draw' || !isDrawGestureAction() || state.drawStyle === 'none') return false;
+  function setDrawPreviewHit(hit, redraw = true) {
+    if (state.inputMode !== 'draw' || !isDrawGestureAction()) return false;
     const next = hit
       ? {
         index: hit.index,
@@ -29960,20 +29823,20 @@
         graphVertex: !!hit.graphVertex
       }
       : null;
-    if (sameDrawDebugHit(state.drawDebugHit, next)) return false;
-    state.drawDebugHit = next;
+    if (sameDrawPreviewHit(state.drawPreviewHit, next)) return false;
+    state.drawPreviewHit = next;
     if (redraw) draw(analyze());
     return true;
   }
 
-  function clearDrawDebugHit(redraw = true) {
-    if (!state.drawDebugHit) return false;
-    state.drawDebugHit = null;
+  function clearDrawPreviewHit(redraw = true) {
+    if (!state.drawPreviewHit) return false;
+    state.drawPreviewHit = null;
     if (redraw) draw(analyze());
     return true;
   }
 
-  function sameDrawDebugHit(left, right) {
+  function sameDrawPreviewHit(left, right) {
     if (!left || !right) return left === right;
     return left.index === right.index
       && left.dir === right.dir
@@ -30944,8 +30807,6 @@
       clickMode: state.editMode,
       drawAction: state.drawAction,
       knotCodeKind: state.knotCodeKind,
-      drawLayer: state.drawLayer,
-      drawStyle: state.drawStyle,
       halfEdgeLabelStyle: state.halfEdgeLabelStyle,
       halfEdgeDecorations: { ...state.halfEdgeDecorations },
       clearVertexDecorations: !!state.clearVertexDecorations,
@@ -30965,9 +30826,7 @@
         seifertSurfaceColor: normalizeSeifertSurfaceColor(state.seifertSurfaceColor),
         drawAction: state.drawAction,
         knotCodeKind: state.knotCodeKind,
-        drawStyle: state.drawStyle,
-        halfEdgeLabelStyle: state.halfEdgeLabelStyle,
-        drawDebug: state.drawStyle === 'debug'
+        halfEdgeLabelStyle: state.halfEdgeLabelStyle
       },
       view: {
         scale: Number(state.viewScale.toFixed(4)),
@@ -31507,8 +31366,6 @@
     refs.editMode.value = state.editMode;
     refs.drawAction.value = state.drawAction;
     refs.knotCodeKind.value = state.knotCodeKind;
-    refs.drawLayer.value = state.drawLayer;
-    refs.drawStyle.value = state.drawStyle;
     if (refs.backgroundAction) refs.backgroundAction.value = state.backgroundAction;
     if (refs.halfEdgeLabelStyle) refs.halfEdgeLabelStyle.value = normalizeHalfEdgeLabelStyle(state.halfEdgeLabelStyle);
     if (refs.clearVertexDecorations) refs.clearVertexDecorations.checked = !!state.clearVertexDecorations;
@@ -32043,7 +31900,7 @@
     state.backgroundHoverCusp = null;
     state.decorationHoverHit = null;
     if (state.backgroundBilliard) state.backgroundBilliard.aimPoint = null;
-    clearDrawDebugHit(false);
+    clearDrawPreviewHit(false);
     if (refs.inputMode) refs.inputMode.value = state.inputMode;
     updateInputModePanels();
     updateInputModeLock();
@@ -32421,7 +32278,7 @@
   }
 
   function updateDrawModeControls() {
-    if (!refs.drawLayer || !refs.drawStyle) return;
+    if (!refs.drawAction) return;
     if (refs.inputBackgroundOption) {
       refs.inputBackgroundOption.hidden = !isGluedBoundaryMode();
       refs.inputBackgroundOption.disabled = !isGluedBoundaryMode();
@@ -32444,16 +32301,12 @@
       syncMainCanvasCursor();
     }
     updatePickControls();
-    if (!isDualGraph() && state.drawAction === 'vertex') {
-      state.drawAction = 'edge';
-      refs.drawAction.value = state.drawAction;
+    if (isDualGraph() !== !!refs.dualDrawOptions[0].parentNode) {
+      if (isDualGraph()) refs.drawAction.prepend(...refs.dualDrawOptions);
+      else refs.dualDrawOptions.forEach(option => option.remove());
     }
-    if (refs.drawVertexOption) {
-      refs.drawVertexOption.hidden = !isDualGraph();
-      refs.drawVertexOption.disabled = !isDualGraph();
-    }
-    refs.drawLayer.disabled = state.drawAction !== 'edge';
-    refs.drawStyle.disabled = !isDrawGestureAction();
+    state.drawAction = normalizeDrawAction(state.drawAction);
+    refs.drawAction.value = state.drawAction;
     syncBackgroundModeControls();
   }
 
@@ -32857,7 +32710,7 @@
   }
 
   function isDrawGestureAction() {
-    return state.drawAction === 'edge';
+    return !isDualGraph() || state.drawAction === 'edge';
   }
 
   function normalizeInputMode(mode) {
@@ -33186,14 +33039,6 @@
     return String(style || '').toLowerCase() === 'black' ? 'black' : 'orange';
   }
 
-  function normalizeDrawLayer(layer) {
-    return layer === 'below' ? 'below' : 'above';
-  }
-
-  function normalizeDrawStyle(style) {
-    return ['none', 'debug', 'shade'].includes(style) ? style : 'shade';
-  }
-
   function normalizeHomologyKnotArrowScale(value) {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? clamp(parsed, 0.5, 3) : 0.5;
@@ -33303,7 +33148,9 @@
 
   function normalizeDrawAction(action) {
     if (action === 'randonize') return 'randomize';
-    return ['edge', 'vertex', 'rotate', 'reorder', 'randomize'].includes(action) ? action : 'edge';
+    if (['reorder', 'rotate', 'randomize'].includes(action)) return action;
+    if (!isDualGraph()) return 'reorder';
+    return action === 'vertex' ? 'vertex' : 'edge';
   }
 
   function normalizeKnotCodeKind(kind) {
@@ -33845,6 +33692,7 @@
     classifySelectedBackgroundKnot,
     loadCatalogPreset: loadSelectedImportPreset,
     __test: {
+      reconnectTile,
       state,
       refs,
       backgroundSpacePresets: BACKGROUND_SPACE_PRESETS,

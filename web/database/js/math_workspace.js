@@ -2788,14 +2788,17 @@
   }
   function prepareAssetCreation(kind) {
     const objects = window.MathWorkspaceObjects, loader = window.MathWorkspaceLoader;
-    const ids = objects.panelResources(objects.capabilityFor({ kind })?.modify);
+    const capability = objects.capabilityFor({ kind });
+    const ids = objects.panelResources(kind === 'mosaic-diagram' ? capability.open : capability?.modify);
     return loader?.needs(ids) ? loader.ensure(ids) : null;
   }
   function createAsset(kind, options = {}) {
     closeAssetsContextMenu();
     const record = createObjectAsset(kind, options);
-    const type = window.MathWorkspaceObjects.capabilityFor(record).modify;
-    const panel = objectWorkspace?.open(type, assetKey(record), 'side', { created: true });
+    const { modify, open } = window.MathWorkspaceObjects.capabilityFor(record);
+    const diagram = kind === 'mosaic-diagram';
+    const panel = objectWorkspace?.open(modify, assetKey(record), 'side', { created: !diagram });
+    if (diagram) objectWorkspace?.open(open, assetKey(record), 'main');
     return () => panel?.name?.focus();
   }
   function updateObjectAsset(ref, patch = {}) {

@@ -17,7 +17,7 @@ Read `AGENTS.md` (Math Workspace tutorials, UI minimalism) and `implement_plan/m
 ## 1. Catalogue (`js/math_workspace_tutorial_catalog.js`)
 
 ### 1a. Rename the old postscript
-`weyl-chambers` ("Weyl chambers", under Irreducible representations) becomes id `mirrors`, title "Mirror symmetry". Its steps stay.
+`weyl-chambers` ("Weyl chambers", under Irreducible representations) becomes id `mirrors`, title "Mirror symmetry" (later "Weyl group symmetry", see issue 23). Its steps stay.
 
 ### 1b. New card "Weyl chambers", id `weyl-chambers`, last in the list, with the postscript "KL polynomials", id `kl-polynomials`
 No χ and no lattice in this lesson. `sceneLesson('weyl', 'weyl', 'W', 'Weyl chambers')` gives the skeleton. "Weyl chambers" is a plural:
@@ -39,9 +39,10 @@ steps 3 and 4 the cue is "Set Labels to word.".
 | step of the postscript | instruction | done | done text |
 |---|---|---|---|
 | 1 | (Open Display options. →) Set Labels to length. | All, `length` | Length counts the walls between a chamber and e. Press Next. |
-| 2 | Set Labels to KL. → Click a chamber x. | `kl` and a chamber is clicked in this step | Each chamber w shows its coefficient in the KL basis element of x. Press Next. |
+| 2 | Set Labels to KL. → Click a chamber. | `kl` and a chamber is clicked in this step | The chamber you clicked is x. Each chamber w shows its coefficient in the KL basis element of x. Press Next. |
 | 3 | Click another chamber. | another chamber than at the start of the step | In A2 the power is length of x minus length of w. 0 means w is not below x. Press Next. |
-| 4 | Press Edit next to Lie type. → Set Rank to 3. (Choose type A.) → Click the dashed circle. | A3, `kl`, x = s₁s₂s₃s₂s₁ | Two terms: v⁵ + v³. That never happens in A2. ✨ |
+| 4 | Press Edit next to Lie type. → Set Rank to 3. (Choose type A.) → Click the dashed circle. | A3, `kl`, x = s₁s₂s₃s₂s₁ | Two terms: v⁵ + v³. That never happens in A2. Press Next. |
+| 5 | Each chamber of A3 is a cone in space. Drag Move slice to see more chambers. | the slice moved by 0.5 | A3 has 24 chambers. Each slice shows only some of them. ✨ |
 
 - Step 4: the dashed circle sits at the centre of the polygon of the chamber with word 1,2,3,2,1. A click elsewhere is allowed; the circle stays
   until the right one is clicked. It is lit and usable: the picture, Move slice, Display options, the editor of 𝔤, W · Modify.
@@ -59,7 +60,7 @@ Result cards:
 - `prepareWalkthrough`: picture visible, W · Modify shown, type A2; else "This lesson needs the original example." as in `character`.
 
 ## 2. Product: On click and KL after a change of 𝔤
-Check by reading: after A2 → A3 with KL on, no stale x is used (`weylKlTargetChamber` holds a word and could survive). The hint "Click a chamber x to see its KL polynomials."
+Check by reading: after A2 → A3 with KL on, no stale x is used (`weylKlTargetChamber` holds a word and could survive). The hint "Click a chamber to see its KL polynomials."
 must be back. If it survives, clear it where the dimension or type changes.
 
 ## 3. Tests (you cannot start Edge: write all, run the node ones; I run the browser ones and report back)

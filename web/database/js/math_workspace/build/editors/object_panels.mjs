@@ -216,11 +216,11 @@ __editor.setAssetAdapter({
 });
 `;
 export const displayOptions = String.raw`
-function __mountDisplayOptions(shell,options,reset) {
+function __mountDisplayOptions(shell,options,reset,label='Display options') {
   const details=document.createElement('details'),summary=document.createElement('summary'),controls=document.createElement('div');
-  details.className='workspace-young-display-options';summary.textContent='Display options';
+  details.className='workspace-young-display-options';summary.textContent=label;
   controls.className='workspace-young-display-options-controls';
-  controls.setAttribute('role','group');controls.setAttribute('aria-label','Display options');controls.append(...options);
+  controls.setAttribute('role','group');controls.setAttribute('aria-label',label);controls.append(...options);
   details.append(summary,controls);
   if(reset) {
     const row=document.createElement('div');row.className='workspace-display-row';

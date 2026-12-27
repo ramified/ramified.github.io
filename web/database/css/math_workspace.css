@@ -125,7 +125,7 @@ html { scrollbar-gutter: stable; }
 .workspace-object-native { display: block; height: 500px; min-width: 0; width: 100%; }
 .workspace-object-native:focus { outline: none; }
 .workspace-object-panel[data-location='side'] .workspace-object-native { height: calc(clamp(240px, 48vh, 360px) + var(--options-height, 0px)); }
-.workspace-object-native-inspector { min-width: 0; }
+.workspace-object-native-inspector { min-width: 0; height: auto; } /* it follows a board, so 100% would leave a blank */
 .workspace-object-panel[data-panel-type='matrix-input'] .workspace-object-native { height: auto; }
 .workspace-object-panel[data-panel-role='view'] .workspace-object-native { min-height: 0; }
 .workspace-form-fields.workspace-object-scene-choices { display: flex; flex-wrap: wrap; gap: 6px 16px; }
@@ -591,6 +591,10 @@ html { scrollbar-gutter: stable; }
 }
 /* Independent planar topology assets. */
 [data-knot-drawing] { display: block; width: 100%; height: auto; min-height: 240px; max-height: 640px; }
+.workspace-object-panel[data-location='main'][data-panel-type='knot-view'] .workspace-object-render-area { display: flex; flex-direction: column; overflow: auto; }
+[data-location='main'][data-panel-type='knot-view'] [data-knot-drawing] { flex: 1; min-height: 0; max-height: none; }
+[data-location='main'][data-panel-type='knot-view'] [data-knot-drawing] + * { flex: none; min-height: 2lh; } /* the picture keeps its size when the text gets shorter */
+[data-location='main'][data-panel-type='knot-view'] details[open] { flex: none; max-height: 40%; overflow: auto; }
 [data-topology-definition] { width: 100%; min-height: 180px; resize: vertical; font-family: var(--ws-font-code); font-size: var(--ws-text-sm); }
 .workspace-topology-icon-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 8px 0 20px; }
 .workspace-topology-icon-choice { display: grid; gap: 8px; min-width: 0; padding: 12px 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px; cursor: pointer; text-align: center; font: inherit; }

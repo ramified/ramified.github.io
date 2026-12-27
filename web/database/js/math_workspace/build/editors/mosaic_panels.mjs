@@ -1,9 +1,17 @@
+import {displayOptions} from './object_panels.mjs';
 // Runs inside the original Mosaic closure, retaining its canvas and handlers.
-export const mosaicObjectPanel=String.raw`
+export const mosaicObjectPanel=displayOptions+String.raw`
 let __mosaicConfig={},__mosaicAsset=null,__mosaicAssets=[],__mosaicProjected='',__mosaicCard=null,__mosaicNativeBaseline='',__mosaicBackgroundBaseline='';
 const __mosaicKey=a=>a?a.kind+':'+a.id:'';
 const __mosaicProperty=()=>window.MathWorkspaceMosaic.propertyPanels.find(panel=>panel.id===__mosaicConfig.operation);
-const __mosaicTools=()=>__mosaicConfig.mode==='input'?window.MathWorkspaceMosaic.editTools[__mosaicConfig.assetKind]:null;
+const __mosaicDiagramView=()=>__mosaicConfig.operation==='mosaic-view'&&__mosaicAsset?.kind==='mosaic-diagram';
+const __mosaicTools=()=>__mosaicConfig.mode==='input'||__mosaicDiagramView()?window.MathWorkspaceMosaic.editTools[__mosaicConfig.assetKind||__mosaicAsset.kind]:null;
+const __mosaicControls=['inputMode','drawAction','editMode','selectedPaletteId','halfEdgeLabelStyle',
+  'clearVertexDecorations','clearHalfEdgeDecorations','backgroundDecorationKind','backgroundDecorationColor','backgroundChessPawnDirection'];
+const __mosaicValues=()=>Object.fromEntries(__mosaicControls.map(name=>[name,state[name]]));
+// The standalone dual importer expects vertex directions. Workspace edges also use pairs, just like drawPipe.
+const __mosaicImportedTile=importedTileValue;
+importedTileValue=entry=>isDualGraph()&&Array.isArray(entry?.tile?.[0])?cloneTile(entry.tile):__mosaicImportedTile(entry);
 function __mosaicGraphViewport(){
   if(__mosaicConfig.operation!=='dual-graph-view')return;
   const size=__editor.getViewport();if(size.width<1||size.height<1)return;
@@ -44,7 +52,7 @@ updateDrawModeControls=function(){
   __mosaicDrawControls();
   const tools=__mosaicTools();if(!tools)return;
   state.inputMode=normalizeInputMode(previous);refs.inputMode.value=state.inputMode;
-  refs.diagramTypeRow.hidden=__mosaicConfig.assetKind==='mosaic-space';
+  refs.diagramTypeRow.hidden=true;
   refs.inputModeRow.hidden=__mosaicConfig.assetKind==='mosaic-space';
   if(refs.inputBackgroundOption){refs.inputBackgroundOption.hidden=false;refs.inputBackgroundOption.disabled=false;}
   updateInputModePanels();syncBackgroundModeControls();
@@ -67,6 +75,71 @@ function __mosaicPayload(){
     tiles:state.tiles.map((tile,index)=>({row:Math.floor(index/state.cols)+1,col:index%state.cols+1,tile:cloneTile(tile),decoration:vertexDecorationValue(index)})),
     halfEdgeDecorations:{...state.halfEdgeDecorations},inputHoles:inputHolesForExport(),pieces:presetPiecesForExport(),pieceSets:pieceSetsForExport(),
     sokoban:sokobanDecorationsForExport()||{},lianliankan:lianliankanDecorationsForExport()||{},hex:hexDecorationsForExport()||{},billiards:billiardsDecorationsForExport()||{}};
+}
+function __mosaicInputCard(){
+  const tools=__mosaicTools();
+  refs.diagramTypeRow.hidden=true;
+  refs.inputModeRow.hidden=!__mosaicDiagramView();
+  [...refs.inputMode.options].forEach(option=>{if(!tools.modes.includes(option.value))option.remove();});
+  [...refs.backgroundAction.options].forEach(option=>{if(!tools.actions.includes(option.value))option.remove();});
+  // Experimental controls have their own property panels.
+  for(const id of ['background-billiard-row','wander-open-row','background-cusp-marker-row'])document.getElementById(id)?.remove();
+  return refs.inputMode.closest('.card').querySelector('.card-body');
+}
+function __syncMosaicGenerate(){
+  const topology=window.MathWorkspaceTopology,kind=isDualGraph()?'dual-graph':'knot';
+  const button=refs.generate,reason=refs.generateReason;
+  if(!button.parentNode)reason.before(button);
+  button.dataset.mosaicGenerate=kind;
+  button.textContent='Generate '+topology.labels[kind];
+  reason.textContent='';
+  let data,error;
+  try{data=topology.fromMosaic(kind,__mosaicAsset,__mosaicAssets);}
+  catch(e){error=e.message;}
+  button.setAttribute('aria-disabled',String(!data));
+  button.onclick=()=>{
+    if(!data){reason.textContent=error;return;}
+    __editor.notifyChange({interaction:'mosaic-generate',kind,data});
+  };
+}
+function __mountDrawingTools(){
+  const input=__mosaicInputCard(),shell=refs.canvasWrap.closest('.workspace-native-surface');
+  refs.inputBackgroundOption.textContent='Pieces';
+  refs.backgroundAction.closest('.mosaic-inline-row').hidden=true;
+  refs.tilePalette.previousElementSibling.remove();
+  document.querySelector('.canvas-toolbar').querySelectorAll('input,select,button').forEach(control=>{control.disabled=true;});
+  refs.canvas.addEventListener('contextmenu',()=>__editor.notifyChange());
+  // The native Clear and status handlers use this flag for diagram-only edits.
+  refs.diagramUnderbar=refs.statusLine.parentElement;
+  refs.infoLine.remove();
+  const clear=document.getElementById('clear-board');
+  clear.textContent='Clear';
+  refs.generate=document.createElement('button');
+  refs.generate.type='button';
+  refs.generate.className=clear.className;
+  refs.generateReason=document.createElement('span');
+  refs.generateReason.className='mosaic-status-bad';
+  refs.generateReason.setAttribute('role','status');
+  refs.diagramUnderbar.append(clear,refs.generate,refs.generateReason);
+  __mountDisplayOptions(shell,[input],refs.diagramUnderbar,'Drawing tools');
+  const style=document.createElement('style');
+  style.textContent=[
+    '.workspace-display-row{container-type:inline-size;grid-template-columns:minmax(0,1fr);padding:6px 0}',
+    '.workspace-display-row>details{display:contents}.workspace-display-row summary{grid-area:1/1;align-self:start}',
+    '.workspace-display-row .mosaic-underbar-left{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 8px;align-items:center;justify-items:end;pointer-events:none;font-size:var(--ws-text-sm,12px)}',
+    '#status-line{margin-left:8.5rem;max-width:calc(100% - 8.5rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.mosaic-underbar-left button{pointer-events:auto}.mosaic-underbar-left [aria-disabled="true"]{opacity:.5;filter:grayscale(1)}',
+    '.mosaic-underbar-left [role=status]{grid-column:1/-1;text-align:right}.mosaic-underbar-left [role=status]:empty{display:none}',
+    '@container(max-width:460px){.workspace-display-row .mosaic-underbar-left{grid-template-columns:minmax(0,1fr) auto}[data-mosaic-generate]{grid-column:1/-1}}',
+    '.workspace-young-display-options-controls>.card-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 16px;padding:0;min-width:0}',
+    '[data-input-panel="draw"],[data-input-panel="tiling"]{display:contents}',
+    '.input-mode-panel,.mosaic-inline-row{min-width:0}.mosaic-inline-row{margin-top:0}',
+    '#background-decoration-row:has(#background-decoration-color[hidden]){display:none}',
+    '[data-input-panel="background"],[data-input-panel="tiling"]>.input-method{grid-column:1/-1;margin:0}',
+    '.tessellated-palette-grid{display:flex;flex-wrap:wrap;height:auto!important;gap:2px;margin:0}',
+    '.tessellated-palette-grid .tile-swatch{position:static;flex:none}'
+  ].join('');
+  document.head.append(style);
 }
 __editor.setAssetAdapter({
   panel(config){
@@ -95,21 +168,7 @@ __editor.setAssetAdapter({
       const toolbar=document.querySelector('.canvas-toolbar');
       __editor.mountObjectSurfaces({content:[refs.canvasWrap],toolbar:config.mode==='input'?[toolbar]:[]});
       if(config.mode==='input'){
-        const input=refs.inputMode.closest('.card').querySelector('.card-body');
-        __editor.mountObjectSurfaces({modify:[input]});
-        if(config.assetKind==='mosaic-diagram'){
-          toolbar.hidden=true;
-          toolbar.querySelectorAll('input,select,button').forEach(control=>{control.disabled=true;});
-          refs.inputBackgroundOption.textContent='Pieces';
-        }else{
-          refs.diagramTypeRow.hidden=true;refs.inputModeRow.hidden=true;
-        }
-        const tools=__mosaicTools();
-        [...refs.inputMode.options].forEach(option=>{if(!tools.modes.includes(option.value))option.remove();});
-        [...refs.backgroundAction.options].forEach(option=>{if(!tools.actions.includes(option.value))option.remove();});
-        if(config.assetKind==='mosaic-diagram')refs.backgroundAction.closest('.mosaic-inline-row').hidden=true;
-        // Experimental controls have their own property panels, not input surfaces.
-        for(const id of ['background-billiard-row','wander-open-row','background-cusp-marker-row'])document.getElementById(id)?.remove();
+        __editor.mountObjectSurfaces({modify:[__mosaicInputCard()]});
       }else {
         if(!property?.canvas||config.operation==='mosaic-seifert')refs.canvas.style.pointerEvents='none';
         if(property?.canvas){
@@ -133,8 +192,8 @@ __editor.setAssetAdapter({
       if(refs.homologyKnotResult)refs.homologyKnotResult.hidden=true;
     }
     // Disabled or removed controls cannot trigger stale native listeners.
-    for(const type of ['input','change'])document.addEventListener(type,event=>{
-      if(__mosaicConfig.mode==='input'&&event.target.disabled){event.stopImmediatePropagation();event.preventDefault();}
+    for(const type of ['input','change'])__editor.shadow.addEventListener(type,event=>{
+      if(__mosaicTools()&&event.target.disabled){event.stopImmediatePropagation();event.preventDefault();}
     },true);
     return true;
   },
@@ -150,14 +209,24 @@ __editor.setAssetAdapter({
       }
       return true;
     }
+    if(__mosaicConfig.operation==='mosaic-view'){
+      refs.canvas.style.pointerEvents=__mosaicDiagramView()?'':'none';
+      if(__mosaicDiagramView()&&!refs.diagramUnderbar)__mountDrawingTools();
+      if(refs.diagramUnderbar)refs.diagramUnderbar.parentElement.hidden=!__mosaicDiagramView();
+    }
     const payload=window.MathWorkspaceMosaic.payload(__mosaicAsset,snapshot.assets),signature=JSON.stringify(payload);
     if(signature!==__mosaicProjected){
       const localWanderMetric=__mosaicConfig.operation==='mosaic-wander'&&wanderViewMode==='complete-interior';
-      applyImportedMosaic({...payload,...(localWanderMetric?{backgroundMetric:'complete-interior'}:{}),inputMode:__mosaicAsset.kind==='mosaic-space'?'background':'draw'});
+      const tools=__mosaicProjected&&__mosaicTools()?__mosaicValues()
+        :{inputMode:__mosaicAsset.kind==='mosaic-space'?'background':'draw'};
+      if(payload.diagramType!==state.diagramType){delete tools.drawAction;delete tools.editMode;}
+      applyImportedMosaic({...tools,...payload,...(localWanderMetric?{backgroundMetric:'complete-interior'}:{})});
       __mosaicProjected=signature;
       __mosaicNativeBaseline=JSON.stringify(__mosaicPayload());
       __mosaicBackgroundBaseline=JSON.stringify(window.MathWorkspaceMosaic.fromPayload('mosaic-space',__mosaicPayload()));
     }
+    if(__mosaicDiagramView())__syncMosaicGenerate();
+    else refs.generate?.remove();
     if(__mosaicConfig.assetKind==='mosaic-space')setInputMode('background');
     if(__mosaicConfig.operation==='mosaic-seifert'){state.showSeifertSurface=true;syncSeifertSurfaceControls();draw(analyze());}
     if(['mosaic-homology','mosaic-homology-cords','mosaic-local-geometry'].includes(__mosaicConfig.operation)){if(!state.homologyTrace.length)setInputMode('pick');updateReport(false);}
@@ -166,14 +235,14 @@ __editor.setAssetAdapter({
     return true;
   },
   collect(){
-    if(!__mosaicAsset||__mosaicConfig.mode!=='input')return null;
+    if(drawState||!__mosaicAsset||__mosaicConfig.mode!=='input'&&!__mosaicDiagramView())return null;
     if(window.MathWorkspaceMosaic.issues(__mosaicAsset,__mosaicAssets).length)return null;
     const payload=__mosaicPayload();
     if(JSON.stringify(payload)===__mosaicNativeBaseline)return null;
     if(__mosaicAsset.kind==='mosaic-diagram'){
       const background=window.MathWorkspaceMosaic.fromPayload('mosaic-space',payload);
       if(JSON.stringify(background)!==__mosaicBackgroundBaseline){
-        applyImportedMosaic({...window.MathWorkspaceMosaic.payload(__mosaicAsset,__mosaicAssets),inputMode:'draw'});
+        applyImportedMosaic({...__mosaicValues(),...window.MathWorkspaceMosaic.payload(__mosaicAsset,__mosaicAssets)});
         return null;
       }
     }
@@ -184,9 +253,19 @@ __editor.setAssetAdapter({
     __mosaicBackgroundBaseline=JSON.stringify(window.MathWorkspaceMosaic.fromPayload('mosaic-space',payload));
     return {type:__mosaicAsset.type,data};
   },
+  afterRestore(){
+    // Old view snapshots could omit the straight edges of a dual graph.
+    if(__mosaicDiagramView()&&isDualGraph())state.tiles=importTiles(__mosaicAsset.data.tiles,state.rows,state.cols);
+    if(__mosaicTools())setInputMode(refs.inputMode.value);
+  },
   capture:()=>({}),
   result:()=>({text:__mosaicCard?.textContent||refs.statusLine?.textContent||'',hasResult:true}),
-  io(action){if(action==='random-stable-curve'){
+  io(action){
+    if(action==='mosaic-geometry'&&geometry){
+      const {width,height,radius,cells}=geometry;
+      return {cols:state.cols,radius:radius/width,cells:cells.map(({x,y})=>[x/width,y/height])};
+    }
+    if(action==='random-stable-curve'){
     const generated=randomStableCurvePresetData('hexagonal');
     return {rows:5,cols:5,lattice:'hexagonal',boundary:'grid',diagramType:'dual',removedTiles:[],cutEdges:[],gluedEdges:[],tiles:generated.tiles.map((tile,index)=>({row:Math.floor(index/5)+1,col:index%5+1,tile:tile||[],decoration:generated.vertexDecorations[index]||0}))};
   }if(action==='validate')return __mosaicAsset?.data;if(action==='mosaic-payload')return __mosaicPayload();if(action==='invalidate-projection')__mosaicProjected='';if(action==='standard-graph'){const data=collectDualGraphData(analyze(),{requireSingleComponent:false});return data.isValid?{...data.standardGraph,decorations:data.standardDecorations}:null;}}

@@ -29,7 +29,10 @@
       const mids=new Map(),arcs=[];
       for(const pair of info.ports.values())if(ids.has(pair[0])){const mid=next++;mids.set(pair[0],mid);mids.set(pair[1],mid);connect(pair[0],mid);connect(mid,pair[1]);arcs.push([pair[0],mid,pair[1]]);}
       for(const c of crossings)for(let i=0;i<4;i++)connect(4*c+i,4*c+(i+1)%4);
-      const faces=info.faces.filter(face=>ids.has(face[0])).map(face=>face.flatMap(d=>[d,mids.get(d),info.alpha[d]])),outer=faces.reduce((a,b)=>b.length>a.length?b:a,[]);
+      // A switch renumbers the ports of its crossing. Edge labels stay, so they pick the outer face and where each face starts.
+      const name=face=>face.map(d=>String.fromCharCode(Math.floor(d/4),data.pd[Math.floor(d/4)][d%4])).join(''),rotations=face=>face.map((_,i)=>[...face.slice(i),...face.slice(0,i)]);
+      const steady=info.faces.filter(face=>ids.has(face[0])).map(face=>rotations(face).reduce((a,b)=>name(b)<name(a)?b:a)).sort((a,b)=>b.length-a.length||(name(a)<name(b)?-1:1));
+      const faces=steady.map(face=>face.flatMap(d=>[d,mids.get(d),info.alpha[d]])),outer=faces[0];
       for(const face of faces)if(face!==outer){const center=next++;for(const p of face)connect(center,p);}
       const centers=new Map();for(const c of crossings){const center=next++;centers.set(c,center);for(let i=0;i<4;i++)connect(center,4*c+i);}
       outer.forEach((p,i)=>{fixed.add(p);const angle=2*Math.PI*i/outer.length;points.set(p,{x:Math.cos(angle),y:Math.sin(angle)});});for(const p of adj.keys())if(!points.has(p))points.set(p,{x:0,y:0});

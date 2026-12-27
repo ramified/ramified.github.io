@@ -389,3 +389,76 @@
   公式和单独的 e、v、w、x 都按数学公式排版。
 - **length 那一步**（用户）：Guide me 里要有（切到 length 再切回 KL），因为用户可能想知道怎么切到 length；Show me how 略过它，只走后 2 步。
 - **状态**：已改。图：同一文件夹的 `kl-formula.png`
+
+## 19. Plethysm 的提示只说下一格点哪里，偏离一步就说不清
+
+- **用户（2026-12-26，三张截图）**："用户可能不知道什么叫"first box of λ"，而且这也不是达到(2)最快的做法。或许提示文字得建议用户做成某种shape?"
+- **原因**：λ = (3) 时提示 "Click the first box of λ."，照做会把整个图清空。
+- **做法**：提示直接说目标形状，并在句子里画出小 Young diagram（格子和图上同色）："Click boxes until λ looks like ▭▭."。
+  前半句仍说现在的 χ 是什么。先做 (2)，再做 (1, 1)；从任何形状出发这句话都对。
+  Guide me 最后一步同样改成目标："Now give λ three or more boxes, in any shape."
+- **状态**：已改（取代第 13 条表格里的文案）。
+
+## 20. KL polynomials 第 2 步："Click a chamber x." 里的 x 没交代
+
+- **用户（2026-12-26）**："这里用户不知道啥叫x,应该"a chamber"就足够了？"
+- **做法**："Click a chamber."，点完以后再起名："The chamber you clicked is x. Each chamber w shows …"。图下方的同一句提示也去掉 x。
+- **状态**：已改。
+
+## 21. Lie type 选回空项以后，Edit 没反应，提示却叫人点它
+
+- **用户（2026-12-26，两张截图）**："这里用户故意输错的时候点edit没反应，而且还符合提示(边界情况没有考虑到)"
+- **做法**（改产品，教程不加特例）：Modify 里必需的一项（Lie type、Coefficient ring 等）选定以后可以换，不能选回 "Choose …"。
+  可选的项不受影响。还没选任何东西时，旁边的 Edit 变灰。
+- **状态**：已改。
+
+## 22. KL polynomials 停在一个截面上，用户会以为 A₃ 的 chamber 是二维的
+
+- **用户（2026-12-26）**："这里可以加一步move slice查看更多的Weyl group元素的系数，避免用户以为A_3的chamber长成二维"
+- **做法**：末尾加一步 "Each chamber of A3 is a cone in space. Drag Move slice to see more chambers."，
+  做完显示 "A3 has 24 chambers. Each slice shows only some of them. ✨"。
+  离开起点 0.5 才算完成（太近时新出现的 chamber 小得看不清），之后拖回去也行。
+- **数过**：正中的截面有 12 个 chamber，往一边拖多出 6 个，往另一边拖多出另外 6 个，合起来 24 个。
+- **步数**：Guide me 5 步，Show me how 3 步。
+- **状态**：已改。图：同一文件夹的 `kl-move-slice.png`
+
+## 23. 后记名 "Mirror symmetry" 是数学物理的专有名词
+
+- **用户（2026-12-26，目录截图）**："Mirror symmetry是数学物理专有名词，放这里容易引起误会"
+- **做法**：标题改成 "Weyl group symmetry"。网址里的 id `mirrors` 不变；教程里把墙叫 mirror 的句子也不变，那里说的就是反射。
+- **状态**：已改。
+
+## 24. Tensor products 的 Guide me：任意权都行；补上 ⊗ⁿ、Sⁿ、Λⁿ
+
+- **用户（2026-12-26）**："Tensor products的guide me没必要教学点击V(0,0),任意即可；另外Sym^2和反对称积的教学漏了"；
+  "S²、Λ² 按钮之前可以给一个^\otimes 2的教学"
+- **做法**：Guide me 五步：⊗ 加任意一个权 → 改任意一边（Count 分支在这里）→ 清空后任选一个权，按 ⊗ⁿ → Sⁿ → Λⁿ。
+  后三个按钮会直接互相替换，每步只按一下。Show me how 仍是两步，从 V(0, 0) ⊗ V(0, 0) 开始。
+- **为什么要清空**：S² 作用在乘积的一边没有意义（第 11 条因此去掉过一步），所以要先回到一个 V( )。
+- **规格**：`implement_plan/tasks/2026-12-26-tensor-squares.md`
+
+## 25. Plethysm 第 3 步：不会拖标签的人会在 λ 和 χ 之间来回点
+
+- **用户（2026-12-26，两张截图）**："这里λ的建议其实应该是拖动到左边而不是点击；不会拖动的用户可能会不断地点这两个标签而循环往复"
+- **原因**：两个标签在同一个窗格里，点哪个就顶掉另一个，提示也跟着换。
+- **方案（用户已定：第 2 次先正经提醒，第 4 次起才调侃，点击照常切换）**：
+  1. 缺哪个就直接说把哪个拖到另一个窗格，拖一次就完成，不再先让人点。
+  2. 点击不拦。第 2 次起 "Don't click it: drag the λ tab onto the left pane."；第 4 次起 "Click, click, click… 🙃 Drag the λ tab onto the left pane."。
+     提示一直留到拖对为止。
+  3. Young 教程末尾的 Tip 有同样的循环（λ 和 μ），用同一套提示（用户："Young 教程末尾的 Tip 也一起改"）。
+- **顺带修的产品问题**：按完 Sⁿ 再按 ⊗，会写成 S^2 ⊗ (V(4, 1))。现在接在整项后面。
+
+## 26. KL 是什么的缩写，教程和工作区里都没写
+
+- **用户（2026-12-26，KL 2/5 截图）**："这里可以解释一下KL是什么的缩写(简写只是为了展示简洁，当时用户未必知道名称，知道了他就可以google了)"
+- **现状**：全名在教程目录、每一步的提示和工作区里都没有出现过。
+- **方案（用户已定："三处都写"，下拉菜单不动）**：
+  1. 第 2 步的提示改成 "Set Labels to KL (Kazhdan–Lusztig)."
+  2. 目录里的标题改成 "Kazhdan–Lusztig polynomials"：Show me how 和 Show me the result 都跳过第 2 步，只能从标题看到全名。
+  3. 图上的提示改成 "Click a chamber to see its Kazhdan–Lusztig polynomials."，教程外也看得到。
+  下拉菜单里仍是 KL。
+
+## 24–26 的状态（2026-12-27）
+
+已改，未提交。Tensor products、Plethysm、KL 三篇在 1280x720 和 390x740 通过，Young 教程和 character 的浏览器测试通过，输入测试通过。
+自己用别的权走过一遍 Tensor products，按错按钮也能被带回来。全套测试留到提交前。

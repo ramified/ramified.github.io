@@ -624,7 +624,7 @@ async function run(){
       await basisLabels('',0);
       const tool=async text=>touch(await rect('@.workspace-character-terms button[aria-label="'+text+'"]'));
       const formulaFocused=()=>read(()=>document.activeElement===formula());
-      await replace('0');assert.deepEqual(await tools(),['V( )','M( )','+','−','⊗','Sⁿ','Λⁿ','⊗ⁿ','Sλ']);
+      await replace('0');assert.deepEqual(await tools(),['V( )','M( )','+','−','⊗','⊗ⁿ','Sⁿ','Λⁿ','Sλ']);
       await tool('V( )');assert(await formulaFocused());assert.equal(await draftFormula(),'V()');
       assert.equal(await read(()=>formula().selectionStart),2);
       await tool('M( )');assert(await formulaFocused());assert.equal(await draftFormula(),'M()');
@@ -1019,6 +1019,13 @@ async function run(){
         assert.equal(await selection(),both);
         await press(op);
         assert.equal(await draftFormula(),expected);
+        await keypress('Escape','Escape',27);
+      }
+      for(const token of ['⊗','+']) {
+        await replace('V(4, 1)');await press('Sⁿ');
+        assert.equal(await selection(),'2');
+        await press(token);
+        assert.equal(await draftFormula(),'S^2(V(4, 1)) '+token+' ');
         await keypress('Escape','Escape',27);
       }
       await replace('V(0,0) * V(0,0)');await enter();

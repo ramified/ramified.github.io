@@ -41,7 +41,7 @@ function __bindSceneGestures(canvas) {
   function editWeight(event,subtract=false) {
     const {x,y}=canvasPointFromEvent(event);
     let hit, distance=13*(window.devicePixelRatio||1);
-    for(const o of __sceneObjects()) if(o.visibleProjection||o.visibleSlice) for(const entry of o.layer?.entries||[]) {
+    for(const o of __sceneObjects()) if(o.visibleSlice) for(const entry of o.layer?.entries||[]) {
       if(!entry.value&&(!o.layer.lattice.visibleProjection||o.layer.lattice.data.showLatticePoints===false)) continue;
       const d=Math.hypot(entry.x-x,entry.y-y);
       if(d>distance||d===distance&&!hit) continue;
@@ -328,7 +328,7 @@ function __sliceNative(asset,all) {
   Object.assign(data,__sliceInputModes.get(key)||{});
   // Enumeration extent and label rendering belong to this view.
   if(layer.data) Object.assign(data,layer.data);
-  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection??!isProjectionlessSourceType(type),visibleSlice:layer.visibleSlice??EXACT_SLICE_TYPES.has(type),labels:layer.labels??hasDynkinBasis(data),style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
+  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection??!isProjectionlessSourceType(type,2),visibleSlice:layer.visibleSlice??EXACT_SLICE_TYPES.has(type),labels:layer.labels??hasDynkinBasis(data),style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
 }
 function __rememberSliceViews() {
   for(const object of state.objects) {
@@ -399,7 +399,7 @@ function __rowSettings(o,row) {
 }
 function __sceneChoices(groups) {
   const ui=__sliceSceneUI, multi=state.ambientDim>=3;
-  const signature=JSON.stringify([multi,groups]);
+  const signature=JSON.stringify([state.ambientDim,groups]);
   if(signature===ui.signature) return;
   const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
   const focus=ui.rows.getRootNode().activeElement, restore=ui.rows.contains(focus)&&focus.ariaLabel;
@@ -492,6 +492,15 @@ renderAll = function() {
   if(__sliceRendering) return;
   __sliceRendering=true;
   try {
+    // A saved layer can outlive a change of dimension.
+    for(const o of state.objects) {
+      const type=objectTypeKey(o);
+      if(o.visibleProjection&&isProjectionlessSourceType(type)) {
+        o.visibleProjection=false;
+        o.visibleSlice=EXACT_SLICE_TYPES.has(type);
+      }
+      if(!supportsExact2DSliceType(type)) o.visibleSlice=false;
+    }
     __originalSliceRender(); __slicePinTabs();
     const visible=__sceneObjects();
     if(__sliceSceneUI) {
@@ -574,6 +583,7 @@ function __sliceApply(snapshot,ref,binding={}) {
         let object;
         if(__panelConfig.mode!=='scene'&&unchangedTarget&&!['frame','voronoi'].includes(a.kind)&&__key(a)===__key(target)&&old.has(__key(a))) object=old.get(__key(a)); else object=__sliceNative(a,all);
         if(!object) return [];
+        if(a.kind==='character') object.weightCache=old.get(object.id)?.weightCache;
         object.__dependency=!selected.has(object.id); if(object.__dependency){object.visibleProjection=false;object.visibleSlice=false;}
         return [object];
       });

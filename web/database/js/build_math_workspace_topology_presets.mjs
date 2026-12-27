@@ -14,11 +14,13 @@ const catalog=vm.runInNewContext('('+literal+')',{}, {timeout:1000});
 const records=catalog.map(({id,label,payload})=>{
   const diagram=globalThis.MosaicKnotEngine.buildDiagram({...payload,wrapped:false});
   if(!diagram.ok)throw new Error(id+': '+diagram.error);
-  return {id,label,data:{pd:diagram.pdEntries,circles:diagram.components.filter(c=>!c.occurrences.length).length}};
+  if(payload.lattice!=='hexagonal'||payload.rows!==5||payload.cols!==5)throw new Error(id+': unexpected preset grid.');
+  const tiles=payload.tiles.flatMap((tile,i)=>tile?.length?[{row:Math.floor(i/payload.cols)+1,col:i%payload.cols+1,tile}]:[]);
+  return {id,label,tiles,data:{pd:diagram.pdEntries,circles:diagram.components.filter(c=>!c.occurrences.length).length}};
 });
 const output='// Generated from mosaic_calculator.js KNOT_PRESETS. Run node js/build_math_workspace_topology_presets.mjs.\n'+
   '(function(root){\n  const presets='+JSON.stringify(records,null,2)+';\n  if(typeof module!==\'undefined\'&&module.exports)module.exports=presets;else root.MathWorkspaceTopologyPresetData=presets;\n})(typeof window!==\'undefined\'?window:globalThis);\n';
 const target=path.join(directory,'math_workspace_topology_preset_data.js');
 if(process.argv.includes('--check')){if(fs.readFileSync(target,'utf8').replace(/\r\n/g,'\n')!==output)throw new Error('Stale topology presets; run node js/build_math_workspace_topology_presets.mjs.');}
-else fs.writeFileSync(target,output);
+else fs.writeFileSync(target,fs.existsSync(target)&&fs.readFileSync(target,'utf8').includes('\r\n')?output.replace(/\n/g,'\r\n'):output);
 console.log('Workspace topology presets: '+records.length+' Mosaic knot / link examples');

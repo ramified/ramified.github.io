@@ -104,6 +104,13 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
 - Teach what to click in the main steps. Put the reason in an optional Why step immediately afterwards.
 - Mark a point in a picture with a dashed circle and call it “the dashed circle”. Outline a region along its
   own border with the solid line of the other highlights, and call it “the highlighted …”.
+- Show a line to trace or to match as a pale wide band, never as a line as strong as the drawing itself. When one
+  piece is being worked on, show only its part of the band.
+  Draw a line to trace with the curves of the result, not with straight pieces, and remove it when it is done.
+- Equal ways to do the same thing are one lesson with one start. Ask for the way in the bar, at the step where the
+  ways part, not in the catalogue. A different start is a postscript.
+- Ask for the goal, not for one click of one path: “Click boxes until λ looks like …” with the shape drawn in
+  the sentence. The same sentence must be right from every state the user can reach.
 - A step belongs in the flow only if the previous step leaves a question that only this step answers. Leave
   extras such as export out of the flow.
 - Optional tips say Tip in place of the step number and leave the numbered total unchanged. The primary
@@ -118,6 +125,8 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   needed `doneText`, `workArea`, `doneSpotlight`, `avoid`.
 - Copy: one short line, friendly, at most one emoji per run. English first. Each done text tells the user what
   they can do next.
+- If the page shows an unsaved preview, a click changes the preview and not the object. Then the step first says how to leave
+  the preview.
 
 ## Same gesture, same effect (2026-12-17)
 - **A gesture inside the tutorial does exactly what it does outside.** Before writing a cue or a test for a

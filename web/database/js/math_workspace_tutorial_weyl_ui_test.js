@@ -17,11 +17,11 @@ const words = { e:'e', s1:'s1', s2:'s2', s1s2:'s1s2', s2s1:'s2s1', s1s2s1:'s1s2s
 const permutations = { e:'(1 2 3)', s1:'(2 1 3)', s2:'(1 3 2)', s1s2:'(2 3 1)', s2s1:'(3 1 2)', s1s2s1:'(3 2 1)' };
 const lengths = { e:'0', s1:'1', s2:'1', s1s2:'2', s2s1:'2', s1s2s1:'3' };
 const coefficients = { e:'v^2', s1:'v', s2:'v', s1s2:'1', s2s1:'0', s1s2s1:'0' };
-const target = 's1s2s3s2s1';
+const target = 's1s2s3s2s1', slider = '#move-slice';
 
 async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } = {}) {
   assert(!lesson || [main, post].includes(lesson));
-  await sceneBrowser('weyl', review, async ({client, read, viewport, navigate, state, frame, expect, placement, protectedAreas, point, press, click, key, screenshot}) => {
+  await sceneBrowser('weyl', review, async ({client, read, viewport, navigate, state, frame, expect, placement, protectedAreas, point, press, click, key, range: dragRange, screenshot}) => {
     let prefix, tap, touch;
     const shot = name => seeds.length ? undefined : screenshot(prefix + '-' + name);
     const textIs = text => waitFor(async () => (await frame())?.text === text, 4000, text);
@@ -93,7 +93,7 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
     async function mode(value) {
       await options();
       await reveal(labels);
-      await textIs('Set Labels to ' + (value === 'kl' ? 'KL' : value) + '.');
+      await textIs('Set Labels to ' + (value === 'kl' ? 'KL (Kazhdan–Lusztig)' : value) + '.');
       await choose(labels, value[0]);
       assert.equal(await read(s => sceneProbe.find(s).value,labels), value);
       assert.equal(await visible(density('all')),value !== 'kl');
@@ -247,7 +247,7 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
       await shot('permutation-after');
       await finish(step);
       assert.equal(await read(n => document.querySelector(n+' h2').textContent,note),'Now you can name every chamber. ✨');
-      assert.equal(await read(s => document.querySelector(s).textContent,actions),'KL polynomials');
+      assert.equal(await read(s => document.querySelector(s).textContent,actions),'Kazhdan–Lusztig polynomials');
     }
     async function klFlow(how, fromCard, seed) {
       if (fromCard) {
@@ -266,7 +266,7 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
         await forward(step++,null,!fromCard && (() => checkLabels(lengths)));
         await mode('kl');
         await reveal(canvas);
-        await textIs(tap + ' a chamber x.');
+        await textIs(tap + ' a chamber.');
         await shot('x-before');
         await pick('s1s2');
         await expect(step,true);
@@ -292,7 +292,8 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
       await shot('another-after');
       await forward(step++,!how && !fromCard && (() => pick(other)));
       await reveal(edit);
-      await textIs('Press Edit next to Lie type.');
+      await textIs('Press Edit in the Lie type row.');
+      assert(await read(s => document.querySelector(s).closest('.workspace-object-reference').querySelector('select').options[0].disabled, edit), 'the Lie type cannot be taken away');
       await click(edit);
       await reveal(rank);
       await textIs('Set Rank to 3.');
@@ -310,7 +311,7 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
       await reveal(canvas);
       await textIs(tap + ' the highlighted chamber.');
       assert.equal(await chosen(),null,'a rank change clears x');
-      assert.equal(await read(() => sceneProbe.find('#tropical-projection-note').textContent),'Click a chamber x to see its KL polynomials.');
+      assert.equal(await read(() => sceneProbe.find('#tropical-projection-note').textContent),'Click a chamber to see its Kazhdan–Lusztig polynomials.');
       assert.deepEqual(await picture(),{});
       const ring = async () => {
         const f = await expect(step,false);
@@ -333,7 +334,7 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
       const done = await expect(step,true);
       assert.deepEqual(done.bar,bar);
       assert.equal(await chosen(),target);
-      assert.equal(done.text,'Two terms: v⁵ + v³. That never happens in A2. ✨');
+      assert.equal(done.text,'Two terms: v⁵ + v³. That never happens in A2. Press Next.');
       await checkLabels({e:'v^5 + v^3',s1:'v^4 + v^2'},false);
       await shot('a3-after');
       if (!seeds.length) {
@@ -343,6 +344,21 @@ async function run({ lesson, seeds = [], viewports = ['1280x720', '390x740'] } =
         },guide);
         await screenshot(prefix+'-powers-4x',clip);
       }
+      await forward(step++);
+      const more = 'Each chamber of A3 is a cone in space. Drag Move slice to see more chambers.';
+      await reveal(slider);
+      await textIs(more);
+      const middle = Object.keys(await picture());
+      await shot('space-before');
+      await dragRange(slider,.52);
+      await expect(step,false);
+      await dragRange(slider,seed % 2 ? .35 : .65);
+      await expect(step,true);
+      await textIs('A3 has 24 chambers. Each slice shows only some of them. ✨');
+      assert.equal(await chosen(),target,'x stays while the slice moves');
+      const seen = Object.keys(await picture());
+      assert(seen.some(word => !middle.includes(word)),'labels of new chambers: ' + seen);
+      await shot('space-after');
       await finish(step);
     }
     for (const size of viewports) {

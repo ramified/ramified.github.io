@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const topology=require('./math_workspace_topology.js'),mosaic=require('./math_workspace_mosaic.js'),ops=require('./math_workspace_knot_operations.js');
+const topology=require('./math_workspace_topology.js'),mosaic=require('./math_workspace_mosaic.js'),ops=require('./math_workspace_knot_operations.js'),drawing=require('./math_workspace_knot_drawing.js');
 const source=fs.readFileSync(path.join(__dirname,'mosaic_calculator.js'),'utf8'),start=source.indexOf('  const KNOT_PRESETS = '),end=source.indexOf('  const DUAL_GRAPH_PRESETS = ',start);
 const catalog=JSON.parse(JSON.stringify(vm.runInNewContext('('+source.slice(start+'  const KNOT_PRESETS = '.length,end).trim().replace(/;$/,'')+')')));
 function fixture(payload){
@@ -18,6 +18,12 @@ function run(){
   for(const preset of topology.presets.knot){
     assert.equal(ops.simplify(preset.data).removed,0,preset.label+' is already locally reduced');
     for(let i=0;i<preset.data.pd.length;i++)assert.equal(topology.knotInfo(ops.flip(preset.data,i)).componentCount,topology.knotInfo(preset.data).componentCount);
+    // A switch never moves the picture, whatever was switched before.
+    const centers=data=>drawing.layout(data).groups.flatMap(group=>group.crossings.map(c=>[c,group.points.get(group.centers.get(c))])).sort((a,b)=>a[0]-b[0]).map(entry=>entry[1]);
+    for(let mask=0;mask<1<<preset.data.pd.length;mask++){
+      const data=preset.data.pd.reduce((d,_,i)=>mask>>i&1?ops.flip(d,i):d,preset.data),before=centers(data);
+      preset.data.pd.forEach((_,i)=>centers(ops.flip(data,i)).forEach((p,c)=>assert(Math.hypot(p.x-before[c].x,p.y-before[c].y)<.01,preset.label+' moves crossing '+c)));
+    }
   }
   const trefoil=topology.presets.knot.find(p=>p.id==='trefoil'),hopf=topology.presets.knot.find(p=>p.id==='hopf-link');
   for(let i=0;i<3;i++)assert.deepEqual(ops.simplify(ops.flip(trefoil.data,i)).data,{source:'',pd:[],circles:1});

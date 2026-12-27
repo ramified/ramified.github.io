@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { startServer, launchBrowser, stopBrowser, waitFor, evaluate } = require('./math_workspace_drag_regression_test.js');
+const { startServer, launchBrowser, stopBrowser, waitFor, evaluate, delay } = require('./math_workspace_drag_regression_test.js');
 
 const expectedTerms = ['(5,1)', '(4,2)', '(4,1,1)', '(3,3)', '(3,2,1)'].sort()
   .map(partition => [partition, '×1']);
@@ -662,6 +662,21 @@ async function run() {
         assert.deepEqual(await positions(), ['primary', 'secondary'], 'a plain click shows λ in the focused left pane');
         assert.equal(await resultEquation(), equation, 'clicking the tab preserves the equation');
       } else if (useTip) {
+        if (useTip === 'loop') {
+          // Skipping selection in Assets leaves the right pane focused after drawing μ.
+          assert.equal((await workspaceCheckpoint()).focusedPane, 'secondary');
+          for (const [tab, message] of [
+            [lambda, /^Drag the μ tab onto the right pane to bring it back\.$/],
+            [mu, /^Don't click it: drag the λ tab onto the left pane\.$/],
+            [lambda, /^Don't click it: drag the μ tab onto the right pane\.$/],
+            [mu, /^Click, click, click… 🙃 Drag the λ tab onto the left pane\.$/]
+          ]) {
+            await delay(550);
+            await click(tab);
+            await cue('tip', message, tab === lambda ? mu : lambda);
+            assert.deepEqual(await positions(), tab === lambda ? ['secondary', ''] : ['', 'secondary']);
+          }
+        }
         const start = await waitFor(() => settledTarget(lambda, undefined, undefined, [0.5, 0.5]));
         const end = await read(() => {
           const pane = document.querySelector('#workspace-canvas-pane-primary');
@@ -687,7 +702,7 @@ async function run() {
         assert.equal(await computationStatus(), 'current', 'dragging the tab keeps the LR result current');
         assert.equal(await resultEquation(), equation, 'dragging the tab preserves the equation');
       }
-      await finishGuide();
+      if (useTip !== 'loop') await finishGuide();
     }
 
     async function selectOperands(lambda, mu) {
@@ -1289,20 +1304,21 @@ async function run() {
 
     await navigate(`${workspace}?tutorial=young-lr`, () => !!document.querySelector('#workspace-tutorial-guide'));
     assert.deepEqual(await workspaceCheckpoint(), beforeLambda);
-    const checkpoints = [];
+    const checkpoints = [], displays = [];
     for (let step = 1; step <= 7; step++) {
       await waitForNext(step, true);
       checkpoints[step] = await workspaceCheckpoint();
       if (step === 2 || step === 4) {
         const key = (await diagramKeys())[step === 2 ? 0 : 1];
         const display = await openDraw(step, key);
+        displays.push(display);
         await clickCell(display, 1, 2);
         await nextStep(step);
       } else {
         await skipStep();
       }
     }
-    await waitFor(() => read(guide => document.querySelector(guide)?.dataset.step === 'tip', guide));
+    await splitTip(...displays, 'loop');
     for (const [step, checkpoint, done] of [
       [7, checkpoints[7], false], [6, checkpoints[6], false], [5, checkpoints[5], false],
       [4, checkpoints[5], true], [3, checkpoints[3], false], [2, checkpoints[3], true], [1, checkpoints[1], false]

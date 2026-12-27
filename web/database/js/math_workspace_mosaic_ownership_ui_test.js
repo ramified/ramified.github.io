@@ -9,30 +9,61 @@ async function run(){
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const message=JSON.parse(String(event.data));if(message.method==='Runtime.exceptionThrown')errors.push(message.params.exceptionDetails.exception?.description||message.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['mosaic','knot','link']));
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;
       window.space=api.createObjectAsset('mosaic-space');
       window.first=api.createObjectAsset('mosaic-diagram',{data:{space:key(space)}});
       window.second=api.createObjectAsset('mosaic-diagram',{data:{space:key(space)}});
       window.get=a=>api.localAssetSnapshot().assets.find(b=>key(b)===key(a));
-      window.diagram=panels.open('mosaic-diagram-input',key(first),'main');
+      window.modify=panels.open('mosaic-diagram-input',key(first),'side');
+      window.diagram=panels.open('mosaic-view',key(first),'main');
       window.editor=p=>p.activeRenderer?.editor||p.propertyRenderer.editor;
       window.doc=p=>editor(p).environment.document;
       window.native=p=>editor(p).environment.window.MosaicCalculator.__test;
       window.change=(p,id,value)=>{const node=doc(p).getElementById(id);node.value=value;node.dispatchEvent(new Event('change',{bubbles:true}));};
+      doc(diagram).getElementById('input-mode').closest('details').open=true;
       window.originalSpace=JSON.stringify(get(space).data);window.originalSecond=JSON.stringify(get(second).data);
     });
     assert.deepEqual(await read(()=>[...doc(diagram).getElementById('input-mode').options].map(option=>option.value)),['draw','tiling','background','decoration','pick']);
     assert.deepEqual(await read(()=>[...doc(diagram).getElementById('background-action').options].map(option=>option.value)),['decoration']);
+    const menu=id=>read(id=>Array.from(doc(diagram).getElementById(id).options,o=>[o.value,o.text]),id);
+    const actions=[['reorder','Reorder strands'],['rotate','Rotate tile'],['randomize','Reconnect strands']];
+    assert.deepEqual(await menu('draw-action'),actions);
+    assert.deepEqual(await menu('edit-mode'),actions);
+    assert(await read(()=>!doc(diagram).querySelector('#draw-style,#draw-layer')&&!modify.controls.querySelector('[data-mosaic-generate]')));
+    const modes=()=>read(()=>['draw-action','edit-mode'].map(id=>doc(diagram).getElementById(id).value));
+    assert.deepEqual(await modes(),['reorder','rotate']);
+    const switchDiagram=type=>read(type=>{
+      const select=modify.controls.querySelector('[data-mosaic-diagram-type]');
+      select.value=type;select.dispatchEvent(new Event('change',{bubbles:true}));
+      return Array.from(doc(diagram).querySelectorAll('[data-mosaic-generate]'),b=>[b.dataset.mosaicGenerate,b.textContent]);
+    },type);
+    await read(()=>{change(diagram,'draw-action','randomize');change(diagram,'edit-mode','reorder');});
+    assert.deepEqual(await switchDiagram('dual'),[['dual-graph','Generate Dual Graph']]);
+    assert.deepEqual(await menu('draw-action'),[['edge','Draw edge'],['vertex','Add junctions'],...actions]);
+    assert.deepEqual(await modes(),['edge','rotate']);
+
+    // Use the rendered canvas's hit testing to click the center of a real tile.
+    const clickTile=async(panel,index,button='left')=>{
+      await read(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+      const point=await read((name,index)=>{const p=window[name],t=native(p),canvas=doc(p).getElementById('mosaic-canvas');canvas.scrollIntoView({block:'center'});const r=canvas.getBoundingClientRect(),hits=[];for(let y=Math.max(0,r.top)+4;y<Math.min(innerHeight,r.bottom);y+=6)for(let x=Math.max(0,r.left)+4;x<Math.min(innerWidth,r.right);x+=6)if(t.hitTest(x,y,{includeRemoved:true})===index)hits.push({x,y});if(!hits.length)throw new Error('No visible target tile '+index);const mean=k=>hits.reduce((sum,hit)=>sum+hit[k],0)/hits.length;return {x:mean('x'),y:mean('y')};},panel,index);
+      await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button,buttons:button==='right'?2:1,clickCount:1,...point});
+      await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button,buttons:0,clickCount:1,...point});
+    };
+    await clickTile('diagram',12);
+    assert.deepEqual(await read(()=>get(first).data.tiles),[],'Draw edge does not add a vertex on left click');
+    await clickTile('diagram',12,'right');
+    await waitFor(()=>read(()=>get(first).data.tiles[0]?.tile.type==='vertex'));
+    await clickTile('diagram',12,'right');
+    await waitFor(()=>read(()=>get(first).data.tiles.length===0));
+    await read(()=>change(diagram,'draw-action','vertex'));
+    assert.deepEqual(await switchDiagram('link'),[['knot','Generate Knot / Link']]);
+    assert.deepEqual(await modes(),['reorder','rotate']);
+    assert.deepEqual(await menu('draw-action'),actions);
     await read(()=>change(diagram,'input-mode','background'));
     assert.equal(await read(()=>native(diagram).state.backgroundAction),'decoration');
     await read(()=>change(diagram,'background-decoration-kind','chess-white-king-vector-c'));
-    // Use the rendered canvas's hit testing to click the center of a real tile.
-    const clickTile=async(panel,index)=>{
-      const point=await read((name,index)=>{const p=window[name],t=native(p),canvas=doc(p).getElementById('mosaic-canvas');canvas.scrollIntoView({block:'center'});const r=canvas.getBoundingClientRect(),hits=[];for(let y=Math.max(0,r.top)+4;y<Math.min(innerHeight,r.bottom);y+=6)for(let x=Math.max(0,r.left)+4;x<Math.min(innerWidth,r.right);x+=6)if(t.hitTest(x,y,{includeRemoved:true})===index)hits.push({x,y});if(!hits.length)throw new Error('No visible target tile '+index);return hits[Math.floor(hits.length/2)];},panel,index);
-      await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
-      await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
-    };
     await clickTile('diagram',12);
     await waitFor(()=>read(()=>get(first).data.pieces.length===1));
     assert.equal(await read(()=>JSON.stringify(get(space).data)),await read(()=>originalSpace));
@@ -70,14 +101,14 @@ async function run(){
     assert.equal(await read(()=>native(background).state.inputMode),'background');
     await clickTile('background',12);
     await waitFor(()=>read(()=>get(space).data.removedTiles.length===1));
-    assert(await read(()=>diagram.inputIssues.length>0),'occupied removed tiles suspend the piece-only diagram');
+    assert(await read(()=>modify.inputIssues.length>0),'occupied removed tiles suspend the piece-only diagram');
     assert.equal(await read(()=>JSON.stringify(get(first).data)),await read(()=>savedFirst));
     assert.equal(await read(()=>JSON.stringify(get(second).data)),await read(()=>originalSecond));
     assert.equal(await read(()=>diagramStats.computation.status),'invalid');
     assert.equal(await read(()=>stats.computation.status),'current','background properties remain usable when decorations are incompatible');
     await clickTile('background',12);
     await waitFor(()=>read(()=>get(space).data.removedTiles.length===0));
-    assert.equal(await read(()=>diagram.inputIssues.length),0);
+    assert.equal(await read(()=>modify.inputIssues.length),0);
     assert.equal(await read(()=>get(first).data.pieces.length),1,'recovering the tile restores the piece');
     const edgePoints=await read(()=>{
       const canvas=doc(background).getElementById('mosaic-canvas');canvas.scrollIntoView({block:'center'});

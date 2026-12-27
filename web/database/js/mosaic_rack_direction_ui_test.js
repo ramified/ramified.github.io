@@ -17,11 +17,16 @@ async function run(){
           window.api=MathWorkspaceAssetsTest;window.key=a=>a.kind+':'+a.id;
           window.space=api.createObjectAsset('mosaic-space',{data:payload});
           window.diagram=api.createObjectAsset('mosaic-diagram',{data:MathWorkspaceMosaic.fromPayload('mosaic-diagram',payload,key(space))});
-          window.panel=MathWorkspaceObjectPanels.open('mosaic-diagram-input',key(diagram),'main');
-          window.rackDoc=panel.activeRenderer.editor.environment.document;
-          window.rackNative=panel.activeRenderer.editor.environment.window.MosaicCalculator.__test;
-          window.spaceBefore=JSON.stringify(space.data);
+          window.panel=MathWorkspaceObjectPanels.open('mosaic-view',key(diagram),'main');
         },payload);
+        await waitFor(()=>read(()=>!!panel.propertyRenderer),20000);
+        await read(()=>{
+          window.rackDoc=panel.propertyRenderer.editor.environment.document;
+          window.rackNative=panel.propertyRenderer.editor.environment.window.MosaicCalculator.__test;
+          window.spaceBefore=JSON.stringify(space.data);
+          window.generate=rackDoc.querySelector('[data-mosaic-generate="knot"]');
+        });
+        assert(await read(()=>generate.previousElementSibling.id==='clear-board'&&generate.getAttribute('aria-disabled')==='true'));
       }else{
         await client.send('Page.navigate',{url:origin+'/mosaic_calculator.html'});
         await waitFor(()=>read(()=>!!window.MosaicCalculator?.__test.refs.canvas),20000);
@@ -60,6 +65,7 @@ async function run(){
       assert.equal(block.ballRadius,0.05);assert.equal(block.tileEdgeLengthM,undefined,'legacy radius remains authoritative');
       if(workspace){
         await waitFor(()=>read(()=>api.localAssetSnapshot().assets.find(a=>key(a)===key(diagram)).data.billiards.rack?.count===6));
+        assert.equal(await read(()=>generate.getAttribute('aria-disabled')),'true','pieces alone are not a closed knot');
         assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets.find(a=>key(a)===key(space)).data)),await read(()=>spaceBefore));
       }
       console.log('PASS '+(workspace?'Workspace diagram':'Standalone Mosaic')+': rack direction on '+target);

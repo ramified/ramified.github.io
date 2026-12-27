@@ -14,6 +14,43 @@ async function run(){const server=await startServer();let session;
       window.knot=api.createObjectAsset('knot',{data:{source:key(diagram)}});window.input=panels.open('knot-input',key(knot),'side');window.view=panels.open('knot-view',key(knot),'main');window.info=panels.open('knot-info',key(knot),'side');
     });
     await waitFor(()=>read(()=>info.computation.status==='current'),15000,'knot identification');
+    assert.equal(await read(()=>info.computation.result.identification),'unknot (0_1)');
+    const checkLayout=async linked=>{
+      for(const [width,height] of [[1500,950],[1280,720]]){
+        await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+        await read(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+        const layout=await read(()=>{
+          const form=input.controls,buttons=[...form.querySelectorAll('button')].filter(b=>b.getClientRects().length);
+          const overlap=buttons.some((b,i)=>{
+            const a=b.getBoundingClientRect();
+            return buttons.slice(i+1).some(other=>{
+              const r=other.getBoundingClientRect();
+              return a.left<r.right&&a.right>r.left&&a.top<r.bottom&&a.bottom>r.top;
+            });
+          });
+          const area=view.renderArea,details=area.querySelector('details');
+          const bounds=[area,view.node,view.node.closest('.workspace-canvas-pane-slot')].filter(Boolean).map(n=>n.getBoundingClientRect());
+          const fits=node=>{
+            const r=node.getBoundingClientRect();
+            return r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&
+              bounds.every(b=>r.left>=b.left-1&&r.top>=b.top-1&&r.right<=b.right+1&&r.bottom<=b.bottom+1);
+          };
+          const drawing=area.querySelector('[data-knot-drawing]'),closed=fits(drawing)&&fits(details);
+          details.open=true;
+          const open=fits(drawing)&&fits(details)&&fits(details.querySelector('summary'))&&
+            (details.scrollHeight<=details.clientHeight||getComputedStyle(details).overflowY==='auto');
+          details.open=false;
+          return {closed,open,overlap,buttons:buttons.map(b=>b.textContent),
+            disabled:[...form.querySelectorAll('[data-topology-load-preset],[data-topology-apply],[data-topology-reset]')].every(b=>b.disabled)};
+        });
+        const context=width+'x'+height+' linked='+linked+' '+JSON.stringify(layout);
+        assert(layout.closed&&layout.open&&!layout.overlap,context);
+        assert.deepEqual(layout.buttons,linked?['Make independent','Edit source']:['Load preset','Apply definition','Reset draft'],context);
+        assert.equal(layout.disabled,linked,context);
+      }
+      await client.send('Emulation.clearDeviceMetricsOverride');
+    };
+    await checkLayout(true);
     assert.equal(await read(()=>get(knot).data.circles),1);assert.equal(await read(()=>view.computation.status),'current');assert.equal(await read(()=>info.computation.status),'current');assert(await read(()=>!!view.renderArea.querySelector('[data-knot-drawing]')));
     await read(()=>api.updateObjectAsset(diagram,{data:{...get(diagram).data,tiles:[...loop(),...loop(4,4)]}}));assert.equal(await read(()=>get(knot).data.circles),2);assert.equal(await read(()=>view.renderArea.querySelectorAll('ellipse').length),2);
     await read(()=>input.controls.querySelector('[data-topology-detach]').click());assert.equal(await read(()=>get(knot).data.source),'');assert.deepEqual(await read(()=>get(knot).dependencies),[]);
@@ -26,18 +63,52 @@ async function run(){const server=await startServer();let session;
     await read(()=>input.controls.querySelector('[data-topology-apply]').click());assert.equal(await read(()=>get(knot).data.circles),2);assert(await read(()=>input.message.textContent.length>0));
     await read(()=>{window.backup=panels.exportText('workspace');panels.importText('workspace',backup);window.input=[...panels.panels.values()].find(p=>p.definition.id==='knot-input');});assert.equal(await read(()=>input.controls.querySelector('textarea').value),'{');await read(()=>api.updateObjectAsset(diagram,{name:'D_{again}'}));assert.equal(await read(()=>input.controls.querySelector('textarea').value),'{');
     await read(()=>{input.controls.querySelector('[data-topology-reset]').click();const p=input.controls.querySelector('[data-topology-preset]');p.value='1';p.dispatchEvent(new Event('change',{bubbles:true}));window.view=panels.open('knot-view',key(knot),'main');window.info=panels.open('knot-info',key(knot),'side');});assert.equal(await read(()=>get(knot).data.pd.length),3);assert.match(await read(()=>info.computation.result.text),/3_1/);
+    // The menu names the preset that the object is now.
+    const menu=()=>read(()=>input.controls.querySelector('[data-topology-preset]').selectedOptions[0].text);
+    const trefoil=await menu();assert.match(trefoil,/^Trefoil/);assert.equal(await read(()=>input.controls.querySelector('[data-topology-load-preset]').disabled),true);
+    await read(()=>{window.kept=structuredClone(get(knot).data);api.updateObjectAsset(knot,{data:{...kept,circles:1}});});assert.equal(await menu(),'Choose a preset…');
+    await read(()=>api.updateObjectAsset(knot,{data:kept}));assert.equal(await menu(),trefoil);
+    await checkLayout(false);
+    const pd=[[1,5,2,4],[3,1,4,6],[5,3,6,2]];
+    for(const [text,circles] of [[JSON.stringify({pd,circles:2}),2],[JSON.stringify(pd),0],['PD[X[1,5,2,4], X[3,1,4,6], X[5,3,6,2]]',0]]){
+      await read(()=>{const code=input.controls.querySelector('[data-topology-definition]');code.focus();code.select();});
+      await client.send('Input.insertText',{text});
+      await read(()=>input.controls.querySelector('[data-topology-apply]').click());
+      assert.deepEqual(await read(()=>MathWorkspaceTopology.definition('knot',get(knot).data)),{pd,circles},text);
+    }
+    assert.match(await read(()=>info.computation.result.text),/trefoil knot/);
     const knotShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-knot.png'),Buffer.from(knotShot.data,'base64'));
     await read(()=>{const s=input.controls.querySelector('[data-topology-source]');s.value=key(diagram);s.dispatchEvent(new Event('change',{bubbles:true}));});assert.equal(await read(()=>get(knot).data.circles),1);
     await read(()=>api.updateObjectAsset(diagram,{data:{...get(diagram).data,tiles:loop().slice(0,3)}}));assert.equal(await read(()=>info.computation.status),'invalid');assert.equal(await read(()=>info.computation.result),null);assert.equal(await read(()=>get(knot).data.circles),1);assert.match(await read(()=>input.controls.querySelector('[data-topology-detach]').textContent),/last valid/);
     await read(()=>api.updateObjectAsset(diagram,{data:{...get(diagram).data,tiles:loop()}}));assert.equal(await read(()=>info.computation.status),'current');
     await read(()=>{
-      window.gDiagram=api.createObjectAsset('mosaic-diagram',{data:MathWorkspaceMosaic.fromPayload('mosaic-diagram',{...get(space).data,diagramType:'dual',tiles:[{row:2,col:2,tile:{type:'vertex',edges:[0,2,3]},decoration:1},{row:2,col:3,tile:{type:'vertex',edges:[2]}}],halfEdgeDecorations:{'6:2':'a','6:3':'b'}},key(space))});
-      window.gInput=panels.open('mosaic-diagram-input',key(gDiagram),'side');window.linkedGraph=api.createObjectAsset('dual-graph',{data:{source:key(gDiagram)}});
+      window.gDiagram=api.createObjectAsset('mosaic-diagram',{data:MathWorkspaceMosaic.fromPayload('mosaic-diagram',{...get(space).data,diagramType:'dual',tiles:[{row:2,col:2,tile:{type:'vertex',edges:[0,2,3]},decoration:1},{row:2,col:3,tile:[[0,2]]},{row:2,col:4,tile:{type:'vertex',edges:[2]}}],halfEdgeDecorations:{'6:2':'a','6:3':'b'}},key(space))});
+      window.gInput=panels.open('mosaic-diagram-input',key(gDiagram),'side');
+      window.gBoard=panels.open('mosaic-view',key(gDiagram),'main');
+      window.linkedGraph=api.createObjectAsset('dual-graph',{data:{source:key(gDiagram)}});
     });
-    await waitFor(()=>read(()=>!!gInput.activeRenderer),15000,'Mosaic input editor');
-    assert.deepEqual(await read(()=>MathWorkspaceTopology.definition('dual-graph',get(linkedGraph).data)),await read(()=>gInput.activeRenderer.editor.objectIO('standard-graph')),'pure converter matches native: '+JSON.stringify(await read(()=>{const p=gInput.activeRenderer.editor.objectIO('mosaic-payload');return {lattice:p.lattice,tiles:p.tiles.filter(t=>t.tile?.length||t.tile?.type==='vertex'),cut:p.cutEdges};})));
+    await waitFor(()=>read(()=>!!gBoard.propertyRenderer),15000,'Mosaic board');
+    assert.deepEqual(await read(()=>MathWorkspaceTopology.definition('dual-graph',get(linkedGraph).data)),
+      await read(()=>gBoard.propertyRenderer.editor.objectIO('standard-graph')),'pure converter matches native across a straight edge');
+    assert.deepEqual(await read(()=>gBoard.propertyRenderer.editor.objectIO('mosaic-payload').tiles[7].tile),[[0,2]]);
+    await waitFor(()=>read(()=>{
+      const editor=gBoard.propertyRenderer.editor,canvas=editor.shadow.getElementById('mosaic-canvas');
+      const [x,y]=editor.objectIO('mosaic-geometry').cells[7];
+      const pixel=canvas.getContext('2d').getImageData(x*canvas.width,y*canvas.height,1,1).data;
+      return pixel[3]&&Math.min(...pixel.slice(0,3))<180;
+    }),5000,'straight dual edge crosses the middle cell');
     await read(()=>{const tile=get(gDiagram).data.tiles.map(t=>t.row===2&&t.col===2?{...t,decoration:2}:t);api.updateObjectAsset(gDiagram,{data:{...get(gDiagram).data,tiles:tile}});});assert.equal(await read(()=>get(linkedGraph).data.genera[0]),2);
-    await read(()=>{window.count=api.localAssetSnapshot().assets.length;gInput.controls.querySelector('[data-mosaic-generate="dual-graph"]').click();});assert.equal(await read(()=>api.localAssetSnapshot().assets.length),await read(()=>count),'generation reuses an existing linked result');
+    assert.deepEqual(await read(()=>{
+      const button=gBoard.propertyRenderer.editor.shadow.querySelector('[data-mosaic-generate="dual-graph"]');
+      return [!!gInput.controls.querySelector('[data-mosaic-generate]'),button.getAttribute('aria-disabled')];
+    }),[false,'false'],'a dual graph can have open ends');
+    await read(()=>{
+      window.count=api.localAssetSnapshot().assets.length;
+      gBoard.propertyRenderer.editor.shadow.querySelector('[data-mosaic-generate="dual-graph"]').click();
+    });
+    assert.equal(await read(()=>api.localAssetSnapshot().assets.length),await read(()=>count),'generation reuses an existing linked result');
+    assert.deepEqual(await read(()=>['dual-graph-input','dual-graph-view'].map(id=>[...panels.panels.values()].find(p=>
+      p.definition.id===id&&(p.assetKey||p.computation?.refs.asset)===key(linkedGraph))?.location)),['side','main']);
     await read(()=>{
       window.g=api.createObjectAsset('dual-graph',{data:{genera:[1],legs:[[1]],edges:[],decorations:{1:'1'}}});window.gview=panels.open('dual-graph-view',key(g),'main');window.ginfo=panels.open('dual-graph-info',key(g),'side');window.divisors=panels.open('dual-graph-divisors',key(g),'side');
     });

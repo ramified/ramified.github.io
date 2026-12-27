@@ -69,7 +69,7 @@
         const hint = run();
         if (hint) { writeTutorialText(error, hint); if (error.hidden) box.append(button('Reset', reset)); error.hidden = false; }
       }));
-      row.querySelector('button').classList.remove('btn-ghost');
+      if (actions[0][1]) row.querySelector('button').classList.remove('btn-ghost');
       box.append(row, error);
     }
     document.body.append(box);
@@ -78,7 +78,8 @@
 
   function finishResult(state, definition, finished = false) {
     const actions = [];
-    const begin = lesson => () => {
+    const restart = lesson => () => { launch(lesson.id, 'guide'); };
+    const begin = lesson => lesson.startBlank ? restart(lesson) : () => {
       readWorkspace(state);
       const hint = lesson.prepareWalkthrough(state);
       if (hint) return hint;
@@ -86,6 +87,7 @@
       stopWalkthrough = walkthrough(state, lesson, lesson === definition ? 'walkthrough' : 'guide');
     };
     if (!finished) actions.push([copy.showHow, begin(definition)]);
+    else if (definition.restartTitle) actions.push([definition.restartTitle, restart(definition)]);
     const postscripts = tutorials.filter(t => t.parent === definition.id);
     if (postscripts.length) actions.push(['Postscripts:'], ...postscripts.map(lesson => [lesson.title, begin(lesson)]));
     if (!actions.length) return;
@@ -173,9 +175,11 @@
 
   // With reduced motion the thicker outline simply stays for a moment instead of pulsing.
   function emphasize(node, from, to, still) {
-    const outline = width => ({ outline: `${width} solid var(--accent)` });
-    return still ? node.animate([outline(to), outline(to)], 600)
-      : node.animate([outline(from), outline(to), outline(from)], 240);
+    const shape = node.className === 'workspace-tutorial-ring' && node.firstElementChild;
+    const frame = width => shape ? { strokeWidth: (parseFloat(shape.style.strokeWidth) || 3) + parseFloat(width) + 'px' }
+      : { outline: `${width} solid var(--accent)` };
+    return still ? (shape || node).animate([frame(to), frame(to)], 600)
+      : (shape || node).animate([frame(from), frame(to), frame(from)], 240);
   }
 
   function makeSpotlight() {
@@ -216,7 +220,8 @@
       update(outlined, unmasked) {
         const rects = [...outlined, ...unmasked];
         if (outlined.length === previousRingCount && rects.length === previous.length
-          && rects.every((rect, i) => rect.circle === previous[i].circle && String(rect.points) === String(previous[i].points) && sameRect(rect, previous[i]))) return;
+          && rects.every((rect, i) => rect.circle === previous[i].circle && rect.band === previous[i].band
+            && String(rect.points) === String(previous[i].points) && sameRect(rect, previous[i]))) return;
         previous = rects;
         previousRingCount = outlined.length;
         while (rings.length > Math.max(1, outlined.length)) rings.pop().remove();
@@ -227,7 +232,7 @@
           rings.push(extra);
         }
         ring.hidden = !outlined.length;
-        const marker = rings[outlined.findIndex(rect => rect.circle)];
+        const marker = rings[outlined.findIndex(rect => rect.circle && !rect.points)];
         if (marker !== circle) {
           blink?.cancel();
           circle?.removeAttribute('data-circle');
@@ -244,7 +249,10 @@
           if (!rect.points) return;
           // A region of a picture is outlined along its own border.
           const shape = svg('svg', { viewBox: [rect.left - 3, rect.top - 3, width, height].join(' ') });
-          shape.append(svg('polygon', { points: rect.points.join(' ') }));
+          if (rect.band) {
+            shape.style.strokeWidth = rect.band + 'px';
+            for (const line of rect.points) shape.append(svg('polyline', { points: line.join(' ') }));
+          } else shape.append(svg('polygon', { points: rect.points.join(' ') }));
           rings[i].append(shape);
         });
         const holes = rects.map(rect => svg('rect', {
@@ -411,12 +419,11 @@
   }
 
   function walkthrough(state, definition, mode) {
-    const steps = (mode === 'guide' ? definition.steps : definition.walkthroughSteps)
-      .filter(step => !step.when || step.when(state))
+    const prepare = list => list.filter(step => !step.when || step.when(state))
       .map(step => step.why ? { ...step, tip: true } : step);
+    let steps = prepare(mode === 'guide' ? definition.steps : definition.walkthroughSteps);
     if (!steps.length) return;
-    let total = 0;
-    const stepNumbers = steps.map(step => step.tip ? null : ++total);
+    const choices = element('div', '', 'workspace-tutorial-choices');
     const bar = element('section', '', 'workspace-tutorial-guide');
     bar.id = 'workspace-tutorial-guide';
     bar.setAttribute('aria-label', definition.title);
@@ -449,7 +456,6 @@
     });
     const why = button('Count a dimension', () => advance(true));
     actions.append(back, next, error);
-    if (steps.some(step => step.why)) actions.append(why);
     bar.append(header, line, detourSize, dockSize, actions);
 
     let frame, stopped = false, restoring = false, index = 0, target, instruction, nextCheck = 0;
@@ -470,7 +476,8 @@
         nextPulse = emphasize(next, '3px', '7px', still);
       } else {
         ringPulses.forEach(animation => animation.cancel());
-        ringPulses = spotlight.pulse(surfaceTarget, still);
+        ringPulses = steps[index].choices ? [...choices.children].map(node => emphasize(node, '0', '3px', still))
+          : spotlight.pulse(surfaceTarget, still);
       }
     }
     function showHint(text) {
@@ -485,6 +492,7 @@
     }
     function skip() {
       if (stopped || restoring || skipPending) return;
+      if (steps[index].choices) return advance(false, steps[index].choices[0]);
       try {
         if (!refresh()) steps[index].perform?.(state);
         clearHint();
@@ -499,7 +507,20 @@
     function enterStep(restoredDone = false) {
       readWorkspace(state);
       definition.refresh(state);
-      leaveStep = steps[index].enter?.(state, restoredDone);
+      const step = steps[index];
+      const count = list => list.filter(item => !item.tip).length;
+      const number = count(steps.slice(0, index + 1));
+      bar.dataset.step = step.why ? 'why' : step.tip ? 'tip' : String(number);
+      counter.textContent = step.why ? why.textContent : step.tip ? copy.tip
+        : steps.slice(index).some(item => item.choices) ? String(number) : `${number}/${count(steps)}`;
+      if (steps[index + 1]?.why) actions.append(why);
+      next.hidden = !!step.choices;
+      if (step.choices) {
+        // A double click on Next ends on a button that has just taken its place.
+        choices.replaceChildren(...step.choices.map(choice => button(choice.title, event => { if (!(event.detail > 1)) advance(false, choice); })));
+        actions.append(choices);
+      } else choices.remove();
+      leaveStep = step.enter?.(state, restoredDone);
     }
     function moveTo(step, restoredDone = false) {
       leaveStep?.();
@@ -512,15 +533,18 @@
       delete bar.dataset.dock; // Each step starts at the bottom edge again.
       enterStep(restoredDone);
       refresh();
+      if (steps[index].choices) choices.firstElementChild.focus({ preventScroll: true });
     }
     function checkpoint() {
-      return { workspace: state.api.captureWorkspace(), keys: { ...state.keys }, seen: new Set(state.seen) };
+      return { workspace: state.api.captureWorkspace(), keys: { ...state.keys }, seen: new Set(state.seen), steps };
     }
     async function goBack() {
-      if (stopped || restoring || index === 0) return;
-      let previous = index - 1;
+      // An unfinished edit can make the current task impossible, even on step one.
+      const retry = currentCue?.retry;
+      if (stopped || restoring || index === 0 && !retry) return;
+      let previous = retry ? index : index - 1;
       while (!steps[index].why && steps[previous].why) previous--;
-      const keepEdits = steps[previous + 1].why || steps[previous].backTo === 'done';
+      const keepEdits = !retry && (steps[previous + 1].why || steps[previous].backTo === 'done');
       const saved = checkpoints[keepEdits ? index : previous];
       restoring = true;
       skipPending = false;
@@ -532,6 +556,7 @@
         pendingRestore = state.api.restoreWorkspace(saved.workspace);
         await pendingRestore;
         if (stopped) return;
+        steps = saved.steps;
         state.keys = { ...saved.keys };
         state.seen = new Set(saved.seen);
         state.revision = undefined;
@@ -587,6 +612,9 @@
       else releaseAfterActivation();
     }
     // A cue can supply its own outline without changing which workspace controls accept input.
+    function stepCue(step) {
+      return step.choices ? { text: step.text, blockedHint: step.text } : step.target(state, back);
+    }
     function inputTargets(cue, workArea) {
       return [bar, ...(cue.allow ?? [cue.element]), ...workArea].filter(Boolean);
     }
@@ -597,6 +625,9 @@
         return;
       }
       if (event.type === 'wheel' && !event.ctrlKey) return;
+      if (event.composedPath().some(node => node.matches?.('[data-knot-detach-dialog]'))) return;
+      if (event.type === 'keydown' && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c'
+        && bar.contains(document.getSelection()?.anchorNode)) return;
       const detour = completed && steps[index].detour;
       const lockedMenu = detour && detour.menu();
       if (event.type === 'keydown') {
@@ -654,7 +685,7 @@
         // Skip can reveal a control and activate it in the same call.
         readWorkspace(state);
         const step = steps[index];
-        cue = step.target(state, back);
+        cue = stepCue(step);
         targets = inputTargets(cue, step.workArea?.(state) || []);
       }
       const rightClick = event.button === 2 && !event.workspaceTouch && event.pointerType !== 'touch'
@@ -740,11 +771,13 @@
     }
     function following() {
       let to = index + 1;
-      while (!steps[index].why && steps[to]?.why) to++;
+      while (!steps[index].why && steps[to]?.why || steps[to]?.skip?.(state)) to++;
       return to;
     }
-    function advance(explain = false) {
-      if (stopped || restoring || !refresh()) return;
+    function advance(explain = false, choice) {
+      if (stopped || restoring || !choice && !refresh()) return;
+      // Keep the unresolved list in the choice checkpoint so Back can take a different path.
+      if (choice) steps = [...steps.slice(0, index + 1), ...prepare(choice.steps), ...steps.slice(index + 1)];
       const nextIndex = explain ? index + 1 : following();
       if (nextIndex === steps.length) {
         stop();
@@ -757,6 +790,7 @@
     }
     function updatePlacement() {
       const modal = document.querySelector('dialog:modal');
+      if (modal?.hasAttribute('data-knot-detach-dialog')) return; // Let the product handle the whole modal.
       const host = modal || document.body;
       const typeList = modal?.querySelector('.workspace-create-results');
       if (bar.parentElement !== host) {
@@ -831,37 +865,34 @@
       const frames = currentCue.frame && outlined.length ? [{
         left: Math.min(...outlined.map(area => area.rect.left)) - 8, top: Math.min(...outlined.map(area => area.rect.top)) - 4,
         right: Math.max(...outlined.map(area => area.rect.right)) + 8, bottom: Math.max(...outlined.map(area => area.rect.bottom)) + 4
-      }].map(r => ({ ...r, width: r.right - r.left, height: r.bottom - r.top })) : outlined.map(({node, rect}) => ({...rect, circle: node.circle, points: node.points?.()}));
+      }].map(r => ({ ...r, width: r.right - r.left, height: r.bottom - r.top })) : outlined.map(({node, rect}) =>
+        ({ ...rect, circle: node.circle, points: node.points?.(), band: node.band?.() }));
       spotlight.update(frames, unmasked.map(area => area.rect));
     }
     function refresh() {
       readWorkspace(state);
       definition.refresh(state);
       const step = steps[index];
-      const done = step.done(state);
+      const done = !step.choices && step.done(state);
       completed = done;
       const ready = step.tip && !step.why || done;
       const ariaDisabled = ready ? null : 'true';
       const focusNext = !step.keepFocus && !step.tip && done && next.ariaDisabled === 'true' && !focusInTextField();
-      const primaryLabel = following() === steps.length ? copy.finish : copy.next;
-      const number = stepNumbers[index];
-      bar.dataset.step = step.why ? 'why' : number === null ? 'tip' : String(number);
-      const progress = step.why ? why.textContent : number === null ? copy.tip : `${number}/${total}`;
-      if (counter.textContent !== progress) counter.textContent = progress;
-      back.hidden = index === 0;
+      const primaryLabel = step.primaryLabel || (following() === steps.length ? copy.finish : copy.next);
       why.hidden = step.why || !steps[index + 1]?.why;
       why.style.visibility = done ? 'visible' : 'hidden';
       if (next.textContent !== primaryLabel) next.textContent = primaryLabel;
       if (next.ariaDisabled !== ariaDisabled) next.ariaDisabled = ariaDisabled;
       next.classList.toggle('btn-ghost', !ready);
-      const cue = step.target(state, back);
+      const cue = stepCue(step);
+      back.hidden = index === 0 && !cue.retry;
       const lockedMenu = done && step.detour?.menu();
       const detourText = step.detour && cue.placementAnchor ? step.detour.text : '';
       writeTutorialText(detourSize, detourText);
       detourSize.hidden = !detourText;
       const workArea = step.workArea?.(state) || [];
       allowedTargets = inputTargets(cue, workArea);
-      if (!ready && !reachableCue(cue.element) && !reportedDeadEnds.has(index)) {
+      if (!ready && !step.choices && !reachableCue(cue.element) && !document.querySelector('[data-knot-detach-dialog][open]') && !reportedDeadEnds.has(index)) {
         reportedDeadEnds.add(index);
         console.error('tutorial dead end', step);
       }
@@ -972,9 +1003,9 @@
   }
 
   async function start(id, mode) {
-    mode ||= 'guide';
     const tutorial = findTutorial(id);
-    if (!tutorial || !['result', 'guide'].includes(mode)) {
+    mode ||= tutorial?.steps ? 'guide' : 'result';
+    if (!tutorial || !(mode === 'guide' ? tutorial.steps : mode === 'result' && tutorial.result)) {
       note(copy.unknown);
       return;
     }
@@ -992,11 +1023,12 @@
     const state = { api, keys: {} };
     readWorkspace(state);
     state.seen = new Set(state.assets.keys());
-    const example = mode === 'result' ? tutorial : tutorial.example || findTutorial(tutorial.parent);
+    const example = mode === 'result' ? tutorial : !tutorial.startBlank && (tutorial.example || findTutorial(tutorial.parent));
     if (example) {
       example.result(state);
       readWorkspace(state);
       example.showResult(state);
+      readWorkspace(state);
       if (mode === 'result') return finishResult(state, tutorial);
     }
     stopWalkthrough = walkthrough(state, tutorial, 'guide');

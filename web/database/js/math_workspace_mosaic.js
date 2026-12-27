@@ -40,12 +40,29 @@
     if(source.grid)data.grid=pick(source.grid,['rows','cols','lattice']);
     return data;
   }
+  function withDiagramType(data,diagramType){
+    if(diagramType!=='link')return {...data,diagramType};
+    const tiles=data.tiles.filter(t=>t.tile.type!=='vertex').map(({row,col,tile})=>({row,col,tile}));
+    return {...data,diagramType,tiles,halfEdgeDecorations:{}};
+  }
+  function presetDiagram(space,preset){
+    if(space?.kind!=='mosaic-space')throw new Error('Choose an existing Mosaic space.');
+    const {lattice,rows,cols,removedTiles}=space.data;
+    if(lattice!=='hexagonal'||rows<5||cols<5||preset.tiles.some(t=>removedTiles.some(r=>r.row===t.row&&r.col===t.col)))
+      throw new Error('This preset needs a hexagonal space of at least 5 × 5.');
+    return normalize('mosaic-diagram',{space:'mosaic-space:'+space.id,grid:space.data,tiles:preset.tiles});
+  }
+  const hasContent=value=>Array.isArray(value)?value.length>0:value&&typeof value==='object'?Object.values(value).some(hasContent):value!=null&&value!==false&&value!=='';
+  function presetId(data,presets){
+    if(data.diagramType!=='link'||diagramFields.some(key=>key!=='diagramType'&&key!=='tiles'&&hasContent(data[key])))return '';
+    const matches=({row,col,tile})=>data.tiles.some(t=>t.row===row&&t.col===col&&!t.decoration&&JSON.stringify(t.tile)===JSON.stringify(tile));
+    return presets.find(p=>p.tiles.length===data.tiles.length&&p.tiles.every(matches))?.id||'';
+  }
   function issues(asset,assets){
     if(asset.kind!=='mosaic-diagram')return [];
     const space=assets.find(a=>a.kind==='mosaic-space'&&a.kind+':'+a.id===asset.data.space);
     if(!space)return ['Choose an existing Mosaic space.'];
     const d=asset.data,s=space.data;
-    const hasContent=value=>Array.isArray(value)?value.length>0:value&&typeof value==='object'?Object.values(value).some(hasContent):value!=null&&value!==false&&value!=='';
     if(diagramFields.filter(key=>key!=='diagramType').some(key=>hasContent(d[key]))&&d.grid&&['rows','cols','lattice'].some(key=>d.grid[key]!==s[key]))return ['The space grid changed. Diagram data is preserved; restore the grid or choose a compatible space.'];
     const outside=value=>{
       if(!value||typeof value!=='object')return false;
@@ -66,6 +83,6 @@
     const space=asset.kind==='mosaic-space'?asset:assets.find(a=>a.kind+':'+a.id===asset.data.space);
     return {...normalize('mosaic-diagram'),...space.data,...(asset.kind==='mosaic-diagram'?pick(asset.data,diagramFields):{})};
   }
-  const api={kinds,propertyPanels,editTools,propertyAsset,normalize,issues,fromPayload,payload};
+  const api={kinds,propertyPanels,editTools,propertyAsset,normalize,withDiagramType,presetDiagram,presetId,issues,fromPayload,payload};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MathWorkspaceMosaic=api;
 })(typeof window!=='undefined'?window:globalThis);

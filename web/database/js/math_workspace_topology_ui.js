@@ -1,6 +1,8 @@
 (function(root){
   'use strict';
-  const model=root.MathWorkspaceTopology,keyOf=a=>a?a.kind+':'+a.id:'';
+  const model=root.MathWorkspaceTopology||require('./math_workspace_topology.js');
+  const operations=root.MathWorkspaceKnotOperations||require('./math_workspace_knot_operations.js');
+  const keyOf=a=>a?a.kind+':'+a.id:'';
   const el=(tag,text='',className='')=>Object.assign(document.createElement(tag),{textContent:text,className});
   const button=(text,action)=>{const b=el('button',text,'btn btn-ghost');b.type='button';b.addEventListener('click',action);return b;};
   const field=(text,input,layout='')=>{const label=el('label','',('workspace-field '+layout).trim());label.append(el('span',text,'input-label'),input);return label;};
@@ -14,10 +16,17 @@
     let dirty=false,lastKey='',lastSource='',baseline='';
     const text=asset=>compactJson(model.definition(asset.kind,asset.data));
     const save=data=>{try{update(data);dirty=false;refresh(true);feedback('');}catch(error){feedback(error.message,true);}};
-    const apply=button('Apply definition',()=>{try{const a=read();if(!a||a.data.source)return;save(model.normalize(a.kind,JSON.parse(code.value)));}catch(error){feedback(error.message,true);}});apply.dataset.topologyApply='';
+    const apply=button('Apply definition',()=>{try{const a=read();if(!a||a.data.source)return;
+      const value=JSON.parse(a.kind==='knot'&&/^\s*PD\s*\[/.test(code.value)?code.value.replace(/^\s*PD/,'').replace(/\bX(?=\s*\[)/g,''):code.value);
+      save(model.normalize(a.kind,a.kind==='knot'&&Array.isArray(value)?{pd:value,circles:0}:value));}catch(error){feedback(error.message,true);}});apply.dataset.topologyApply='';
     const reset=button('Reset draft',()=>{dirty=false;refresh(true);feedback('');});reset.dataset.topologyReset='';
     const detach=button('Make independent',()=>{const a=read();if(a)try{save(model.detach(a,assets()));}catch(error){feedback(error.message,true);}});detach.dataset.topologyDetach='';
-    const edit=button('Edit source',()=>{const a=assets().find(a=>keyOf(a)===read()?.data.source);if(a)open('mosaic-diagram-input',keyOf(a),'side');});
+    const edit=button('Edit source',()=>{
+      const target=read(),a=assets().find(a=>keyOf(a)===target?.data.source);if(!a)return;
+      const knot=target.kind==='knot';
+      open('mosaic-diagram-input',keyOf(a),'side',{beside:knot});
+      if(knot)open('mosaic-view',keyOf(a),'main',{beside:true});
+    });
     source.addEventListener('change',()=>{const a=read();if(!a)return;try{if(source.value){const next=model.resolve({...a,data:{...a.data,source:source.value}},assets());save(next);}else if(a.data.source)save(model.detach(a,assets()));}catch(error){source.value=a.data.source;feedback(error.message,true);}});
     const parameters=el('div','','workspace-topology-preset-parameters workspace-object-reference'),genus=el('select','','workspace-control'),markings=el('select','','workspace-control');
     genus.setAttribute('aria-label','Preset genus g');markings.setAttribute('aria-label','Preset markings n');genus.dataset.topologyPresetG='';markings.dataset.topologyPresetN='';
@@ -35,7 +44,7 @@
       }
       try{const data=choice.generator==='moduli'?model.moduliPreset(Number(genus.value),Number(markings.value)):choice.generator?generatePreset(choice.generator):model.normalize(a.kind,choice.data);save(data);}catch(error){feedback(error.message,true);}
     }
-    preset.addEventListener('change',()=>{const a=read(),choice=preset.value!==''&&model.presets[a?.kind]?.[Number(preset.value)];parameters.hidden=choice?.generator!=='moduli';load.disabled=!choice||!!a?.data.source;if(choice&&!choice.generator){loadPreset();preset.value='';load.disabled=true;}});
+    preset.addEventListener('change',()=>{const a=read(),choice=preset.value!==''&&model.presets[a?.kind]?.[Number(preset.value)];parameters.hidden=choice?.generator!=='moduli';load.disabled=!choice?.generator||!!a?.data.source;if(choice&&!choice.generator)loadPreset();});
     root.CalculatorInputSettings.listenEditable(code,'input',()=>{dirty=true;},{commitHandled:true});
     const actions=el('div','','workspace-object-reference');actions.append(load,apply,reset,detach,edit);
     // Same left label column as Name, so the whole panel reads in one direction.
@@ -49,22 +58,40 @@
       if(linked&&![...source.options].some(o=>o.value===a.data.source))source.append(new Option('Missing source · '+a.data.source,a.data.source));source.value=a.data.source;
       if(preset.dataset.kind!==a.kind){preset.replaceChildren(new Option('Choose a preset…',''),...model.presets[a.kind].map((p,i)=>new Option(p.label,String(i))));preset.dataset.kind=a.kind;}
       if(force||changedTarget)dirty=false;
-      const value=text(a);
+      const value=text(a),presets=model.presets[a.kind];
+      // Name the preset that the object is now; a generator stays chosen.
+      if(!presets[preset.value]?.generator){const i=linked?-1:presets.findIndex(p=>!p.generator&&compactJson(model.definition(a.kind,model.normalize(a.kind,p.data)))===value);preset.value=i<0?'':String(i);}
       if(!dirty||force||changedTarget){root.CalculatorInputSettings.syncEditableValue(code,value,{force:force||changedTarget});baseline=value;}
-      code.readOnly=linked;apply.disabled=reset.disabled=preset.disabled=genus.disabled=markings.disabled=linked;load.disabled=linked||preset.value==='';detach.hidden=edit.hidden=!linked;edit.disabled=!assets().some(item=>keyOf(item)===a.data.source);
-      parameters.hidden=preset.value===''||model.presets[a.kind][Number(preset.value)]?.generator!=='moduli';
+      code.readOnly=linked;apply.disabled=reset.disabled=preset.disabled=genus.disabled=markings.disabled=linked;load.disabled=linked||!presets[preset.value]?.generator;detach.hidden=edit.hidden=!linked;edit.disabled=!assets().some(item=>keyOf(item)===a.data.source);
+      load.hidden=apply.hidden=reset.hidden=linked;
+      parameters.hidden=presets[preset.value]?.generator!=='moduli';
       const errors=model.issues(a,assets());detach.disabled=!a.data.hasSnapshot&&errors.length>0;detach.textContent=errors.length?'Use last valid result as independent':'Make independent';
       source.options[0].textContent=linked&&errors.length?'Independent (use last valid result)':'Independent';
       hint.textContent=linked?'Follows the Mosaic Diagram. Make independent to edit this object.':a.kind==='knot'?'PD lists four arc labels in cyclic order per crossing; positions 1 and 3 pass under. Each label occurs twice. circles counts crossing-free components.':'genera lists vertex weights; legs lists their half-edges; edges pairs internal half-edges. Unpaired half-edges are marked legs.';
       if(errors.length)feedback(errors.join(' '),true);else if(dirty&&baseline!==value)feedback('The saved object changed. Your draft is preserved; Apply definition replaces it, or Reset draft loads the saved version.');
       lastKey=key;lastSource=a.data.source;
     }
-    return {refresh,restoreDraft(){dirty=code.value!==text(read());}};
+    return {refresh,get edited(){return dirty&&code.value!==baseline;},restoreDraft(){dirty=code.value!==text(read());}};
   }
   function row(host,label,value){const line=el('div','','stat-row');line.append(el('span',label,'stat-label'),el('span',String(value),'stat-value'));host.append(line);}
   function knotDrawing(data,style){return root.MathWorkspaceKnotDrawing.render(data,style);}
   const identityCache=new Map();
-  function identify(data,info){const signature=JSON.stringify([data.pd,data.circles]);if(!identityCache.has(signature)){if(identityCache.size>32)identityCache.clear();identityCache.set(signature,root.MosaicKnotEngine.identifyPlanar(data.pd,info.components,data.circles));}return identityCache.get(signature);}
+  const identified=name=>name&&name!=='Not identified'&&!/^\d+ component link$/.test(name);
+  function identify(data,info=model.knotInfo(data)){
+    const signature=JSON.stringify([data.pd,data.circles]);
+    if(identityCache.has(signature))return identityCache.get(signature);
+    const result=root.MosaicKnotEngine.identifyPlanar(data.pd,info.components,data.circles);
+    if(!identified(result.name)){
+      const {data:simple,removed}=operations.simplify(data);
+      if(removed){
+        const {name,status,candidates}=root.MosaicKnotEngine.identifyPlanar(simple.pd,model.knotInfo(simple).components,simple.circles);
+        if(identified(name))Object.assign(result,{name,status,candidates});
+      }
+    }
+    if(identityCache.size>32)identityCache.clear();
+    identityCache.set(signature,result);
+    return result;
+  }
   function render(host,asset,operation,context){
     host.replaceChildren();const d=asset.data;
     if(asset.kind==='knot'){
@@ -72,10 +99,11 @@
       const result=identify(d,info);row(host,'Components',info.componentCount);row(host,'Crossings in this diagram',info.crossingCount);row(host,'Identification',result.name||'Not identified');row(host,'Status',result.status||'Code generated');
       const codes=el('textarea','','workspace-control workspace-code-control');codes.readOnly=true;codes.rows=6;codes.setAttribute('aria-label','Knot codes');codes.value=(d.pd.length?result.pd:'PD[]')+'\nCrossing-free circles: '+d.circles+(result.dt?'\n'+result.dt:'')+(Array.isArray(result.braid)?'\nBraid: '+result.braid.join(', '):'');host.append(codes);
       if(result.candidates?.length){const list=el('p');list.append(el('span','Candidates: '));result.candidates.forEach((c,i)=>{if(i)list.append(document.createTextNode(', '));const link=el('a',c.label||c.name);if(/^https:\/\//.test(c.href||'')){link.href=c.href;link.target='_blank';link.rel='noopener';}list.append(link);});host.append(list);}
-      return {text:host.textContent+'\n'+codes.value,hasResult:true};
+      return {identification:result.name,text:host.textContent+'\n'+codes.value,hasResult:true};
     }
     const info=model.graphInfo(d);for(const [key,label]of Object.entries({vertices:'Vertices',edges:'Internal edges',markings:'Marked legs',components:'Components',betti:'First Betti number',genus:'Total genus',stable:'Stable',dimension:'Stack stratum dimension'}))row(host,label,typeof info[key]==='boolean'?(info[key]?'yes':'no'):info[key]);
     return {text:host.textContent,hasResult:true};
   }
-  root.MathWorkspaceTopologyUI={mountInput,render,knotDrawing};
-})(window);
+  if(typeof module!=='undefined'&&module.exports)module.exports={identify};
+  else root.MathWorkspaceTopologyUI={mountInput,render,knotDrawing};
+})(typeof window!=='undefined'?window:globalThis);

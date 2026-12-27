@@ -7,7 +7,7 @@ const { sceneBrowser, guide, next, back, canvas, zoom } = require('./math_worksp
 
 const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-26-review-2');
 const lessons = ['irreducible', 'mirrors', 'verma', 'tensor-products', 'plethysm'];
-const postscripts = ['Mirror symmetry', 'Verma modules', 'Tensor products', 'Plethysm'];
+const postscripts = ['Weyl group symmetry', 'Verma modules', 'Tensor products', 'Plethysm'];
 const note = '#workspace-tutorial-note', show = note + ' .workspace-tutorial-actions button:first-child';
 const editLie = '[aria-label="Edit Lie type"]';
 const typeSelect = '[data-panel-type="lie-input"] select:not([data-object-reference])';
@@ -33,9 +33,9 @@ const preferenceKey = 'math-workspace-create-preferences-v1';
 const preferences = JSON.stringify({ favorites: ['character'], recent: ['character'], hiddenRows: [] });
 const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
-async function testSize(size, seeds, lesson) {
+async function testSize(size, seeds, lesson, alternateInput = false) {
   const [width, height] = size.split('x').map(Number);
-  const touch = width <= 768;
+  const touch = (width <= 768) !== alternateInput;
   await sceneBrowser('character', review, async ({
     client, read, viewport, navigate, state, frame, expect, protectedAreas, point, press, click, key, drag, range: dragRange, screenshot, displayBlock
   }) => {
@@ -56,7 +56,7 @@ async function testSize(size, seeds, lesson) {
     const phone = width <= 620;
     const main = lesson === 'irreducible', weyl = lesson === 'mirrors';
     const tensor = lesson === 'tensor-products', product = tensor || lesson === 'plethysm';
-    const prefix = size + '-' + lesson;
+    const prefix = size + '-' + lesson + (alternateInput ? touch ? '-touch' : '-mouse' : '');
     const displayed = selector => read(s => sceneProbe.find(s)?.ariaPressed === 'true', selector);
     const tap = touch ? 'Tap' : 'Click';
     const terms = () => read(() => MathWorkspaceSlicing.characterTerms(sceneProbe.asset(), MathWorkspaceTutorialAPI.snapshot().assets).terms);
@@ -655,11 +655,8 @@ async function testSize(size, seeds, lesson) {
       await shot('from-card');
       if (product) {
         assert(await displayed(dots));
-        if (tensor) {
-          await reveal(canvas);
-          await select([0,0]);
-          await expect(1,true);
-        } else await createDiagram();
+        if (tensor) await multiply();
+        else await createDiagram();
         assert(await displayed(dots), 'the postscript preserves the chosen mode');
         return;
       }
@@ -714,7 +711,7 @@ async function testSize(size, seeds, lesson) {
       else await checkBack(step, async () => { await reveal(canvas); await select(chosen); });
       step++;
       await reveal(editLie);
-      await textIs('Chambers depend on 𝔤. Press Edit next to Lie type.');
+      await textIs('Chambers depend on 𝔤. Press Edit in the Lie type row.');
       if (!how) await shot('step-3-before');
       await click(editLie);
       await reveal(typeSelect);
@@ -805,10 +802,20 @@ async function testSize(size, seeds, lesson) {
       const button = document.querySelector(selector);
       return button && { width:button.offsetWidth, visibility:getComputedStyle(button).visibility };
     }, why);
-    const operation = name => use('.workspace-character-terms button[aria-label="' + name + '"]');
+    async function operation(name) {
+      const button = '.workspace-character-terms button[aria-label="' + name + '"]';
+      if (!await read(s => sceneProbe.find(s)?.checkVisibility(),button)) {
+        await reveal(formula);
+        await textIs(tap + ' the highlighted box to edit χ.');
+        await click(formula);
+      }
+      await reveal(button);
+      await textIs('Press ' + name + '.');
+      await click(button);
+    }
     async function editSide(side, which) {
       await reveal(formula);
-      await textIs(tap + ' ' + which + ' V(0, 0) in the highlighted box.');
+      await textIs(tap + ' ' + (which ? which + ' V(0, 0)' : 'either side of ⊗') + ' in the highlighted box.');
       const pos = await read((selector,side) => {
         const el = sceneProbe.find(selector), r = el.getBoundingClientRect(), style = getComputedStyle(el);
         const ctx = document.createElement('canvas').getContext('2d');
@@ -821,7 +828,7 @@ async function testSize(size, seeds, lesson) {
       assert.equal(await read(() => {
         const el = document.activeElement;
         return el.value.slice(el.selectionStart,el.selectionEnd);
-      }), 'V(0, 0)');
+      }), which ? 'V(0, 0)' : 'V(1, 2)');
     }
     async function createDiagram() {
       await use('[data-workspace-add-tab]');
@@ -850,20 +857,37 @@ async function testSize(size, seeds, lesson) {
         else await press(await point(tile),'left',2);
       }
       await waitFor(async () => (await diagramRect())?.width > 0,5000,'λ opens');
-      if (await wide() && !(await frame()).done) {
+      if (await wide()) {
         if (await read(() => document.getElementById('workspace-split-view').ariaPressed === 'false'))
           await use('#workspace-split-view');
-        if ((await frame()).done) return;
-        const tab = '[data-canvas-tab="' + (await state()).view + '"]';
-        await reveal(tab);
-        const left = (await frame()).text.includes('left pane');
+        const young = await read(() => MathWorkspaceTutorialAPI.panels().find(p => !p.closed && p.definition.id === 'young-view').id);
+        const tabs = [(await state()).view, young].map(id => '[data-canvas-tab="' + id + '"]');
+        const positions = () => read(tabs => tabs.map(s => document.querySelector(s).dataset.shownIn || ''), tabs);
+        const [, side] = await positions(), left = side === 'secondary';
+        assert(side === 'primary' || left);
         const pane = left ? '#workspace-canvas-pane-primary' : '#workspace-canvas-pane-secondary';
-        await textIs('Drag the χ tab onto the ' + (left ? 'left' : 'right') + ' pane.');
+        const warning = touch ? "Don't tap it: drag" : "Don't click it: drag";
+        const tease = touch ? 'Tap, tap, tap… 🙃 Drag' : 'Click, click, click… 🙃 Drag';
+        for (const [i, prefix] of ['Drag', 'Drag', warning, warning, tease].entries()) {
+          const tab = tabs[i % 2];
+          await reveal(tab);
+          await textIs(prefix + ' the ' + (i % 2 ? 'λ' : 'χ') + ' tab onto the ' + (left ? 'left' : 'right') + ' pane.');
+          assert.deepEqual(await positions(), i % 2 ? [side, ''] : ['', side], 'the click switches tabs in the focused pane');
+          await expect(3,false);
+          if (i === 2 || i === 4) await shot('drag-hint-' + i);
+          if (i < 4) {
+            await delay(550);
+            await click(tab);
+          }
+        }
         const r = await rect(pane);
-        await drag(await point(tab,.25),{x:r.x+r.width/2,y:r.y+40});
+        await drag(await point(tabs[0],.25),{x:r.x+r.width/2,y:r.y+40});
+        await expect(3,true);
+        assert((await diagramRect()).width && (await rect(canvas)).width);
       }
     }
     async function countBranch(step, action, how, seed) {
+      const middle = tensor && !how, endLabel = middle ? 'Next' : 'Done';
       await delay(250); // The press animation of Next ends.
       const before = await expect(step,false), hidden = await whyState(), nextRect = await rect(next);
       assert(hidden.width > 0 && hidden.visibility === 'hidden');
@@ -873,8 +897,9 @@ async function testSize(size, seeds, lesson) {
       assert.deepEqual(await whyState(),{...hidden,visibility:'visible'});
       assert.deepEqual(done.bar,before.bar);
       assert.deepEqual(await rect(next),nextRect);
-      assert.equal(await primary(),'Done');
-      assert.equal(done.text, tensor ? 'Change either side, and χ follows. ✨' : 'Every shape of λ gives its own χ. ✨');
+      assert.equal(await primary(),endLabel);
+      assert.equal(done.text, middle ? 'Change either side, and χ follows. Press Next.'
+        : tensor ? 'Change either side, and χ follows. ✨' : 'Every shape of λ gives its own χ. ✨');
       assert.equal(await read(s => document.querySelector(s).textContent, why), 'Count a dimension');
       await shot('count-visible');
       const enter = async () => {
@@ -930,15 +955,20 @@ async function testSize(size, seeds, lesson) {
         if (!i) await crop('count');
         await click(next);
       }
-      await waitFor(async () => !(await frame()).done && await primary() === 'Done');
+      await waitFor(async () => !(await frame()).done && await primary() === endLabel);
       await click(next);
       assert.equal(await label(), 'Count a dimension');
       await reveal(count);
       await textIs('Untick Count. Then clicks change χ again.');
       await click(count);
-      await textIs('Clicks change χ again. ✨');
+      await textIs(middle ? 'Clicks change χ again. Press Next.' : 'Clicks change χ again. ✨');
       assert(!await asked() && (await frame()).done);
       await shot('count-off');
+      if (middle) {
+        await advance(step);
+        assert.equal(await label(),'3/5');
+        return;
+      }
       if (how) return finish();
       for (const text of explanations.reverse()) {
         await click(back);
@@ -951,47 +981,90 @@ async function testSize(size, seeds, lesson) {
       assert(!await asked());
       await finish();
     }
+    async function checkProduct(expression, pieces) {
+      assert.equal((await state()).asset.data.expression,expression);
+      assert.deepEqual(await read(s => Array.from(document.querySelectorAll(s + ' input:checked'), el => el.ariaLabel), list),pieces);
+    }
+    async function multiply() {
+      assert.equal(await label(),'1/5');
+      await operation('⊗');
+      await reveal(canvas);
+      await textIs('Now ' + tap.toLowerCase() + ' any weight.');
+      assert(!await read(() => !!document.querySelector('.workspace-tutorial-ring[data-circle]')));
+      await select([1,0]);
+      assert.equal((await expect(1,true)).text,'Terms lists the irreducible pieces of the product. Press Next.');
+      assert.equal(await value(formula),'V(1, 2) ⊗ V(1, 0)');
+      await checkProduct('V(1, 2) ⊗ V(1, 0)',['V(2, 2)','V(0, 3)','V(1, 1)']);
+    }
     async function productFlow(how = false, seed) {
       let step = 1;
       const mode = await displayed(dots);
+      if (tensor && !how) {
+        await shot('step-1-before');
+        await multiply();
+        await shot('step-1-after');
+        await advance(1);
+        assert.equal(await label(),'2/5');
+        await editSide('left');
+        await reveal(canvas);
+        await textIs('Now ' + tap.toLowerCase() + ' any other weight.');
+        await countBranch(2, async () => {
+          await select([1,0]);
+          assert.equal(await value(formula),'V(1, 0) ⊗ V(1, 0)');
+          await checkProduct('V(1, 0) ⊗ V(1, 0)',['V(2, 0)','V(0, 1)']);
+        }, how);
+        await reveal(formula);
+        await textIs('Empty the highlighted box to start again.');
+        await click(formula);
+        await key('a','KeyA',65,2);
+        await key('Backspace','Backspace',8);
+        assert.equal(await value(formula),'');
+        await reveal(canvas);
+        await textIs('Now ' + tap.toLowerCase() + ' any weight.');
+        await select([1,0]);
+        for (const [n, op, expression, pieces, text] of [
+          [3, '⊗ⁿ', 'V(1, 0)²', ['V(2, 0)','V(0, 1)'], 'V(1, 0)² means V(1, 0) ⊗ V(1, 0). Press Next.'],
+          [4, 'Sⁿ', 'S²(V(1, 0))', ['V(2, 0)'], 'χ is the symmetric square of V(1, 0). Press Next.'],
+          [5, 'Λⁿ', 'Λ²(V(1, 0))', ['V(0, 1)'], 'χ is the exterior square of V(1, 0). Together, S² and Λ² make V ⊗ V. ✨']
+        ]) {
+          assert.equal(await label(),n + '/5');
+          await reveal(formula);
+          await shot('step-' + n + '-before');
+          await operation(op);
+          assert.equal((await expect(n,true)).text,text);
+          await checkProduct(expression,pieces);
+          await shot('step-' + n + '-after');
+          await crop('step-' + n);
+          if (n < 5) await advance(n);
+          else await finish();
+          assert.equal(await value(formula),expression);
+        }
+        assert.equal(await displayed(dots),mode);
+        return;
+      }
       if (!how) {
         await shot('step-1-before');
-        if (tensor) {
-          await reveal(canvas);
-          await textIs(tap + ' the dashed circle, (0, 0).');
-          await select([0,0]);
-        } else await createDiagram();
+        await createDiagram();
         await expect(step,true);
         await shot('step-1-after');
         await advance(step++);
-        if (!tensor) {
-          await reveal(canvas);
-          await textIs(tap + ' the dashed circle, (2, 0).');
-          await select([2,0]);
-        }
+        await reveal(canvas);
+        await textIs(tap + ' the dashed circle, (2, 0).');
+        await select([2,0]);
         await reveal(formula);
-        await textIs(tap + ' the highlighted box to edit χ.');
         await shot('step-2-before');
-        await click(formula);
-        await operation(tensor ? '⊗' : 'S_λ');
-        if (tensor) {
-          await reveal(canvas);
-          await textIs(tap + ' the dashed circle, (0, 0), again.');
-          await select([0,0]);
-        }
+        await operation('S_λ');
         await expect(step,true);
         assert.deepEqual(await active(),['V(0, 0)']);
         await shot('step-2-after');
         await advance(step++);
-        if (!tensor) {
-          await shot('step-3-before');
-          await openDiagram();
-          await expect(step,true);
-          await shot('step-3-after');
-          await advance(step++);
-        }
+        await shot('step-3-before');
+        await openDiagram();
+        await expect(step,true);
+        await shot('step-3-after');
+        await advance(step++);
       }
-      assert.equal(await label(),step+'/'+(how ? 2 : tensor ? 4 : 5));
+      assert.equal(await label(),step+'/'+(how ? 2 : 5));
       if (tensor) {
         const first = (seed ?? Number(how)) % 2 ? 'left' : 'right';
         await shot('either-before');
@@ -1019,33 +1092,37 @@ async function testSize(size, seeds, lesson) {
         return;
       }
       if (!how) await box(1,1);
-      const firstBox = 'λ = (1): χ is V(2, 0) itself. Click the box to its right.';
+      const make = shape => tap + ' boxes until λ looks like ' + shape + '.';
+      const one = 'λ = (1): χ is V(2, 0) itself. ', firstBox = one + make('(2)');
       await textIs(firstBox);
       await shot('boxes-before');
       if (seed !== undefined && await wide()) {
         await select([1,1]);
-        await textIs('λ = (1): χ is V(1, 1) itself. Click the box to its right.');
+        await textIs('λ = (1): χ is V(1, 1) itself. ' + make('(2)'));
         await select([2,0]);
         await textIs(firstBox);
       }
       if (seed !== undefined) {
         await box(2,1);
-        await textIs('λ = (1, 1): χ is the exterior square. Click the lower box again to remove it.');
+        await textIs('λ = (1, 1): χ is the exterior square. ' + make('(2)'));
         await expect(step,false);
         await box(2,1);
         await textIs(firstBox);
+        await box(1,3);
+        await textIs(make('(2)'));
+        await box(1,3);
       }
-      await box(1,2);
+      if (seed === undefined) await box(1,2);
       await expect(step,false);
-      await textIs('λ = (2): χ is the symmetric square. Click the right box again to remove it.');
+      await textIs('λ = (2): χ is the symmetric square. ' + make('(1, 1)'));
       await box(1,2);
-      await textIs('Now click the box below the first.');
+      await textIs(one + make('(1, 1)'));
       await box(2,1);
       await check(step,true);
       await textIs('λ = (1, 1): χ is the exterior square. Press Next.');
       await shot('boxes-after');
       await advance(step++);
-      await textIs('Now add one more box to λ.');
+      await textIs('Now give λ three or more boxes, in any shape.');
       await countBranch(step, () => box(1,2), how, seed);
       assert.deepEqual(await diagramRows(),[2,1]);
       assert.deepEqual(await active(),['V(4, 1)','V(2, 2)','V(1, 1)']);
@@ -1133,7 +1210,7 @@ async function testSize(size, seeds, lesson) {
       await read((k, prefs) => localStorage.setItem(k, prefs), preferenceKey, preferences);
       if (main) await mainGuide();
       else {
-        await fromCard(); // Before the pinch: Edge's emulated phone sends no pointerdown after one.
+        if (!alternateInput) await fromCard(); // Before the pinch: Edge's emulated phone sends no pointerdown after one.
         await navigate('?tutorial=' + lesson + '&mode=guide');
         await expect(1, false);
         if (!product) {
@@ -1145,6 +1222,7 @@ async function testSize(size, seeds, lesson) {
         else if (weyl) await chambersGuide();
         else await vermaGuide();
       }
+      if (alternateInput) return console.log('PASS tensor guide at ' + size + (touch ? ' by touch' : ' by mouse'));
       if (width === 1280) await recovery();
       await result();
       if (main) await result(undefined, true);
@@ -1185,7 +1263,7 @@ async function catalogue() {
         assert.deepEqual(row.links, ['result', 'guide'].map((mode,j) => [j ? 'Guide me' : 'Show me the result',
           'math_workspace.html?tutorial=' + ids[i] + '&mode=' + mode]));
       }
-      assert.deepEqual(rows.slice(-7).map(r => r.name), ['Irreducible representations', ...postscripts.map(name => 'Postscript: ' + name), 'Weyl chambers', 'Postscript: KL polynomials']);
+      assert.deepEqual(rows.slice(-7).map(r => r.name), ['Irreducible representations', ...postscripts.map(name => 'Postscript: ' + name), 'Weyl chambers', 'Postscript: Kazhdan–Lusztig polynomials']);
       await read(() => scrollTo(0, document.documentElement.scrollHeight));
       await screenshot('catalogue-' + width + 'x' + height + '-after-end');
       await read(() => scrollTo(0, 0));
@@ -1200,7 +1278,10 @@ async function run({ lesson, seeds = [], viewports = seeds.length ? ['1280x720']
   if ((!lesson || lesson === 'irreducible') && !seeds.length) await catalogue();
   for (const size of viewports) {
     assert(supported.includes(size), 'Choose a viewport from ' + supported.join(', '));
-    for (const id of lesson ? [lesson] : lessons) await testSize(size, seeds, id);
+    for (const id of lesson ? [lesson] : lessons) {
+      await testSize(size, seeds, id);
+      if (id === 'tensor-products' && !seeds.length) await testSize(size, seeds, id, true);
+    }
   }
 }
 

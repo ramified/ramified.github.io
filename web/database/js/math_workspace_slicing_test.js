@@ -140,3 +140,90 @@ assert.throws(()=>slicing.prepareImport({...graph,objects:[{id:'r',data:{objectT
 assert.equal(slicing.normalize('frame','frame',{ambientDimension:9,position:Array(9).fill(0),basis:slicing.identity(9)}).basis.length,9);
 assert(slicing.issues(asset('frame','large',{ambientDimension:9}),[asset('frame','large',{ambientDimension:9})]).some(s=>s.includes('2–8')));
 console.log('math_workspace_slicing_test: complete frames, strict and derived dimensions, and linked legacy graph migration passed');
+
+// Load the workspace engine up to its DOM bootstrap, as in the character tests.
+{
+  const source=require('node:fs').readFileSync(__dirname+'/math_workspace/sources/js/higher_dimensional_slice_explorer.js','utf8');
+  const engine=require('node:vm').runInNewContext(source.slice(0,source.indexOf('  window.SiteImportExportPageAdapter ='))+`
+    let queries=0;
+    const calculate=characterMath;
+    characterMath=args=>{ queries+=args.weights.length; return calculate(args); };
+    return {state,exactSliceData,drawableData,supportsExact2DSliceType,isProjectionlessSourceType,
+      makeToricFanData,polygonArea,frameRadius,fundamentalWeightMatrixRows,characterLayer,queries:()=>queries};
+  })();`,{performance,window:{ToricConeMath:require('./math_workspace/sources/js/toric_cone_math.js')},
+    document:{getElementById:()=>({hasAttribute:()=>true})}});
+  const {state,exactSliceData,drawableData,characterLayer}=engine;
+  const dimension=n=>Object.assign(state,{ambientDim:n,sliceDim:2,p:Array(n).fill(0),frame:slicing.identity(n),objects:[]});
+  const vector=v=>exactSliceData({data:{objectType:'vector',vector:v},visibleProjection:true});
+  dimension(3);
+  state.p[2]=1;
+  assert.deepEqual(structuredClone(vector([2,4,2]).points),[[1,2,1]]);
+  for(const v of [[2,4,0],[2,4,-2],[2,4,0.5]]) {
+    const cut=vector(v);
+    assert.equal(cut.points.length+cut.rays.length,0);
+  }
+  const columns=exactSliceData({data:{objectType:'matrix',matrixRows:[[2,1,0],[4,2,2],[2,0,1]]}});
+  assert.deepEqual(structuredClone(columns.points),[[1,2,1],[0,2,1]]);
+  state.p[2]=0;
+  assert.deepEqual(structuredClone(vector([2,4,0]).rays[0].direction),[2,4,0]);
+  dimension(4);
+  for(const objectType of ['vector','matrix']) {
+    assert(!engine.supportsExact2DSliceType(objectType));
+    assert.equal(exactSliceData({data:{objectType},visibleSlice:true}).kind,'empty');
+  }
+  for(const n of [2,3,2]) {
+    dimension(n);
+    for(const type of ['character','weyl-chambers']) assert.equal(engine.isProjectionlessSourceType(type),n===2);
+  }
+  dimension(3);
+  const rays=(dynkinType,wallsThrough='0')=>drawableData({data:{objectType:'weyl-chambers',dynkinType},style:{wallsThrough}});
+  for(const [family,count] of [['A',14],['B',26]]) {
+    const {segments,points,rays:arrows}=rays(family);
+    assert.equal(segments.length,count);
+    assert.equal(points.length+arrows.length,0);
+    assert(segments.every(([a,b])=>Math.hypot(...a)===0&&Math.abs(Math.hypot(...b)-engine.frameRadius())<1e-8));
+  }
+  const rho=engine.fundamentalWeightMatrixRows('A').map(row=>row.reduce((s,x)=>s+x,0));
+  assert(rays('A','−ρ').segments.every(([a])=>a.every((x,i)=>x===-rho[i])));
+  dimension(7);
+  assert.equal(rays('E').projectionHint,'Too many chamber rays to draw.');
+
+  dimension(3);
+  const fan={id:'fan',data:engine.makeToricFanData(3,'projective-space')};
+  for(const depth of [0,1,-1]) {
+    state.p[2]=depth;
+    const area=exactSliceData(fan).parts.filter(p=>p.kind==='polygon')
+      .reduce((sum,p)=>sum+Math.abs(engine.polygonArea(p.vertices.map(v=>v.y))),0);
+    assert.equal(area,(2*engine.frameRadius())**2);
+  }
+  assert.equal(exactSliceData({id:'invalid',data:{objectType:'toric-fan',cones:[]}}).kind,'empty');
+
+  dimension(3);
+  const lattice={id:'w',data:{dynkinType:'A',dynkinRank:3,basisRows:engine.fundamentalWeightMatrixRows('A')}};
+  const term={module:'V',weight:[1,0,1],on:true,coefficient:1,dimension:15};
+  const chi={visibleProjection:true,visibleSlice:false,data:{objectType:'character',lattice:'w',terms:[term],latticeBoundRadius:4,latticeBoundShape:'ball'}};
+  state.objects=[lattice,chi];
+  // Choose v3 parallel to a root. Both signs of that root project onto the zero weight.
+  state.frame.push(state.frame.shift());
+  const layer=characterLayer(chi);
+  assert.deepEqual(Array.from(layer.projection,p=>p.value).sort(),[1,1,2,2,2,2,5]);
+  assert.equal(layer.projection.reduce((s,p)=>s+p.value,0),15);
+  assert.equal(layer.entries.length,0,'projection alone has no editable weights');
+  const before=engine.queries();
+  state.frame=slicing.identity(3);
+  chi.visibleSlice=true;
+  assert.equal(characterLayer(chi).entries.find(p=>p.weight.every(x=>!x)).value,3);
+  assert.equal(engine.queries(),before,'rotation and layer changes reuse computed weights, including zeroes');
+  chi.data.terms.push({...term,coefficient:-1});
+  assert.equal(characterLayer(chi).projection.length,0);
+  chi.data.terms=[{...term,module:'M'}];
+  assert.match(characterLayer(chi).projectionHint,/Only weights within the Point bound are added/);
+  chi.data.terms=[term];
+  state.viewport.boxRadius=1;
+  assert.equal(characterLayer(chi).projectionHint,'Only weights within the Range are added.');
+  state.viewport.boxRadius=10;
+  chi.data.latticeBoundRadius=7;
+  assert.equal(characterLayer(chi).projection.length,0);
+  assert.match(chi.layer.note,/Too many weights/);
+  console.log('math_workspace_slicing_test: arrow intersections, chamber rays, fan area and character projections passed');
+}

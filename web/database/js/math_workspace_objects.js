@@ -225,8 +225,9 @@
     {id:'filtration-view',label:'Filtration Display',engine:'complex',assetView:true,readOnly:true,viewRole:'asset',light:true,structure:true,slots:[slot('asset','Filtration','filtration')]},
     {id:'filtration-operations',label:'Filtration Operations',engine:'complex',structure:true,light:true,slots:[slot('asset','Filtration','filtration')]},
     ...[['invariants','Field Invariants'],['decomposition','Place Decomposition'],['selected','Selected Place']].map(([part,label])=>({id:'field-extension-'+part,label,engine:'ramification',structure:true,light:true,slots:[slot('asset','Field extension','field-extension')]})),
-    ...mosaic.kinds.map(kind=>({id:kind+'-input',label:(kind==='mosaic-space'?'Mosaic Space':'Mosaic Diagram')+' Input',input:kind,engine:'mosaic'})),
-    {id:'mosaic-view',label:'Mosaic Canvas',engine:'mosaic',assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset','Mosaic object',null,{kinds:mosaic.kinds})]},
+    {id:'mosaic-space-input',label:'Mosaic Space Input',input:'mosaic-space',engine:'mosaic'},
+    {id:'mosaic-diagram-input',label:'Mosaic Diagram Input',input:'mosaic-diagram'},
+    {id:'mosaic-view',label:'Mosaic Canvas',engine:'mosaic',assetView:true,viewRole:'asset',light:true,slots:[slot('asset','Mosaic object',null,{kinds:mosaic.kinds})]},
     ...mosaic.propertyPanels.map(({id,label,marker,owner,canvas})=>({id,label,marker,mosaicOwner:owner,mosaicCanvas:!!canvas,...(id==='mosaic-seifert'?{assetView:true,readOnly:true}:{}),engine:'mosaic',viewRole:'asset',light:true,slots:[slot('asset',owner==='mosaic-space'?'Mosaic space':'Mosaic diagram',owner)]})),
     ...topology.kinds.map(kind=>({id:kind+'-input',label:topology.labels[kind]+' Input',input:kind})),
     {id:'knot-view',label:'Knot / Link Diagram',topologyView:true,assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset','Knot / Link','knot')]},
@@ -444,11 +445,12 @@
       const prefix=/\)\s*$/.test(before)?' + ':'';
       return edit(zero?0:at,zero?value.length:end,prefix+token,prefix.length+2);
     }
+    const operation=t=>t?.rows||t?.op==='⊗ⁿ';
     if(token.length===1) {
-      const start=zero?0:here&&at===end?here.index+here[0].length:at;
+      const inner=path.at(-1);
+      const start=zero?0:operation(inner)?inner.end:here&&at===end?here.index+here[0].length:at;
       return edit(start,zero?value.length:Math.max(start,end),' '+token+' ');
     }
-    const operation=t=>t?.rows||t?.op==='⊗ⁿ';
     let node=whole&&tree?.op?tree:path.at(-1);
     if(!node&&here) node={start:here.index,end:here.index+here[0].length};
     if(!operation(node)&&operation(path.at(-2))) node=path.at(-2);
@@ -560,6 +562,14 @@
     }
     function nativeChange(panel, renderer, change) {
       if (renderer.applying || panel.refreshing || !renderer.editor) return;
+      if (change?.interaction === 'mosaic-generate') {
+        const {kind,data}=change,source=panel.computation.refs.asset;
+        const asset=snapshot.assets.find(a=>a.kind===kind&&a.data.source===source)
+          ||api.create(kind,{data:{...data,source,hasSnapshot:true}});
+        if(kind==='knot')open('knot-info',keyOf(asset),'side',{beside:true});
+        else {open(kind+'-input',keyOf(asset),'side');open(kind+'-view',keyOf(asset),'main');}
+        return;
+      }
       if (change?.interaction === 'lr-mode') {
         setLRMode(panel, change.fixedRank);
         return;
@@ -613,7 +623,8 @@
       if (panel.definition.input && panel.definition.input !== 'lie' || panel.definition.id==='matrix-view' || panel.definition.assetView&&!panel.definition.geometryView&&!panel.definition.readOnly) {
         const asset = get(panel.definition.id==='matrix-view'?panel.computation.refs.matrix:panel.definition.assetView?panel.computation.refs[panel.definition.viewRole]:panel.assetKey); if (!asset || panel.inputIssues?.length || (panel.definition.input && panel.activeRenderer !== renderer)) return;
         if (asset.kind === 'strands' || panel.definition.slicing) panels.forEach(other => { if (other.definition.display && other.computation.refs.view === panel.id) refreshPanel(other); });
-        const value = renderer.editor.collectAssets(); if (!value) return;
+        const value = renderer.editor.collectAssets();
+        if (!value) return;
         const data = normalize(asset.kind, value.type || asset.type, value.data || { rows: value.rows });
         if (JSON.stringify(asset.data) === JSON.stringify(data) && (!value.name || asset.name === value.name)) {if(panel.computation)panel.computation.options=renderer.editor.captureAssetProperties();api.ioChanged();return;}
         renderer.signature = '';
@@ -662,7 +673,6 @@
     }
     function updateDensity(panel) {
       if (root.MathWorkspaceLoader?.needs(resourcesForPanel(panel))) return;
-      if(panel.definition.engine==='mosaic'&&panel.definition.input){const asset=get(panel.assetKey);panel.inputIssues=asset?mosaic.issues(asset,snapshot.assets):[];feedback(panel,panel.inputIssues.join(' '),!!panel.inputIssues.length);}
       if (panel.definition.slicing && panel.definition.input) { const asset = get(panel.assetKey); panel.inputIssues = asset ? slicing.inputIssues(asset,snapshot.assets) : []; }
       if(panel.definition.input==='matrix') { const asset=get(panel.assetKey); panel.inputIssues=[]; if(asset) { try {slicing.materialize(asset,snapshot.assets);}catch(error){panel.inputIssues=[error.message];} } }
       if (['dynkin','strands'].includes(panel.definition.input)) {
@@ -746,7 +756,8 @@
         select.dataset.signature = signature;
       }
       select.value = value || '';
-      if (definition.slicingScene && spec.id==='frame'||definition.input==='character'&&spec.kind==='young') select.options[0].disabled=!!value;
+      // An ingredient the object needs can be replaced, not taken away.
+      if (definition.slicingScene && spec.id==='frame'||definition.input&&!spec.optional) select.options[0].disabled=!!value;
       if (compact) select.title = select.selectedOptions[0]?.title || '';
     }
     function referenceDrop(target,receive) {
@@ -817,7 +828,11 @@
       panel.references.append(row);
       if (definition.objectView || definition.assetView || definition.id === 'matrix-view') return;
       row.append(button('+', create, `Create ${spec.label}`));
-      if (!definition.input || spec.id !== 'asset') row.append(button('edit', edit, `Edit ${spec.label}`));
+      if (!definition.input || spec.id !== 'asset') {
+        const editButton = button('edit', edit, `Edit ${spec.label}`);
+        row.append(editButton);
+        if (!actions.edit) entry.editButton = editButton;
+      }
       if (spec.optional && spec.id !== 'asset' && !definition.geometryView && !definition.input
           && !definition.display && !definition.scene && !definition.slicingScene) {
         panel.referenceAdditions ??= element('div', 'workspace-reference-additions');
@@ -848,13 +863,31 @@
       if (definition.input==='place') { placeInputFields(panel); return; }
       if(definition.input==='mosaic-diagram'){
         referenceControl(panel,slot('space','Mosaic space','mosaic-space'),definition,()=>get(panel.assetKey)?.data.space||'',value=>{const asset=get(panel.assetKey);if(asset)api.update(refOf(asset),{data:{...asset.data,space:value}});});
-        panel.controls.append(element('p','workspace-card-context','Decorations belong to this diagram. Use Edit Mosaic space to change its shared background.'));
-        const generate=kind=>{const diagram=get(panel.assetKey);if(!diagram)return;try{
-          const data={...topology.fromMosaic(kind,diagram,snapshot.assets),source:keyOf(diagram),hasSnapshot:true};
-          const existing=snapshot.assets.find(a=>a.kind===kind&&a.data.source===keyOf(diagram));
-          const asset=existing||api.create(kind,{data});open(kind+'-input',keyOf(asset),'side');open(kind+'-view',keyOf(asset),'main');feedback(panel,'Created / opened '+(asset.plainName||asset.name)+'.');
-        }catch(error){feedback(panel,error.message,true);}};
-        for(const kind of topology.kinds){const action=button('Generate '+topology.labels[kind],()=>generate(kind));action.dataset.mosaicGenerate=kind;panel.controls.append(action);}
+        const type=element('select','workspace-control'),preset=element('select','workspace-control');
+        const presets=topology.presets.knot.filter(p=>p.tiles);
+        type.dataset.mosaicDiagramType='';preset.dataset.mosaicPreset='';
+        type.append(new Option('Knot / link','link'),new Option('Dual graph','dual'));
+        preset.append(new Option('Choose a preset…',''),...presets.map(p=>new Option(p.label,p.id)));
+        panel.controls.append(field('Diagram',type),field('Preset',preset));
+        panel.refreshMosaic=asset=>{
+          type.value=asset.data.diagramType;
+          preset.value=mosaic.presetId(asset.data,presets);
+          panel.inputIssues=mosaic.issues(asset,snapshot.assets);
+          feedback(panel,panel.inputIssues.join(' '),!!panel.inputIssues.length);
+        };
+        type.addEventListener('change',()=>{
+          const asset=get(panel.assetKey);if(!asset)return;
+          if(type.value==='link'&&asset.data.diagramType==='dual'&&asset.data.tiles.some(t=>t.tile.type==='vertex')
+              &&!root.confirm('All the vertex tiles will be removed. Continue?')){type.value='dual';return;}
+          try{api.update(refOf(asset),{data:mosaic.withDiagramType(asset.data,type.value)});}
+          catch(error){type.value=asset.data.diagramType;feedback(panel,error.message,true);}
+        });
+        preset.addEventListener('change',()=>{
+          const asset=get(panel.assetKey),choice=presets.find(p=>p.id===preset.value);
+          if(!asset||!choice)return;
+          try{api.update(refOf(asset),{data:mosaic.presetDiagram(get(asset.data.space),choice)});}
+          catch(error){preset.value=mosaic.presetId(asset.data,presets);feedback(panel,error.message,true);}
+        });
         return;
       }
       if(definition.input==='mosaic-space'){panel.controls.append(element('p','workspace-card-context','Changes to this background affect every diagram that references it. Diagram decorations are preserved.'));return;}
@@ -1143,7 +1176,7 @@
       };
       tools.onmousedown=e=>e.preventDefault();
       formula.addEventListener('blur',()=>{ if(!error) sync(formula,rendered); });
-      for(const tokens of [['V()','M()','+','−','⊗'],['Sⁿ','Λⁿ','⊗ⁿ','S_λ']]) {
+      for(const tokens of [['V()','M()','+','−','⊗'],['⊗ⁿ','Sⁿ','Λⁿ','S_λ']]) {
         const row=element('div','workspace-form-actions');
         for(const token of tokens) {
           row.append(button(token.replace('()','( )'),()=>panel.insert(token)));
@@ -1786,13 +1819,14 @@
       refreshPanel(panel);
     }
     function refreshReferenceSelectors(panel) {
-      panel.selectors.forEach(({ row, select, spec, definition, read, operandSymbol, addButton }) => {
+      panel.selectors.forEach(({ row, select, spec, definition, read, operandSymbol, addButton, editButton }) => {
         const source = definition.geometryView && get(panel.computation.refs.asset);
         const view = definition.geometryView && spec.id === 'frame'
           ? { ...definition, frameDimension: source && (slicing.materialize(source,snapshot.assets).data.ambientDimension ?? Number(source.data.dimension)) }
           : definition;
         const value = read();
         updateSelector(select, spec, view, value, operandSymbol);
+        if (editButton) editButton.disabled = !get(value);
         const hiddenByRule = !slotActive(spec, panel.computation?.settings)
           || definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
           || definition.id === 'plethysm' && spec.id === 'lambda' && panel.computation.settings.mode !== 'advanced'
@@ -1854,7 +1888,8 @@
           panel.controls.querySelectorAll('input,select,button').forEach(node => { node.disabled = !asset; });
           if (asset) {
             sync(panel.name, asset.name);
-            if(panel.topologyInput)panel.topologyInput.refresh();
+            if(panel.refreshMosaic)panel.refreshMosaic(asset);
+            else if(panel.topologyInput)panel.topologyInput.refresh();
             else if (panel.definition.slicing) refreshSlicingInput(panel,asset);
             else if (asset.kind==='place') refreshPlaceInput(panel,asset);
             else if (asset.kind === 'number') {
@@ -2021,7 +2056,7 @@
             const nodes=[...new Set([...(existing.computation.refs.nodes||[]),...(refs.nodes||[])])];
             if(JSON.stringify(nodes)!==JSON.stringify(existing.computation.refs.nodes)){existing.computation.refs.nodes=nodes;refreshPanel(existing);}
           }
-          if (options.beside) move(existing, location);
+          if (options.beside && existing.location !== location) move(existing, location);
           if(!options.keepPickerOpen)api.closePicker();return location==='hidden'?existing:reveal(existing,location);
         }
       }
@@ -2305,6 +2340,10 @@
             refs.frame=keyOf(api.ensureDefault('frame',{data:{ambientDimension:Math.max(2,ambientDimension)}}));
             snapshot=api.snapshot();
           }
+        }
+        if(panel.definition.input==='mosaic-diagram'&&panel.message.textContent){
+          const old=previous.assets.find(a=>keyOf(a)===panel.assetKey);
+          if(panel.inputIssues?.length||JSON.stringify(old?.data)!==JSON.stringify(get(panel.assetKey)?.data))feedback(panel);
         }
         const asset = panel.definition.assetInput && get(panel.assetKey);
         const modify = capabilityFor(asset)?.modify;

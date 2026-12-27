@@ -254,9 +254,24 @@
     const [lambda, mu] = operandTabs(state);
     return lambda?.dataset.shownIn === 'primary' && mu?.dataset.shownIn === 'secondary';
   };
+  function dragTab(state, tab, name, left, purpose = '') {
+    const side = left ? 'primary' : 'secondary', pane = $('#workspace-canvas-pane-' + side);
+    const goal = `the ${name} tab onto the ${left ? 'left' : 'right'} pane`;
+    const action = state.tabAction || activate(), verb = action.toLowerCase();
+    const text = state.tabClicks >= 4 ? `${action}, ${verb}, ${verb}… 🙃 Drag ${goal}.`
+      : state.tabClicks >= 2 ? `Don't ${verb} it: drag ${goal}.` : `Drag ${goal}${purpose}.`;
+    return { ...cue(tab, text), dropPane: pane, focusPane: pane, areaHint: `Drag ${goal}.`,
+      clickHint(event, path) {
+        if (tab.dataset.shownIn !== side && path.some(node => node.dataset?.canvasTab === tab.dataset.canvasTab)) {
+          state.tabClicks++;
+          state.tabAction = event.pointerType === 'touch' ? 'Tap' : activate();
+        }
+      } };
+  }
   const splitTip = {
     tip: true,
     when: state => state.api.panelsFit('young-view', 'young-view'),
+    enter(state) { state.tabClicks = 0; },
     done: sideBySide,
     doneText: 'Nice — both at once!',
     unmasked: state => [lrOutput(state)],
@@ -265,12 +280,8 @@
       const [lambda, mu] = operandTabs(state);
       if (!lambda || !mu) return cue(null, 'Your result is ready.');
       const restoreMu = mu.dataset.shownIn !== 'secondary';
-      const tab = restoreMu ? mu : lambda;
-      const pane = $(restoreMu ? '#workspace-canvas-pane-secondary' : '#workspace-canvas-pane-primary');
-      const text = restoreMu ? 'Drag the μ tab onto the right pane to bring it back.'
-        : 'Drag the λ tab onto the left pane to see both shapes beside the result.';
-      return { ...cue(tab, text, undefined, []), dropPane: pane, focusPane: pane,
-        areaHint: `Drag the ${restoreMu ? 'μ' : 'λ'} tab onto the ${restoreMu ? 'right' : 'left'} pane.`,
+      return { ...dragTab(state, restoreMu ? mu : lambda, restoreMu ? 'μ' : 'λ', !restoreMu,
+        restoreMu ? ' to bring it back' : ' to see both shapes beside the result'),
         avoid: [canvasPanes(), lrOutput(state)].filter(Boolean) };
     }
   };
@@ -1278,7 +1289,7 @@
   const lieEditor = state => state.panels.find(p => !p.closed && p.definition.id === 'lie-input' && p.assetKey === lieKey(state));
   function lieCue(state, scene, family, rank, prefix = '') {
     const panel = lieEditor(state);
-    if (!panel) return cue($('[aria-label="Edit Lie type"]', scene.input(state)?.node), prefix + 'Press Edit next to Lie type.');
+    if (!panel) return cue($('[aria-label="Edit Lie type"]', scene.input(state)?.node), prefix + 'Press Edit in the Lie type row.');
     return lieType(state).family === family && lieType(state).rank !== rank ? cue(panel.rank, 'Set Rank to ' + rank + '.')
       : cue(panel.family, 'Choose type ' + family + '.');
   }
@@ -1336,7 +1347,7 @@
     ]
   };
   const mirrors = {
-    ...character, id: 'mirrors', title: 'Mirror symmetry', parent: irreducible.id,
+    ...character, id: 'mirrors', title: 'Weyl group symmetry', parent: irreducible.id,
     resultTitle: 'Three mirrors, six chambers. ✨', resultInstruction: 'Mirrored weights have the same dimension.',
     steps: [
       vermaSlider(tickW, pictureConclusion('Each wall is a mirror: the dimensions match. Press Next.')),
@@ -1376,11 +1387,35 @@
   const counting = verma.control('[data-layer-control="count"]');
   const v = a => 'V(' + a + ', 0)', zeroPair = 'V(0, 0) ⊗ V(0, 0)';
   const isV = (node, a) => node?.op === 'V' && String(node.weight) === a + ',0';
+  const productWeights = root => root.op === '⊗' && root.args.map(t => t.weight).join('|');
+  function powerText(op, weight, n = 2) {
+    const term = 'V(' + weight.join(', ') + ')';
+    if (op === '⊗ⁿ') return term + String(n).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]) +
+      (n === 2 ? ` means ${term} ⊗ ${term}.` : ` is a tensor power of ${term}.`) + ' Press Next.';
+    if (op === 'S') return `χ is ${n === 2 ? 'the symmetric square' : 'a symmetric power'} of ${term}. Press Next.`;
+    return `χ is ${n === 2 ? 'the exterior square' : 'an exterior power'} of ${term}.` +
+      (n === 2 ? ' Together, S² and Λ² make V ⊗ V.' : '') + ' ✨';
+  }
   function productStep(n, doneText, schur = false) {
     const why = n === 'why' || n === 'off', draw = schur && n >= 3, a = schur ? 2 : 0;
-    const area = state => [...(draw || schur && why ? [drawing(state)] : []), ...(why ? [...verma.result(state), verma.summary(state), verma.menu(state)] : display(state))];
+    const pair = draw || schur && why;
+    const power = { '⊗ⁿ': '⊗ⁿ', S: 'Sⁿ', Λ: 'Λⁿ' }[n];
+    const parse = state => window.MathWorkspaceSlicing.parseCharacter(formula(state).value, lieType(state), [...state.assets.values()]);
+    const area = state => [...(pair ? [drawing(state)] : []), ...(why ? [...verma.result(state), verma.summary(state), verma.menu(state)] : display(state))];
     function needed(state) {
       const field = formula(state), asset = schur && diagram(state);
+      const key = pair && asset && state.api.assetKey(asset), panel = key && youngView(state, key);
+      const canvas = diagramControl(panel), name = nameOf(asset);
+      if (panel && fits(state)) {
+        const hidden = !shown(panel.node);
+        if (!hidden && !shown(canvas)) return panelCue(panel, canvas, '', name);
+        if (hidden || !verma.visible(state)) {
+          if (singleView().getAttribute('aria-pressed') !== 'true') return cue(singleView(), 'Press Split view.');
+          const young = canvasTab(panel.id), picture = canvasTab(verma.view(state).id);
+          return hidden ? dragTab(state, young, name, picture.dataset.shownIn !== 'primary')
+            : dragTab(state, picture, 'χ', young.dataset.shownIn !== 'primary');
+        }
+      }
       if (why) {
         if (!verma.visible(state)) return cue(canvasTab(verma.view(state).id), 'Select the χ tab to continue.');
         const box = counting(state), on = box?.checked;
@@ -1390,74 +1425,84 @@
           : cue(verma.summary(state), (n === 'off' ? '' : 'Where do dimensions come from? ') + 'Open Display options.');
       }
       if (schur && !asset) return makeDiagram(false);
-      const root = window.MathWorkspaceSlicing.parseCharacter(field.value, lieType(state), [...state.assets.values()]);
-      const factors = root.op === '⊗' && root.args.length === 2 ? root.args : [];
-      const singles = factors.length && factors.every(t => t.op === 'V');
+      const root = parse(state);
       const write = text => cue(field, 'Write ' + text + ' in the highlighted box.');
       const press = label => {
         const button = $('button[aria-label="' + label + '"]', termBlock(state));
         return shown(button) ? cue(button, 'Press ' + label + '.') : cue(field, activate() + ' the highlighted box to edit χ.');
       };
-      if (!schur && state.reached && (n === 1 || singles)) return;
-      if (!schur && n >= 3) {
-        if (!singles) return write(zeroPair);
-        const trivial = factors.filter(t => isV(t, 0));
-        if (trivial.length < 5 - n) return;
-        return document.activeElement === field && trivial.some(t => field.selectionStart >= t.start && field.selectionEnd <= t.end)
-          ? cue(verma.canvas(state), 'Now ' + activate().toLowerCase() + ' any other weight.')
-          : cue(field, `${activate()} ${n === 3 ? 'either' : 'the other'} V(0, 0) in the highlighted box.`);
+      const any = () => cue(verma.canvas(state), 'Now ' + activate().toLowerCase() + ' any weight.');
+      if (power) {
+        const base = root.n ? root.args[0] : root;
+        if (base.op === 'V' && (!state.reached || root.op === n)) state.powerText = powerText(n, base.weight, root.n);
+        if (state.reached || root.op === n && base.op === 'V') return;
+        if (root.expression === '') return any();
+        return base.op === 'V' ? press(power) : cue(field, 'Empty the highlighted box to start again.');
       }
-      if (!schur && n === 2 && singles) return factors.every(t => isV(t, 0)) ? undefined : write(zeroPair);
-      if (!schur && n === 2 && /[⊗*]\s*$/.test(field.value))
-        return weightCue(state, [0, 0], activate() + ' the dashed circle, (0, 0), again.');
-      if (!(schur && root.op === 'S_λ' && root.args[0].op === 'V')) {
+      const factors = root.op === '⊗' && (n <= 2 || root.args.length === 2) ? root.args : [];
+      const singles = factors.length && factors.every(t => t.op === 'V');
+      if (!schur && state.reached && (n === 1 || singles)) return;
+      if (n === 1) {
+        if (singles) return;
+        if (root.op === 'V') return press('⊗');
+        if (root.expression === '' || /[⊗*]\s*$/.test(field.value)) return any();
+      }
+      if (!schur) {
+        if (!singles) return write(n <= 2 ? 'V(1, 0) ⊗ V(0, 1)' : zeroPair);
+        const sides = n === 2 ? factors : factors.filter(t => isV(t, a));
+        if (n === 2 ? productWeights(root) !== state.startProduct : sides.length < 5 - n) return;
+        const which = n === 2 ? 'either side of ⊗' : n === 3 ? 'either V(0, 0)' : 'the other V(0, 0)';
+        return document.activeElement === field && sides.some(t => field.selectionStart >= t.start && field.selectionEnd <= t.end)
+          ? cue(verma.canvas(state), 'Now ' + activate().toLowerCase() + ' any other weight.')
+          : cue(field, `${activate()} ${which} in the highlighted box.`);
+      }
+      if (!(root.op === 'S_λ' && root.args[0].op === 'V')) {
         if (!root.op) return cue(field, 'Finish typing, or write ' + v(a) + '.');
         if (root.expression && root.op !== 'V') return root.weight ? write(v(a)) : oneTermCue(state);
         if (!isV(root, a)) return verma.visible(state) ? weightCue(state, [a, 0], activate() + ' the dashed circle, (' + a + ', 0).')
           : cue(canvasTab(verma.view(state).id), 'Select the χ tab to continue.');
-        if (n > 1) return press(schur ? 'S_λ' : '⊗');
+        return press('S_λ');
       }
       if (!draw) return;
-      const key = state.api.assetKey(asset), panel = youngView(state, key), canvas = diagramControl(panel), name = nameOf(asset);
       if (!panel) return openDiagramCue(state, key, name);
       if (!shown(canvas)) return panelCue(panel, canvas, '', name);
-      if (fits(state) && !verma.visible(state)) {
-        if (singleView().getAttribute('aria-pressed') !== 'true') return cue(singleView(), 'Press Split view.');
-        const left = canvasTab(panel.id).dataset.shownIn !== 'primary';
-        const pane = $(left ? '#workspace-canvas-pane-primary' : '#workspace-canvas-pane-secondary');
-        const text = 'Drag the χ tab onto the ' + (left ? 'left' : 'right') + ' pane.';
-        return { ...cue(canvasTab(verma.view(state).id), text), dropPane: pane, focusPane: pane, areaHint: text };
-      }
       const shape = String(asset.data.rows);
       if (n === 3 || state.reached) return;
-      if (n === 5) return ['', '1', '2', '1,1'].includes(shape) ? cue(canvas, 'Now add one more box to ' + name + '.') : undefined;
+      if (n === 5) return ['', '1', '2', '1,1'].includes(shape) ? cue(canvas, 'Now give ' + name + ' three or more boxes, in any shape.') : undefined;
       state.shapes.add(shape);
       const seen = state.shapes.has('2');
       if (seen && shape === '1,1') return;
-      return cue(canvas, { 1: seen ? 'Now click the box below the first.'
-        : 'λ = (1): χ is V(' + root.args[0].weight.join(', ') + ') itself. Click the box to its right.',
-        2: 'λ = (2): χ is the symmetric square. Click the right box again to remove it.',
-        '1,1': 'λ = (1, 1): χ is the exterior square. Click the lower box again to remove it.'
-      }[shape] || activate() + ' the first box of ' + name + '.');
+      const fact = { 1: '(1): χ is V(' + root.args[0].weight.join(', ') + ') itself. ',
+        2: '(2): χ is the symmetric square. ', '1,1': '(1, 1): χ is the exterior square. ' }[shape];
+      return cue(canvas, (fact ? name + ' = ' + fact : '') + activate() + ' boxes until ' + name + ' looks like □' + (seen ? '(1, 1).' : '(2).'));
     }
     return {
       ...withTerms, why, workArea: area,
       unmasked: area, protect: area, escapeTarget: formula, showDoneOffscreen: true,
-      enter(state, restored) { state.reached = restored; state.shapes = new Set(); },
+      enter(state, restored) {
+        state.reached = restored;
+        state.shapes = new Set();
+        if (pair) state.tabClicks = 0;
+        if (!schur && n === 2) state.startProduct = productWeights(parse(state));
+        if (power) state.powerText = '';
+      },
       done: state => !needed(state) && (state.reached = true),
-      doneText,
+      doneText: doneText || (state => state.powerText),
       target(state) {
         const next = needed(state);
         if (!next) return draw ? cue(drawing(state)) : { element: verma.canvas(state), outline: [] };
         return { place: modify(state)?.contains(next.element) ? 'χ · Modify' : next.element === drawing(state) ? nameOf(diagram(state)) : '', ...next };
       },
       waitingHint: state => needed(state)?.text,
-      perform(state) {
+      perform(state, expression) {
         const asset = verma.record(state);
-        const expression = schur ? 'S_{0}(V(2, 0))'
-          : [null, v(0), zeroPair, v(0) + ' ⊗ ' + v(1), v(1) + ' ⊗ ' + v(1)][n];
+        expression ||= schur ? 'S_{0}(V(2, 0))' : {
+          1: 'V(1, 2) ⊗ V(1, 0)', 2: 'V(1, 1) ⊗ V(1, 0)', 3: 'V(0, 0) ⊗ V(1, 0)', 4: 'V(1, 0) ⊗ V(1, 0)',
+          '⊗ⁿ': 'V(1, 0)²', S: 'S²(V(1, 0))', Λ: 'Λ²(V(1, 0))'
+        }[n];
         const d = schur && (diagram(state) || state.api.create('young', '', { rows: [] }));
         state.api.update(asset, { data: { ...asset.data, ...initialCharacter, expression, diagrams: d ? [state.api.assetKey(d)] : [] } });
+        if (!schur && n === 2) state.reached = true;
         if (draw) {
           if (n > 3) state.api.update(d, { data: { rows: n === 4 ? [1, 1] : [2, 1] } });
           const panel = state.api.openPanel('young-view', state.api.assetKey(d), 'main');
@@ -1467,19 +1512,22 @@
       }
     };
   }
+  const countPaths = productStep('why', 'Each path adds a weight of the left and one of the right. Count the paths for the dimension.');
   const tensorProducts = {
     ...character, parent: irreducible.id, id: 'tensor-products', title: 'Tensor products', resultTitle: 'V(0, 0) ⊗ V(0, 0). Change either side. ✨',
     resultInstruction: 'Click a V(0, 0) in χ · Modify, then a weight in the picture.',
     steps: [
-      productStep(1, 'V(0, 0) has dimension 1. Press Next.'),
-      productStep(2, 'V(0, 0) ⊗ V(0, 0): still dimension 1. Press Next.'),
+      productStep(1, 'Terms lists the irreducible pieces of the product. Press Next.'),
+      productStep(2, 'Change either side, and χ follows. Press Next.'),
+      countPaths, productStep('off', 'Clicks change χ again. Press Next.'),
+      productStep('⊗ⁿ'), productStep('S'), productStep('Λ')
+    ],
+    walkthroughSteps: [
       productStep(3, 'Multiplying by V(0, 0) changes nothing. Press Next.'),
       productStep(4, 'Change either side, and χ follows. ✨'),
-      productStep('why', 'Each path adds a weight of the left and one of the right. Count the paths for the dimension.'),
-      productStep('off', 'Clicks change χ again. ✨')
+      countPaths, productStep('off', 'Clicks change χ again. ✨')
     ],
-    get walkthroughSteps() { return this.steps.slice(2); },
-    showResult(state) { character.showResult(state); this.steps[1].perform(state); }
+    showResult(state) { character.showResult(state); this.steps[0].perform(state, zeroPair); }
   };
   const plethysm = {
     ...character, parent: irreducible.id, id: 'plethysm', title: 'Plethysm', createKind: 'young', resources: ['slice', 'young'],
@@ -1529,17 +1577,19 @@
   }
   const specialWord = '1,2,3,2,1';
   function chamberStep(mode, amount, doneText, pick) {
-    const last = pick === 'the highlighted chamber', another = pick === 'another chamber';
+    const last = pick === 'the highlighted chamber', another = pick === 'another chamber', space = pick === 'more chambers';
     const editors = state => last ? [weyl.input(state)?.controls, lieEditor(state)?.controls] : [];
     function needed(state) {
       const canvas = weyl.canvas(state), clicked = geometry(state).chamber;
       const option = (element, text) => shown(weyl.menu(state)) && shown(element) ? cue(element, text)
         : cue(weyl.summary(state), 'Open Display options.');
       if (!tickWeyl(state)?.checked) return option(tickWeyl(state), 'Tick W to bring it back.');
-      if (labels(state)?.value !== mode) return option(labels(state), 'Set Labels to ' + (mode === 'kl' ? 'KL' : mode) + '.');
+      if (labels(state)?.value !== mode) return option(labels(state), 'Set Labels to ' + (mode === 'kl' ? 'KL (Kazhdan–Lusztig)' : mode) + '.');
       if (amount && density(state, amount)?.ariaPressed !== 'true')
         return option(density(state, amount), amount === 'all' ? 'Press All.' : 'Press On click.');
       if (!pick) return;
+      if (space) return (state.sliceMoved ||= Math.abs(weyl.depth(state).value - state.startDepth) >= 0.5) ? undefined
+        : cue(labelOf(weyl.depth(state)), 'Each chamber of A3 is a cone in space. Drag Move slice to see ' + pick + '.');
       const text = activate() + ' ' + pick + '.';
       if (last) {
         if (lieType(state)?.family !== 'A' || lieType(state).rank !== 3) return lieCue(state, weyl, 'A', 3);
@@ -1559,7 +1609,9 @@
     return weyl.options({
       backTo: pick ? 'start' : 'done', showDoneOffscreen: true,
       protect: state => [...weyl.result(state), labelOf(weyl.depth(state)), weyl.summary(state), weyl.menu(state), ...editors(state)],
-      enter(state) { state.startChamber = geometry(state).chamber; state.chamberCue = null; },
+      enter(state) {
+        Object.assign(state, { startChamber: geometry(state).chamber, chamberCue: null, startDepth: Number(weyl.depth(state)?.value), sliceMoved: false });
+      },
       done: state => !needed(state), doneText: pictureConclusion(doneText, weyl),
       target(state) {
         const next = needed(state);
@@ -1571,7 +1623,8 @@
         if (!tickWeyl(state).checked) tickWeyl(state).click();
         setLabels(state, mode, amount);
         if (last) state.api.update(state.assets.get(lieKey(state)), { data: { family: 'A', rank: 3 } });
-        if (pick) clickChamber(state, last ? specialWord : another && !state.startChamber?.length ? '1' : '');
+        if (space) setSceneRange(weyl.depth(state), state.startDepth > 0 ? 0 : 1);
+        else if (pick) clickChamber(state, last ? specialWord : another && !state.startChamber?.length ? '1' : '');
       }
     }, editors);
   }
@@ -1593,17 +1646,385 @@
     get walkthroughSteps() { return this.steps.slice(2); }
   };
   const kl = {
-    ...chambers, id: 'kl-polynomials', title: 'KL polynomials', parent: chambers.id,
+    ...chambers, id: 'kl-polynomials', title: 'Kazhdan–Lusztig polynomials', parent: chambers.id,
     resultTitle: 'x = s₁s₂s₁: every chamber shows a power of v. ✨', resultInstruction: 'Click another chamber to change x.',
     steps: [
       chamberStep('length', 'all', 'The length ℓ(w) counts the walls between chamber w and e. Press Next.'),
-      chamberStep('kl', null, 'Each chamber w shows its coefficient in the KL basis element of x. Press Next.', 'a chamber x'),
+      chamberStep('kl', null, 'The chamber you clicked is x. Each chamber w shows its coefficient in the KL basis element of x. Press Next.', 'a chamber'),
       chamberStep('kl', null, 'In A2, chamber w shows v^{ℓ(x)−ℓ(w)}, or 0 if w is not below x. Press Next.', 'another chamber'),
-      chamberStep('kl', null, 'Two terms: v⁵ + v³. That never happens in A2. ✨', 'the highlighted chamber')
+      chamberStep('kl', null, 'Two terms: v⁵ + v³. That never happens in A2. Press Next.', 'the highlighted chamber'),
+      chamberStep('kl', null, 'A3 has 24 chambers. Each slice shows only some of them. ✨', 'more chambers')
     ],
     get walkthroughSteps() { return this.steps.slice(2); },
     showResult(state) { weyl.showWithInput(state); setLabels(state, 'kl'); clickChamber(state, '1,2,1'); }
   };
+
+  function knotLessons() {
+    const mosaicKind = 'mosaic-diagram', infoLabel = 'Knot / Link Information';
+    const pdCode = 'PD[X[1,5,2,4], X[3,1,4,6], X[5,3,6,2]]';
+    const knotPanel = (s, type) => s.panels.find(p => !p.closed && p.definition.id === type
+      && (p.definition.input ? p.assetKey : p.computation.refs.asset) === (type.startsWith('knot') ? s.keys.K : s.keys.D));
+    const knot = s => s.assets.get(s.keys.K), board = s => s.assets.get(s.keys.D);
+    const info = s => knotPanel(s, 'knot-info'), kView = s => knotPanel(s, 'knot-view');
+    const picture = s => kView(s)?.renderArea.querySelector('[data-knot-drawing]');
+    const kInput = s => knotPanel(s, 'knot-input'), dInput = s => knotPanel(s, 'mosaic-diagram-input');
+    const dView = s => knotPanel(s, 'mosaic-view');
+    const tools = s => dView(s)?.propertyRenderer?.editor.environment.document;
+    const tool = (s, id) => tools(s)?.getElementById(id);
+    const canvas = s => tool(s, 'mosaic-canvas'), clear = s => tool(s, 'clear-board');
+    const summary = s => tools(s)?.querySelector('.workspace-young-display-options > summary');
+    const modeControl = s => tool(s, 'input-mode'), palette = s => tool(s, 'tile-palette');
+    const generate = s => tools(s)?.querySelector('[data-mosaic-generate="knot"]');
+    const clickAction = s => tool(s, { draw: 'draw-action', tiling: 'edit-mode' }[modeControl(s)?.value]);
+    const openEnds = s => tool(s, 'status-line')?.textContent.match(/^[1-9]\d* open ends?/)?.[0];
+    const preset = s => $('[data-mosaic-preset]', dInput(s)?.controls);
+    const tileArea = s => [canvas(s), clear(s), summary(s), modeControl(s), palette(s)];
+    const boardArea = s => [...tileArea(s), preset(s), generate(s), clickAction(s)];
+    const besideBoard = { protect: boardArea, clearOnPhone: true };
+    const nowThe = name => (/rings$/.test(name) ? 'Now these are the ' : 'Now it is the ') + name;
+    const knotName = s => {
+      const name = info(s)?.computation.result?.identification;
+      return name && !/^(Not identified|\d+ component link$)/.test(name) ? name.replace(/ \([^()]+\)$/, '') : '';
+    };
+    const identification = s => info(s)?.renderArea.querySelector('.stat-row:nth-child(3)') || info(s)?.renderArea;
+    const knotResult = s => [picture(s), identification(s)];
+    const switchText = 'Click a crossing to switch it.', discardText = 'Press Discard to leave this preview.';
+    const discard = s => kView(s)?.renderArea.querySelector('[data-knot-discard-preview]');
+    const viewCue = (s, target, text) => panelCue(kView(s), target, text, 'K · Knot / Link Diagram');
+    // The preview banner moves the picture, so the bar keeps to the whole panel.
+    const besideView = { placementAnchor: s => kView(s)?.renderArea, avoid: s => [kView(s)?.renderArea || assetsView()], protect: knotResult, clearOnPhone: true };
+    const removable = new WeakMap();
+    const previewCount = s => picture(s)?.querySelectorAll('[data-knot-crossing-hit]').length ?? knot(s).data.pd.length;
+    const simplifyButton = s => kView(s)?.renderArea.querySelector('[data-knot-simplify]');
+    const simplifyTip = {
+      ...besideView, tip: true,
+      skip(s) {
+        // The guide checks the next step every frame. Only simplify a new snapshot once.
+        const data = knot(s).data;
+        if (!removable.has(data)) removable.set(data, window.MathWorkspaceKnotOperations.simplify(data).removed);
+        return !removable.get(data);
+      },
+      done: s => !!discard(s) && previewCount(s) < knot(s).data.pd.length,
+      doneText: s => `${knot(s).data.pd.length} → ${previewCount(s)} crossings, the same knot. ✨`,
+      target(s) {
+        if (!openK.done(s)) return openK.target(s);
+        if (this.done(s)) return cue(picture(s), '', undefined, []);
+        return viewCue(s, simplifyButton(s), 'Press Try simplifying to remove crossings.');
+      },
+      unmasked: knotResult,
+      perform(s) {
+        if (!openK.done(s)) openK.perform(s);
+        simplifyButton(s).click();
+      }
+    };
+    const switchStep = {
+      ...besideView,
+      enter(s) { s.initialPD = String(knot(s).data.pd); s.initialName = knotName(s); },
+      done: s => String(knot(s).data.pd) !== s.initialPD,
+      doneText(s) {
+        const name = knotName(s);
+        return !name ? 'Switched. This one is not in the table. ✨' : name === s.initialName
+          ? `Still the ${name}. Try another crossing. ✨` : `${nowThe(name)}.${simplifyTip.skip(s) ? ' ✨' : ' Press Next.'}`;
+      },
+      // Clicks in an unsaved preview do not change K.
+      target: s => discard(s) ? viewCue(s, discard(s), discardText) : viewCue(s, picture(s), switchText),
+      waitingHint: s => discard(s) ? discardText : switchText,
+      workArea: s => [discard(s) || picture(s)], unmasked: s => [discard(s) ? picture(s) : info(s)?.renderArea],
+      perform(s) { discard(s)?.click(); $('[data-knot-crossing-hit]', picture(s)).dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+    };
+    const nameStep = {
+      done: s => shown(info(s)?.renderArea) && info(s).computation.status === 'current',
+      doneText: s => knotName(s) ? `This is the ${knotName(s)}. Press Next.` : 'This one is not in the table. Press Next.',
+      target: s => info(s) ? panelCue(info(s), info(s).renderArea, '', infoLabel)
+        : addPropertyCue('knot-info', infoLabel, infoLabel, 'Click Add panel to see its name.'),
+      doneSpotlight: identification, waitingHint: 'Tick Knot / Link Information.',
+      unmasked: s => [picture(s), info(s)?.renderArea], protect: knotResult, clearOnPhone: true,
+      perform(s) { s.api.openPanel('knot-info', s.keys.K, 'side'); }
+    };
+    const generateStep = {
+      clearOnPhone: true, done: s => !!knot(s) && knot(s).data.source === s.keys.D && nameStep.done(s),
+      doneText: nameStep.doneText, waitingHint: 'Click Generate Knot / Link.',
+      target: s => boardCue(s, generate(s), 'Click Generate Knot / Link.'),
+      doneSpotlight: identification, unmasked: s => [canvas(s), generate(s), info(s)?.renderArea],
+      protect: s => [canvas(s), generate(s), identification(s)],
+      perform(s) { generate(s).click(); }
+    };
+    function knotStart(mosaic) {
+      const kind = mosaic ? mosaicKind : 'knot', label = mosaic ? 'Mosaic Diagram' : 'Knot / Link', name = mosaic ? 'D' : 'K';
+      const created = s => !!s.keys[name];
+      return {
+        done: created, detour: createDetour, avoid: () => [assetsView()],
+        ...(mosaic && { ...besideBoard, doneSpotlight: canvas }),
+        target: s => mosaic && created(s) ? cue(canvas(s), '', undefined, []) : createObjectCue(kind, label, label, name, true, created(s)),
+        waitingHint: 'Choose ' + label + '.',
+        doneText: mosaic ? 'D is an empty board. Press Next.' : 'K is a plain circle. Press Next.',
+        perform(s) {
+          const key = s.api.assetKey(s.api.create(kind));
+          s.api.openPanel(kind + '-input', key, 'side');
+          if (mosaic) s.api.openPanel('mosaic-view', key, 'main');
+          $('#workspace-create-dialog[open]')?.close();
+        }
+      };
+    }
+    const openK = {
+      done: s => shown(picture(s)), waitingHint: 'Open K first.',
+      target: s => shown(picture(s)) ? cue(picture(s), '', undefined, []) : openDiagramCue(s, s.keys.K, 'K'),
+      avoid: () => [assetsView()], protect: knotResult, clearOnPhone: true, doneSpotlight: picture,
+      perform(s) { s.api.openPanel('knot-view', s.keys.K, 'main'); }
+    };
+    const definition = s => $('[data-topology-definition]', kInput(s)?.controls);
+    const applyPD = s => $('[data-topology-apply]', kInput(s)?.controls);
+    function chooseValue(select, value) {
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const presetStep = {
+      ...besideBoard, backTo: 'done', unmasked: s => [canvas(s)],
+      done: s => !!s.crossings, doneText: 'The board shows it. Press Next.', waitingHint: 'Choose a knot in Preset.',
+      target: s => panelCue(dInput(s), preset(s), 'Choose a knot in Preset.', 'D · Modify'),
+      workArea: s => [preset(s)], perform(s) { chooseValue(preset(s), 'trefoil'); }
+    };
+    const pdStep = {
+      backTo: 'done', clearOnPhone: true, protect: s => [...knotResult(s), definition(s), applyPD(s)], unmasked: knotResult,
+      done: s => !kInput(s).topologyInput.edited && !!knot(s).data.pd.length,
+      doneText: 'Each X lists the four arcs at one crossing. Press Next.', waitingHint: 'Press Apply definition.',
+      target(s) {
+        const input = kInput(s);
+        if (!input.topologyInput.edited) return panelCue(input, definition(s), 'Replace the Definition with ' + pdCode + '.', 'K · Modify', pdCode);
+        return panelCue(input, applyPD(s), input.message.textContent
+          ? 'Check the brackets and commas, then press Apply definition.' : 'Press Apply definition.', 'K · Modify');
+      },
+      workArea: s => [definition(s), applyPD(s)],
+      perform(s) { definition(s).value = pdCode; applyPD(s).click(); }
+    };
+
+    const cells = entries => entries.map(([row, col, tile]) => ({ row, col, tile }));
+    const borromean = cells([[2,3,[[2,4],[1,3]]], [3,3,[[4,0],[3,5]]], [3,2,[[4,0],[5,1]]],
+      [2,1,[[5,1]]], [1,2,[[0,2]]], [1,3,[[0,2],[1,3]]], [2,4,[[2,4]]], [3,4,[[2,4],[3,5]]],
+      [2,2,[[0,2],[5,1]]], [1,4,[[1,3]]], [4,3,[[3,5]]], [4,2,[[4,0]]]]);
+    const trefoilTiles = cells([[2,2,[[0,2],[1,3]]], [3,3,[[2,4],[3,5]]], [3,2,[[4,0],[5,1]]],
+      [2,1,[[0,1]]], [2,3,[[2,3]]], [4,2,[[4,5]]]]);
+    const strokeTiles = trefoilTiles.map((t, i) => i === 0 || i === 2 ? { ...t, tile: [...t.tile].reverse() } : t);
+    const strokePath = [3,0,1,5,2,0,4,1,2].map(i => trefoilTiles[i]);
+    function boardRing(editor, canvas, hex, trace = false) {
+      const points = () => {
+        const r = canvas.getBoundingClientRect(), g = editor.objectIO('mosaic-geometry');
+        if (!g) return [];
+        const center = ({ row, col }) => {
+          const [x,y] = g.cells[(row - 1) * g.cols + col - 1];
+          return [r.left + r.width * x, r.top + r.height * y];
+        };
+        if (trace) {
+          const path = strokePath.map(center), mid = (p,q) => p.map((v,j) => (v + q[j]) / 2);
+          const arcs = path.map((c,i) => { // the same circular arcs that the board draws
+            const a = mid(path.at(i-1), c), b = mid(c, path[(i+1)%path.length]);
+            const weight = Math.hypot(a[0]-b[0], a[1]-b[1]) / Math.hypot(a[0]-c[0], a[1]-c[1]);
+            return [0,.125,.25,.375,.5,.625,.75,.875,1].map(t => {
+              const u = (1-t)**2, v = weight*t*(1-t), w = t*t;
+              return a.map((x,j) => (u*x + v*c[j] + w*b[j]) / (u+v+w));
+            });
+          });
+          // A crossing visits the same cell twice. Keep those two arcs separate.
+          return hex ? arcs.filter((_,i) => strokePath[i] === hex) : [arcs.flat()];
+        }
+        const [x,y] = center(hex), radius = r.width * g.radius;
+        return Array.from({ length: 6 }, (_,i) => [x + radius * Math.cos((i+.5)*Math.PI/3), y + radius * Math.sin((i+.5)*Math.PI/3)]);
+      };
+      const band = trace ? () => .27 * canvas.getBoundingClientRect().width * editor.objectIO('mosaic-geometry').radius : undefined;
+      return { points, band, ...pictureRing(canvas, () => {
+        const p = trace ? points().flat() : points(), xs = p.map(v => v[0]), ys = p.map(v => v[1]);
+        return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+      }) };
+    }
+    const boardCue = (s, control, text) => panelCue(dView(s), control, text, 'D · Mosaic Canvas');
+    const tilingStep = {
+      ...besideBoard,
+      done: s => shown(modeControl(s)) && modeControl(s).value === 'tiling',
+      doneText: 'Each tile is a piece of a knot. Press Next.',
+      target: s => shown(modeControl(s)) ? boardCue(s, modeControl(s), 'Set Mode to Tiling.')
+        : boardCue(s, summary(s), 'Open Drawing tools.'),
+      waitingHint: s => tilingStep.target(s).text,
+      workArea: s => [modeControl(s), summary(s)], unmasked: s => [canvas(s), summary(s)],
+      perform(s) {
+        if (!shown(modeControl(s))) summary(s).click();
+        chooseValue(modeControl(s), 'tiling');
+      }
+    };
+    const dragTile = 'Drag the highlighted tile onto the highlighted hexagon.';
+    const drawStroke = 'Follow the line, or draw any closed curve that crosses itself.';
+    function boardStep(count) {
+      const stroke = !count, targets = trefoilTiles.slice(0, count);
+      const area = stroke ? s => [canvas(s), clear(s)] : tileArea;
+      const find = (s, t) => board(s).data.tiles.find(a => a.row === t.row && a.col === t.col)?.tile;
+      const matches = (tile, target, turn = 0) => tile?.length === target.length && target.every((pair,i) =>
+        pair.every(d => tile[i].includes((d + turn) % 6)));
+      const wrong = s => targets.find(t => !matches(find(s,t), t.tile));
+      const exact = s => !stroke && !wrong(s) && (count === 3 ? !s.crossings : board(s).data.tiles.length === 6);
+      const step = {
+        ...besideBoard, backTo: 'done',
+        unmasked: s => [...area(s), tool(s, 'status-line')],
+        done: s => (stroke || tilingStep.done(s)) && (!!s.crossings || count === 3 && !wrong(s)),
+        doneText: s => exact(s) ? count === 3 ? 'Three crossings. Now they need connections. Press Next.' : 'Six tiles, one closed curve. Press Next.'
+          : `Closed, with ${s.crossings} crossing${s.crossings === 1 ? '' : 's'}. Press Next.`,
+        waitingHint: s => step.target(s).text,
+        workArea: s => stroke || tilingStep.done(s) ? area(s) : [...tilingStep.workArea(s), clear(s)],
+        target(s) {
+          if (!stroke && !tilingStep.done(s)) return tilingStep.target(s);
+          const t = !s.crossings && wrong(s), current = t && find(s,t);
+          const rotate = t && [1,2,3,4,5].some(n => matches(current, t.tile, n));
+          const swatch = t && !rotate && $(`[title="${t.tile.length === 2 ? 'E-SW / SE-W' : 'E-SE'}"]`, palette(s));
+          const active = swatch && !swatch.classList.contains('active') ? swatch : canvas(s);
+          let text = rotate ? 'Click the tile until it fits the highlighted line.' : t ? dragTile : 'Drag the other tiles off the board.';
+          if (stroke) {
+            const ends = openEnds(s);
+            text = ends ? ends + '. Connect them, or press Clear.' : board(s).data.tiles.length && !s.crossings
+              ? 'This curve never crosses itself. Press Clear.' : drawStroke;
+          }
+          const target = boardCue(s, active, text);
+          if (target.element !== active) return target;
+          const outline = swatch ? [swatch] : [], editor = dView(s).propertyRenderer.editor;
+          if (t) outline.push(boardRing(editor, canvas(s), t));
+          if (stroke ? !s.crossings : rotate) outline.push(boardRing(editor, canvas(s), t, true));
+          else if (!t) outline.push(canvas(s));
+          return { ...target, outline };
+        },
+        perform(s) {
+          if (!stroke && !tilingStep.done(s)) tilingStep.perform(s);
+          s.api.update(board(s), { data: { ...board(s).data, tiles: stroke ? strokeTiles : targets } });
+        }
+      };
+      return step;
+    }
+    // Two strands cross exactly when their ends alternate around the hexagon.
+    const crossing = ({ tile }) => tile.some(([a,b]) => {
+      const inside = x => Math.min(a,b) < x && x < Math.max(a,b);
+      return tile.some(([c,d]) => inside(c) !== inside(d));
+    });
+    const pairing = ({ row, col, tile }) => [row, col, tile.map(([a,b]) => [Math.min(a,b), Math.max(a,b)]).sort()];
+    function boardClick(action, example = false) {
+      const reconnect = action === 'randomize';
+      const instruction = reconnect ? 'Click a crossing.' : 'Click a crossing on the board.';
+      const actionText = 'Set Click action to ' + (reconnect ? 'Reconnect' : 'Reorder') + ' strands.';
+      const controls = s => [summary(s), modeControl(s), clickAction(s)];
+      const step = {
+        // Keep Next stable while repeated edits make the optional tip come and go.
+        primaryLabel: example ? copy.finish : copy.next,
+        clearOnPhone: true, unmasked: s => [canvas(s), ...controls(s), info(s)?.renderArea],
+        protect: s => [canvas(s), ...controls(s), generate(s), info(s)?.renderArea],
+        workArea: s => [clickAction(s) && canvas(s), ...controls(s)],
+        enter(s) {
+          s.initialPairs = s.pairs;
+          s.reconnected = false;
+          switchStep.enter(s);
+        },
+        done(s) {
+          if (clickAction(s)?.value !== action || s.crossings == null || !s.highlight || openEnds(s) || !generateStep.done(s)) return false;
+          if (!reconnect) return s.pairs === s.initialPairs && switchStep.done(s);
+          // A later random click can return to the starting connections. Keep naming the result.
+          s.reconnected ||= s.pairs !== s.initialPairs;
+          return s.reconnected;
+        },
+        doneText(s) {
+          const name = knotName(s);
+          if (!reconnect) return !name ? nameStep.doneText(s) : name === s.initialName
+            ? `Still the ${name}. Try another crossing. ✨` : `${nowThe(name)}. Press Next.`;
+          const play = example ? 'Keep clicking.' : 'Keep clicking, or press Next.';
+          return name ? `${nowThe(name)}. ${play} ✨` : 'Not in the table. ' + play;
+        },
+        waitingHint: s => step.target(s).text,
+        target(s, back) {
+          const ends = openEnds(s), cell = s.highlight, select = clickAction(s);
+          if (ends || s.crossings == null || !cell || !reconnect && s.pairs !== s.initialPairs)
+            return { ...cue(back, (ends ? ends + '. ' : '') + 'Press Back to undo.'), retry: true };
+          if (select?.value !== action) {
+            if (!shown(modeControl(s))) return boardCue(s, summary(s), 'Open Drawing tools.');
+            return select ? boardCue(s, select, actionText) : boardCue(s, modeControl(s), 'Set Mode to Draw.');
+          }
+          const boardCanvas = canvas(s), editor = dView(s).propertyRenderer.editor;
+          const target = boardCue(s, boardCanvas, s.crossings ? instruction : 'Click the highlighted tile.');
+          if (target.element !== boardCanvas) return target;
+          return { ...target, outline: step.done(s) ? [] : [boardRing(editor, boardCanvas, cell)],
+            clickHint(event, path) {
+              if (!path.includes(boardCanvas) || openEnds(s)) return;
+              const g = editor.objectIO('mosaic-geometry'), r = boardCanvas.getBoundingClientRect();
+              const hit = s.multi.some(t => {
+                const [u,v] = g.cells[(t.row-1)*g.cols+t.col-1];
+                const x = Math.abs(event.clientX-r.left-u*r.width), y = Math.abs(event.clientY-r.top-v*r.height);
+                const radius = r.width*g.radius;
+                return x <= Math.sqrt(3)*radius/2 && y + x/Math.sqrt(3) <= radius && (reconnect || crossing(t));
+              });
+              if (!hit) return 'Click a crossing.';
+            } };
+        },
+        perform(s) {
+          if (!clickAction(s)) chooseValue(modeControl(s), 'draw');
+          chooseValue(clickAction(s), action);
+          const cell = s.highlight, [[a,b],[c,d],...rest] = cell.tile;
+          const tile = reconnect ? [[a,d],[c,b],...rest] : [...cell.tile].reverse();
+          const data = board(s).data;
+          s.api.update(board(s), { data: { ...data, tiles: data.tiles.map(t => t === cell ? { ...t, tile } : t) } });
+        }
+      };
+      return step;
+    }
+    const knotCommon = {
+      resources: ['mosaic', 'knot', 'link'],
+      refresh(s) {
+        for (const [key, a] of s.assets) {
+          if (a.kind === mosaicKind) s.keys.D ||= key;
+          if (a.kind === 'knot') s.keys.K ||= key;
+        }
+        if (!board(s) || s.lastBoard === board(s)) return;
+        s.lastBoard = board(s);
+        // Prefer the last crossing in reading order. Even after all crossings
+        // disappear, Reconnect still works on a tile with two separate arcs.
+        const tiles = board(s).data.tiles.filter(t => t.tile.length).sort((a,b) => a.row-b.row || a.col-b.col);
+        s.pairs = JSON.stringify(tiles.map(pairing));
+        s.multi = tiles.filter(t => t.tile.length > 1);
+        s.highlight = s.multi.findLast(crossing) || s.multi.at(-1);
+        try { s.crossings = window.MathWorkspaceTopology.fromMosaic('knot', board(s), [...s.assets.values()]).pd.length; }
+        catch { s.crossings = null; } // Distinguish an invalid board from a closed unlink.
+      }
+    };
+    const choose = {
+      ...besideBoard, text: 'How do you want to draw the knot?',
+      choices: [
+        { title: 'Draw one stroke', steps: [boardStep(0)] },
+        { title: 'Drag tiles', steps: [tilingStep, boardStep(3), boardStep(6)] },
+        { title: 'Choose a preset', steps: [presetStep] }
+      ]
+    };
+    const knots = {
+      ...knotCommon, id: 'knots', title: 'Knots and links', createKind: mosaicKind,
+      blurb: 'Draw a knot on a board. The workspace names it, and you can switch its crossings.',
+      steps: [knotStart(true), choose, generateStep, boardClick('reorder'), boardClick('randomize'), simplifyTip],
+      finishedTitle: 'Now you can enter a knot. ✨', restartTitle: 'Draw another way',
+      readResult: s => ({ output: picture(s) || canvas(s), above: true }),
+      resultTitle: 'Borromean rings: no two of them are linked. ✨',
+      resultInstruction: 'Click a crossing and watch the properties change.', walkthroughSteps: [boardClick('randomize', true)],
+      result(s) {
+        s.keys.D = s.api.assetKey(s.api.create(mosaicKind, '', { tiles: borromean }));
+        s.keys.K = s.api.assetKey(s.api.create('knot', '', { source: s.keys.D }));
+      },
+      showResult(s) {
+        const d = s.api.openPanel('mosaic-view', s.keys.D, 'main'), panel = s.api.openPanel('knot-info', s.keys.K, 'side');
+        s.api.focusPanels([d, panel]);
+        s.api.revealPanel(d);
+        s.api.promoteSidePanel(panel);
+        chooseValue(d.propertyRenderer.editor.environment.document.getElementById('draw-action'), 'randomize');
+      },
+      prepareWalkthrough(s) {
+        knotCommon.refresh(s);
+        if (!shown(canvas(s)) || !generateStep.done(s) || s.crossings == null || !s.multi.length)
+          return 'Reset to bring back the example.';
+      }
+    };
+    const pd = {
+      ...knotCommon, id: 'knot-pd', title: 'Type a PD code', parent: knots.id, startBlank: true, createKind: 'knot',
+      steps: [knotStart(false), openK, pdStep, nameStep, switchStep, simplifyTip]
+    };
+    return [knots, pd];
+  }
 
   const tutorials = [{
     id: 'young-lr',
@@ -1682,7 +2103,7 @@
       const output = lrOutput(state);
       return { output, equation: outputEquation(output) };
     }
-  }, ciTutorial, cubeTutorial, tropicalTutorial, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl];
+  }, ciTutorial, cubeTutorial, tropicalTutorial, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl, ...knotLessons()];
 
   const findTutorial = id => tutorials.find(entry => entry.id === id);
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
@@ -1693,21 +2114,31 @@
 
   function splitTutorialMath(text) {
     const partition = String.raw`\(-?\d+(?:, *-?\d+)*\)`;
-    const formulas = new RegExp(String.raw`(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
+    const formulas = new RegExp(String.raw`□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
     const segments = [];
     let start = 0;
     for (const match of text.matchAll(formulas)) {
       if (match.index > start) segments.push({ text: text.slice(start, match.index) });
-      const plain = match[0];
+      const plain = match[0].replace('□', '');
       const tex = plain.replace(/s([₁-₈])/g, (_, i) => 's_' + '₀₁₂₃₄₅₆₇₈'.indexOf(i))
         .replace(/v([²³⁴⁵])/g, (_, i) => 'v^' + '⁰¹²³⁴⁵'.indexOf(i))
         .replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
         .replaceAll('⊗', '\\otimes').replaceAll('ω₁', '\\omega_1').replaceAll('ω₂', '\\omega_2').replaceAll('≥', '\\ge').replaceAll('ℙ⁵', '\\mathbb{P}^{5}');
-      segments.push({ text: plain, tex });
-      start = match.index + plain.length;
+      segments.push({ text: plain, tex, ...(plain !== match[0] && { rows: plain.match(/\d+/g) }) });
+      start = match.index + match[0].length;
     }
     if (start < text.length) segments.push({ text: text.slice(start) });
     return segments;
+  }
+
+  function shapePicture(rows) {
+    const shape = element('span', '', 'workspace-tutorial-shape');
+    for (const length of rows) {
+      const row = element('span', '');
+      row.append(...Array.from({ length }, () => element('i', '')));
+      shape.append(row);
+    }
+    return shape;
   }
 
   const renderedText = new WeakMap();
@@ -1719,10 +2150,10 @@
     const formulas = [];
     function render(part) {
       const segments = splitTutorialMath(part);
-      return segments.map(({ text, tex }, index) => {
+      return segments.map(({ text, tex, rows }, index) => {
         if (tex && converter) {
           try {
-            const math = mathJax.tex2chtml(tex, { display: false });
+            const math = rows ? shapePicture(rows) : mathJax.tex2chtml(tex, { display: false });
             if (math) {
               math.querySelector('mjx-assistive-mml')?.remove();
               math.setAttribute('aria-hidden', 'true');
@@ -1745,7 +2176,7 @@
     const word = emphasis ? text.indexOf(emphasis) : -1;
     if (word < 0) node.replaceChildren(...render(text));
     else {
-      const strong = element('strong', '');
+      const strong = element(emphasis.startsWith('PD[') ? 'code' : 'strong', '');
       strong.append(...render(emphasis));
       node.replaceChildren(...render(text.slice(0, word)), strong, ...render(text.slice(word + emphasis.length)));
     }
@@ -1782,10 +2213,8 @@
         textNodes.push([title, tutorial.title], [blurb, tutorial.blurb]);
         body.append(title, blurb);
       }
-      actions.append(
-        link(copy.result, tutorialURL(tutorial.id, 'result'), tutorial.parent ? 'btn btn-ghost' : 'btn'),
-        link(copy.guide, tutorialURL(tutorial.id, 'guide'))
-      );
+      if (tutorial.result) actions.append(link(copy.result, tutorialURL(tutorial.id, 'result'), tutorial.parent ? 'btn btn-ghost' : 'btn'));
+      if (tutorial.steps) actions.append(link(copy.guide, tutorialURL(tutorial.id, 'guide')));
       card.append(body, actions);
       catalog.append(card);
     }

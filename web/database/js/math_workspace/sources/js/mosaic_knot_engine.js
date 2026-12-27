@@ -1303,6 +1303,7 @@
     if (unorientedName === 'L2a1') return 'Hopf link (L2a1)';
     if (unorientedName === 'L4a1') return "Solomon's knot (L4a1)";
     if (unorientedName === 'L5a1') return 'Whitehead link (L5a1)';
+    if (unorientedName === 'L6a4') return 'Borromean rings (L6a4)';
     return `link ${unorientedName}`;
   }
 
@@ -1425,7 +1426,7 @@
       const code=componentCount===1?canonicalDtFromOccurrences(occurrences,false):null;
       const mirror=componentCount===1?canonicalDtFromOccurrences(occurrences,true):null;
       const diagram={pdEntries,occurrences,componentCount,crossingCount:pdEntries.length,dtKey:code?keyOf(code):'',mirrorDtKey:mirror?keyOf(mirror):''};
-      const result=!pdEntries.length?{status:'crossing-free diagram',name:componentCount===1?'0_1':componentCount+' component unlink'}:circles?null:identifyDiagram(diagram,'invariants');
+      const result=!pdEntries.length?{status:'crossing-free diagram',name:componentCount===1?displayName('0_1'):componentCount+' component unlink'}:circles?null:identifyDiagram(diagram,'invariants');
       return {pd:pdEntries.length?formatPd(pdEntries):EMPTY_PD,dt:code?formatDt(code):'',...(result||{status:'code generated',name:pdEntries.length?'Not identified':componentCount+' component unlink'}),
         componentCount,crossingCount:pdEntries.length};
     },
