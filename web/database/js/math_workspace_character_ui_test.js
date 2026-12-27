@@ -403,7 +403,7 @@ async function run(){
       await replace('M(1, 2) − M(−3, 4) − M(4, −4)');await enter();
       await click(writeV);
       assert.equal(await message(),'These terms are not a finite sum of irreducibles.');
-      assert(await read(()=>Number(getComputedStyle(document.querySelector('[aria-label="Write in irreducibles V"]')).opacity)<0.6));
+      assert.equal(await read(()=>getComputedStyle(document.querySelector('[aria-label="Write in irreducibles V"]')).borderTopColor),'rgba(0, 0, 0, 0)','a button that is off has no outline');
       await replace('V(1, 2)');await enter();
       assert.deepEqual(await terms(),expansion,'the chosen basis survives formula edits');
       await actions(false);
@@ -895,7 +895,7 @@ async function run(){
       assert.deepEqual(await read(()=>[lattice(),saved(key(asset)),frame()].map(a=>a.data.ambientDimension)),[3,3,3]);
       await click(menu);await toggle('weyl');
       const custom=await read(()=>api.createObjectAsset('weyl',{data:{lie:lattice().data.lie,ambientDimension:3}}));
-      assert.equal(await read(()=>ui().querySelectorAll('[data-scene-asset^="weyl:"]').length),2,'a user-made helper has its own row');
+      assert.equal(await read(()=>ui().querySelectorAll('[data-scene-asset^="weyl:"][data-layer-control="visibleSlice"]').length),2,'a user-made helper has its own row');
       await toggle('weyl');await click(menu);
       assert((await ws()).some(a=>a.id===custom.id));await checkW(3);
       await replace('V(1,2)');await enter();assert.match(await message(),/A3 needs .* in V/);

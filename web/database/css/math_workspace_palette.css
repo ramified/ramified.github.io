@@ -34,6 +34,16 @@ body.ramified-theme {
   --ws-btn-weight: 600;
   --ws-btn-tracking: normal;
   --ws-btn-case: uppercase;
+  /* A button that cannot be used: grey fill, no outline. The editors use these too (dock.mjs). */
+  --ws-btn-off-fill: color-mix(in srgb, var(--text) 9%, transparent);
+  --ws-btn-off-text: color-mix(in srgb, var(--text) 42%, transparent);
+}
+
+body.ramified-theme .btn:is(:disabled, [aria-disabled="true"]) {
+  border-color: transparent !important;
+  background: var(--ws-btn-off-fill) !important;
+  color: var(--ws-btn-off-text) !important;
+  cursor: not-allowed;
 }
 
 body.ramified-theme .btn::first-letter { text-transform: var(--ws-btn-case); }

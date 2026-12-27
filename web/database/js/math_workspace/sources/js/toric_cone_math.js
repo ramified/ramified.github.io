@@ -12,6 +12,15 @@
     maxCandidates: 500000,
   });
 
+  function indexedLabel(symbol, number) {
+    return symbol + String(number).replace(/\d/g, digit => "₀₁₂₃₄₅₆₇₈₉"[digit]);
+  }
+
+  function rayLabel(label) {
+    return String(label).replace(/^\\?(rho|u)\\?_\{?(\d+)\}?$/, (_, symbol, number) =>
+      indexedLabel(symbol === "rho" ? "ρ" : symbol, number));
+  }
+
   class ComplexityError extends Error {
     constructor(message) {
       super(message);
@@ -614,16 +623,17 @@
     if (!rayVectors.length) {
       return { divisor: "0", qGorenstein: true, gorenstein: true, index: 1, supportVector: Array(ambientDimension).fill("0") };
     }
+    const divisor = rayVectors.map((_, i) => "−" + indexedLabel("D", i + 1)).join(" ");
     const rational = solveLinear(rayVectors, Array(rayVectors.length).fill(1), ambientDimension);
     if (!rational.consistent) {
-      return { divisor: rayVectors.map((_, index) => `-D_${index + 1}`).join(" "), qGorenstein: false, gorenstein: false, index: null, supportVector: null };
+      return { divisor, qGorenstein: false, gorenstein: false, index: null, supportVector: null };
     }
     const smith = smithNormalForm(rayVectors, ambientDimension);
     const transformed = multiplyBigIntMatrixVector(smith.left, Array(rayVectors.length).fill(1n));
     const rank = smith.diagonal.filter((entry) => entry !== 0n).length;
     for (let index = rank; index < transformed.length; index += 1) {
       if (transformed[index] !== 0n) {
-        return { divisor: rayVectors.map((_, ray) => `-D_${ray + 1}`).join(" "), qGorenstein: false, gorenstein: false, index: null, supportVector: null };
+        return { divisor, qGorenstein: false, gorenstein: false, index: null, supportVector: null };
       }
     }
     let indexValue = 1n;
@@ -633,7 +643,7 @@
       indexValue = lcmBigInt(indexValue, needed);
     }
     return {
-      divisor: rayVectors.map((_, index) => `-D_${index + 1}`).join(" "),
+      divisor,
       qGorenstein: true,
       gorenstein: indexValue === 1n,
       index: Number(indexValue) <= Number.MAX_SAFE_INTEGER ? Number(indexValue) : indexValue.toString(),
@@ -904,6 +914,7 @@
       status: "computed",
       valid: true,
       pointed: true,
+      ambientDimension,
       dimension,
       codimension: ambientDimension - dimension,
       enteredGeneratorCount: normalized.length,
@@ -925,7 +936,6 @@
       extremeRays,
       facets: inequalities,
       faces: faceDetails,
-      selectedFaceDefault: fullFace?.key || "0",
       hRepresentation: { inequalities, spanEquations },
       simplicial: !!fullFace?.simplicial,
       smooth: !!fullFace?.smooth,
@@ -954,7 +964,7 @@
     (Array.isArray(rawGenerators) ? rawGenerators : []).forEach((raw, sourceIndex) => {
       const entry = {
         id: String(raw?.id || `generator-${sourceIndex + 1}`),
-        label: String(raw?.label || `u_${sourceIndex + 1}`),
+        label: rayLabel(raw?.label || indexedLabel("u", sourceIndex + 1)),
         coordinates: Array.isArray(raw?.coordinates) ? raw.coordinates.map((value) => String(value)) : [],
         sourceIndex,
       };
@@ -1042,10 +1052,7 @@
           metrics: { candidateChecks: budget.candidates },
         };
       }
-      return {
-        ambientDimension,
-        ...analyzeValidCone(normalized, unique, relativeVectors, basis, dimension, ambientDimension, limits, budget),
-      };
+      return analyzeValidCone(normalized, unique, relativeVectors, basis, dimension, ambientDimension, limits, budget);
     } catch (error) {
       if (!(error instanceof ComplexityError)) throw error;
       return {
@@ -1062,7 +1069,7 @@
 
   function presetGenerators(kind, ambientDimension) {
     const dimension = Math.max(2, Math.min(8, Math.round(Number(ambientDimension) || 2)));
-    const generator = (index, coordinates) => ({ id: `generator-${index + 1}`, label: `u_${index + 1}`, coordinates: coordinates.map(String) });
+    const generator = (index, coordinates) => ({ id: `generator-${index + 1}`, label: indexedLabel("u", index + 1), coordinates: coordinates.map(String) });
     if (kind === "positive-orthant") {
       return Array.from({ length: dimension }, (_, index) => generator(index, Array.from({ length: dimension }, (_, coordinate) => coordinate === index ? 1 : 0)));
     }
@@ -1154,19 +1161,19 @@
     const dimension = Math.max(2, Math.min(8, Math.round(Number(ambientDimension) || 2)));
     const coordinateRay = (index) => Array.from({ length: dimension }, (_, coordinate) => coordinate === index ? 1 : 0);
     if (kind === "affine-space") {
-      const rays = Array.from({ length: dimension }, (_, index) => ({ label: `rho_${index + 1}`, coordinates: coordinateRay(index).map(String) }));
-      return [fanConeFromRays("cone-1", "sigma_1", rays, rays.map((_, index) => index))];
+      const rays = Array.from({ length: dimension }, (_, index) => ({ label: indexedLabel("ρ", index + 1), coordinates: coordinateRay(index).map(String) }));
+      return [fanConeFromRays("cone-1", "σ₁", rays, rays.map((_, index) => index))];
     }
     const lastCoordinates = Array.from({ length: dimension }, (_, index) => (
       kind === "weighted-projective-space" && index === dimension - 1 ? -2 : -1
     ));
     const rays = [
-      ...Array.from({ length: dimension }, (_, index) => ({ label: `rho_${index + 1}`, coordinates: coordinateRay(index).map(String) })),
-      { label: `rho_${dimension + 1}`, coordinates: lastCoordinates.map(String) },
+      ...Array.from({ length: dimension }, (_, index) => ({ label: indexedLabel("ρ", index + 1), coordinates: coordinateRay(index).map(String) })),
+      { label: indexedLabel("ρ", dimension + 1), coordinates: lastCoordinates.map(String) },
     ];
     return rays.map((_, omitted) => fanConeFromRays(
       `cone-${omitted + 1}`,
-      `sigma_${omitted + 1}`,
+      indexedLabel("σ", omitted + 1),
       rays,
       rays.map((entry, index) => index).filter((index) => index !== omitted)
     ));
@@ -1187,7 +1194,7 @@
     }
     const coneAnalyses = rawCones.map((cone, index) => ({
       id: String(cone?.id || `cone-${index + 1}`),
-      label: String(cone?.label || `sigma_${index + 1}`),
+      label: cone?.sourceId && cone.label || indexedLabel("σ", index + 1),
       sourceId: String(cone?.sourceId || ""),
       analysis: analyzeCone({ ambientDimension, generators: cone?.generators || [] }, limits),
     }));
@@ -1218,7 +1225,6 @@
         if (!globalRayMap.has(key)) {
           globalRayMap.set(key, {
             key,
-            label: ray.label,
             primitive: ray.primitive.slice(),
             numeric: ray.numeric.slice(),
             coneIds: [],
@@ -1226,27 +1232,27 @@
         }
         globalRayMap.get(key).coneIds.push(cone.id);
       }));
-      const rays = Array.from(globalRayMap.values()).map((ray, index) => ({ ...ray, rayIndex: index, divisorLabel: `D_${index + 1}` }));
+      const rays = Array.from(globalRayMap.values()).sort((a, b) => {
+        const i = a.primitive.findIndex((value, j) => value !== b.primitive[j]);
+        return i < 0 ? 0 : BigInt(a.primitive[i]) > BigInt(b.primitive[i]) ? -1 : 1;
+      }).map((ray, rayIndex) => ({
+        ...ray, rayIndex, label: indexedLabel("ρ", rayIndex + 1), divisorLabel: indexedLabel("D", rayIndex + 1),
+      }));
       const rayIndexByKey = new Map(rays.map((ray) => [ray.key, ray.rayIndex]));
       const faceMap = new Map();
-      const ensureFace = (rayKeys, dimension, coneId) => {
+      const ensureFace = (rayKeys, dimension, coneId, smooth) => {
         const key = rayKeys.slice().sort().join("|") || "0";
-        if (!faceMap.has(key)) faceMap.set(key, { key, dimension, rayKeys: rayKeys.slice().sort(), coneIds: [] });
+        if (!faceMap.has(key)) faceMap.set(key, {
+          key, dimension, smooth, rayKeys: rayKeys.sort((a, b) => rayIndexByKey.get(a) - rayIndexByKey.get(b)), coneIds: [],
+        });
         const face = faceMap.get(key);
         if (coneId && !face.coneIds.includes(coneId)) face.coneIds.push(coneId);
       };
-      ensureFace([], 0, "");
+      ensureFace([], 0, "", true);
       coneAnalyses.forEach((cone) => cone.analysis.faces.forEach((face) => {
-        ensureFace(Array.from(faceRayKeySet(cone.analysis, face)), face.dimension, cone.id);
+        ensureFace(Array.from(faceRayKeySet(cone.analysis, face)), face.dimension, cone.id, face.smooth);
       }));
       if (faceMap.size > limits.maxFaces) throw new ComplexityError(`Fan face lattice exceeded ${limits.maxFaces.toLocaleString()} faces.`);
-      const faces = Array.from(faceMap.values()).map((face) => ({
-        ...face,
-        rayIndices: face.rayKeys.map((key) => rayIndexByKey.get(key)),
-        rayLabels: face.rayKeys.map((key) => rays[rayIndexByKey.get(key)]?.label || key),
-        orbitDimension: ambientDimension - face.dimension,
-      })).sort((left, right) => left.dimension - right.dimension || left.key.localeCompare(right.key));
-
       const distinctCones = [];
       const seenConeKeys = new Set();
       coneAnalyses.forEach((cone) => {
@@ -1262,6 +1268,15 @@
       const maximalCones = distinctCones.filter((cone) => !distinctCones.some((candidate) => (
         candidate !== cone && cone.rayKeys.size < candidate.rayKeys.size && subsetSet(cone.rayKeys, candidate.rayKeys)
       )));
+      maximalCones.forEach(cone => { faceMap.get(cone.key).label = cone.label; });
+      const faces = Array.from(faceMap.values()).map((face) => ({
+        ...face,
+        rayIndices: face.rayKeys.map((key) => rayIndexByKey.get(key)),
+        rayLabels: face.rayKeys.map((key) => rays[rayIndexByKey.get(key)]?.label || key),
+        orbitDimension: ambientDimension - face.dimension,
+      })).sort((left, right) => left.dimension - right.dimension ||
+        (left.dimension === 1 ? left.rayIndices[0] - right.rayIndices[0] : left.key.localeCompare(right.key)));
+
       const fanDimension = maximalCones.reduce((maximum, cone) => Math.max(maximum, cone.dimension), 0);
       const pure = maximalCones.every((cone) => cone.dimension === fanDimension);
       const fullDimensional = fanDimension === ambientDimension;
@@ -1318,6 +1333,8 @@
 
   return {
     DEFAULT_LIMITS,
+    indexedLabel,
+    rayLabel,
     Rational,
     parseRational,
     primitiveVector,

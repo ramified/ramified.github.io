@@ -99,7 +99,7 @@
       banner.querySelector('[data-knot-apply-preview]').disabled=outdated;host.append(banner);
     }
     const svg=decorate(drawing.render(data),data,{onCrossing:outdated?undefined:flip});host.append(svg,status);
-    const codes=el('details'),summary=el('summary',state.preview?'Preview PD code':'PD code'),code=el('pre',JSON.stringify(topology.definition('knot',data),null,2));codes.append(summary,code);host.append(codes);
+    const codes=el('details'),summary=el('summary',state.preview?'Preview planar diagram (PD) code':'Planar diagram (PD) code'),code=el('pre',JSON.stringify(topology.definition('knot',data),null,2));codes.append(summary,code);host.append(codes);
     const info=topology.knotInfo(data);return {text:info.componentCount+' components · '+info.crossingCount+' crossings'+(state.preview?' · unsaved preview':''),hasResult:true};
   }
   root.MathWorkspaceKnotEditing={render,decorate,hoverOptions,hover:()=>hover,setHover(value){if(!hoverOptions.some(([id])=>id===value))throw new Error('Unknown crossing highlight.');hover=value;hoverRevision++;},signature(asset){const state=record(asset);return state.serial+':'+hoverRevision;},clear(){records.clear();document.querySelectorAll('[data-knot-detach-dialog]').forEach(dialog=>{dialog.close();dialog.remove();});}};

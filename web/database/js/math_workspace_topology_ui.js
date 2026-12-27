@@ -18,7 +18,7 @@
     const save=data=>{try{update(data);dirty=false;refresh(true);feedback('');}catch(error){feedback(error.message,true);}};
     const apply=button('Apply definition',()=>{try{const a=read();if(!a||a.data.source)return;
       const value=JSON.parse(a.kind==='knot'&&/^\s*PD\s*\[/.test(code.value)?code.value.replace(/^\s*PD/,'').replace(/\bX(?=\s*\[)/g,''):code.value);
-      save(model.normalize(a.kind,a.kind==='knot'&&Array.isArray(value)?{pd:value,circles:0}:value));}catch(error){feedback(error.message,true);}});apply.dataset.topologyApply='';
+      save(model.normalize(a.kind,a.kind==='knot'&&Array.isArray(value)?{pd:value,circles:0}:value));}catch(error){feedback(error instanceof SyntaxError?'Could not read this code. Check the brackets and commas.':error.message,true);}});apply.dataset.topologyApply='';
     const reset=button('Reset draft',()=>{dirty=false;refresh(true);feedback('');});reset.dataset.topologyReset='';
     const detach=button('Make independent',()=>{const a=read();if(a)try{save(model.detach(a,assets()));}catch(error){feedback(error.message,true);}});detach.dataset.topologyDetach='';
     const edit=button('Edit source',()=>{
@@ -67,7 +67,7 @@
       parameters.hidden=presets[preset.value]?.generator!=='moduli';
       const errors=model.issues(a,assets());detach.disabled=!a.data.hasSnapshot&&errors.length>0;detach.textContent=errors.length?'Use last valid result as independent':'Make independent';
       source.options[0].textContent=linked&&errors.length?'Independent (use last valid result)':'Independent';
-      hint.textContent=linked?'Follows the Mosaic Diagram. Make independent to edit this object.':a.kind==='knot'?'PD lists four arc labels in cyclic order per crossing; positions 1 and 3 pass under. Each label occurs twice. circles counts crossing-free components.':'genera lists vertex weights; legs lists their half-edges; edges pairs internal half-edges. Unpaired half-edges are marked legs.';
+      hint.textContent=linked?'Follows the Mosaic Diagram. Make independent to edit this object.':a.kind==='knot'?'A planar diagram (PD) code lists four arc labels in cyclic order per crossing; positions 1 and 3 pass under. Each label occurs twice. circles counts crossing-free components.':'genera lists vertex weights; legs lists their half-edges; edges pairs internal half-edges. Unpaired half-edges are marked legs.';
       if(errors.length)feedback(errors.join(' '),true);else if(dirty&&baseline!==value)feedback('The saved object changed. Your draft is preserved; Apply definition replaces it, or Reset draft loads the saved version.');
       lastKey=key;lastSource=a.data.source;
     }

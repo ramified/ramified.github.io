@@ -65,7 +65,7 @@
 - Generate 按钮的位置（用户："你觉得Generate knot/link的位置合适吗？"）：现在在 D · Modify 最下面；390x740 时画板底边在 y=570，按钮在 y=1068，要往下滚。建议挪到画板下面 Clear 的旁边，只显示当前 Diagram 类型对应的那一个（扭结时没有 Generate Dual Graph），D · Modify 里去掉这两个；窄屏换行。示意图 `generate-position.png`、`generate-position-narrow.png`。**已定**：只显示当前类型的那一个，而且真的能生成时才能点（用户："这个可以有，并且需要真的能生成(比如说没有open ends)才生成"）。判断不能只看 open ends：对偶图可以有 open ends（就是 legs），但至少要有一个顶点；所以直接用现成的 `fromMosaic` 试一次，成功才亮，实测不到 4 毫秒。建议：不能生成时变灰、不隐藏；点灰按钮时在画板下面显示一行原因（用现成的错误文字）。**已定**：变灰，不隐藏。
 - Weyl chambers / KL polynomials 的提示 "Press Edit next to Lie type."（用户："Lie type表示这一行，next to 就感觉不在这一行"，建议 "Press the edit button in the Lie type row"）。建议短一点："Press Edit in the Lie type row."。只有一处文字（`js/math_workspace_tutorial_catalog.js` 的 1292 行，几篇教程共用），另改三处测试。**已定**，用 "Press Edit in the Lie type row."。
 
-## Knots and links：Drag tiles 那几步（待用户定，还没开始做）
+## Knots and links：Drag tiles 那几步（已做完，待用户看；规格 `2026-12-27-drag-tiles.md`）
 
 - 用户（2026-12-27）："感觉这里白的部分有点多而不整洁，另外其实可以教学点击空白时会自动填tile的功能和拖出canvas会删除的功能。"
 - 实测：选中（或刚拖过）一个 tile 后，点空格子会放下同一种；拖出画板会删除；落在六边形外的米色边上不删，会弹回去。
@@ -74,12 +74,34 @@
 - 建议 3（用户已改定："教'拖出画板删除'可以在用户点错tile的时候教学，六个 tile 放好后就没必要画蛇添足了"）：六个放好后的文字不变。一出现放错的 tile（格子不对，或者种类不对），马上圈出它，提示 "Drag this tile off the board to delete it."，删掉后回到原来的提示；不再等到最后才说 "Drag the other tiles off the board."。
 - 建议 4（产品）：落在六边形外的米色边上也算拖出去，直接删除。
 
+## Knots and links："Enter a knot as text"（原 Type a PD code；已做完，待用户看）
+
+- 用户（2026-12-27，截图 3/5）："这里直接暗了，另外也没有解释PD是啥缩写，教程标题可能大家就已经看不懂了"
+- 原因：打进第一个字，教程就只亮 Apply definition；Definition 变暗，要照着打的代码也从提示里消失。
+- 建议 1：整个 K · Modify 一直是白的、能用；Definition 里的代码和提示里的一致之前，一直圈 Definition、一直显示要打的代码；一致以后才圈 Apply definition。用 Load preset 载入也算完成。示意图 `pd-step-proposal.png`。
+- 建议 2：这一步写成 "Replace the Definition with this planar diagram (PD) code: PD[…]"；K · Modify 的说明和图下面的 "PD code" 也写全名 "planar diagram (PD) code"。
+- 建议 3：标题 "Type a PD code" 改成 "Enter a knot as text"（目录和结果卡片两处）。
+- 建议 4（产品）：代码没打完时的红字 "Unexpected end of JSON input" 改成 "This code is incomplete. Check the brackets and commas."。
+- 用户："用第一个吧，反正我也不知道是啥，在用户输入[这串代码]的时候可以解释一下能在https://knotinfo.org/ 中找到" → 提示写成 "… planar diagram (PD) code from knotinfo.org: PD[…]"。已核对：KnotInfo 的三叶结是同一串 `[[1,5,2,4],[3,1,4,6],[5,3,6,2]]`，直接粘贴这种写法也算对。
+- 实际的红字是 "Could not read this code. Check the brackets and commas."（不只是没打完时会出现）。
+
+## 不能点的按钮（已做完，待用户看）
+
+- 用户（2026-12-27，截图 2/5 的 Back 和 Next）："我一直觉得不能点的按钮和次要按钮一直分不清楚，你有啥建议吗？"
+- 查到：整个 workspace 没有统一的"不能点"样式。提示条的 Next 只把字调浅一点；Split view、Copy、Download 不能点时和能点时完全一样；Refresh 不能点时还是实心绿色。
+- 示意图 `disabled-buttons-proposal.png`：A 灰底、无边框、灰字（推荐）；B 整个变淡；C 只把 Back 的边框去掉。
+- 建议：一条共用规则，workspace 里所有按钮（包括画板里的 Generate Knot / Link、χ 的 Terms）都用 A，原来零散的几条删掉。独立计算器不动。
+- 用户："写成一条共用规则，零散的几条就可以删掉，使用A; knotinfo.org希望能是链接，不需要把整个网址作为放在上面…另外教程文字我好奇为啥不能复制粘贴，我平时得重新自己输一遍也不方便"
+- 做法：颜色只在 `css/math_workspace_palette.css`（`--ws-btn-off-*`）定义，画板里的按钮（`dock.mjs`）引用它。没有边框的小图标、菜单项和输入框不变。
+- 教程文字原来选不中是因为提示条写了 `pointer-events: none`，现在文字部分可以选；提示里的 "KnotInfo" 是新标签页打开的链接。
+
 ## 高维切片（推荐第二篇，立方体那张卡片的后记）
 - 用户（2026-12-27）："高维切片我想先补上slice和proj，有很多对象只实现了一个。高维的我之前用到是键盘快捷键来调整"。
 - 3 维和 4 维实测（逐个勾选，看画布有没有变）：两样都有的是 Polytope、Sphere、Point、Vector、Roots、Lattice、Voronoi cell、Tropical polynomial、Rational cone；只有 Slice 的是 Weyl chambers、Formal character、Equations；只有 Proj. 的是 Fan、矩阵。
 - 键盘实测：工作区里点一下图以后，W/S 或 ↑/↓ 移动，A/D 或 ←/→ 转动，数字键选转动平面（1、2 换前一个方向，3 到 9 换后一个），和独立页面一样；例如按 1、4 再按住 D，就在 v₁v₄ 平面里转。没有提示，触屏也没有对应的办法。下面缺口 8 的"看起来就是三维立方体"只对鼠标拖动和 Move slice 成立。
 - 用户同意先补 Fan 的 Slice、Formal character 和 Weyl chambers 的 Proj.；"Vector和矩阵严格来说一般不会有codim 1 的东西，所以一般维数>3就不应该有普通的slice. 有理系数的slice另说"。规格 `2026-12-27-slice-layers.md`。Equations 的 Proj. 不做。
 - 用户："'Proj. 上的数字只能看，不能点'这是有理系数的slice才会出现的问题，正常来说(generically)不会重叠在一起，我们之后得单独处理有理系数的slice" → Proj. 上没有重叠的数字和 Slice 一样能点；重叠的留到有理切面一起定。
+- 已做（待用户看）：规格 `2026-12-27-slice-layers.md`。Fan、矩阵有 Slice，Weyl chambers、Formal character 有 Proj.；Proj. 上只对应一个权的数字能点，重叠的不能；V(λ) 的投影只列举长度不超过 |λ| 的权，所以四维、五维也能画。
 - **待定**：整数（有理）切面上，Vector、矩阵、Point、Lattice、Roots 怎么显示；键盘快捷键的提示和触屏的代替办法。
 - Proj. / Slice、转动在 "Two ways to see a cube" 里教过，Move slice 在 tropical 里教过，不重复。
 - 后记一：输入整数基底 v₁ = (1, −1, 0)、v₂ = (1, 1, −2)，立方体的切片是正六边形；拖 Move slice 变成三角形。已试，图 `slice-hexagon.png`；表格里每一列是一个 v，按行填会切出矩形。
@@ -103,3 +125,24 @@
 | 9 | 整数切片 | 方程写成 −0.71x₂ + 0.71x₃ = 0.00，而不是 x₂ = x₃ | 整数基底时约成整数 |
 | 10（已补）| 画扭结时 | 独立页面在图下写着 "2 open ends"，旁边有 clear；工作区两样都没有，不知道哪里没接上，也不能一次清空 | 补上这两样，和 1 一起解决 |
 | 11（已补）| D · Modify，Tiling | tile 列表在小图下面，再往下是大片空白 | 去掉空白 |
+
+## Toric variety（2026-12-27；5 处画面和点击的缺口已补，教程方案待用户定）
+
+用户："现在是不是可以做一个高维的教程了？或者做一个Toric variety的教程，我自己当初提了不少需求但是自己还没学，不知道哪些需求实现了哪些没实现"
+
+八月的原始聊天已找不到，清单按 `analysis/toric_cone_realization.md` 和独立页面整理。
+
+- 能用（浏览器实测）：由射线造锥；锥的面与轨道；光滑、单纯、重数、类群、K、奇点；P^n 和加权 P 的扇；用自己的锥拼扇，拼不上会说明原因；不变除子、Cl、K；选定格点 m 后算 div(χ^m)。
+- 画面和点击的缺口：点扇里的锥或射线没反应；在 Cone Faces / Orbits 里选面，图上不变；标签露出 `rho\_2 (D\_1)`，而且 ρ 和 D 编号对不上；P² 的锥不填色，P³ 的锥全是同一种颜色；点格点不会带出 div(χ^m)（来自 12-24 的报告，编号 08）。
+- 一直没做（设计文档列为以后）：一般线丛和支撑函数、除子的多面体与截面、Hilbert 基和方程、粘合映射、X(C) 的图。blow-up 在代码里也没有。
+
+用户："先做 Toric / 先补 5 处画面和点击的缺口，再给你 P² 教程的分步方案。" 规格：`2026-12-27-toric-picture.md`。
+
+### P² 教程方案（用户 2026-12-27 同意，已实现；规格和报告见 2026-12-27-toric-tutorial.md）
+
+验收时另外改了：框架线画在对象下面；ρ 标签放在射线旁边；P³ 里正对视线的射线画成点并带标签；第 6 步完成后虚线圈消失；标签默认打开。截图：toric-lesson.png、toric-product-before-after.png、toric-card-result.png。
+
+- 卡片：Toric varieties。Show me the result：左边 P² 的扇，右边 Fan / Orbits，"Click a cone, a ray or the origin."
+- Guide me：1 New → Fan；2 Dimension 改成 2；3 打开 Σ；4 点一个锥（固定点）；5 点一条射线（1 维轨道）；6 点原点（开轨道）；7 fan preset 换成加权 P(1,1,2)，点出哪个固定点是奇点。
+- 要先改的产品小处：图下的说明写出 singular；fan preset 选了就生效，去掉 apply；Modify 里代码样子的公式去掉；射线上的圆点画在本原向量 u 上（现在画在长度 4 处，没有含义）。
+- 以后的后记：用自己的锥拼扇；点格点看除子；P³ 拖切片，接高维教程。

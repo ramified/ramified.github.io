@@ -656,15 +656,15 @@
         $('#workspace-create-dialog[open]')?.close();
       }
     };
-    const dimensionStep = {
-      done: state => record(state)?.data.ambientDimension === 3,
-      target: state => ({ ...cue(dimension(state), 'Set Dimension to 3.', undefined, []), placementAnchor: input(state)?.node }),
+    const dimensionStep = (number = 3) => ({
+      done: state => record(state)?.data.ambientDimension === number,
+      target: state => ({ ...cue(dimension(state), 'Set Dimension to ' + number + '.', undefined, []), placementAnchor: input(state)?.node }),
       workArea: state => [dimension(state)].filter(Boolean),
       doneSpotlight: dimension,
       avoid: state => [input(state)?.node, dimension(state)],
-      waitingHint: 'Set Dimension to 3 first.',
-      perform(state) { const field = dimension(state); field.value = '3'; field.dispatchEvent(new Event('input', { bubbles: true })); }
-    };
+      waitingHint: 'Set Dimension to ' + number + ' first.',
+      perform(state) { const field = dimension(state); field.value = String(number); field.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
     const openStep = {
       done: visible,
       target(state) {
@@ -815,7 +815,7 @@
     refresh: cubeScene.refresh,
     steps: [
       cubeScene.createStep,
-      { ...cubeScene.dimensionStep, doneText: 'That makes it a cube. Press Next.' },
+      { ...cubeScene.dimensionStep(), doneText: 'That makes it a cube. Press Next.' },
       cubeScene.openStep,
       cubeScene.singleStep('cube'),
       cubeScene.zoomStep,
@@ -843,6 +843,7 @@
   };
 
   const tropical = sceneLesson('tropical', 'tropical', 'T', 'Tropical polynomial');
+  const tropicalDimension = tropical.dimensionStep();
   const modifyRoot = state => tropical.input(state)?.activeRenderer?.editor?.inspectorShadow;
   const notation = (state, mode) => modifyRoot(state)?.querySelector(`[data-tropical-notation="${mode}"]`);
   const notations = state => ['u', 'affine', 'tropical'].map(mode => notation(state, mode)).filter(Boolean);
@@ -1014,9 +1015,9 @@
     steps: [
       tropical.createStep,
       {
-        ...tropical.dimensionStep,
+        ...tropicalDimension,
         target(state) {
-          const instruction = tropical.dimensionStep.target(state);
+          const instruction = tropicalDimension.target(state);
           // Typing without selecting the old value gives 43.
           return Number(tropical.dimension(state)?.value) > 9 ? { ...instruction, text: 'Just 3. Delete the other digit.' } : instruction;
         },
@@ -1059,6 +1060,103 @@
       if (!tropical.projection(state).checked || !tropical.slice(state).checked) return 'Turn on Proj. and Slice in Display options first.';
     },
     walkthroughSteps: [{ ...turnTropical, doneText: 'On each line, three terms tie. At each dot, four do.' }, moveTropical]
+  };
+
+  const fan = sceneLesson('fan', 'fan', 'Σ', 'Fan', 'Press Next to choose a cone.');
+  const fanPreset = state => fan.input(state)?.activeRenderer?.editor?.inspectorShadow?.querySelector('#toric-fan-preset');
+  const weighted = 'weighted-projective-space';
+  const fanEditor = state => fan.view(state).propertyRenderer.editor;
+  const fanPick = state => fanEditor(state).objectIO('toric-pick');
+  function missingFanLayers(state) {
+    const visible = fan.control(`[data-scene-asset="${fan.key(state)}"][data-layer-control="visible"]`)(state);
+    const labels = (visible || fan.slice(state))?.closest('.workspace-scene-choice-row')?.querySelector('[data-layer-control="labels"]');
+    return [visible, fan.slice(state), labels].filter(box => box && !box.checked);
+  }
+  function orbitText(dimension, face) {
+    if (!dimension) return 'Here no coordinate is 0: the open orbit. Press Next.';
+    const rays = face?.dimension === dimension ? face.rayIndices : dimension === 1 ? [2] : [0, 1];
+    const zeros = rays.map(i => 'x' + '₁₂₃'[i]).join(' = ') + ' = 0';
+    if (dimension === 1) return 'Here only ' + zeros + ': a line without two points. Press Next.';
+    const point = [0, 1, 2].map(i => rays.includes(i) ? 0 : 1).join(' : ');
+    return 'Here ' + zeros + ': the fixed point [' + point + ']. Press Next.';
+  }
+  function orbitStep(dimension, singular = false) {
+    const pick = (state, current = fanPick(state)) => current !== state.startPick && current?.objectId === fan.key(state) && current.face;
+    const matches = face => face?.dimension === dimension && (!singular || !face.smooth);
+    const needsPreset = state => singular && fan.record(state).data.preset !== weighted;
+    const extra = state => singular ? [fanPreset(state)].filter(Boolean) : [];
+    const instruction = () => singular ? 'One fixed point is now singular. Find its cone.'
+      : activate() + [' the origin.', ' a ray.', ' inside a colored cone.'][dimension];
+    function target(state) {
+      if (needsPreset(state)) {
+        state.startPick = fanPick(state);
+        return { ...cue(fanPreset(state), 'Set fan preset to weighted P(1,1,2).'), place: 'Σ · Modify' };
+      }
+      if (!fan.visible(state)) return panelCue(fan.view(state), fan.canvas(state), '', 'Σ · Projection / 2D Slice');
+      const [layer] = missingFanLayers(state);
+      if (layer) return fan.layerCue(state, layer, 'Tick ' + ({ visible: 'Σ', visibleSlice: 'Slice', labels: 'Labels' })[layer.dataset.layerControl] + '.');
+      const canvas = fan.canvas(state), current = fanPick(state), face = pick(state, current);
+      if (state.lastPick !== current) {
+        state.lastPick = current;
+        state.hintUntil = Date.now() + 2000;
+      }
+      const wrong = face && !matches(face) && Date.now() < state.hintUntil;
+      const text = !wrong ? instruction() : singular ? 'This point is smooth. Try another cone.'
+        : 'That is ' + ['the origin', 'a ray', 'a cone'][face.dimension] + '. ' + instruction();
+      const next = cue(canvas, text);
+      if (!dimension) next.outline = matches(face) ? [] : [pictureRing(canvas, () => {
+        const r = canvas.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return { left: x - 14, right: x + 14, top: y - 14, bottom: y + 14 };
+      })];
+      return next;
+    }
+    return fan.options({
+      backTo: 'start', place: 'the picture',
+      enter(state) { state.startPick = state.lastPick = fanPick(state); },
+      protect: state => [...fan.editing.protect(state), ...extra(state)],
+      done: state => !needsPreset(state) && fan.visible(state) && !missingFanLayers(state).length && matches(pick(state)),
+      target, waitingHint: state => target(state).text,
+      doneText: singular ? 'det((1, 0), (−1, −2)) = −2, not ±1, so this point is singular. ✨' : state => orbitText(dimension, pick(state)),
+      perform(state) {
+        if (needsPreset(state)) state.api.update(fan.record(state), { data: { ...fan.record(state).data, preset: weighted } });
+        for (const layer of missingFanLayers(state)) layer.click();
+        const canvas = fan.canvas(state), r = canvas.getBoundingClientRect();
+        const unit = Math.min(r.width, r.height) / 9.2 * fanEditor(state).objectIO('view').viewport.zoom;
+        const clientX = r.left + r.width / 2 + (dimension ? unit : 0);
+        const clientY = r.top + r.height / 2 + (singular ? unit : dimension === 2 ? -unit : 0);
+        canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY }));
+      }
+    }, extra);
+  }
+  const toric = {
+    id: 'toric', title: 'Toric varieties', createKind: 'fan', resources: ['slice'], refresh: fan.refresh,
+    blurb: 'See the projective plane as a fan. Each cone is an orbit of the torus.',
+    resultTitle: 'Three points, three lines and one open orbit make up P². ✨',
+    get resultInstruction() { return activate() + ' a cone, a ray or the origin.'; },
+    finishedTitle: 'Now you can read a fan. ✨',
+    steps: [
+      { ...fan.createStep, doneText: 'Σ is a fan: cones that fit together. Press Next.' },
+      { ...fan.dimensionStep(2), doneText: 'This is the fan of the projective plane P². Press Next.' },
+      { ...fan.openStep, protect: fan.result, clearOnPhone: true, place: 'Σ in Assets',
+        doneText: 'Each cone, each ray and the origin stands for an orbit of the torus. Press Next.' },
+      orbitStep(2), orbitStep(1), orbitStep(0), orbitStep(2, true)
+    ],
+    get walkthroughSteps() { return [this.steps[3], this.steps[4], { ...this.steps[5], doneText: 'Here no coordinate is 0: the open orbit. Press Done.' }]; },
+    result(state) {
+      fan.create(state, { ambientDimension: 2 });
+      state.orbits = state.api.openPanel('fan-orbits', fan.key(state), 'side');
+      fan.open(state);
+    },
+    showResult(state) {
+      state.api.focusPanels([fan.view(state), state.orbits]);
+      state.api.promoteSidePanel(state.orbits);
+      state.api.revealPanel(fan.view(state));
+    },
+    readResult: state => ({ output: fan.canvas(state), above: true }),
+    prepareWalkthrough(state) {
+      if (!fan.visible(state) || fan.record(state)?.data.preset !== 'projective-space' || fan.record(state).data.ambientDimension !== 2)
+        return 'This lesson needs the original example.';
+    }
   };
 
   const verma = sceneLesson('verma', 'character', 'χ', 'Formal character', "Hold on — you'll click a weight in a moment.");
@@ -1678,9 +1776,27 @@
     const clickAction = s => tool(s, { draw: 'draw-action', tiling: 'edit-mode' }[modeControl(s)?.value]);
     const openEnds = s => tool(s, 'status-line')?.textContent.match(/^[1-9]\d* open ends?/)?.[0];
     const preset = s => $('[data-mosaic-preset]', dInput(s)?.controls);
-    const tileArea = s => [canvas(s), clear(s), summary(s), modeControl(s), palette(s)];
-    const boardArea = s => [...tileArea(s), preset(s), generate(s), clickAction(s)];
-    const besideBoard = { protect: boardArea, clearOnPhone: true };
+    const boardArea = s => dView(s)?.renderArea;
+    const besideBoard = {
+      protect: s => [canvas(s), clear(s), summary(s), modeControl(s), palette(s), preset(s), generate(s), clickAction(s)],
+      clearOnPhone: true
+    };
+    const onBoard = {
+      ...besideBoard, workArea: s => [boardArea(s)], unmasked: s => [boardArea(s), info(s)?.renderArea]
+    };
+    const boardCue = (s, control, text) => panelCue(dView(s), control, text, 'D · Mosaic Canvas');
+    function toolCue(s, needed) {
+      const mode = modeControl(s), action = clickAction(s);
+      if (!shown(mode)) return boardCue(s, summary(s), 'Open Drawing tools.');
+      if (needed === 'tiling') return boardCue(s, mode, 'Set Mode to Tiling.');
+      if (needed === 'draw' || !action) return boardCue(s, mode, 'Set Mode to Draw.');
+      const label = { rotate: 'Rotate tile', reorder: 'Reorder strands', randomize: 'Reconnect strands' }[needed];
+      return boardCue(s, action, `Set Click action to ${label}.`);
+    }
+    function undoBoard(s, back) {
+      const ends = openEnds(s);
+      return { ...cue(back, (ends ? ends + '. ' : '') + 'Press Back to undo.'), retry: true };
+    }
     const nowThe = name => (/rings$/.test(name) ? 'Now these are the ' : 'Now it is the ') + name;
     const knotName = s => {
       const name = info(s)?.computation.result?.identification;
@@ -1741,11 +1857,13 @@
       unmasked: s => [picture(s), info(s)?.renderArea], protect: knotResult, clearOnPhone: true,
       perform(s) { s.api.openPanel('knot-info', s.keys.K, 'side'); }
     };
+    const generated = s => !!knot(s) && knot(s).data.source === s.keys.D && nameStep.done(s);
+    const canGenerate = s => !!s.crossings && !openEnds(s);
     const generateStep = {
-      clearOnPhone: true, done: s => !!knot(s) && knot(s).data.source === s.keys.D && nameStep.done(s),
-      doneText: nameStep.doneText, waitingHint: 'Click Generate Knot / Link.',
-      target: s => boardCue(s, generate(s), 'Click Generate Knot / Link.'),
-      doneSpotlight: identification, unmasked: s => [canvas(s), generate(s), info(s)?.renderArea],
+      ...onBoard, done: s => canGenerate(s) && generated(s),
+      doneText: nameStep.doneText, waitingHint: s => generateStep.target(s).text,
+      target: (s, back) => canGenerate(s) ? boardCue(s, generate(s), 'Click Generate Knot / Link.') : undoBoard(s, back),
+      doneSpotlight: identification,
       protect: s => [canvas(s), generate(s), identification(s)],
       perform(s) { generate(s).click(); }
     };
@@ -1754,8 +1872,8 @@
       const created = s => !!s.keys[name];
       return {
         done: created, detour: createDetour, avoid: () => [assetsView()],
-        ...(mosaic && { ...besideBoard, doneSpotlight: canvas }),
-        target: s => mosaic && created(s) ? cue(canvas(s), '', undefined, []) : createObjectCue(kind, label, label, name, true, created(s)),
+        ...(mosaic && { ...besideBoard, workArea: onBoard.workArea, doneSpotlight: boardArea }),
+        target: s => mosaic && created(s) ? cue(boardArea(s), '', undefined, []) : createObjectCue(kind, label, label, name, true, created(s)),
         waitingHint: 'Choose ' + label + '.',
         doneText: mosaic ? 'D is an empty board. Press Next.' : 'K is a plain circle. Press Next.',
         perform(s) {
@@ -1779,22 +1897,22 @@
       select.dispatchEvent(new Event('change', { bubbles: true }));
     }
     const presetStep = {
-      ...besideBoard, backTo: 'done', unmasked: s => [canvas(s)],
+      ...onBoard, backTo: 'done',
       done: s => !!s.crossings, doneText: 'The board shows it. Press Next.', waitingHint: 'Choose a knot in Preset.',
       target: s => panelCue(dInput(s), preset(s), 'Choose a knot in Preset.', 'D · Modify'),
-      workArea: s => [preset(s)], perform(s) { chooseValue(preset(s), 'trefoil'); }
+      workArea: s => [preset(s), boardArea(s)], perform(s) { chooseValue(preset(s), 'trefoil'); }
     };
     const pdStep = {
-      backTo: 'done', clearOnPhone: true, protect: s => [...knotResult(s), definition(s), applyPD(s)], unmasked: knotResult,
+      backTo: 'done', clearOnPhone: true, protect: s => [...knotResult(s), definition(s), applyPD(s)],
+      unmasked: s => [...knotResult(s), kInput(s)?.body],
       done: s => !kInput(s).topologyInput.edited && !!knot(s).data.pd.length,
-      doneText: 'Each X lists the four arcs at one crossing. Press Next.', waitingHint: 'Press Apply definition.',
+      doneText: 'Each X lists the four arcs at one crossing. Press Next.', waitingHint: s => pdStep.target(s).text,
       target(s) {
-        const input = kInput(s);
-        if (!input.topologyInput.edited) return panelCue(input, definition(s), 'Replace the Definition with ' + pdCode + '.', 'K · Modify', pdCode);
-        return panelCue(input, applyPD(s), input.message.textContent
-          ? 'Check the brackets and commas, then press Apply definition.' : 'Press Apply definition.', 'K · Modify');
+        const numbers = text => text.replace(/PD|X|\s/g, ''); // KnotInfo writes only the lists.
+        return numbers(definition(s).value) === numbers(pdCode) ? panelCue(kInput(s), applyPD(s), 'Press Apply definition.', 'K · Modify')
+          : panelCue(kInput(s), definition(s), 'Replace the Definition with this planar diagram (PD) code from KnotInfo: ' + pdCode, 'K · Modify', pdCode);
       },
-      workArea: s => [definition(s), applyPD(s)],
+      workArea: s => [kInput(s)?.body],
       perform(s) { definition(s).value = pdCode; applyPD(s).click(); }
     };
 
@@ -1836,50 +1954,61 @@
         return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
       }) };
     }
-    const boardCue = (s, control, text) => panelCue(dView(s), control, text, 'D · Mosaic Canvas');
     const tilingStep = {
-      ...besideBoard,
+      ...onBoard, doneSpotlight: modeControl,
       done: s => shown(modeControl(s)) && modeControl(s).value === 'tiling',
       doneText: 'Each tile is a piece of a knot. Press Next.',
-      target: s => shown(modeControl(s)) ? boardCue(s, modeControl(s), 'Set Mode to Tiling.')
-        : boardCue(s, summary(s), 'Open Drawing tools.'),
+      target: s => toolCue(s, 'tiling'),
       waitingHint: s => tilingStep.target(s).text,
-      workArea: s => [modeControl(s), summary(s)], unmasked: s => [canvas(s), summary(s)],
       perform(s) {
         if (!shown(modeControl(s))) summary(s).click();
         chooseValue(modeControl(s), 'tiling');
       }
     };
     const dragTile = 'Drag the highlighted tile onto the highlighted hexagon.';
+    const repeatTile = 'Click the highlighted hexagon to place the same tile.';
     const drawStroke = 'Follow the line, or draw any closed curve that crosses itself.';
+    const tileAt = (tiles, t) => tiles.find(a => a.row === t.row && a.col === t.col)?.tile;
+    const matches = (tile, target, turn = 0) => tile?.length === target.length && target.every((pair,i) =>
+      pair.every(d => tile[i].includes((d + turn) % 6)));
+    // Both steps accept bends placed early and any orientation the user can rotate into place.
+    const misplaced = s => board(s).data.tiles.find(t => {
+      const target = tileAt(trefoilTiles, t);
+      return t.tile.length && (!target || ![0,1,2,3,4,5].some(n => matches(t.tile, target, n)));
+    });
     function boardStep(count) {
       const stroke = !count, targets = trefoilTiles.slice(0, count);
-      const area = stroke ? s => [canvas(s), clear(s)] : tileArea;
-      const find = (s, t) => board(s).data.tiles.find(a => a.row === t.row && a.col === t.col)?.tile;
-      const matches = (tile, target, turn = 0) => tile?.length === target.length && target.every((pair,i) =>
-        pair.every(d => tile[i].includes((d + turn) % 6)));
-      const wrong = s => targets.find(t => !matches(find(s,t), t.tile));
-      const exact = s => !stroke && !wrong(s) && (count === 3 ? !s.crossings : board(s).data.tiles.length === 6);
+      const find = (s, t) => tileAt(board(s).data.tiles, t);
+      const nextTile = s => targets.find(t => !matches(find(s,t), t.tile));
+      const exact = s => !stroke && !nextTile(s) && (count === 3 ? !s.crossings : board(s).data.tiles.length === 6);
       const step = {
-        ...besideBoard, backTo: 'done',
-        unmasked: s => [...area(s), tool(s, 'status-line')],
-        done: s => (stroke || tilingStep.done(s)) && (!!s.crossings || count === 3 && !wrong(s)),
+        ...onBoard, backTo: 'done', doneSpotlight: canvas,
+        done: s => (stroke || tilingStep.done(s)) && (!!s.crossings || count === 3 && !nextTile(s) && !misplaced(s)),
         doneText: s => exact(s) ? count === 3 ? 'Three crossings. Now they need connections. Press Next.' : 'Six tiles, one closed curve. Press Next.'
           : `Closed, with ${s.crossings} crossing${s.crossings === 1 ? '' : 's'}. Press Next.`,
         waitingHint: s => step.target(s).text,
-        workArea: s => stroke || tilingStep.done(s) ? area(s) : [...tilingStep.workArea(s), clear(s)],
         target(s) {
+          if (stroke && modeControl(s)?.value !== 'draw') return toolCue(s, 'draw');
           if (!stroke && !tilingStep.done(s)) return tilingStep.target(s);
-          const t = !s.crossings && wrong(s), current = t && find(s,t);
-          const rotate = t && [1,2,3,4,5].some(n => matches(current, t.tile, n));
-          const swatch = t && !rotate && $(`[title="${t.tile.length === 2 ? 'E-SW / SE-W' : 'E-SE'}"]`, palette(s));
-          const active = swatch && !swatch.classList.contains('active') ? swatch : canvas(s);
-          let text = rotate ? 'Click the tile until it fits the highlighted line.' : t ? dragTile : 'Drag the other tiles off the board.';
+          const remove = !stroke && !s.crossings && misplaced(s);
+          const t = remove || !s.crossings && nextTile(s);
+          const rotate = t && !remove && find(s,t)?.length;
+          let text = '', swatch;
           if (stroke) {
             const ends = openEnds(s);
             text = ends ? ends + '. Connect them, or press Clear.' : board(s).data.tiles.length && !s.crossings
               ? 'This curve never crosses itself. Press Clear.' : drawStroke;
+          } else if (remove) {
+            text = 'Drag this tile off the board to delete it.';
+          } else if (rotate) {
+            if (clickAction(s)?.value !== 'rotate') return toolCue(s, 'rotate');
+            text = 'Click the tile until it fits the highlighted line.';
+          } else if (t) {
+            const tile = $(`[title="${t.tile.length === 2 ? 'E-SW / SE-W' : 'E-SE'}"]`, palette(s));
+            if (!tile?.classList.contains('active')) swatch = tile;
+            text = swatch ? dragTile : repeatTile;
           }
+          const active = swatch || canvas(s);
           const target = boardCue(s, active, text);
           if (target.element !== active) return target;
           const outline = swatch ? [swatch] : [], editor = dView(s).propertyRenderer.editor;
@@ -1889,6 +2018,7 @@
           return { ...target, outline };
         },
         perform(s) {
+          if (stroke && modeControl(s).value !== 'draw') chooseValue(modeControl(s), 'draw');
           if (!stroke && !tilingStep.done(s)) tilingStep.perform(s);
           s.api.update(board(s), { data: { ...board(s).data, tiles: stroke ? strokeTiles : targets } });
         }
@@ -1904,21 +2034,18 @@
     function boardClick(action, example = false) {
       const reconnect = action === 'randomize';
       const instruction = reconnect ? 'Click a crossing.' : 'Click a crossing on the board.';
-      const actionText = 'Set Click action to ' + (reconnect ? 'Reconnect' : 'Reorder') + ' strands.';
-      const controls = s => [summary(s), modeControl(s), clickAction(s)];
       const step = {
+        ...onBoard, doneSpotlight: canvas,
         // Keep Next stable while repeated edits make the optional tip come and go.
         primaryLabel: example ? copy.finish : copy.next,
-        clearOnPhone: true, unmasked: s => [canvas(s), ...controls(s), info(s)?.renderArea],
-        protect: s => [canvas(s), ...controls(s), generate(s), info(s)?.renderArea],
-        workArea: s => [clickAction(s) && canvas(s), ...controls(s)],
+        protect: s => [canvas(s), summary(s), modeControl(s), clickAction(s), generate(s), info(s)?.renderArea],
         enter(s) {
           s.initialPairs = s.pairs;
           s.reconnected = false;
           switchStep.enter(s);
         },
         done(s) {
-          if (clickAction(s)?.value !== action || s.crossings == null || !s.highlight || openEnds(s) || !generateStep.done(s)) return false;
+          if (clickAction(s)?.value !== action || s.crossings == null || !s.highlight || openEnds(s) || !generated(s)) return false;
           if (!reconnect) return s.pairs === s.initialPairs && switchStep.done(s);
           // A later random click can return to the starting connections. Keep naming the result.
           s.reconnected ||= s.pairs !== s.initialPairs;
@@ -1933,13 +2060,9 @@
         },
         waitingHint: s => step.target(s).text,
         target(s, back) {
-          const ends = openEnds(s), cell = s.highlight, select = clickAction(s);
-          if (ends || s.crossings == null || !cell || !reconnect && s.pairs !== s.initialPairs)
-            return { ...cue(back, (ends ? ends + '. ' : '') + 'Press Back to undo.'), retry: true };
-          if (select?.value !== action) {
-            if (!shown(modeControl(s))) return boardCue(s, summary(s), 'Open Drawing tools.');
-            return select ? boardCue(s, select, actionText) : boardCue(s, modeControl(s), 'Set Mode to Draw.');
-          }
+          const cell = s.highlight;
+          if (openEnds(s) || s.crossings == null || !cell || !reconnect && s.pairs !== s.initialPairs) return undoBoard(s, back);
+          if (clickAction(s)?.value !== action) return toolCue(s, action);
           const boardCanvas = canvas(s), editor = dView(s).propertyRenderer.editor;
           const target = boardCue(s, boardCanvas, s.crossings ? instruction : 'Click the highlighted tile.');
           if (target.element !== boardCanvas) return target;
@@ -2015,12 +2138,12 @@
       },
       prepareWalkthrough(s) {
         knotCommon.refresh(s);
-        if (!shown(canvas(s)) || !generateStep.done(s) || s.crossings == null || !s.multi.length)
+        if (!shown(canvas(s)) || !generated(s) || s.crossings == null || !s.multi.length)
           return 'Reset to bring back the example.';
       }
     };
     const pd = {
-      ...knotCommon, id: 'knot-pd', title: 'Type a PD code', parent: knots.id, startBlank: true, createKind: 'knot',
+      ...knotCommon, id: 'knot-pd', title: 'Enter a knot as text', parent: knots.id, startBlank: true, createKind: 'knot',
       steps: [knotStart(false), openK, pdStep, nameStep, switchStep, simplifyTip]
     };
     return [knots, pd];
@@ -2103,7 +2226,7 @@
       const output = lrOutput(state);
       return { output, equation: outputEquation(output) };
     }
-  }, ciTutorial, cubeTutorial, tropicalTutorial, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl, ...knotLessons()];
+  }, ciTutorial, cubeTutorial, tropicalTutorial, toric, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl, ...knotLessons()];
 
   const findTutorial = id => tutorials.find(entry => entry.id === id);
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
@@ -2114,15 +2237,17 @@
 
   function splitTutorialMath(text) {
     const partition = String.raw`\(-?\d+(?:, *-?\d+)*\)`;
-    const formulas = new RegExp(String.raw`□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
+    const toricMath = String.raw`Σ|P²|P\(1,1,2\)|(?:x[₁-₃] = ){1,2}0(?=:|$)|\[[01] : [01] : [01]\]|det\(\(1, 0\), \(−1, −2\)\) = −2|±1`;
+    const formulas = new RegExp(String.raw`${toricMath}|□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
     const segments = [];
     let start = 0;
     for (const match of text.matchAll(formulas)) {
       if (match.index > start) segments.push({ text: text.slice(start, match.index) });
       const plain = match[0].replace('□', '');
-      const tex = plain.replace(/s([₁-₈])/g, (_, i) => 's_' + '₀₁₂₃₄₅₆₇₈'.indexOf(i))
+      const tex = plain.replace(/([sx])([₁-₈])/g, (_, letter, i) => letter + '_' + '₀₁₂₃₄₅₆₇₈'.indexOf(i))
         .replace(/v([²³⁴⁵])/g, (_, i) => 'v^' + '⁰¹²³⁴⁵'.indexOf(i))
-        .replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
+        .replaceAll('Σ', '\\Sigma').replaceAll('P²', '\\mathbb{P}^{2}').replaceAll('P(', '\\mathbb{P}(')
+        .replaceAll('det(', '\\det(').replaceAll('±', '\\pm ').replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
         .replaceAll('⊗', '\\otimes').replaceAll('ω₁', '\\omega_1').replaceAll('ω₂', '\\omega_2').replaceAll('≥', '\\ge').replaceAll('ℙ⁵', '\\mathbb{P}^{5}');
       segments.push({ text: plain, tex, ...(plain !== match[0] && { rows: plain.match(/\d+/g) }) });
       start = match.index + match[0].length;
@@ -2141,6 +2266,7 @@
     return shape;
   }
 
+  const webLink = (text, href) => Object.assign(element('a', text), { href, target: '_blank', rel: 'noopener' });
   const renderedText = new WeakMap();
   function writeTutorialText(node, text = '', emphasis) {
     const mathJax = window.MathJax;
@@ -2170,8 +2296,8 @@
             }
           } catch (_) { /* Keep the original text if conversion is unavailable. */ }
         }
-        return text;
-      });
+        return text.split('KnotInfo').flatMap((part, i) => i ? [webLink('KnotInfo', 'https://knotinfo.org/'), part] : part);
+      }).flat();
     }
     const word = emphasis ? text.indexOf(emphasis) : -1;
     if (word < 0) node.replaceChildren(...render(text));

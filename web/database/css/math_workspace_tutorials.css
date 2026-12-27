@@ -95,9 +95,8 @@
 .workspace-tutorial-note .workspace-tutorial-close { flex: none; }
 .workspace-tutorial-note .workspace-tutorial-actions > span { color: var(--muted); font-size: var(--ws-text-sm, 13px); }
 .workspace-tutorial-guide { padding: 6px 12px 8px; pointer-events: none; }
-.workspace-tutorial-guide button { pointer-events: auto; }
-.workspace-tutorial-guide code { pointer-events: auto; -webkit-user-select: all; user-select: all; }
-#workspace-tutorial-guide .btn[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+.workspace-tutorial-guide :is(button, p) { pointer-events: auto; }
+.workspace-tutorial-guide code { -webkit-user-select: all; user-select: all; }
 body[data-tutorial-guide] #workspace-create-dialog [data-create-shortcuts] { display: none; }
 .workspace-tutorial-guide-header {
   display: flex;

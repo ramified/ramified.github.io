@@ -51,16 +51,51 @@ async function run(){
       await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button,buttons:button==='right'?2:1,clickCount:1,...point});
       await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button,buttons:0,clickCount:1,...point});
     };
+    const click=async point=>{await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});};
+    async function checkTileDrops(swatch){
+      await read(()=>change(diagram,'input-mode','tiling'));
+      await click(await read(selector=>{
+        const button=doc(diagram).getElementById('tile-palette').querySelector(selector);
+        button.scrollIntoView({block:'center',behavior:'instant'});
+        const r=button.getBoundingClientRect();
+        return {x:r.left+r.width/2,y:r.top+r.height/2};
+      },swatch));
+      await clickTile('diagram',12);
+      await waitFor(()=>read(()=>get(first).data.tiles.length===1));
+      const {from,gap,to,margin}=await read(()=>{
+        const r=doc(diagram).getElementById('mosaic-canvas').getBoundingClientRect();
+        const {cells}=editor(diagram).objectIO('mosaic-geometry');
+        const center=i=>({x:r.left+cells[i][0]*r.width,y:r.top+cells[i][1]*r.height});
+        const from=center(12),to=center(13),gap={x:from.x+.51*(to.x-from.x),y:from.y};
+        const margin={x:r.left+8,y:from.y},t=native(diagram);
+        if(t.hitTest(gap.x,gap.y)!==-1||t.hitTest(gap.x,gap.y,{radiusScale:1})!==13
+          ||t.hitTest(margin.x,margin.y,{radiusScale:1})!==-1)throw Error('Expected a narrow gap and a clear canvas margin');
+        return {from,gap,to,margin};
+      });
+      async function drag(start,end){
+        const send=(type,point,buttons)=>client.send('Input.dispatchMouseEvent',{type,button:'left',buttons,clickCount:1,...point});
+        await send('mousePressed',start,1);
+        await send('mouseMoved',end,1);
+        await send('mouseReleased',end,0);
+      }
+      await drag(from,gap);
+      await waitFor(()=>read(()=>get(first).data.tiles.some(t=>t.row===3&&t.col===4)),5000,'gap snaps to the nearer hexagon');
+      await drag(to,margin);
+      await waitFor(()=>read(()=>get(first).data.tiles.length===0),5000,'dropping on the canvas margin deletes the tile');
+      await read(()=>change(diagram,'input-mode','draw'));
+    }
     await clickTile('diagram',12);
     assert.deepEqual(await read(()=>get(first).data.tiles),[],'Draw edge does not add a vertex on left click');
     await clickTile('diagram',12,'right');
     await waitFor(()=>read(()=>get(first).data.tiles[0]?.tile.type==='vertex'));
     await clickTile('diagram',12,'right');
     await waitFor(()=>read(()=>get(first).data.tiles.length===0));
+    await checkTileDrops('[data-palette-id="vertex-free"]');
     await read(()=>change(diagram,'draw-action','vertex'));
     assert.deepEqual(await switchDiagram('link'),[['knot','Generate Knot / Link']]);
     assert.deepEqual(await modes(),['reorder','rotate']);
     assert.deepEqual(await menu('draw-action'),actions);
+    await checkTileDrops('[title="E-SE"]');
     await read(()=>change(diagram,'input-mode','background'));
     assert.equal(await read(()=>native(diagram).state.backgroundAction),'decoration');
     await read(()=>change(diagram,'background-decoration-kind','chess-white-king-vector-c'));
@@ -116,7 +151,6 @@ async function run(){
       const b=g.cells.filter(cell=>cell!==a).sort((b,c)=>Math.hypot(a.x-b.x,a.y-b.y)-Math.hypot(a.x-c.x,a.y-c.y))[0];
       return [0.45,0.5,0.55].map(t=>({x:r.left+(a.x+(b.x-a.x)*t)*r.width/g.width,y:r.top+(a.y+(b.y-a.y)*t)*r.height/g.height}));
     });
-    const click=async point=>{await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});};
     await read(()=>change(background,'background-action','boundary'));
     await click(edgePoints[1]);await waitFor(()=>read(()=>get(space).data.cutEdges.length===1));
     await click(edgePoints[1]);await waitFor(()=>read(()=>get(space).data.cutEdges.length===0));

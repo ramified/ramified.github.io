@@ -236,3 +236,11 @@ These steps would have avoided most of the rework in the 2026-12-16/17 rounds. D
 - Save all verification screenshots in `implement_plan/ui_review_screens/<task>/`. Git ignores that folder; do not create another one.
 - Show before/after screenshots at 1440×1000 and 1280×720 for every visible change. Include a scrolled state
   when the page is taller than the viewport.
+
+## Copyable text, links and buttons that are off (2026-12-27)
+
+- The user can select and copy every sentence of the bar. If a step asks for typed input, keep that input in
+  the sentence until it has been entered.
+- Name an outside source as a link that opens a new tab. Do not print its address.
+- A button that cannot be used has a grey fill and no outline (`--ws-btn-off-*` in
+  `css/math_workspace_palette.css`). Do not add a separate style for one place.

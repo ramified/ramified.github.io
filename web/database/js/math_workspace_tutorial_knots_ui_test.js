@@ -8,7 +8,7 @@ const { sceneBrowser, guide, next, back } = require('./math_workspace_tutorial_s
 const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-27-knots-play');
 const ways = { 'knot-stroke':'Draw one stroke', 'knot-tiles':'Drag tiles', 'knot-preset':'Choose a preset' };
 const choices = guide+' .workspace-tutorial-choices', counter = guide+' .workspace-tutorial-counter';
-const postscript = 'Type a PD code';
+const postscript = 'Enter a knot as text';
 const note = '#workspace-tutorial-note', actions = note+' .workspace-tutorial-actions';
 const shape = '[data-knot-drawing]', preset = '[data-mosaic-preset]', definition = '[data-topology-definition]';
 const canvas = '#mosaic-canvas', palette = '#tile-palette', mode = '#input-mode';
@@ -20,6 +20,8 @@ const cross = '[title="E-SW / SE-W"]', bend = '[title="E-SE"]', clear = '#clear-
 const pd = 'PD[X[1,5,2,4], X[3,1,4,6], X[5,3,6,2]]';
 const stroke = [[2,1],[2,2],[3,3],[4,2],[3,2],[2,2],[2,3],[3,3],[3,2],[2,1]];
 const dragText = 'Drag the highlighted tile onto the highlighted hexagon.';
+const repeatText = 'Click the highlighted hexagon to place the same tile.';
+const deleteText = 'Drag this tile off the board to delete it.';
 const turnText = 'Click the tile until it fits the highlighted line.';
 const firstText = 'Follow the line, or draw any closed curve that crosses itself.';
 const overlap = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -47,10 +49,20 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
       await read(s => sceneProbe.find(s).scrollIntoView({block:'center', inline:'nearest',behavior:'instant'}),selector);
       await delay(190);
     }
+    async function boardBlock(f) {
+      const bounds = await read(() => {
+        const r = sceneProbe.panel('mosaic-view').renderArea.getBoundingClientRect();
+        return {left:Math.max(r.left,0),top:Math.max(r.top,0),right:Math.min(r.right,innerWidth),bottom:Math.min(r.bottom,innerHeight)};
+      });
+      if (bounds.top >= bounds.bottom) return;
+      assert(f.holes.some(h=>h.left<=bounds.left+1 && h.right>=bounds.right-1 && h.top<=bounds.top+1 && h.bottom>=bounds.bottom-1),
+        'one spotlight covers the board, gaps and tools at '+f.text);
+    }
     async function placement(...selectors) {
-      const f = await frame();
-      if (!await read(s=>document.querySelector(s).hidden,next)) assert(f.hit && !f.disabled, 'Next is hit-testable');
+      const f = await frame(), choosing = await read(s=>document.querySelector(s).hidden,next);
+      if (!choosing) assert(f.hit && !f.disabled, 'Next is hit-testable');
       if (await read(()=>!sceneProbe.panel('knot-view') && !!sceneProbe.board())) {
+        if (!choosing) await boardBlock(f);
         selectors.push(canvas);
         if (await read(()=>!!sceneProbe.panel('knot-info'))) selectors.push(drawAction,editMode,info);
         else if (!/^Click Generate/.test(f.text) && await read(()=>innerWidth > 620)) selectors.push(palette,preset); // on a phone the rings cover the tile and its target
@@ -95,8 +107,6 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
         assert(await read(s=>!!sceneProbe.panel('mosaic-diagram-input').controls.querySelector(s),preset));
         assert.equal(await read(s=>sceneProbe.find(s).parentElement.open,summary),false);
         await placement(canvas);
-        const r = await rect(canvas);
-        assert((await frame()).holes.some(h=>h.left<=r.left+1 && h.right>=r.right-1 && h.top<=r.top+1 && h.bottom>=r.bottom-1));
       }
     }
     async function openK(alternative = false, tip = false) {
@@ -219,16 +229,31 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
     }
     async function tileLesson() {
       const cell = async pos => (await points([pos]))[0];
-      // On a phone the bar stands between board and tiles, over controls that this step does not need.
-      async function scrollAndClick(selector) {
-        await read(s => sceneProbe.find(s).scrollIntoView({block:'start',behavior:'instant'}),selector);
-        await delay(190);
-        await click(selector);
+      const byDrag = seed%2 === 1;
+      async function onlyHex(pos,text) {
+        await textIs(text);
+        await placement(canvas);
+        const {x,y} = await cell(pos), {rings} = await frame();
+        assert.equal(rings.length,1,text);
+        const [hex] = rings;
+        assert(Math.hypot(hex.x+hex.width/2-x,hex.y+hex.height/2-y)<2,'outline only '+pos);
+        assert.equal(await read(()=>document.querySelectorAll('.workspace-tutorial-ring polygon').length),1);
       }
-      async function place(which,pos,turns,drop) {
-        await reveal(which);
+      async function mistake(nextPos,margin) {
+        const wrong = [1,1];
+        await onlyHex(nextPos,repeatText);
+        await hitCell(wrong);
+        await onlyHex(wrong,deleteText);
+        const r = await rect(canvas);
+        await shot(margin?'delete-margin':'delete-outside');
+        await drag(await cell(wrong),{x:r.left+(margin?8:-12),y:r.top+r.height/2});
+        await onlyHex(nextPos,repeatText);
+      }
+      async function place(which,pos,turns,first = false) {
+        if (first || byDrag) await reveal(which);
+        if (first) await textIs(dragText);
         // Centre the gesture, not the entire board and palette, on short screens.
-        if (drop) {
+        if (byDrag) {
           await read((which,[row,col])=>{
             const p = sceneProbe, g = p.board().objectIO('mosaic-geometry');
             const board = p.find('#mosaic-canvas').getBoundingClientRect(), tile = p.find(which).getBoundingClientRect();
@@ -236,15 +261,16 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
             scrollBy(0,(tile.y+tile.height/2+y-innerHeight)/2);
           },which,pos);
           await delay(190);
-        }
-        const start = await point(which);
-        if (drop) {
           await placement(which,canvas);
-          await drag(start,await cell(pos));
+          await drag(await point(which),await cell(pos));
         } else {
-          await press(start);
-          await reveal(canvas);
-          await press(await cell(pos));
+          if (first) {
+            await placement(which);
+            await click(which);
+            await reveal(canvas);
+          }
+          await onlyHex(pos,repeatText);
+          await hitCell(pos);
         }
         await reveal(canvas);
         for (let i=0;i<turns;i++) {
@@ -258,36 +284,30 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
       }
       await reveal(cross);
       await textIs(dragText);
+      await placement(cross);
       await shot('tiles-before');
-      await scrollAndClick(summary);
+      // Bring the disclosure out from under the phone guide between the board and tiles.
+      await read(s=>sceneProbe.find(s).scrollIntoView({block:'start',behavior:'instant'}),summary);
+      await delay(190);
+      await click(summary);
       await openTools();
       await choose(mode,'d');
       await textIs('Set Mode to Tiling.');
       await choose(mode,'t');
-      await reveal(cross);
-      await textIs(dragText);
-      await place(bend,[2,2],0,false);
-      await reveal(cross);
-      await textIs(dragText);
-      await expect(4,false);
-      await scrollAndClick(clear);
       await place(cross,[2,2],0,true);
-      await place(cross,[3,3],2,false);
-      await place(cross,[3,2],4,true);
+      await mistake([3,3],false);
+      await place(cross,[3,3],2);
+      await place(cross,[3,2],4);
       await expect(4,true);
       await textIs('Three crossings. Now they need connections. Press Next.');
       await forward(4,null,async()=>{
         await openTools();
         assert.equal((await asset('mosaic-diagram')).data.tiles.length,3);
       });
-      await place(bend,[1,1],0,false);
       await place(bend,[2,1],0,true);
-      await place(bend,[2,3],2,false);
-      await place(bend,[4,2],4,true);
-      await textIs('Drag the other tiles off the board.');
-      await expect(5,false);
-      const r = await rect(canvas);
-      await drag(await cell([1,1]),{x:r.left+r.width/2,y:r.top-12});
+      await mistake([2,3],true);
+      await place(bend,[2,3],2);
+      await place(bend,[4,2],4);
       await expect(5,true);
       await textIs('Six tiles, one closed curve. Press Next.');
       await placement(canvas);
@@ -299,11 +319,19 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
     }
     async function definitionLesson() {
       await reveal(definition);
-      await textIs('Replace the Definition with '+pd+'.');
+      const replaceText = 'Replace the Definition with this planar diagram (PD) code from KnotInfo: '+pd;
+      await textIs(replaceText);
       const code = guide+' [aria-live] code';
       assert.equal(await read(s=>document.querySelector(s).textContent,code),pd);
       assert.equal(await read(s=>getComputedStyle(document.querySelector(s)).userSelect,code),'all');
       await shot('definition-before');
+      assert.deepEqual(await read(s=>{const a=document.querySelector(s);return [a.textContent,a.href,a.target];},guide+' [aria-live] a'),
+        ['KnotInfo','https://knotinfo.org/','_blank']);
+      if (!touch) {
+        const words = await read(s=>{const r=document.createRange();r.setStart(document.querySelector(s).firstChild,0);r.setEnd(document.querySelector(s).firstChild,22);return r.getClientRects()[0].toJSON();},guide+' [aria-live]');
+        await drag({x:words.left+1,y:words.top+words.height/2},{x:words.right-1,y:words.top+words.height/2});
+        assert.equal(await read(()=>getSelection().toString()),'Replace the Definition','the sentence can be selected');
+      }
       if (!touch) {
         const r = await read(s=>document.querySelector(s).getClientRects()[0].toJSON(),code);
         await drag({x:r.left+3,y:r.top+r.height/2},{x:r.right-3,y:r.top+r.height/2});
@@ -325,11 +353,18 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
         await click(apply);
       }
       await replace(pd.slice(0,-1));
-      await textIs('Check the brackets and commas, then press Apply definition.');
+      await waitFor(()=>read(()=>[...document.querySelectorAll('.workspace-status')].some(n=>n.checkVisibility()&&n.textContent==='Could not read this code. Check the brackets and commas.')),3000,'a readable error');
+      await reveal(definition);
+      await textIs(replaceText);
+      assert(await read(s=>{
+        const r=document.querySelector(s).getBoundingClientRect(),q=document.elementsFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return q[0].matches(s);
+      },definition),'the draft stays usable');
+      await shot('definition-half');
       assert.equal((await asset('knot')).data.pd.length,0);
       await replace('{"pd":[],"circles":2}');
       await reveal(definition);
-      await textIs('Replace the Definition with '+pd+'.');
+      await textIs(replaceText);
       assert.equal((await asset('knot')).data.circles,2);
       await use(definition);
       await key('a','KeyA',65,2);

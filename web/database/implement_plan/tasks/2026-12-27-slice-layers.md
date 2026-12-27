@@ -62,3 +62,9 @@ node --check js/math_workspace_slicing_ui_test.js
 ```
 
 报告写到 `implement_plan/tasks/2026-12-27-slice-layers.md.report.md`：改了什么、行数、哪些没做或没验证。
+
+## 验收后主会话的修改
+
+- Formal character 的 Proj.：只对应一个权的数字和 Slice 一样能点，圆圈标记和提示也一样；几个权重叠的位置不能点（用户：有理切面之后单独处理）。
+- 四维起原来因为画面里格点超过 1800 个，投影整个不画。现在 V(λ) 只列举长度不超过 |λ| 的权；M(λ) 仍然受 Point bound 和 1800 的限制。
+- 测试：`math_workspace_slicing_ui_test.js --layers` 单独跑两层的用例（完整的那个测试在它之前就停在一个旧失败上）。

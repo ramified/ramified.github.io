@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>围棋</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; min-height:100vh; min-height:100dvh; display:flex; background:#F1F3EF; color:#18212B; font:16px/1.4 system-ui,sans-serif }
+main { margin:auto; width:calc(100vw - 16px); max-width:368px }
+button,select,input { height:44px; padding:0 12px; font:inherit; color:inherit; background:#FAFBF8; border:1px solid #CBD2CC; border-radius:5px }
+button { cursor:pointer; white-space:nowrap }
+button:disabled { opacity:.55; cursor:default }
+.primary { color:white; background:#0E6B63; border-color:#0E6B63 }
+h1 { margin:0 0 24px; font-size:30px }
+.row,header,footer { display:flex; align-items:center; gap:8px }
+label,input,#status,#count { flex:1; min-width:0 }
+label,#presence { color:#55606B; font-size:14px }
+select { display:block; margin-top:5px; font-size:16px; color:#18212B; width:100%; padding:0 5px }
+#create { width:100%; margin-top:18px }
+form { border-top:1px solid #CBD2CC; margin-top:24px; padding-top:24px }
+#error { color:#A32B22; margin-top:6px }
+#error:empty { display:none }
+#room,svg { max-width:calc(100vh - 116px); max-width:calc(100dvh - 116px) }
+@media (max-height:460px) { #room { max-width:368px } }
+#room.wait { max-width:368px }
+#leave { font-size:24px; background:none; border:none; width:44px }
+#invite { text-align:center; padding:20px 0 64px }
+#code { font-size:40px; font-weight:600; letter-spacing:.12em; margin-bottom:16px; -webkit-user-select:all; user-select:all }
+svg { display:block; width:100%; margin:6px auto; background:#DDB878; touch-action:none; -webkit-user-select:none; user-select:none }
+@media (max-width:400px), (max-height:510px) { header,footer { font-size:15px; gap:5px } #presence { font-size:13px } }
+</style>
+<main id="start">
+  <h1>围棋</h1>
+  <div class="row">
+    <label>棋盘<select id="size"><option value="19">19 路</option><option value="13">13 路</option><option value="9">9 路</option></select></label>
+    <label>贴目<select id="komi"><option>7.5</option><option>6.5</option><option value="0">不贴</option></select></label>
+    <label>我执<select id="host"><option value="b">黑</option><option value="w">白</option></select></label>
+  </div>
+  <button class="primary" id="create">创建房间</button>
+  <form id="join"><div class="row"><input id="entry" placeholder="房间号" aria-label="房间号" autocomplete="off"><button>加入</button></div><div id="error" role="alert"></div></form>
+</main>
+<main id="room" hidden>
+  <header><strong id="status" role="status"></strong><span id="presence"></span><button id="leave" aria-label="离开房间">×</button></header>
+  <div id="invite" hidden><div id="code"></div><button class="primary" id="copy">复制邀请</button></div>
+  <section id="game" hidden>
+    <svg id="board" viewBox="0 0 1 1" aria-label="棋盘">
+      <defs>
+        <radialGradient id="b" cx="32%" cy="28%" r="75%"><stop stop-color="#42464A"/><stop offset="1" stop-color="#101215"/></radialGradient>
+        <radialGradient id="w" cx="32%" cy="28%" r="75%"><stop stop-color="#FFF"/><stop offset="1" stop-color="#E3E4DF"/></radialGradient>
+      </defs>
+      <g id="drawing"></g><circle id="ghost" r=".46" opacity=".55" visibility="hidden"/>
+    </svg>
+    <footer><span id="count"></span><button class="primary" id="action"></button><button id="second"></button></footer>
+  </section>
+</main>
+<script id="go-core">
+var GoCore = (function () {
+  'use strict';
+  const other = c => c === 'b' ? 'w' : 'b';
+  const hostColor = s => s.g % 2 ? other(s.host) : s.host;
+  const neighbors = (i,n) => [i-n, i+n, i%n ? i-1 : -1, i%n < n-1 ? i+1 : -1].filter(j => j >= 0 && j < n*n);
+
+  function replay({size:n, komi, log}) {
+    const board = Array(n*n).fill(''), captures = {b:0,w:0}, dead = new Set(), ok = {b:false,w:false};
+    let turn = 'b', phase = 'play', last = null, ko = null, passes = 0, score = null, result = null;
+    // The same flood fill finds chains and the colours bordering empty regions.
+    function group(i, grid = board) {
+      const points = new Set([i]), borders = new Set();
+      for (const p of points) for (const j of neighbors(p,n)) {
+        if (grid[j] === grid[i]) points.add(j);
+        else borders.add(grid[j]);
+      }
+      return {points, borders};
+    }
+
+    for (const move of log) {
+      if (phase === 'over') throw Error('对局已结束');
+      if (phase === 'score') {
+        if (move === 'ob' || move === 'ow') {
+          if (ok[move[1]]) throw Error('已确认');
+          ok[move[1]] = true;
+          if (ok.b && ok.w) phase = 'over';
+        } else {
+          ok.b = ok.w = false;
+          if (move === 'c') { phase = 'play'; dead.clear(); passes = 0; }
+          else if (typeof move === 'string' && /^d(0|[1-9]\d{0,2})$/.test(move) && board[+move.slice(1)]) {
+            for (const p of group(+move.slice(1)).points) dead.has(p) ? dead.delete(p) : dead.add(p);
+          } else throw Error('请选择棋子');
+        }
+        continue;
+      }
+      if (move === 'rb' || move === 'rw') {
+        result = {winner:other(move[1]), resign:true}; phase = 'over'; continue;
+      }
+      if (move === 'p') {
+        ko = null;
+        if (++passes === 2) phase = 'score';
+      } else {
+        if (!Number.isInteger(move) || move < 0 || move >= board.length) throw Error('落子无效');
+        if (board[move]) throw Error('这里已有棋子');
+        const before = board.slice();
+        board[move] = turn;
+        for (const j of neighbors(move,n)) if (board[j] === other(turn)) {
+          const chain = group(j);
+          if (!chain.borders.has('')) for (const p of chain.points) { board[p] = ''; captures[turn]++; }
+        }
+        if (!group(move).borders.has('')) throw Error('不能自杀');
+        if (ko && board.every((c,i) => c === ko[i])) throw Error('打劫，先在别处下一手');
+        ko = before; last = move; passes = 0;
+      }
+      turn = other(turn);
+    }
+
+    if (phase !== 'play' && !result) {
+      const grid = board.map((c,i) => dead.has(i) ? '' : c), seen = new Set();
+      score = {b:0,w:0,owner:Array(n*n).fill('')};
+      grid.forEach((stone,i) => {
+        if (stone) { score[stone]++; return; }
+        if (seen.has(i)) return;
+        const {points,borders} = group(i,grid), [color] = borders;
+        for (const p of points) {
+          seen.add(p);
+          if (borders.size === 1) { score.owner[p] = color; score[color]++; }
+        }
+      });
+      const diff = score.b - score.w - komi;
+      result = {winner:diff > 0 ? 'b' : diff < 0 ? 'w' : '', margin:Math.abs(diff)};
+    }
+    return {board, turn, phase, captures, last, dead, ok, score, result};
+  }
+
+  // Both players passed, so the borders are closed. A cluster is one colour's stones joined through empty points; its foes are the
+  // clusters of the other colour that share empty points with it. Empty or clearly outnumbered foes are its eye space.
+  function deadStones(state) {
+    const {board} = replay(state), n = state.size, of = {b:[],w:[]}, clusters = [], dead = [], seen = new Set();
+    function flood(i, ...through) {
+      const points = new Set([i]);
+      for (const p of points) for (const j of neighbors(p,n)) if (through.includes(board[j])) points.add(j);
+      return points;
+    }
+    for (const c of 'bw') board.forEach((stone,i) => {
+      if (stone || of[c][i]) return;
+      const k = {c, i, points:flood(i,'',c), stones:0};
+      for (const p of k.points) if (board[p]) k.stones++; else of[c][p] = k;
+      clusters.push(k);
+    });
+    const owns = (k,foe) => foe.stones*1.5 <= k.stones;
+    const falseEye = (i,c) => [i-n-1,i-n+1,i+n-1,i+n+1].filter(j => board[j] === other(c) && Math.abs(j%n-i%n) === 1).length >
+      (neighbors(i,n).length === 4 ? 1 : 0);
+    for (const k of clusters) {
+      k.foes = Array.from(new Set(Array.from(k.points, p => of[other(k.c)][p]))).filter(Boolean);
+      // One eye: up to two points, or up to five with captives inside. Anything larger can make two.
+      const eyes = k.foes.filter(foe => owns(k,foe)).reduce((sum,{i,points:{size},stones}) =>
+        sum + (size > (stones ? 5 : 2) ? 2 : size === 1 && falseEye(i,k.c) ? 0 : 1),0);
+      k.weak = eyes < 2;
+    }
+    // Two weak clusters that cannot capture each other are a seki.
+    for (const k of clusters) if (k.weak && k.foes.every(foe => owns(k,foe) || !foe.weak))
+      for (const p of k.points) if (board[p] && !seen.has(p)) { dead.push(p); flood(p,k.c).forEach(q => seen.add(q)); }
+    return dead;
+  }
+
+  function valid(s) {
+    if (!s || s.v !== 1 || Object.keys(s).length !== 6 || ![19,13,9].includes(s.size) ||
+        ![7.5,6.5,0].includes(s.komi) || !['b','w'].includes(s.host) || !Number.isInteger(s.g) ||
+        s.g < 0 || s.g > 999 || !Array.isArray(s.log) || s.log.length > 2000) return false;
+    try { replay(s); return true; } catch (_) { return false; }
+  }
+  const compatible = (a,b) => a.size === b.size && a.komi === b.komi && a.host === b.host;
+  function newer(a,b) {
+    if (!compatible(a,b)) return false;
+    if (a.g !== b.g) return a.g > b.g;
+    if (a.log.length !== b.log.length) return a.log.length > b.log.length;
+    return JSON.stringify(a.log) > JSON.stringify(b.log);
+  }
+  function confirmations(a,b) {
+    const i = a.log.length-1, x = a.log[i], y = b.log[i];
+    if (i < 1999 && i === b.log.length-1 && ((x === 'ob' && y === 'ow') || (x === 'ow' && y === 'ob')) &&
+        compatible(a,b) && a.g === b.g && a.log.slice(0,i).every((m,j) => m === b.log[j]))
+      return {...a, log:a.log.slice(0,i).concat('ob','ow')};
+  }
+
+  // MQTT 3.1.1 uses byte lengths for UTF-8 fields and a variable-length packet size.
+  const bytes = text => new TextEncoder().encode(text);
+  function field(text) {
+    const data = bytes(text);
+    return [data.length >> 8, data.length & 255, ...data];
+  }
+  function packet(header, body) {
+    const prefix = [header];
+    let n = body.length;
+    do { prefix.push(n % 128 + (n >= 128 ? 128 : 0)); n >>>= 7; } while (n);
+    return new Uint8Array([...prefix, ...body]);
+  }
+  const connect = id => packet(16, [...field('MQTT'), 4, 2, 0, 180, ...field(id)]);
+  const subscribe = topic => packet(130, [0, 1, ...field(topic), 0]);
+  const publish = (topic,text,retain) => packet(retain ? 49 : 48, [...field(topic), ...bytes(text)]);
+  function reader(onPacket) {
+    let buf = new Uint8Array();
+    return chunk => {
+      buf = buf.length ? new Uint8Array([...buf, ...chunk]) : chunk;
+      while (buf.length) {
+        let pos = 1, length = 0, byte;
+        do {
+          if (pos > 4) throw Error('消息过长');
+          if (pos === buf.length) return;
+          byte = buf[pos++]; length += (byte & 127) * 128 ** (pos-2);
+        } while (byte & 128);
+        if (buf.length < pos + length) return;
+        onPacket({type:buf[0] >> 4, flags:buf[0] & 15, body:buf.subarray(pos,pos+length)});
+        buf = buf.subarray(pos+length);
+      }
+    };
+  }
+  return {other, hostColor, replay, deadStones, valid, newer, confirmations, connect, subscribe, publish, reader};
+})();
+</script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id), svg = $('board'), ghost = $('ghost');
+  const relays = ['broker-cn.emqx.io:8084', 'broker.emqx.io:8084', 'broker.hivemq.com:8884'];
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', color = {b:'黑',w:'白'};
+  const random = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), x => alphabet[x % 32]).join('');
+  const from = random(16), decoder = new TextDecoder();
+  let code, seat, state, view, me, preview, copied, seen = 0, sockets = new Set();
+
+  function presence() {
+    $('presence').textContent = !Array.from(sockets).some(ws => ws.ready) ? '正在连接…' :
+      Date.now() - seen < 75000 ? '对方在线' : '对方不在线';
+  }
+  function send(ws, data, retain = true) {
+    if (!ws.ready || ws.readyState !== 1) return;
+    const text = JSON.stringify({from, state:data || undefined});
+    ws.send(GoCore.publish(ws.topic,text,!!data && retain));
+    return text;
+  }
+  // Answer peers immediately, but allow a stored game to arrive before retaining a cached copy.
+  function broadcast(ownMove = false) { sockets.forEach(ws => send(ws,state,ownMove || ws.synced)); }
+  function receive(ws, text, retained) {
+    let msg;
+    try { msg = JSON.parse(text); } catch (_) { return; }
+    if (!msg || typeof msg.from !== 'string' || !msg.from) return;
+    if (msg.from === from) { if (!retained && text === ws.pending) ws.pending = null; return; }
+    if (msg.state !== undefined && !GoCore.valid(msg.state)) return;
+    const first = !seen && !retained;
+    if (!retained) { seen = Date.now(); presence(); setTimeout(presence,75000); }
+    const both = state && msg.state && GoCore.confirmations(state,msg.state);
+    if (both) { adopt(both); return broadcast(true); }
+    if (msg.state && (!state || GoCore.newer(msg.state,state))) return adopt(msg.state);
+    if (state && (!msg.state || GoCore.newer(state,msg.state))) broadcast();
+    if (first && !$('invite').hidden) render();
+  }
+  function connect(host, index) {
+    // Leaving replaces the set, so late packets and reconnects cannot cross rooms.
+    const pool = sockets, ws = new WebSocket('wss://' + host + '/mqtt','mqtt');
+    pool.add(ws);
+    ws.binaryType = 'arraybuffer'; ws.topic = 'ramified-go/v1/' + code;
+    ws.onopen = () => ws.send(GoCore.connect(from + index));
+    const push = GoCore.reader(({type,flags,body}) => {
+      if (type === 2) {
+        if (body[1] !== 0) return ws.close();
+        ws.send(GoCore.subscribe(ws.topic));
+      } else if (type === 9) {
+        if (body[2] !== 0) return ws.close();
+        ws.ready = true; presence(); send(ws,null);
+        setTimeout(() => {
+          if (pool !== sockets) return;
+          ws.synced = true;
+          if (state) send(ws,state);
+        },1000);
+      } else if (type === 3) {
+        const start = 2 + body[0]*256 + body[1];
+        if (decoder.decode(body.subarray(2,start)) !== ws.topic) return;
+        receive(ws,decoder.decode(body.subarray(start)),flags & 1);
+      }
+    });
+    ws.onmessage = e => { if (pool === sockets) push(new Uint8Array(e.data)); };
+    ws.onclose = () => {
+      pool.delete(ws); presence();
+      setTimeout(() => { if (pool === sockets) connect(host,index); },3000);
+    };
+  }
+  function tick() {
+    for (const ws of sockets) if (ws.ready && ws.synced) {
+      if (ws.pending) ws.close();
+      else ws.pending = send(ws,state);
+    }
+    presence();
+  }
+  setInterval(tick,10000);
+  document.onvisibilitychange = () => { if (!document.hidden) tick(); };
+
+  function adopt(next) {
+    const nextView = next && GoCore.replay(next);
+    state = next; view = nextView;
+    try { localStorage['go:'+code] = JSON.stringify({seat,state}); localStorage['go:last'] = code; } catch (_) {}
+    render();
+  }
+  function enter(value, initial) {
+    code = value.trim().toUpperCase();
+    if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) { $('error').textContent = '房间号是 6 位字母或数字'; return; }
+    let saved;
+    try { saved = JSON.parse(localStorage['go:'+code]); } catch (_) {}
+    seat = initial || (saved && saved.seat === 'host') ? 'host' : 'guest';
+    $('start').hidden = true; $('room').hidden = false; $('code').textContent = code;
+    $('error').textContent = ''; $('entry').value = ''; $('copy').textContent = '复制邀请';
+    adopt(initial || (saved && GoCore.valid(saved.state) ? saved.state : null));
+    relays.forEach(connect);
+  }
+  $('create').onclick = () => enter(random(6), {v:1,size:+$('size').value,komi:+$('komi').value,host:$('host').value,g:0,log:[]});
+  $('join').onsubmit = e => { e.preventDefault(); enter($('entry').value); };
+  $('leave').onclick = () => {
+    for (const ws of sockets) ws.close();
+    sockets = new Set(); seen = 0; state = view = null;
+    try { localStorage.removeItem('go:last'); } catch (_) {}
+    location.hash = ''; document.title = '围棋'; $('room').hidden = true; $('start').hidden = false;
+  };
+  $('copy').onclick = async () => {
+    const text = location.protocol === 'file:' ? '来下围棋，房间号：' + code : '来下围棋：' + location.href.split('#')[0] + '#room=' + code;
+    try {
+      await navigator.clipboard.writeText(text);
+      $('copy').textContent = '已复制'; clearTimeout(copied);
+      copied = setTimeout(() => { $('copy').textContent = '复制邀请'; },2000);
+    } catch (_) { window.getSelection().selectAllChildren($('code')); }
+  };
+
+  function act(move) {
+    const next = move === null ? {...state,g:state.g+1,log:[]} : {...state,log:state.log.concat(move)};
+    if (move === 'p' && state.log[state.log.length-1] === 'p') next.log.push(...GoCore.deadStones(next).map(i => 'd'+i));
+    if (next.log.length > 2000) { $('status').textContent = '已达手数上限'; return; }
+    try { adopt(next); } catch (e) { $('status').textContent = e.message; return; }
+    broadcast(true);
+  }
+  function render() {
+    const invite = seat === 'host' && !seen && state && !state.log.length, waiting = !state || invite;
+    $('invite').hidden = !invite; $('game').hidden = waiting; $('room').classList.toggle('wait',waiting);
+    const status = $('status'), action = $('action'), second = $('second');
+    presence(); document.title = '围棋';
+    if (waiting) { status.textContent = state ? '' : '等待对方打开网页…'; return; }
+    const {phase,turn,captures,score,ok,result} = view, host = GoCore.hostColor(state);
+    me = seat === 'host' ? host : GoCore.other(host);
+    $('count').textContent = score ? '黑 ' + score.b + ' · 白 ' + score.w + (state.komi ? ' + ' + state.komi : '') :
+      '提子 黑 ' + captures.b + ' · 白 ' + captures.w;
+    second.hidden = phase === 'over'; action.classList.toggle('primary',phase !== 'play');
+    if (result) {
+      const win = result.winner;
+      const label = win ? color[win] + (result.resign ? '中盘胜' : '胜 ' + result.margin + ' 目') : '和棋';
+      status.textContent = label + (phase === 'score' ? '，判错可点棋子改' : !win ? '' : win === me ? '（你赢了）' : '（你输了）');
+    }
+    if (phase === 'over') {
+      action.textContent = '再来一局'; action.disabled = state.g === 999; action.onclick = () => act(null);
+    } else if (phase === 'score') {
+      action.textContent = ok[me] ? '等对方确认' : '确认'; action.disabled = ok[me]; action.onclick = () => act('o'+me);
+      second.textContent = '继续下'; second.onclick = () => act('c');
+    } else {
+      const mine = turn === me, pass = state.log[state.log.length-1] === 'p';
+      if (mine) document.title = '● 轮到你了';
+      status.textContent = (pass ? (mine ? '对方停一手，' : '你停一手，') : '') +
+        (mine ? '轮到你' : '等对方落子') + '（' + color[turn] + '）';
+      action.textContent = '停一手'; action.disabled = !mine; action.onclick = () => act('p');
+      second.textContent = '认输'; second.onclick = () => { if (confirm('确定认输？')) act('r'+me); };
+    }
+    draw();
+  }
+
+  function draw() {
+    const n = state.size, end = n-1, a = n === 9 ? 2 : 3, mid = end/2;
+    svg.setAttribute('viewBox','-0.7 -0.7 ' + (n+.4) + ' ' + (n+.4));
+    let lines = '', html = '';
+    const circle = (x,y,r,fill,attr='') => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" ${attr}/>`;
+    for (let i=0; i<n; i++) lines += `M0 ${i}H${end}M${i} 0V${end}`;
+    html += `<path d="${lines}" stroke="#49361F" vector-effect="non-scaling-stroke"/>`;
+    for (const x of [a,mid,end-a]) for (const y of [a,mid,end-a])
+      if (n === 19 || (x === mid) === (y === mid)) html += circle(x,y,.095,'#362712');
+    view.board.forEach((stone,i) => {
+      const x = i%n, y = Math.floor(i/n), dead = view.dead.has(i), owner = view.score && view.score.owner[i];
+      if (stone) html += circle(x,y,.46,'url(#'+stone+')',dead ? 'opacity=".32"' : '');
+      if (owner) html += circle(x,y,.125,owner === 'b' ? 'black' : 'white');
+      if (dead) html += `<path d="M${x-.2} ${y-.2}l.4 .4m0 -.4l-.4 .4" stroke="#BC251F" stroke-width=".08"/>`;
+      else if (view.last === i) html += circle(x,y,.16,'none','stroke-width=".052" stroke="'+(stone === 'b' ? 'white' : 'black')+'"');
+    });
+    $('drawing').innerHTML = html;
+    preview = null; ghost.setAttribute('visibility','hidden');
+  }
+
+  function point(e) {
+    const n = state.size, rect = svg.getBoundingClientRect();
+    const at = v => Math.max(0,Math.min(n-1,Math.round(v*(n+.4)/rect.width-.7)));
+    return at(e.clientY-rect.top)*n + at(e.clientX-rect.left);
+  }
+  function hover(i) {
+    if (i === null || view.board[i]) { ghost.setAttribute('visibility','hidden'); return; }
+    ghost.setAttribute('visibility','visible');
+    ghost.setAttribute('cx',i%state.size); ghost.setAttribute('cy',Math.floor(i/state.size));
+    ghost.setAttribute('fill','url(#'+me+')');
+  }
+  function pick(e,touch) {
+    const i = point(e);
+    if (view.phase === 'score') { if (view.board[i]) act('d'+i); return; }
+    if (view.phase !== 'play' || view.turn !== me) return;
+    if (touch && i !== preview && !view.board[i]) {
+      preview = i; hover(i); $('status').textContent = '再点一下落子';
+    } else { preview = null; hover(null); act(i); }
+  }
+  svg.onmousemove = e => { if (view.phase === 'play' && view.turn === me) hover(point(e)); };
+  svg.onmouseleave = () => hover(null);
+  svg.onclick = e => pick(e,false);
+  svg.ontouchstart = e => { e.preventDefault(); pick(e.touches[0],true); };
+  let last;
+  try { last = localStorage['go:last']; } catch (_) {}
+  if (location.hash.startsWith('#room=')) enter(location.hash.slice(6));
+  else if (last) enter(last);
+})();
+</script>
+</html>

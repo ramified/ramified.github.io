@@ -128,7 +128,7 @@ function __mountDrawingTools(){
     '.workspace-display-row>details{display:contents}.workspace-display-row summary{grid-area:1/1;align-self:start}',
     '.workspace-display-row .mosaic-underbar-left{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 8px;align-items:center;justify-items:end;pointer-events:none;font-size:var(--ws-text-sm,12px)}',
     '#status-line{margin-left:8.5rem;max-width:calc(100% - 8.5rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.mosaic-underbar-left button{pointer-events:auto}.mosaic-underbar-left [aria-disabled="true"]{opacity:.5;filter:grayscale(1)}',
+    '.mosaic-underbar-left button{pointer-events:auto}',
     '.mosaic-underbar-left [role=status]{grid-column:1/-1;text-align:right}.mosaic-underbar-left [role=status]:empty{display:none}',
     '@container(max-width:460px){.workspace-display-row .mosaic-underbar-left{grid-template-columns:minmax(0,1fr) auto}[data-mosaic-generate]{grid-column:1/-1}}',
     '.workspace-young-display-options-controls>.card-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 16px;padding:0;min-width:0}',

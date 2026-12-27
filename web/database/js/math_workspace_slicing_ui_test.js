@@ -214,6 +214,227 @@ async function checkNumberFieldLattices(client,read) {
   console.log('Number field Modify at 360px: Ring references, proxy and cached bases, power-basis projection, degree changes, and row order and visibility passed');
 }
 
+async function checkSliceLayers(read) {
+  await read(()=>MathWorkspaceLoader.ensure(['slice','matrix']).then(()=>true));
+  await read(()=>{
+    const make=(kind,data)=>key(api.createObjectAsset(kind,{data}));
+    const frame=make('frame',{ambientDimension:3,position:[0,0,0.5]});
+    const lie=make('lie',{family:'A',rank:3});
+    const lattice=make('lattice',{ambientDimension:3,basisMode:'dynkin',dynkinLatticeKind:'weight',lie});
+    window.layerKeys=[
+      make('fan',{ambientDimension:3,constructionMode:'preset',preset:'projective-space'}),
+      make('matrix',{dataType:'real',entries:[[2,0,1],[1,2,0],[1,0,2]]}),
+      make('character',{ambientDimension:3,lattice,expression:'V(1,0,1)'}),
+      make('weyl',{ambientDimension:3,lie})
+    ];
+    window.layerScene=panels.open('slicing-scene',frame,'main',{newInstance:true,refs:{frame,nodes:layerKeys}});
+  });
+  await waitFor(()=>read(()=>layerScene.computation.status==='current'&&!!layerScene.propertyRenderer),10000,'3D layer controls');
+  const rows=await read(()=>{
+    const root=layerScene.propertyRenderer.editor.shadow,canvas=root.getElementById('slice-viewport');
+    return layerKeys.map(id=>{
+      const boxes=[...root.querySelectorAll('[data-scene-asset="'+id+'"]')];
+      const defaults=boxes.map(box=>[box.dataset.layerControl,box.checked]);
+      const toggle=boxes.find(box=>!box.checked)||boxes[1],before=canvas.toDataURL();
+      toggle.click();
+      const changed=canvas.toDataURL()!==before;
+      toggle.click();
+      return {defaults,changed};
+    });
+  });
+  for(const [i,kind] of ['Fan','Matrix','Formal character','Weyl chambers'].entries()) {
+    assert.deepEqual(rows[i].defaults,[['visibleProjection',i<2],['visibleSlice',i!==1]],kind);
+    assert(rows[i].changed,kind+' changes the canvas when a layer is toggled');
+  }
+}
+
+async function checkToric(client,read) {
+  await read(async()=>{
+    await MathWorkspaceLoader.ensure(['slice']);
+    const make=(kind,data,type)=>key(api.createObjectAsset(kind,{data,type}));
+    const fan=make('fan',{ambientDimension:2}), frame=make('frame',{ambientDimension:2});
+    window.toric={
+      fan,frame,space:make('fan',{ambientDimension:3}),depth:make('frame',{ambientDimension:3,position:[0,0,1]}),
+      lattice:make('lattice',{ambientDimension:2}),variety:make('variety',{fan,dimension:2},'toric'),
+      cone:make('cone',{ambientDimension:2,generators:[{coordinates:[1,0]},{coordinates:[0,1]}]})
+    };
+    window.scene=panels.open('slicing-scene',frame,'main',{newInstance:true,refs:{frame,nodes:[fan]}});
+    window.orbits=panels.open('fan-orbits',fan,'side');
+    api.selectCanvasTab(scene.id);
+    window.picture=()=>scene.propertyRenderer.editor.shadow;
+    window.canvas=()=>picture().getElementById('slice-viewport');
+    window.faces=()=>orbits.propertyRenderer.editor.inspectorShadow;
+    window.faceButtons=()=>[...faces().querySelectorAll('[data-toric-face-key]')].filter(b=>b.getClientRects().length);
+    window.note=()=>picture().getElementById('tropical-projection-note').textContent;
+    window.boxes=id=>[...picture().querySelectorAll('[data-scene-asset="'+id+'"]')];
+    window.setScene=(nodes,frame=toric.frame)=>{
+      Object.assign(scene.computation.refs,{frame,nodes});
+      panels.refresh();
+    };
+  });
+  const settle=()=>read(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  const ready=async count=>{
+    await waitFor(()=>read(n=>scene.computation.status==='current'&&orbits.propertyRenderer&&
+      faceButtons().length===n&&canvas().getBoundingClientRect().width>0,count),15000,'toric scene and '+count+' faces');
+    await settle();
+  };
+  const click=async(pos,touch=false)=>{
+    const {x,y}=pos;
+    if(touch) {
+      await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+      await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    } else {
+      await mouse(client,'mousePressed',x,y,1);
+      await mouse(client,'mouseReleased',x,y,0);
+    }
+    await settle();
+  };
+  const pick=async(x,y,touch)=>click(await read((x,y)=>{
+    const c=canvas(),r=c.getBoundingClientRect();
+    const scale=Math.min(c.width,c.height)/9.2*scene.propertyRenderer.editor.objectIO('view').viewport.zoom;
+    return {x:r.left+r.width*(0.5+x*scale/c.width),y:r.top+r.height*(0.5-y*scale/c.height)};
+  },x,y),touch);
+  const fromList=async name=>click(await read(async name=>{
+    const button=faceButtons().find(b=>b.firstChild.textContent===name);
+    button.scrollIntoView({block:'center'});
+    await new Promise(requestAnimationFrame);
+    const r=button.getBoundingClientRect();
+    return {x:r.left+r.width/2,y:r.top+r.height/2};
+  },name));
+  const expect=async(name,message)=>assert.deepEqual(await read(()=>[
+    faceButtons().filter(b=>b.classList.contains('active')&&b.getAttribute('aria-pressed')==='true').map(b=>b.firstChild.textContent),note()
+  ]),[name?[name]:[],message]);
+  await ready(7);
+  await read(()=>{
+    // Keep the native canvas drawing and record the actual paints in the latest frame.
+    const ctx=canvas().getContext('2d'), ink=ctx.ink=[];
+    for(const op of ['clearRect','stroke','fill']) {
+      const native=ctx[op];
+      ctx[op]=function(...args) {
+        if(op==='clearRect') ink.length=0;
+        else ink.push([op,op==='fill'?this.fillStyle:this.strokeStyle,this.globalAlpha]);
+        return native.apply(this,args);
+      };
+    }
+    window.rayLabels=id=>boxes(id)[0].closest('.workspace-scene-choice-row').querySelector('[data-layer-control="labels"]');
+  });
+  assert(await read(()=>rayLabels(toric.fan).checked),'a new fan has labels');
+  const dots=()=>read(()=>scene.propertyRenderer.editor.objectIO('geometry').picks
+    .filter(p=>p.vertexKey.startsWith('toric-generator:')).map(p=>p.ambient));
+  assert.deepEqual(await dots(),[[1,0],[0,1],[-1,-1]]);
+  await read(()=>{rayLabels(toric.fan).click();rayLabels(toric.fan).click();}); // Redraw with paint recording active.
+  const colors=()=>read(()=>[...new Set(canvas().getContext('2d').ink.filter(([op,,alpha])=>op==='fill'&&alpha<0.25).map(([,color])=>color))]);
+  const gold=()=>read(()=>canvas().getContext('2d').ink.filter(([,color])=>color==='#bd8518').map(([op])=>op));
+  await expect(null,'');
+  assert.deepEqual(await gold(),[]);
+  assert.equal((await colors()).length,3);
+  assert.deepEqual(await read(()=>[...picture().querySelectorAll('.slice-canvas-label')].map(e=>[e.dataset.mathPlain,e.dataset.mathTex])),
+    ['ρ₁','ρ₂','ρ₃'].map((label,i)=>[label,'\\(\\rho_{'+(i+1)+'}\\)']));
+  assert.doesNotMatch(await read(()=>faces().getElementById('toric-fan-cone-list').textContent),/rho_|\\_|\\sigma/);
+  assert.deepEqual(await read(()=>[...faces().querySelectorAll('#toric-fan-cone-list .slice-toric-face-group')].map(g=>g.querySelectorAll('button').length)),[3,3,1]);
+  const plane=async touch=>{
+    await pick(1.6,1.3,touch);
+    await expect('σ₃ = cone(ρ₁, ρ₂)','cone(ρ₁, ρ₂) gives a fixed point.');
+    assert((await gold()).includes('stroke'));
+    await pick(1,0,touch); // The frame tip lies on this ray.
+    await expect('ρ₁','ρ₁ gives an orbit of dimension 1.');
+    await pick(0,0,touch);
+    await expect('0 cone','The origin gives the open orbit.');
+    assert((await gold()).includes('fill'));
+    await pick(0,4.35,touch);
+    await expect(null,'');
+    assert.deepEqual(await gold(),[]);
+  };
+  await plane(false);
+  await client.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+  await plane(true);
+  await client.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  await fromList('ρ₂');
+  await expect('ρ₂','ρ₂ gives an orbit of dimension 1.');
+  assert((await gold()).includes('stroke'));
+  assert(await read(()=>{
+    const buttons=faceButtons(),active=buttons.find(b=>b.classList.contains('active'));
+    return getComputedStyle(active).backgroundColor!==getComputedStyle(buttons[0]).backgroundColor;
+  }),'the selected face is visibly distinct');
+  await read(()=>setScene([toric.variety]));
+  await settle();
+  assert(await read(()=>rayLabels(toric.variety).checked),'toric varieties start with labels');
+  assert((await gold()).includes('stroke'),'a variety highlights its fan selection');
+  await pick(-1.5,-1.5);
+  await expect('ρ₃','ρ₃ gives an orbit of dimension 1.');
+  await read(()=>{
+    setScene([toric.fan,toric.lattice]);
+    const bound=picture().querySelector('[aria-label="Point bound"]');
+    bound.value='3';bound.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await settle();
+  await pick(2,1);
+  await expect(null,'m = (2, 1): div(χᵐ) = 2D₁ + D₂ − 3D₃.');
+  await read(()=>{
+    setScene([toric.space],toric.depth);
+    window.orbits=panels.open('fan-orbits',toric.space,'side',{newInstance:true});
+  });
+  await ready(15);
+  assert.deepEqual(await read(()=>boxes(toric.space).map(b=>b.checked)),[true,true]);
+  assert.equal((await colors()).length,3);
+  await pick(1.5,1.2);
+  await expect('σ₄ = cone(ρ₁, ρ₂, ρ₃)','cone(ρ₁, ρ₂, ρ₃) gives a fixed point.');
+  await read(()=>boxes(toric.space)[0].click()); // Slice alone at z = 1.
+  await pick(1.7,0);
+  await expect('cone(ρ₁, ρ₃)','cone(ρ₁, ρ₃) gives an orbit of dimension 1.');
+  assert.deepEqual(await gold(),['stroke']);
+  await read(()=>boxes(toric.space).forEach(b=>b.click())); // Proj. alone.
+  await settle();
+  // ρ₃ points at the viewer, so it is a point, but it keeps its label.
+  assert.equal(await read(()=>picture().querySelectorAll('.slice-canvas-label').length),4);
+  await pick(0,2.4);
+  await expect('ρ₂','ρ₂ gives an orbit of dimension 2.');
+  await read(()=>{
+    setScene([toric.cone]);
+    window.orbits=panels.open('cone-faces',toric.cone,'side');
+  });
+  await ready(4);
+  await waitFor(()=>read(()=>scene.propertyRenderer.editor.readObjectResult().objects[0].slice?.kind==='polygon'),10000,'exact cone');
+  await expect(null,'');
+  assert.deepEqual(await gold(),[]);
+  assert.equal(await read(()=>faces().getElementById('toric-cone-face-info').childElementCount),0);
+  assert(await read(()=>rayLabels(toric.cone).checked),'a new cone has labels');
+  assert.deepEqual(await dots(),[[1,0],[0,1]]);
+  await pick(1.6,0);
+  await expect('u₁','u₁ gives an orbit of dimension 1.');
+  await read(()=>setScene([toric.cone,toric.fan]));
+  await settle();
+  await pick(1.2,1.2);
+  assert.equal(await read(()=>picture().querySelectorAll('#toric-cone-pick-menu:not([hidden]) button').length),2);
+  await pick(-1,1);
+  await read(()=>{
+    setScene([toric.fan]);
+    window.orbits=panels.open('fan-orbits',toric.fan,'side');
+    const modify=panels.open('fan-input',toric.fan,'side');
+    window.form=()=>modify.activeRenderer.editor.inspectorShadow;
+    window.preset=()=>form().getElementById('toric-fan-preset');
+  });
+  await ready(7);
+  assert(await read(()=>!form().getElementById('toric-fan-apply-preset')&&!form().querySelector('#toric-fan-build-panel .slice-toric-definition')));
+  await read(()=>rayLabels(toric.fan).click());
+  await click(await read(async()=>{
+    preset().scrollIntoView({block:'center'});
+    await new Promise(requestAnimationFrame);
+    const r=preset().getBoundingClientRect();
+    return {x:r.left+r.width/2,y:r.top+r.height/2};
+  }));
+  for(const [key,code,windowsVirtualKeyCode] of [['End','End',35],['Enter','Enter',13]]) {
+    for(const type of ['keyDown','keyUp']) await client.send('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode});
+  }
+  await waitFor(()=>read(()=>preset().value==='weighted-projective-space'&&faceButtons().some(b=>b.textContent.includes('singular'))),5000,'immediate preset change');
+  assert.deepEqual(await dots(),[[1,0],[0,1],[-1,-2]]);
+  assert.equal(await read(()=>rayLabels(toric.fan).checked),false,'a saved choice wins');
+  await pick(1,-1);
+  await expect('σ₂ = cone(ρ₁, ρ₃)','cone(ρ₁, ρ₃) gives a singular fixed point.');
+  assert(await read(()=>panels.open('cone-input',toric.cone,'side').activeRenderer.editor.inspectorShadow
+    .getElementById('toric-cone-apply-preset').checkVisibility()),'a cone still requires apply');
+}
+
 async function run(){
   const server=await startServer();let session;
   try{
@@ -224,10 +445,21 @@ async function run(){
     await client.send('Network.enable');
     await client.send('Network.setBlockedURLs',{urls:['https://*']});
     client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
-    await checkLateMathJax(client,read,url);
-    await installNumberFieldProxy(client);
+    if(!process.argv.includes('--toric')) {
+      await checkLateMathJax(client,read,url);
+      await installNumberFieldProxy(client);
+    }
     await client.send('Page.navigate',{url});
     await waitFor(()=>read(()=>!location.search&&!!window.MathWorkspaceObjectPanels),20000);
+    if(process.argv.includes('--toric')||process.argv.includes('--layers')) {
+      await read(()=>{window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;});
+      if(process.argv.includes('--toric')) {
+        await checkToric(client,read);assert.deepEqual(errors,[]);
+        return console.log('math_workspace_slicing_ui_test: toric clicks, touch, orbits, highlights and divisors passed');
+      }
+      await checkSliceLayers(read);assert.deepEqual(errors,[]);
+      return console.log('math_workspace_slicing_ui_test: layers passed');
+    }
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;
       window.assets={};window.add=(kind,data,type)=>assets[kind]=api.createObjectAsset(kind,{data,type});
@@ -283,6 +515,9 @@ async function run(){
       if(pending.length) throw Error(pending.join(', '));
       return true;
     },15000,'slicing inputs and properties');
+    assert.deepEqual(await read(()=>['vector','matrix'].map(kind=>[...scene.propertyRenderer.editor.shadow
+      .querySelectorAll('[data-scene-asset="'+key(assets[kind])+'"]')].map(box=>box.dataset.layerControl))),
+      [['visibleProjection'],['visibleProjection']],'4D vectors and matrices only offer projection');
     assert.deepEqual(errors,[]);assert.deepEqual(await read(()=>inputs.filter(p=>p.inputIssues?.length).map(p=>[p.definition.id,p.message.textContent])),[]);
     assert.deepEqual(await read(()=>inputs.filter(p=>p.definition.slicing&&getComputedStyle(p.activeRenderer.host).display!=='none').map(p=>p.definition.id)),[],'slicing inputs must not contain visible projection canvases');
     assert.deepEqual(await read(()=>properties.filter(p=>p.computation.status==='missing').map(p=>p.message.textContent)),[]);
@@ -854,6 +1089,7 @@ async function run(){
     assert.equal(await read(()=>getComputedStyle(fi.activeRenderer.host).display),'none','moving an input to the main area must not add a projection canvas');
     const frameShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-frame-input.png'),Buffer.from(frameShot.data,'base64'));
     await checkNumberFieldLattices(client,read);
+    await checkSliceLayers(read);
     assert.deepEqual(errors,[]);
     console.log('math_workspace_slicing_ui_test: aligned forms, derived dimensions, frame, references, independent views, drafts and atomic imports passed');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}

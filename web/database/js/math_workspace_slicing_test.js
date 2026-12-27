@@ -141,16 +141,47 @@ assert.equal(slicing.normalize('frame','frame',{ambientDimension:9,position:Arra
 assert(slicing.issues(asset('frame','large',{ambientDimension:9}),[asset('frame','large',{ambientDimension:9})]).some(s=>s.includes('2–8')));
 console.log('math_workspace_slicing_test: complete frames, strict and derived dimensions, and linked legacy graph migration passed');
 
+const toric=require('./math_workspace/sources/js/toric_cone_math.js');
+{
+  const check=(cones,vectors)=>{
+    const a=toric.analyzeFan({ambientDimension:vectors[0].length,cones});
+    assert(a.valid,a.issues.join(' '));
+    assert.deepEqual(a.rays.map(r=>[r.primitive.map(Number),r.label,r.divisorLabel]),
+      vectors.map((v,i)=>[v,'ρ'+'₁₂₃₄'[i],'D'+'₁₂₃₄'[i]]));
+    for(const face of a.faces) {
+      assert.deepEqual(face.rayLabels,face.rayIndices.map(i=>a.rays[i].label));
+      assert.deepEqual(face.rayKeys,face.rayIndices.map(i=>a.rays[i].key));
+    }
+    return a;
+  };
+  const plane=check(toric.presetFan('projective-space',2),[[1,0],[0,1],[-1,-1]]);
+  assert.deepEqual(plane.faces.find(face=>face.label==='σ₁').rayLabels,['ρ₂','ρ₃']);
+  check(toric.presetFan('projective-space',3),[[1,0,0],[0,1,0],[0,0,1],[-1,-1,-1]]);
+  const weighted=check(toric.presetFan('weighted-projective-space',2),[[1,0],[0,1],[-1,-2]]);
+  assert.deepEqual(weighted.faces.filter(f=>!f.smooth).map(f=>f.label),['σ₂']);
+  const chart=(...vectors)=>({generators:vectors.map((coordinates,i)=>({label:'u_'+(i+1),coordinates}))});
+  check([chart([0,2],[-1,-1]),chart([2,1],[0,3])],[[2,1],[0,1],[-1,-1]]);
+  const bad=toric.analyzeFan({ambientDimension:2,cones:[
+    {...chart([1,0],[0,1]),sourceId:'a',label:'σ'}, {...chart([1,0],[1,1]),sourceId:'b',label:'σ₃'}
+  ]});
+  assert.match(bad.issues[0],/^σ and σ₃ do not meet in a common face/);
+  console.log('math_workspace_slicing_test: P², P³, weighted P² and linked cone ray/divisor numbering passed');
+}
+
 // Load the workspace engine up to its DOM bootstrap, as in the character tests.
 {
   const source=require('node:fs').readFileSync(__dirname+'/math_workspace/sources/js/higher_dimensional_slice_explorer.js','utf8');
+  let selection=null;
   const engine=require('node:vm').runInNewContext(source.slice(0,source.indexOf('  window.SiteImportExportPageAdapter ='))+`
     let queries=0;
     const calculate=characterMath;
     characterMath=args=>{ queries+=args.weights.length; return calculate(args); };
-    return {state,exactSliceData,drawableData,supportsExact2DSliceType,isProjectionlessSourceType,
+    return {state,exactSliceData,drawableData,supportsExact2DSliceType,normalizeLayerVisibility,
+      toricAnalysis,pickToricFace,selectedToricSlice,toricInteractionHint,drawToricConeProjection,drawExactSliceObject,toricConeCandidatesAt,
       makeToricFanData,polygonArea,frameRadius,fundamentalWeightMatrixRows,characterLayer,queries:()=>queries};
-  })();`,{performance,window:{ToricConeMath:require('./math_workspace/sources/js/toric_cone_math.js')},
+  })();`,{performance,window:{ToricConeMath:toric},options:{
+    toricFace:key=>selection?.key===key?selection.face:null,pickToricFace:(key,face)=>selection={key,face}
+  },
     document:{getElementById:()=>({hasAttribute:()=>true})}});
   const {state,exactSliceData,drawableData,characterLayer}=engine;
   const dimension=n=>Object.assign(state,{ambientDim:n,sliceDim:2,p:Array(n).fill(0),frame:slicing.identity(n),objects:[]});
@@ -169,13 +200,25 @@ console.log('math_workspace_slicing_test: complete frames, strict and derived di
   dimension(4);
   for(const objectType of ['vector','matrix']) {
     assert(!engine.supportsExact2DSliceType(objectType));
-    assert.equal(exactSliceData({data:{objectType},visibleSlice:true}).kind,'empty');
+    const saved={data:{objectType},visibleSlice:true};
+    assert.equal(exactSliceData(saved).kind,'empty');
+    assert.equal(engine.normalizeLayerVisibility(saved).visibleSlice,false);
   }
-  for(const n of [2,3,2]) {
-    dimension(n);
-    for(const type of ['character','weyl-chambers']) assert.equal(engine.isProjectionlessSourceType(type),n===2);
+  const visibility=o=>{engine.normalizeLayerVisibility(o);return [o.visibleProjection,o.visibleSlice];};
+  for(const objectType of ['character','weyl-chambers']) {
+    dimension(3);
+    const o={data:{objectType}};
+    assert.deepEqual(visibility(o),[false,true]);
+    o.visibleProjection=true;
+    o.visibleSlice=false;
+    dimension(2);
+    assert.deepEqual(visibility(o),[false,true]);
+    dimension(3);
+    assert.deepEqual(visibility(o),[false,true]);
   }
-  dimension(3);
+  for(const objectType of ['vector','matrix']) assert.deepEqual(visibility({data:{objectType}}),[true,false]);
+  assert.deepEqual(visibility({data:{objectType:'toric-fan'}}),[true,true]);
+  assert.deepEqual(visibility({data:{objectType:'toric-fan'},visibleSlice:false}),[true,false]);
   const rays=(dynkinType,wallsThrough='0')=>drawableData({data:{objectType:'weyl-chambers',dynkinType},style:{wallsThrough}});
   for(const [family,count] of [['A',14],['B',26]]) {
     const {segments,points,rays:arrows}=rays(family);
@@ -190,13 +233,74 @@ console.log('math_workspace_slicing_test: complete frames, strict and derived di
 
   dimension(3);
   const fan={id:'fan',data:engine.makeToricFanData(3,'projective-space')};
+  const fills=new Map();
   for(const depth of [0,1,-1]) {
     state.p[2]=depth;
-    const area=exactSliceData(fan).parts.filter(p=>p.kind==='polygon')
+    const {parts}=exactSliceData(fan);
+    for(const part of parts) {
+      if(fills.has(part.analysis)) assert.equal(part.fill,fills.get(part.analysis));
+      fills.set(part.analysis,part.fill);
+    }
+    const area=parts.filter(p=>p.kind==='polygon')
       .reduce((sum,p)=>sum+Math.abs(engine.polygonArea(p.vertices.map(v=>v.y))),0);
     assert.equal(area,(2*engine.frameRadius())**2);
   }
-  assert.equal(exactSliceData({id:'invalid',data:{objectType:'toric-fan',cones:[]}}).kind,'empty');
+  assert.equal(new Set(fills.values()).size,4);
+  state.p[2]=1;
+  const faces=engine.toricAnalysis(fan).faces;
+  assert.equal(engine.selectedToricSlice(fan),null);
+  engine.pickToricFace(fan,faces.find(face=>face.key==='0'));
+  state.p[2]=0;
+  assert.equal(engine.selectedToricSlice(fan).kind,'point');
+  state.p[2]=1;
+  for(const [key,kind] of [['0','empty'],['0,0,1','point'],['0,0,1|1,0,0','segment'],['0,0,1|0,1,0|1,0,0','polygon']]) {
+    engine.pickToricFace(fan,faces.find(face=>face.key===key));
+    const cut=engine.selectedToricSlice(fan);
+    assert(!cut.uncomputed,cut.issue);
+    assert.equal(cut.kind,kind);
+  }
+  dimension(2);
+  const plane={id:'plane',data:engine.makeToricFanData(2),visibleSlice:true};
+  const weighted={id:'weighted',data:engine.makeToricFanData(2,'weighted-projective-space'),visibleSlice:true};
+  state.objects=[weighted];
+  engine.pickToricFace(weighted,engine.toricAnalysis(weighted).faces.find(f=>!f.smooth));
+  assert.equal(engine.toricInteractionHint(),'cone(ρ₁, ρ₃) gives a singular fixed point.');
+  const dots=[], noop=()=>{}, ctx={save:noop,restore:noop,beginPath:noop,rect:noop,clip:noop,stroke:noop,
+    moveTo:noop,lineTo:noop,closePath:noop,fill:noop,arc:(x,y)=>dots.push([x,y])};
+  const view={ratio:1,scale:40,centerX:200,centerY:200};
+  const draw=object=>{
+    dots.length=state.pickCandidates.length=state.toricConePickCandidates.length=0;
+    engine.drawToricConeProjection(ctx,view,object,{lineWidth:1,pointSize:4});
+    return dots;
+  };
+  const hit=(x,y)=>engine.toricConeCandidatesAt(200+40*x,200-40*y)[0]?.face;
+  assert.deepEqual(draw(plane),[[240,200],[200,160],[160,240],[200,200]]);
+  engine.drawExactSliceObject(ctx,view,plane);
+  assert.deepEqual([[1.4,1.3],[-1.6,1],[1,-1.7],[1.7,0],[0,1.7],[-1.5,-1.5],[0,0]].map(([x,y])=>hit(x,y).rayLabels.join()),
+    ['ρ₁,ρ₂','ρ₂,ρ₃','ρ₁,ρ₃','ρ₁','ρ₂','ρ₃','']);
+  assert.deepEqual(draw(weighted),[[240,200],[200,160],[160,280],[200,200]]);
+  engine.drawExactSliceObject(ctx,view,weighted);
+  assert.equal(hit(1,-1.7).smooth,false);
+  assert.equal(hit(1.4,1.3).smooth,true);
+  assert.equal(hit(-1.6,1).smooth,true);
+  const cone={id:'single',data:{objectType:'toric-cone',generators:[{id:'a',coordinates:['2','2']},{id:'b',coordinates:['1','9']}]}};
+  assert.deepEqual(draw(cone),[[240,160],[200,200]],'a nonprimitive generator is reduced and an out-of-view dot is omitted');
+  dimension(3);
+  const singular={id:'singular',visibleSlice:true,data:{objectType:'toric-cone',generators:[
+    {id:'a',coordinates:['1','0','0']},{id:'b',coordinates:['-1','-2','0']}
+  ]}};
+  state.objects=[singular];
+  engine.pickToricFace(singular,engine.toricAnalysis(singular).faces.find(f=>!f.smooth));
+  assert.match(engine.toricInteractionHint(),/gives a singular orbit of dimension 1\.$/);
+  dimension(2);
+  state.objects=[plane];
+  state.selectedVertex=state.pickCandidates[0]={objectId:'lattice',vertexKey:'m',latticePoint:true,ambient:[2,1]};
+  assert.equal(engine.toricInteractionHint(),'m = (2, 1): div(χᵐ) = 2D₁ + D₂ − 3D₃.');
+  state.selectedVertex=selection=null;
+  state.pickCandidates=[];
+  dimension(3);
+  const line={generators:[{coordinates:['1','0','0']},{coordinates:['-1','0','0']}]};
+  assert.equal(exactSliceData({id:'invalid',data:{objectType:'toric-fan',cones:[line]}}).kind,'empty');
 
   dimension(3);
   const lattice={id:'w',data:{dynkinType:'A',dynkinRank:3,basisRows:engine.fundamentalWeightMatrixRows('A')}};
@@ -208,7 +312,9 @@ console.log('math_workspace_slicing_test: complete frames, strict and derived di
   const layer=characterLayer(chi);
   assert.deepEqual(Array.from(layer.projection,p=>p.value).sort(),[1,1,2,2,2,2,5]);
   assert.equal(layer.projection.reduce((s,p)=>s+p.value,0),15);
-  assert.equal(layer.entries.length,0,'projection alone has no editable weights');
+  assert.equal(layer.entries.length,0);
+  assert.equal(layer.projection.find(p=>p.value===5).weight,null,'coinciding weights cannot be clicked');
+  assert(layer.projection.filter(p=>p.value===1).every(p=>p.weight),'a single weight can be clicked');
   const before=engine.queries();
   state.frame=slicing.identity(3);
   chi.visibleSlice=true;
@@ -221,8 +327,15 @@ console.log('math_workspace_slicing_test: complete frames, strict and derived di
   chi.data.terms=[term];
   state.viewport.boxRadius=1;
   assert.equal(characterLayer(chi).projectionHint,'Only weights within the Range are added.');
+  chi.data.terms=[{...term,weight:[1,0,0],dimension:4},{...term,weight:[0,0,1],dimension:4,coefficient:-1}];
+  assert.equal(characterLayer(chi).projectionHint,undefined);
+  state.viewport.boxRadius=0.8;
+  assert.equal(characterLayer(chi).projectionHint,'Only weights within the Range are added.','clipped signed weights can have zero total');
   state.viewport.boxRadius=10;
+  chi.data.terms=[term];
   chi.data.latticeBoundRadius=7;
+  assert.equal(characterLayer(chi).projection.reduce((s,p)=>s+p.value,0),15,'the bound of all lattice points does not limit a V');
+  chi.data.terms=[{...term,module:'M'}];
   assert.equal(characterLayer(chi).projection.length,0);
   assert.match(chi.layer.note,/Too many weights/);
   console.log('math_workspace_slicing_test: arrow intersections, chamber rays, fan area and character projections passed');

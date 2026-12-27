@@ -41,8 +41,8 @@ function __bindSceneGestures(canvas) {
   function editWeight(event,subtract=false) {
     const {x,y}=canvasPointFromEvent(event);
     let hit, distance=13*(window.devicePixelRatio||1);
-    for(const o of __sceneObjects()) if(o.visibleSlice) for(const entry of o.layer?.entries||[]) {
-      if(!entry.value&&(!o.layer.lattice.visibleProjection||o.layer.lattice.data.showLatticePoints===false)) continue;
+    for(const o of __sceneObjects()) if(o.layer&&(o.visibleSlice||o.visibleProjection)) for(const entry of [...o.layer.entries,...o.layer.projection]) {
+      if(!entry.weight||!entry.value&&(!o.layer.lattice.visibleProjection||o.layer.lattice.data.showLatticePoints===false)) continue;
       const d=Math.hypot(entry.x-x,entry.y-y);
       if(d>distance||d===distance&&!hit) continue;
       const input=options.characterInput(o.id);
@@ -51,7 +51,7 @@ function __bindSceneGestures(canvas) {
     canvas.focus({preventScroll:true});
     if(!hit) return false;
     const {o,entry,input}=hit, {dynkinType,dynkinRank}=o.layer.lattice.data;
-    if(o.style.count&&o.data.tree) { o.style.asked=entry.weight; draw(); return true; }
+    if(o.visibleSlice&&o.style.count&&o.data.tree) { o.style.asked=entry.weight; draw(); return true; }
     let weight=entry.weight;
     const pick=module=>weight=module==='V'
       ?dominantDynkinRepresentative(dynkinCartanMatrix(dynkinType,dynkinRank),entry.weight):entry.weight;
@@ -62,6 +62,7 @@ function __bindSceneGestures(canvas) {
     draw(); return true;
   }
   canvas.tabIndex=-1;
+  canvas.style.outline='none'; // Only a click focuses the canvas; Tab never reaches it.
   canvas.addEventListener('keydown',e=>{
     options.onCharacterUndo(e,__sceneObjects().map(o=>o.id));
     if(e.defaultPrevented&&e.key==='z') { state.characterNote=null; draw(); }
@@ -285,7 +286,7 @@ function __sliceNative(asset,all) {
   } else if(asset.kind==='variety'&&asset.type==='toric') {
     const parent=get(d.fan||d.cone); if(!parent) throw new Error('Choose the toric construction source.');
     data=__copySlice(__sliceNative(parent,all).data);
-    if(parent.kind==='cone') { data={...makeToricFanData(n),constructionMode:'cone-list',characterLatticeSourceId:parent.data.characterLattice||'',coneSourceIds:[__key(parent)],cones:[{id:__key(parent),label:parent.name,sourceId:__key(parent),generators:__copySlice(parent.data.generators)}]}; }
+    if(parent.kind==='cone') { data={...makeToricFanData(n),constructionMode:'cone-list',characterLatticeSourceId:parent.data.characterLattice||'',coneSourceIds:[__key(parent)],cones:[{id:__key(parent),label:parent.plainName||parent.name,sourceId:__key(parent),generators:__copySlice(parent.data.generators)}]}; }
   } else if(asset.kind==='matrix') {
     const value=model.materialize(asset,all); data=makeMatrixData(n); data.matrixRows=model.rows(value.data.entries,n,'Matrix');
   } else if(asset.kind==='lie') data=makeDynkinTypeData(d.rank,d.family.charAt(0));
@@ -316,7 +317,7 @@ function __sliceNative(asset,all) {
     if(asset.kind==='voronoi') {data.latticeSourceId=d.lattice;data.latticePoint=get(d.point).data.position.slice();}
     if(asset.kind==='fan') {
       data.coneSourceIds=d.cones||[]; data.characterLatticeSourceId=d.characterLattice;
-      data.cones=d.constructionMode==='preset'?toricFanPresetCones(d.preset,n).map(c=>cloneToricFanCone(c,n)):(d.cones||[]).map(key=>{const cone=get(key);if(!cone) throw new Error('Missing cone.');return {id:key,label:cone.name,sourceId:key,generators:__copySlice(cone.data.generators)};});
+      data.cones=d.constructionMode==='preset'?toricFanPresetCones(d.preset,n).map(c=>cloneToricFanCone(c,n)):(d.cones||[]).map(key=>{const cone=get(key);if(!cone) throw new Error('Missing cone.');return {id:key,label:cone.plainName||cone.name,sourceId:key,generators:__copySlice(cone.data.generators)};});
     }
   }
   const type=data.objectType,defaults=OBJECT_TYPES.find(t=>t.key===type)||OBJECT_TYPES[3];
@@ -328,7 +329,8 @@ function __sliceNative(asset,all) {
   Object.assign(data,__sliceInputModes.get(key)||{});
   // Enumeration extent and label rendering belong to this view.
   if(layer.data) Object.assign(data,layer.data);
-  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection??!isProjectionlessSourceType(type,2),visibleSlice:layer.visibleSlice??EXACT_SLICE_TYPES.has(type),labels:layer.labels??hasDynkinBasis(data),style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
+  const labels=layer.labels??(type==='toric-cone'||type==='toric-fan'||hasDynkinBasis(data));
+  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection,visibleSlice:layer.visibleSlice,labels,style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
 }
 function __rememberSliceViews() {
   for(const object of state.objects) {
@@ -413,7 +415,7 @@ function __sceneChoices(groups) {
     group.append(heading);ui.rows.append(group);
     for(const row of list) {
       const line=node('div','','workspace-scene-choice-row'),settings=node('div','','workspace-scene-control-group');
-      const type=row.kind==='polytope'?row.type:__sliceModel().nativeTypes[row.kind];
+      const type=row.kind==='polytope'?row.type:row.kind==='variety'?'toric-fan':__sliceModel().nativeTypes[row.kind];
       const projection=!isProjectionlessSourceType(type),slice=supportsExact2DSliceType(type);
       const current=()=>state.objects.find(o=>!o.__dependency&&o.id===row.key);
       const attach=variant=>{const id=options.onSceneAttach(row,variant);return state.objects.find(o=>o.id===id);};
@@ -427,8 +429,9 @@ function __sceneChoices(groups) {
         check.onchange=()=>{
           const on=check.checked, previous=current(), o=previous||attach();
           if(!o)return;
-          if(!previous||!multi) {o.visibleProjection=!multi&&on&&projection;o.visibleSlice=!multi&&on&&EXACT_SLICE_TYPES.has(type);}
+          if(!previous||!multi) o.visibleProjection=o.visibleSlice=false;
           if(multi)o[key]=on;
+          else if(on) normalizeLayerVisibility(o,{});
           renderAll();
         };
       }
@@ -444,6 +447,7 @@ function __sceneChoices(groups) {
           bound=o.data;settings.replaceChildren();updates=[];
           for(const [key,text,model,values] of __rowSettings(o,row)) {
             const label=node('label');settings.append(label);
+            if(key==='count'||key==='weylLabelMode') updates.push(()=>label.hidden=!o.visibleSlice);
             if(Array.isArray(values)) {
               const select=node('select');select.ariaLabel=row.name+': '+text;
               for(const [value,name] of values) select.append(new Option(name,value));
@@ -464,7 +468,7 @@ function __sceneChoices(groups) {
               });updates.push(()=>{
                 update(model[key]);
                 // With KL labels a click chooses x, and every chamber shows its polynomial.
-                label.hidden=key==='weylLabelDensity'&&isWeylKlLabelMode(model.weylLabelMode);
+                label.hidden=key==='weylLabelDensity'&&(!o.visibleSlice||isWeylKlLabelMode(model.weylLabelMode));
               });
             } else {
               const input=node('input');input.ariaLabel=key==='pointSize'?'Point size':row.name+': '+text;
@@ -492,15 +496,6 @@ renderAll = function() {
   if(__sliceRendering) return;
   __sliceRendering=true;
   try {
-    // A saved layer can outlive a change of dimension.
-    for(const o of state.objects) {
-      const type=objectTypeKey(o);
-      if(o.visibleProjection&&isProjectionlessSourceType(type)) {
-        o.visibleProjection=false;
-        o.visibleSlice=EXACT_SLICE_TYPES.has(type);
-      }
-      if(!supportsExact2DSliceType(type)) o.visibleSlice=false;
-    }
     __originalSliceRender(); __slicePinTabs();
     const visible=__sceneObjects();
     if(__sliceSceneUI) {
@@ -585,7 +580,7 @@ function __sliceApply(snapshot,ref,binding={}) {
         if(!object) return [];
         if(a.kind==='character') object.weightCache=old.get(object.id)?.weightCache;
         object.__dependency=!selected.has(object.id); if(object.__dependency){object.visibleProjection=false;object.visibleSlice=false;}
-        return [object];
+        return [normalizeLayerVisibility(object)];
       });
       // Reusing the same W does not make its old chamber a word in the new group.
       for(const id of new Set([state.weylKlTargetChamber?.objectId,state.activeWeylChamber?.objectId])) {
@@ -610,7 +605,7 @@ function __sliceApply(snapshot,ref,binding={}) {
     if(!unchangedTarget&&nativeTarget&&target?.kind!=='frame') syncObjectPanel();
     if(__panelConfig.operation==='slicing-display') {syncObjectSelect();syncObjectPanel();}
     if(frame&&JSON.stringify(frame.data)!==__sliceFrameSignature) {__syncBoundFrameFields(current?.data);__sliceFrameSignature=JSON.stringify(frame.data);}
-    if(!sameTarget) { clearVectorTargetSession();clearWeylInteraction();state.selectedVertex=null;state.activeToricFace=null; }
+    if(!sameTarget) { clearVectorTargetSession();clearWeylInteraction();state.selectedVertex=null; }
     renderAll(); return true;
   } finally {__sliceApplying=false;}
 }
@@ -618,7 +613,7 @@ function __sliceResult() {
   const refs=__sliceBinding.references||{},op=__panelConfig.operation;
   const result={hasResult:true,text:__panelCard?.querySelector('.card-body')?.innerText||'',frame:__sliceFrame?__sliceFrameData():null};
   if(['slicing-scene','geometry-view'].includes(op)) __withOrthonormalFrame(()=>{result.sliceBasis=frameRows(state.frame.slice(0,2));result.coordinates='orthonormal slice coordinates';result.objects=__sceneObjects().map(o=>({asset:o.id,slice:o.visibleSlice?exactSliceData(o):null}));});
-  if(['cone-faces','cone-variety','fan-orbits','fan-divisors'].includes(op)) {const o=activeObject();if(o){const a=objectTypeKey(o)==='toric-fan'?toricFanAnalysis(o):toricConeAnalysis(o);result.hasResult=a?.status!=='pending';result.analysis=__copySlice(a);}}
+  if(['cone-faces','cone-variety','fan-orbits','fan-divisors'].includes(op)) {const o=activeObject();if(o){const a=toricAnalysis(o);result.hasResult=a?.status!=='pending';result.analysis=__copySlice(a);}}
   if(op==='lattice-character') result.point=refs.point;
   return result;
 }
@@ -635,7 +630,9 @@ function __sliceView(value) {
         // Older views kept their own notation; it belongs to the polynomial.
         if(layer.data) delete layer.data.tropicalNotationMode;
         __sliceLayers.set(key,layer); const o=state.objects.find(o=>o.id===key); if(!o) continue;
-        Object.assign(o.style,layer.style);o.labels=!!layer.labels;if(!o.__dependency) Object.assign(o,{visibleProjection:!!layer.visibleProjection,visibleSlice:!!layer.visibleSlice});Object.assign(o.data,layer.data||{});
+        Object.assign(o.style,layer.style);o.labels=layer.labels??o.labels;
+        if(!o.__dependency) normalizeLayerVisibility(o,layer);
+        Object.assign(o.data,layer.data||{});
       }
       renderAll();
     } finally {__sliceApplying=false;}
@@ -777,6 +774,21 @@ __editor.setAssetAdapter({
   capture:()=>{__rememberSliceViews();return {viewport:{...state.viewport},layers:[...__sliceLayers.entries()]};},
   result:__sliceResult,
   io(action,value) {
+    if(action==='toric-pick') return state.toricPick;
+    if(action==='toric-face') {
+      if(__sliceSceneUI) {
+        const object=__sceneObjects().find(o=>options.toricFace(o.id));
+        // A new pick has its own identity even when the same face is clicked twice.
+        state.toricPick=object&&{objectId:object.id,face:selectedToricFace(object,toricAnalysis(object))};
+        if(object) state.selectedVertex=null;
+        hideToricConePickMenu();
+        draw();
+      } else if(['cone-faces','fan-orbits'].includes(__panelConfig.operation)) {
+        const object=activeObject(), analysis=toricAnalysis(object);
+        if(analysis?.valid) syncToricFaceSelection(object,analysis);
+      }
+      return;
+    }
     if(action==='choices') return __sceneChoices(value);
     if(action==='view') return __sliceView(value);
     if(action==='number-field-lattice') return __loadNumberFieldLattice(value);

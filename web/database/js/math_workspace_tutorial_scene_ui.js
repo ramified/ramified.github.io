@@ -113,7 +113,13 @@ async function sceneBrowser(kind, review, test) {
     }
     async function point(selector, fraction = 0.5, vertical = 0.5, scroll = false) {
       if (scroll) {
-        await read(selector => sceneProbe.find(selector)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), selector);
+        await read((selector, guide) => {
+          const node = sceneProbe.find(selector), bar = document.querySelector(guide)?.getBoundingClientRect();
+          node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          const r = node?.getBoundingClientRect();
+          // A person scrolls on when the guide hides the control.
+          if (r && bar && r.top < bar.bottom && r.bottom > bar.top) node.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }, selector, guide);
         await delay(200);
       }
       return waitFor(() => read((selector, fraction, vertical) => {

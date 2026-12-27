@@ -10548,13 +10548,12 @@
     }
     clearLongPressTimer();
     const overCanvas = isOverCanvas(event.clientX, event.clientY);
-    const hit = overCanvas ? hitTest(event.clientX, event.clientY) : -1;
-    if (state.drag && state.drag.type === 'canvas' && state.drag.active) {
-      if (!overCanvas) {
-        deleteTile(state.drag.sourceIndex);
-      } else if (hit >= 0) {
-        moveTile(state.drag.sourceIndex, hit);
-      }
+    const dragging = state.drag?.type === 'canvas' && state.drag.active;
+    // Full cells meet at the nearest-cell boundary. Include the shared edge despite rounding.
+    const hit = overCanvas ? hitTest(event.clientX, event.clientY, dragging ? { radiusScale: 1 + 1e-9 } : undefined) : -1;
+    if (dragging) {
+      if (hit < 0) deleteTile(state.drag.sourceIndex);
+      else moveTile(state.drag.sourceIndex, hit);
       clearEditorDrag();
       clearPointerState(event);
       return;

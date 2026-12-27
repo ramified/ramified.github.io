@@ -467,10 +467,19 @@
   function mount(api) {
     const registry=panelRegistry.create(key=>!!get(key));
     const panels = new Map(), computations = new Map(), ioRenderers = new Map(), legacyViews=new Map(), dynkinFocus=new Map(),dynkinSelectionModes=new Map();
-    let nextId = 0, snapshot = api.snapshot();
+    let nextId = 0, snapshot = api.snapshot(), toricFace = null;
+    const get = key => snapshot.assets.find(asset => keyOf(asset) === key);
+    const toricKey = key => get(key)?.data.fan || key;
+    function pickToricFace(key, face) {
+      if (!key && !toricFace) return;
+      toricFace = key ? {key:toricKey(key), face} : null;
+      for (const panel of panels.values()) {
+        const renderer = panel.propertyRenderer;
+        if (renderer?.engine === 'slice' && (!panel.closed || !panel.definition.slicingScene)) renderer.editor.objectIO('toric-face');
+      }
+    }
     const numberFieldLookups = new Map(), sUnitSearches = new Map();
     let loadingPlaceEmbeddings=false;
-    const get = key => snapshot.assets.find(asset => keyOf(asset) === key);
     const element = (tag, className, text) => Object.assign(document.createElement(tag), { className: className || '', ...(text == null ? {} : { textContent: text }) });
     const button = (text, action, label = text) => { const node = element('button', 'btn btn-ghost', text); node.type = 'button'; node.setAttribute('aria-label', label); node.addEventListener('click', event => { event.stopPropagation(); try { action(); } catch (error) { api.status(error.message, 'error'); } }); return node; };
     const sync = (node, value) => window.CalculatorInputSettings.syncEditableValue(node, value);
@@ -543,6 +552,7 @@
         },
         onRemoveDiagramAssets:keys=>{panel.computation.refs.nodes=panel.computation.refs.nodes.filter(key=>!keys.includes(key));refreshPanel(panel);},
         onSceneAttach:(row,variant)=>attachSceneRow(panel,row,variant),
+        toricFace:key=>toricFace && toricKey(key)===toricFace.key ? toricFace.face : null, pickToricFace,
         characterInput:key=>[...panels.values()].find(p=>p.insert&&!p.closed&&p.assetKey===key), pickWeight, onCharacterUndo:undoCharacter,
         onOverviewAction: action => overviewAction(panel,action),
         onRemoveOverviewAsset: key => removeOverviewAsset(panel,key),
@@ -2412,6 +2422,7 @@
         for (const renderer of new Set([...panel.renderers.values(), panel.propertyRenderer].filter(Boolean))) renderer.editor.dispose();
         panel.node.remove();
       }
+      toricFace = null;
       panels.clear(); computations.clear(); legacyViews.clear(); dynkinFocus.clear();dynkinSelectionModes.clear(); registry.clear(); nextId = 0;
     }
     function restorePanels(saved) {

@@ -241,7 +241,7 @@ console.log('PASS recorded arrow tips, vector signs, box layout, zero and overfl
 function gestures() {
   const scene=fs.readFileSync(__dirname+'/math_workspace/build/editors/slicing_panels.mjs','utf8');
   const object={id:'X',style:{},data:{tree:parse(square)},visibleSlice:true,layer:{lattice:{data:{}},
-    entries:[{weight:[-1,0],x:20,y:10,value:2},{weight:[-2,2],x:50,y:10,value:1}]}};
+    entries:[{weight:[-1,0],x:20,y:10,value:2},{weight:[-2,2],x:50,y:10,value:1}],projection:[{weight:[1,1],x:80,y:10,value:1},{weight:null,x:110,y:10,value:3}]}};
   const targets={};
   let edits=0, focus=0;
   const canvas={addEventListener:(name,fn)=>targets[name]=fn,style:{},focus(){focus++;},
@@ -249,7 +249,7 @@ function gestures() {
   const bind=extract(scene,'function __bindSceneGestures(','const __originalScenePointerMove=',{
     window:{addEventListener(){}},document:{addEventListener(){}},state:{},__sceneObjects:()=>[object],
     __sceneCanRotate:()=>false,canvasPointFromEvent:e=>({x:e.clientX,y:e.clientY}),
-    draw(){},handleCanvasPointerMove(){},options:{characterInput:()=>null,pickWeight(){edits++;}}
+    draw(){},handleCanvasPointerMove(){},handleCanvasClick(){},options:{characterInput:()=>null,pickWeight(){edits++;}}
   });
   bind(canvas);
   const send=(type,x=20,pointerType='touch')=>targets['pointer'+type]({pointerId:1,button:0,pointerType,
@@ -277,6 +277,8 @@ function gestures() {
     object.data.tree=null;
     click(20);
     assert.equal(edits,2,'a single V is still editable');
+    for(const x of [80,110]) click(x);
+    assert.equal(edits,3,'a projected number is editable when one weight lies there');
   }
 }
 gestures();

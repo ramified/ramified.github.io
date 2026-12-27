@@ -617,8 +617,9 @@ Promise.resolve().then(() => {
   const characters = ['irreducible', 'mirrors', 'verma', 'tensor-products', 'plethysm'];
   const chambers = ['weyl-chambers', 'kl-polynomials'];
   const knots = ['knots', 'knot-stroke', 'knot-tiles', 'knot-preset', 'knot-pd'];
-  assert(['young-lr', 'hodge-ci', 'cube', 'tropical', ...characters, ...chambers, ...knots].includes(tutorial), 'Unknown tutorial');
+  assert(['young-lr', 'hodge-ci', 'cube', 'tropical', 'toric', ...characters, ...chambers, ...knots].includes(tutorial), 'Unknown tutorial');
   const runSeeds = seeds(args);
+  if (tutorial === 'toric') return require('./math_workspace_tutorial_toric_ui_test.js').run({ seeds: runSeeds });
   if (knots.includes(tutorial)) return require('./math_workspace_tutorial_knots_ui_test.js').run({ lesson: tutorial, seeds: runSeeds, monkey: true });
   if (chambers.includes(tutorial)) return require('./math_workspace_tutorial_weyl_ui_test.js').run({ lesson: tutorial, seeds: runSeeds });
   if (characters.includes(tutorial)) {

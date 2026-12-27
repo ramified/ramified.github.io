@@ -2052,7 +2052,7 @@ async function knotProgress() {
   assert.deepEqual(Array.from(pd.steps.slice(3)), [name, change, tip]);
   for (const [i, row] of catalog.children.slice(-2).entries()) {
     const [body, actions] = row.children, lesson = [main, pd][i];
-    assert.equal(body.firstElementChild.textContent, i ? 'Postscript: Type a PD code' : 'Knots and links');
+    assert.equal(body.firstElementChild.textContent, i ? 'Postscript: Enter a knot as text' : 'Knots and links');
     assert.deepEqual(actions.children.map(a => a.textContent), i ? ['Guide me'] : ['Show me the result', 'Guide me']);
     assert.equal(actions.lastElementChild.href, 'math_workspace.html?tutorial=' + lesson.id + '&mode=guide');
     if (!i) assert.equal(actions.firstElementChild.href, 'math_workspace.html?tutorial=knots&mode=result');
@@ -2088,7 +2088,7 @@ async function knotProgress() {
   const canvas = control('mosaic-canvas'), mode = control('input-mode'), status = control('status-line');
   const summary = control('.workspace-young-display-options > summary'), select = control('[data-mosaic-preset]');
   const palette = control('tile-palette'), action = control('draw-action'), edit = control('edit-mode');
-  action.value = 'reorder'; edit.value = 'rotate';
+  mode.value = 'draw'; action.value = 'reorder'; edit.value = 'rotate';
   mode.hidden = palette.hidden = true;
   summary.click = () => { mode.hidden = palette.hidden = !mode.hidden; };
   control('clear-board');
@@ -2096,10 +2096,19 @@ async function knotProgress() {
   controls.delete('[data-mosaic-generate="knot"]');
   editor.environment.document.querySelector = selector => selector === '[data-mosaic-generate="knot"]' ? button : controls.get(selector);
   const cross = control('[title="E-SW / SE-W"]'), bend = control('[title="E-SE"]');
+  let selected;
+  for (const tile of [cross,bend]) tile.classList.contains = name => name === 'active' && selected === tile;
+  palette.append(cross,bend);
+  view.renderArea.append(canvas,summary,mode,status,button,palette,action,edit,controls.get('clear-board'));
   const set = data => { s.assets.set('D',{...d,data:{...d.data,...data}}); main.refresh(s); };
   s.assets.set('mosaic-space:S',space);
   set({});
-  assert.equal(start.doneSpotlight(s),canvas);
+  assert.equal(start.doneSpotlight(s),view.renderArea);
+  for (const step of [start,draw,tiling,crossings,bends,pick,generate,reorder,reconnect,play]) {
+    assert(step.workArea(s).includes(view.renderArea));
+    if (step !== start) assert.deepEqual(Array.from(step.unmasked(s)).filter(Boolean),[view.renderArea]);
+    assert(!step.protect(s).includes(view.renderArea) && step.protect(s).includes(button));
+  }
   assert.equal(text(pick),'Choose a knot in Preset.');
   assert.equal(pick.target(s).element,select);
   assert(!pick.done(s));
@@ -2133,11 +2142,38 @@ async function knotProgress() {
   tiling.perform(s);
   assert(tiling.done(s));
   assert.equal(tiling.doneText,'Each tile is a piece of a knot. Press Next.');
+  assert.equal(text(draw),'Set Mode to Draw.');
+  assert.equal(draw.target(s).element,mode);
   assert.equal(text(crossings),'Drag the highlighted tile onto the highlighted hexagon.');
   assert.equal(crossings.target(s).outline[0],cross);
   assert.equal(crossings.target(s).outline[1].points().length,6);
-  assert(crossings.workArea(s).includes(canvas) && crossings.workArea(s).includes(summary));
   assert(crossings.protect(s).includes(palette));
+  const repeat = 'Click the highlighted hexagon to place the same tile.';
+  const remove = 'Drag this tile off the board to delete it.';
+  function onlyHex(step, instruction, index) {
+    const cue = step.target(s);
+    assert.equal(cue.text,instruction);
+    assert.equal(cue.element,canvas);
+    assert.equal(cue.outline.length,1);
+    const points = cue.outline[0].points();
+    assert.equal(points.length,6);
+    centers[index].forEach((value,i)=>assert(Math.abs(points[0][i]+points[3][i]-2*value)<1e-6));
+    assert(!step.done(s));
+  }
+  selected = cross;
+  onlyHex(crossings,repeat,6);
+  const extra = {row:1,col:1,tile:[[0,2],[1,3]]}, early = {row:2,col:1,tile:[[0,1]]};
+  const wrongKind = {row:2,col:2,tile:[[0,1]]}, first = {row:2,col:2,tile:extra.tile};
+  set({tiles:[early,extra,wrongKind]});
+  onlyHex(crossings,remove,0);
+  set({tiles:[early,wrongKind]});
+  onlyHex(crossings,remove,6);
+  set({tiles:[early,first]});
+  onlyHex(crossings,repeat,12);
+  set({tiles:[first,extra]});
+  onlyHex(crossings,remove,0);
+  set({tiles:[first]});
+  onlyHex(crossings,repeat,12);
   mode.value = 'draw';
   assert.equal(text(crossings),'Set Mode to Tiling.');
   mode.value = 'tiling';
@@ -2146,6 +2182,10 @@ async function knotProgress() {
   assert(!crossings.done(s));
   summary.click();
   set({tiles:[{row:2,col:2,tile:[[1,3],[2,4]]}]});
+  edit.value = 'reorder';
+  assert.equal(text(crossings),'Set Click action to Rotate tile.');
+  assert.equal(crossings.target(s).element,edit);
+  edit.value = 'rotate';
   assert.equal(text(crossings),'Click the tile until it fits the highlighted line.');
   const [hex, arcs] = crossings.target(s).outline;
   assert.equal(hex.points().length,6);
@@ -2154,10 +2194,22 @@ async function knotProgress() {
   assert.equal(arcs.band(),ring.band());
   crossings.perform(s); main.refresh(s);
   assert(crossings.done(s) && !bends.done(s));
-  assert.equal(crossings.workArea(s)[0],canvas,'completion stays on the board even when Mode is offscreen');
+  assert.equal(crossings.doneSpotlight(s),canvas,'completion stays on the board even when Mode is offscreen');
   assert.equal(crossings.doneText(s),'Three crossings. Now they need connections. Press Next.');
+  const three = s.assets.get('D').data.tiles;
+  set({tiles:[...three,extra]});
+  onlyHex(crossings,remove,0);
+  set({tiles:[...three,early]});
+  assert(crossings.done(s),'an early bend does not block Next');
+  set({tiles:[...three,{...early,tile:[[1,2]]}]});
+  assert(crossings.done(s),'an early bend can still be rotated later');
+  set({tiles:three});
   assert.equal(bends.target(s).outline[0],bend);
-  set({tiles:[...s.assets.get('D').data.tiles,{row:2,col:1,tile:[[1,2]]}]});
+  selected = bend;
+  onlyHex(bends,repeat,5);
+  set({tiles:[...three,{...early,tile:[[0,2]]}]});
+  onlyHex(bends,remove,5);
+  set({tiles:[...three,{...early,tile:[[1,2]]}]});
   assert.equal(text(bends),'Click the tile until it fits the highlighted line.');
   assert.deepEqual(Array.from(bends.target(s).outline[1].points()),[curve.slice(0,9)]);
   bends.perform(s); main.refresh(s);
@@ -2165,15 +2217,17 @@ async function knotProgress() {
   assert.equal(bends.doneText(s),'Six tiles, one closed curve. Press Next.');
   assert(pick.done(s));
   mode.value = 'draw';
+  selected = null;
   summary.click();
   await knotChoices(root, s.panels, space, d, six, titles, topology);
   tiling.perform(s);
   set({tiles:[...six,{row:5,col:1,tile:[[0,1]]}]});
-  assert(!bends.done(s));
-  assert.equal(text(bends),'Drag the other tiles off the board.');
+  onlyHex(bends,remove,20);
+  set({tiles:six});
+  assert(bends.done(s));
   assert.equal(text(generate),'Click Generate Knot / Link.');
   assert.equal(generate.target(s).element,button);
-  assert(generate.protect(s).includes(button) && generate.unmasked(s).includes(canvas));
+  assert(generate.protect(s).includes(button) && generate.unmasked(s).includes(view.renderArea));
   assert.equal(text(name),'Click Add panel to see its name.');
   const info = panel('knot-info','K'), result = info.computation.result;
   const label = control('.stat-row:nth-child(3)');
@@ -2186,7 +2240,11 @@ async function knotProgress() {
   // Two small lobes meeting at a single crossing, unrelated to the trace.
   replace([[2,1,[[0,1]]],[2,2,[[3,1],[0,2]]],[2,3,[[3,2]]],[3,3,[[5,4]]],[3,2,[[5,4]]]]
     .map(([row,col,tile])=>({row,col,tile})));
-  assert(draw.done(s) && s.crossings === 1);
+  assert(draw.done(s) && crossings.done(s) && bends.done(s) && s.crossings === 1);
+  assert.equal(bends.doneText(s),'Closed, with 1 crossing. Press Next.');
+  assert.deepEqual(Array.from(bends.target(s).outline),[canvas],'a closed curve takes priority over misplaced tiles');
+  assert(generate.done(s),'an earlier Generate already satisfies the step');
+  for (const step of [generate,reorder,reconnect,play]) assert.deepEqual(Array.from(step.unmasked(s)),[view.renderArea,info.renderArea]);
   assert.equal(generate.doneSpotlight(s),label);
   info.computation.status = 'stale';
   assert(!generate.done(s));
@@ -2213,7 +2271,10 @@ async function knotProgress() {
     summary.click();
     assert.equal(text(reorder),'Set Click action to Reorder strands.');
     assert.equal(reorder.target(s).element,edit);
-    assert(reorder.protect(s).includes(edit) && reorder.workArea(s).includes(edit));
+    assert(reorder.protect(s).includes(edit) && reorder.workArea(s).some(area=>area.contains(edit)));
+    edit.value = 'reorder';
+    assert.equal(text(reorder),'Click a crossing on the board.');
+    edit.value = 'rotate';
     mode.value = 'pick';
     assert.equal(text(reorder),'Set Mode to Draw.');
     mode.value = 'draw';
@@ -2247,7 +2308,10 @@ async function knotProgress() {
     assert.equal(text(reconnect),'Open Drawing tools.');
     summary.click();
     assert.equal(text(reconnect),'Set Click action to Reconnect strands.');
-    assert(reconnect.protect(s).includes(action) && reconnect.workArea(s).includes(action));
+    assert(reconnect.protect(s).includes(action) && reconnect.workArea(s).some(area=>area.contains(action)));
+    mode.value = 'decoration';
+    assert.equal(text(reconnect),'Set Mode to Draw.');
+    mode.value = 'draw';
     action.value = 'randomize';
     assert.equal(text(reconnect),'Click a crossing.');
     replace(initial.map(t=>({...t,tile:t.tile.map(([a,b])=>[b,a])})).reverse());
@@ -2358,18 +2422,26 @@ async function knotProgress() {
   assert.equal(generate.doneText(s),'This one is not in the table. Press Next.');
   assert.equal(change.doneText(s),'Switched. This one is not in the table. ✨');
   const modify = panel('knot-input','K'), type = pd.steps[2];
-  modify.topologyInput = {edited:false}; modify.message = control('feedback');
+  modify.topologyInput = {edited:false}; modify.message = control('feedback'); modify.body = control('body');
   const line = control('line');
   control('[data-topology-definition]'); control('[data-topology-apply]');
   s.assets.set('K',k);
   const code = 'PD[X[1,5,2,4], X[3,1,4,6], X[5,3,6,2]]';
-  assert.equal(text(type),'Replace the Definition with '+code+'.');
+  const field = control('[data-topology-definition]'), replaceText = 'Replace the Definition with this planar diagram (PD) code from KnotInfo: '+code;
+  field.value = '{"pd":[],"circles":1}';
+  assert.equal(text(type),replaceText);
   writeTutorialText(line,text(type),type.target(s).emphasis);
   assert.equal(line.children.find(el=>el.tagName==='code').textContent,code);
   modify.topologyInput.edited = true;
-  assert.equal(text(type),'Press Apply definition.');
+  field.value = code.slice(0,-9);
   modify.message.textContent = 'Invalid';
-  assert.equal(text(type),'Check the brackets and commas, then press Apply definition.');
+  assert.equal(text(type),replaceText,'the code to type stays visible');
+  assert.equal(type.waitingHint(s),replaceText);
+  assert(type.unmasked(s).includes(modify.body)&&type.workArea(s).includes(modify.body));
+  for (const same of [code,'[[1,5,2,4],[3,1,4,6],[5,3,6,2]]']) {
+    field.value = same;
+    assert.equal(text(type),'Press Apply definition.');
+  }
   identify(topology.presets.knot[1].data);
   assert(!type.done(s));
   modify.topologyInput.edited = false;
@@ -2382,12 +2454,14 @@ async function knotChoices(root, panels, space, blank, tiles, titles, topology) 
   const f = fixture(), api = f.window.MathWorkspaceTutorialAPI;
   f.add(root);
   f.window.MathWorkspaceTopology = topology;
+  const tools = panels.find(p=>p.definition.id==='mosaic-view').propertyRenderer.editor.environment.document;
+  const mode = tools.getElementById('input-mode'), status = tools.getElementById('status-line');
   let board, knot, revision = 0;
   Object.assign(api, {
     assetKey: a => a.id, panels: () => board ? panels : [], revision: () => revision,
     snapshot: () => ({revision, assets: [space,board,knot].filter(Boolean)}),
-    captureWorkspace: () => ({board,knot}),
-    async restoreWorkspace(saved) { ({board,knot} = saved); revision++; }
+    captureWorkspace: () => ({board,knot,mode:mode.value}),
+    async restoreWorkspace(saved) { ({board,knot} = saved); mode.value = saved.mode; revision++; }
   });
   const count = () => f.guide().firstElementChild.firstElementChild.textContent;
   const buttons = () => f.guide().lastElementChild.lastElementChild.children;
@@ -2438,41 +2512,175 @@ async function knotChoices(root, panels, space, blank, tiles, titles, topology) 
   assert.equal(svg.animations[0][0].strokeWidth,'5.7px');
   const closed = {...blank,data:{...blank.data,tiles}};
   board = closed; revision++; f.frame();
+  const generate = tools.querySelector('[data-mosaic-generate="knot"]');
+  assert(f.input('click',generate),'Generate is usable before its step');
   f.click(f.action('Next'));
   assert.equal(count(),'4/6');
-  const tools = panels.find(p=>p.definition.id==='mosaic-view').propertyRenderer.editor.environment.document;
-  tools.getElementById('input-mode').value = 'draw';
+  async function undoDamage(step,clear = false) {
+    status.textContent = clear ? '' : '2 open ends';
+    board = clear ? blank : {...closed,data:{...closed.data,tiles:tiles.slice(1)}};
+    revision++; f.frame();
+    assert.equal(f.guide().children[1].textContent,(clear ? '' : '2 open ends. ')+'Press Back to undo.');
+    assert.equal(f.action('Next').ariaDisabled,'true');
+    f.click(f.action('‹ Back'));
+    status.textContent = '';
+    await settledRestore();
+    assert.equal(board,closed);
+    assert.equal(count(),step);
+  }
+  await undoDamage('4/6');
+  assert.equal(f.guide().children[1].textContent,'Click Generate Knot / Link.');
   const renderArea = new Element();
   renderArea.closest = () => null;
   renderArea.querySelector = () => null;
   root.append(renderArea);
   const info = {definition:{id:'knot-info'},renderArea,computation:{refs:{asset:'K'},status:'current',result:{identification:'trefoil knot (3_1)'}}};
   panels.push(info);
-  knot = {id:'K',kind:'knot',data:{...topology.fromMosaic('knot',board,[space]),source:'D'}};
+  const generated = {id:'K',kind:'knot',data:{...topology.fromMosaic('knot',board,[space]),source:'D'}};
+  knot = generated;
+  revision++; f.frame();
+  assert.equal(f.guide().children[1].textContent,'This is the trefoil knot. Press Next.');
+  assert(f.input('click',tools.getElementById('clear-board')),'Clear remains usable after Generate');
+  await undoDamage('4/6',true);
+  assert(!knot,'retry returns to the start of Generate');
+  knot = generated;
   revision++; f.frame();
   assert.equal(f.guide().children[1].textContent,'This is the trefoil knot. Press Next.');
   f.click(f.action('Next'));
   assert.equal(count(),'5/6');
-  const status = tools.getElementById('status-line');
-  status.textContent = '2 open ends';
-  board = {...closed,data:{...closed.data,tiles:tiles.slice(1)}};
-  revision++; f.frame();
-  assert.equal(f.guide().children[1].textContent,'2 open ends. Press Back to undo.');
-  assert.equal(f.action('Next').ariaDisabled,'true');
-  f.click(f.action('‹ Back'));
-  status.textContent = '';
-  await settledRestore();
-  assert.equal(board,closed);
-  assert.equal(count(),'5/6');
+  await undoDamage('5/6');
   assert.equal(f.guide().children[1].textContent,'Click a crossing on the board.');
   f.click(f.action('‹ Back'));
   await settledRestore();
   assert.equal(count(),'4/6');
   assert(!knot,'a normal Back still undoes Generate');
+  f.click(f.action('‹ Back'));
+  await settledRestore();
+  assert.equal(count(),'3/6');
+  knot = generated; revision++; f.frame();
+  f.click(f.action('Next'));
+  assert.equal(count(),'4/6');
+  assert.equal(f.guide().children[1].textContent,'This is the trefoil knot. Press Next.');
+  assert.equal(f.action('Next').ariaDisabled,null,'early Generate counts immediately on entry');
   panels.pop();
   renderArea.remove();
   assert.deepEqual(f.errors,[]);
   console.log('PASS knot choices, blocked clicks, counters, branch replacement, Skip, band pulse and broken-board Back');
+}
+
+function toricProgress() {
+  const window = {}, root = new Element(), controls = new Map();
+  const control = key => {
+    const node = new Element();
+    node.closest = () => null;
+    root.append(node);
+    controls.set(key, node);
+    return node;
+  };
+  const button = control('new'), document = { querySelector: s => controls.get(s), querySelectorAll: () => [button] };
+  let touch = false, picked;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'), {
+    window, document, Event, CSS: { escape: s => s }, matchMedia: () => ({ matches: touch })
+  });
+  const { tutorials, findTutorial, splitTutorialMath } = window.MathWorkspaceTutorialCatalog;
+  const t = findTutorial('toric'), [create, dimension, open, cone, ray, origin, weighted] = t.steps;
+  assert.equal(tutorials[tutorials.indexOf(findTutorial('tropical')) + 1], t);
+  assert.equal(t.title, 'Toric varieties');
+  assert.equal(t.blurb, 'See the projective plane as a fan. Each cone is an orbit of the torus.');
+  assert.equal(t.resultTitle, 'Three points, three lines and one open orbit make up P². ✨');
+  assert.equal(t.resultInstruction, 'Click a cone, a ray or the origin.');
+  assert.equal(t.finishedTitle, 'Now you can read a fan. ✨');
+  assert.equal(t.steps.length, 7);
+  assert.deepEqual(Array.from(t.walkthroughSteps, step => step.done), [cone.done, ray.done, origin.done]);
+  const shadow = { querySelector: s => controls.get(s), getElementById: s => controls.get(s) };
+  const editor = { shadow, inspectorShadow: shadow, objectIO(action) { assert.equal(action, 'toric-pick'); return picked; } };
+  const input = { definition: { id: 'fan-input' }, assetKey: 'F', node: control('modify'), dimension: control('dimension'),
+    head: control('header'), activeRenderer: { editor } };
+  const view = { definition: { id: 'geometry-view' }, node: control('view'), computation: { refs: { nodes: ['F'] } }, propertyRenderer: { editor } };
+  const visible = control('[data-scene-asset="F"][data-layer-control="visible"]'), labels = control('[data-layer-control="labels"]');
+  visible.closest = s => s === '.workspace-scene-choice-row' ? shadow : null;
+  visible.dataset.layerControl = 'visible';
+  labels.dataset.layerControl = 'labels';
+  visible.checked = labels.checked = true;
+  control('slice-viewport'); control('[data-asset-key="F"]'); control('#toric-fan-preset');
+  const data = { ambientDimension: 4, preset: 'projective-space' };
+  const state = { api: { selected: () => [] }, assets: new Map(), keys: {}, seen: new Set(), panels: [] };
+  const text = step => step.target(state).text;
+  assert.equal(text(create), 'Click New object, then choose Fan.');
+  state.assets.set('F', { kind: 'fan', data });
+  state.panels.push(input);
+  t.refresh(state);
+  assert(create.done(state));
+  assert.equal(create.doneText, 'Σ is a fan: cones that fit together. Press Next.');
+  assert.equal(text(dimension), 'Set Dimension to 2.');
+  assert(!dimension.done(state));
+  input.dimension.addEventListener('input', () => data.ambientDimension = Number(input.dimension.value));
+  dimension.perform(state);
+  assert(dimension.done(state));
+  assert.equal(dimension.doneText, 'This is the fan of the projective plane P². Press Next.');
+  assert.equal(text(open), 'Double-click Σ to open it.');
+  state.panels.push(view);
+  assert(open.done(state));
+  assert.equal(open.doneText, 'Each cone, each ray and the origin stands for an orbit of the torus. Press Next.');
+  const math = require('./math_workspace/sources/js/toric_cone_math.js');
+  const faces = () => math.analyzeFan({ ambientDimension: 2, cones: math.presetFan(data.preset, 2) }).faces;
+  const plane = faces(), choose = face => { picked = { objectId: 'F', face }; };
+  const tex = text => Array.from(splitTutorialMath(text)).filter(s => s.tex).map(s => s.tex);
+  assert.deepEqual(tex(dimension.doneText), ['\\mathbb{P}^{2}']);
+  const names = ['the origin', 'a ray', 'a cone'];
+  for (const [d, step] of [origin, ray, cone].entries()) {
+    const targets = plane.filter(f => f.dimension === d);
+    choose(targets[0]);
+    step.enter(state);
+    assert(!step.done(state), 'an earlier selection does not complete this step');
+    const action = [' the origin.', ' a ray.', ' inside a colored cone.'][d];
+    assert.equal(text(step), 'Click' + action);
+    if (!d) assert(step.target(state).outline[0].circle);
+    touch = true;
+    assert.equal(text(step), 'Tap' + action);
+    for (const f of plane.filter(f => f.dimension !== d)) {
+      choose(f);
+      assert(!step.done(state));
+      assert.equal(text(step), 'That is ' + names[f.dimension] + '. Tap' + action);
+    }
+    touch = false;
+    for (const f of targets) {
+      choose(f);
+      assert(step.done(state));
+      const expected = {
+        'ρ₁,ρ₂': 'x₁ = x₂ = 0: the fixed point [0 : 0 : 1]', 'ρ₁,ρ₃': 'x₁ = x₃ = 0: the fixed point [0 : 1 : 0]',
+        'ρ₂,ρ₃': 'x₂ = x₃ = 0: the fixed point [1 : 0 : 0]', 'ρ₁': 'only x₁ = 0: a line without two points',
+        'ρ₂': 'only x₂ = 0: a line without two points', 'ρ₃': 'only x₃ = 0: a line without two points',
+        '': 'no coordinate is 0: the open orbit'
+      };
+      assert.equal(step.doneText(state), 'Here ' + expected[f.rayLabels] + '. Press Next.');
+      assert.equal(tex(step.doneText(state)).length, d);
+      step.enter(state);
+      assert(!step.done(state));
+      choose(f);
+      assert(step.done(state), 'a second click on the same face counts');
+    }
+    for (const [box, label] of [[visible, 'Σ'], [labels, 'Labels']]) {
+      box.checked = false;
+      assert(!step.done(state));
+      assert.equal(text(step), 'Tick ' + label + '.');
+      box.checked = true;
+    }
+  }
+  weighted.enter(state);
+  assert.equal(text(weighted), 'Set fan preset to weighted P(1,1,2).');
+  data.preset = 'weighted-projective-space';
+  assert.equal(text(weighted), 'One fixed point is now singular. Find its cone.');
+  choose(faces().find(f => f.dimension === 2 && f.smooth));
+  assert(!weighted.done(state));
+  assert.equal(text(weighted), 'This point is smooth. Try another cone.');
+  choose(faces().find(f => !f.smooth));
+  assert(weighted.done(state));
+  assert.equal(weighted.doneText, 'det((1, 0), (−1, −2)) = −2, not ±1, so this point is singular. ✨');
+  assert.deepEqual(tex(weighted.doneText), ['\\det((1, 0), (-1, -2)) = -2', '\\pm 1']);
+  data.preset = 'projective-space';
+  assert(!weighted.done(state));
+  console.log('PASS toric guide, all P² orbits, fresh picks, touch, singularity and math');
 }
 
 function weylProgress() {
@@ -2992,5 +3200,5 @@ function lrProgress() {
 }
 
 run().then(urlMode).then(triggeredClickHint).then(completedStep).then(backToCompletedStep).then(backToActionStep).then(deadEnd).then(backCue).then(fullInstructionHeight).then(dockedGuide).then(conditionalSteps).then(optionalWhy).then(optionalTip).then(finalTip).then(equivalentMenu).then(completedCreate).then(rebuiltTabActivation).then(pickerScrollGuard).then(nonRepeatingHints).then(lrProgress).then(tutorialMath).then(inlineOptionsAndStepEntry).then(cubeProgress)
-  .then(tropicalProgress).then(vermaProgress).then(weylProgress).then(knotProgress)
+  .then(tropicalProgress).then(toricProgress).then(vermaProgress).then(weylProgress).then(knotProgress)
   .catch(error => { console.error(error); process.exitCode = 1; });

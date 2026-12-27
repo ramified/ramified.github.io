@@ -181,7 +181,6 @@ html { scrollbar-gutter: stable; }
 .workspace-character-terms > .workspace-form-actions { margin: -4px 0 0 2em; flex-direction: column; }
 .workspace-character-terms .workspace-reference-additions { margin-left: auto; align-items: center; flex-wrap: nowrap; }
 .workspace-character-terms .btn { min-width: 36px; }
-.workspace-character-terms .btn[aria-disabled="true"][aria-pressed="false"] { opacity: .4; cursor: not-allowed; }
 .workspace-field { display: grid; min-width: 0; gap: 4px; }
 .workspace-field > .input-label { margin: 0; }
 .workspace-field-inline { grid-template-columns: var(--ws-inline-columns); align-items: center; column-gap: var(--ws-inline-gap); row-gap: 0; }

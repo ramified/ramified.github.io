@@ -1240,30 +1240,30 @@ async function catalogue() {
     await navigate();
     const url = await read(() => new URL('math_workspace_tutorials.html', location.href).href);
     await client.send('Page.navigate', { url });
-    await waitFor(() => read(() => document.querySelectorAll('article').length === 11), 12000, 'eleven lessons');
+    await waitFor(() => read(() => document.querySelectorAll('article').length === 14), 12000, 'every lesson');
     for (const [width, height] of [[1495,746], [390,740], [360,640]]) {
       await viewport(width, height, width < 600);
       await delay(350);
       const rows = await read(() => [...document.querySelectorAll('article')].map(row => {
         const h = row.querySelector('h2,h3'), links = [...row.querySelectorAll('a')], rect = n => n.getBoundingClientRect();
         return { name: h.textContent, level: h.tagName, left: rect(h).left, bottom: rect(h).bottom, blurb: !!row.querySelector('p'),
-          x: rect(links[0]).left, y: rect(links[0]).top, ghost: links.every(a => a.classList.contains('btn-ghost')),
+          x: rect(links.at(-1)).left, y: rect(links[0]).top, ghost: links.every(a => a.classList.contains('btn-ghost')),
           links: links.map(a => [a.textContent, a.getAttribute('href')]) };
       }));
       assert(await read(() => document.documentElement.scrollWidth <= innerWidth));
-      const ids = ['young-lr', 'hodge-ci', 'cube', 'tropical', ...lessons, 'weyl-chambers', 'kl-polynomials'];
+      const ids = ['young-lr', 'hodge-ci', 'cube', 'tropical', 'toric', ...lessons, 'weyl-chambers', 'kl-polynomials', 'knots', 'knot-pd'];
       for (const [i, row] of rows.entries()) {
-        const child = postscripts.includes(row.name.replace(/^Postscript: /, '')) || ids[i] === 'kl-polynomials';
+        const child = postscripts.includes(row.name.replace(/^Postscript: /, '')) || ['kl-polynomials', 'knot-pd'].includes(ids[i]);
         assert.equal(row.level, child ? 'H3' : 'H2');
         assert.equal(row.blurb, !child);
         assert.equal(row.ghost, child);
         assert.equal(row.left > rows[0].left, child);
         if (width > 740) assert.equal(row.x, rows[0].x);
         else assert(row.y >= row.bottom);
-        assert.deepEqual(row.links, ['result', 'guide'].map((mode,j) => [j ? 'Guide me' : 'Show me the result',
+        assert.deepEqual(row.links, (ids[i] === 'knot-pd' ? ['guide'] : ['result', 'guide']).map(mode => [mode === 'guide' ? 'Guide me' : 'Show me the result',
           'math_workspace.html?tutorial=' + ids[i] + '&mode=' + mode]));
       }
-      assert.deepEqual(rows.slice(-7).map(r => r.name), ['Irreducible representations', ...postscripts.map(name => 'Postscript: ' + name), 'Weyl chambers', 'Postscript: Kazhdan–Lusztig polynomials']);
+      assert.deepEqual(rows.slice(4).map(r => r.name), ['Toric varieties', 'Irreducible representations', ...postscripts.map(name => 'Postscript: ' + name), 'Weyl chambers', 'Postscript: Kazhdan–Lusztig polynomials', 'Knots and links', 'Postscript: Enter a knot as text']);
       await read(() => scrollTo(0, document.documentElement.scrollHeight));
       await screenshot('catalogue-' + width + 'x' + height + '-after-end');
       await read(() => scrollTo(0, 0));

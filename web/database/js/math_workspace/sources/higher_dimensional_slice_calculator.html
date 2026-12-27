@@ -677,9 +677,6 @@
       background: color-mix(in srgb, var(--accent) 10%, var(--surface));
     }
 
-    .slice-btn:disabled,
-    .slice-segment:disabled,
-    .slice-icon-btn:disabled,
     input:disabled,
     select:disabled,
     textarea:disabled {
@@ -1467,10 +1464,6 @@
           </div>
 
           <div id="toric-fan-build-panel" class="slice-toric-fan-panel" role="tabpanel" data-toric-fan-panel="build">
-            <div class="slice-toric-definition">
-              <code>X_Sigma = union U_sigma, sigma in Sigma</code><br>
-              Selected cones are maximal charts. Their faces are derived, and pairwise intersections are checked exactly.
-            </div>
             <div id="toric-fan-source-mode" class="slice-segmented" aria-label="Fan construction mode">
               <button class="slice-segment active" type="button" data-toric-fan-source="preset">presets</button>
               <button class="slice-segment" type="button" data-toric-fan-source="cone-list">cone list</button>
@@ -1484,7 +1477,6 @@
                     <option value="affine-space">affine space A^n</option>
                     <option value="weighted-projective-space">weighted P(1,...,1,2)</option>
                   </select>
-                  <button id="toric-fan-apply-preset" class="slice-btn" type="button" data-shortcut-primary>apply</button>
                 </div>
               </div>
             </div>
