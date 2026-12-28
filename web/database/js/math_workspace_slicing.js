@@ -185,7 +185,7 @@
     // A new blank editor has a bounded allocation. Larger supplied mathematical data is preserved.
     const defaults = () => { if(n>256) throw new Error('Supply explicit data for a space of dimension greater than 256.'); return identity(n); };
     const zero = () => { if(n>256) throw new Error('Supply explicit coordinates for this dimension.'); return Array(n).fill(0); };
-    if(kind==='frame') return {...base,position:vector(source.position??zero(),n,'Frame point'),basis:rows(source.basis??defaults(),n,'Frame basis',true)};
+    if(kind==='frame') return {...base,...(source.dual===true?{dual:true}:{}),position:vector(source.position??zero(),n,'Frame point'),basis:rows(source.basis??defaults(),n,'Frame basis',true)};
     if(kind==='polytope') {
       if(type==='fan-polytope') {
         const coefficients=source.coefficients??[];
@@ -232,7 +232,7 @@
       return {...base,generators:generators.map((g,i)=>{
         const id=String(g.id||'ray-'+(i+1)); if(ids.has(id)) throw new Error('Ray IDs must be unique.'); ids.add(id);
         vector(g.coordinates,n,'Ray');
-        return {id,label:String(g.label||'u_'+(i+1)),coordinates:g.coordinates.map(String)};
+        return {id,label:String(g.label||'v_'+(i+1)),coordinates:g.coordinates.map(String)};
       }),...(source.characterLattice?{characterLattice:String(source.characterLattice)}:{})};
     }
     if(kind==='fan') {
@@ -264,11 +264,23 @@
   }
   const inputType=a=>a?.kind==='variety'&&a.type==='toric'?'toric-variety-input':a?.kind+'-input';
   const renderable=a=>a?.kind!=='place'&&(isAsset(a)||a?.kind==='matrix');
+  // The boolean is the side of the lattice. Ordinary geometry can live on either side.
+  function toricSide(asset,assets,seen=new Set()) {
+    if(!asset||seen.has(asset)) return;
+    seen.add(asset);
+    const d=asset.data, side=key=>toricSide(assets.find(a=>keyOf(a)===key),assets,seen);
+    if(asset.kind==='cone') return d.constructionMode==='dual'?!side(d.cone):false;
+    if(asset.kind==='fan') return d.constructionMode==='cone-list'&&!!side(d.cones[0]);
+    if(asset.type==='fan-polytope') return !side(d.fan);
+    if(asset.kind==='variety'&&asset.type==='toric') return side(d.fan||d.cone);
+  }
   // Collection uses the renderer's dependency and dimension rules, without
   // resizing source records or admitting an invalid object into the scene.
   function fitsFrame(asset,frame,assets) {
     if(!renderable(asset)||frame?.kind!=='frame') return false;
     try {
+      const dual=asset.kind==='frame'?!!asset.data.dual:toricSide(asset,assets);
+      if(dual!=null&&dual!==!!frame.data.dual) return false;
       if(issues(frame,assets).length||issues(asset,assets).length) return false;
       const data=materialize(asset,assets).data;
       return (asset.kind==='variety'?Number(data.dimension):data.ambientDimension??data.rows)===frame.data.ambientDimension;
@@ -582,8 +594,7 @@
         const value=math('dual-cone',source);
         duals.set(key,{signature,value:{...value,ambientDimension:source.ambientDimension}});
       }
-      const sourceName=inputs.assets[0].plainName||inputs.assets[0].name;
-      return {...asset,data:{...asset.data,...duals.get(key).value,sourceName}};
+      return {...asset,data:{...asset.data,...duals.get(key).value}};
     }
     if(asset.kind==='character') {
       let {terms,note,tree}=characterTerms(asset,assets);
@@ -749,6 +760,6 @@
     if(field) data[field]=variant;
     return {data,defaultOnly:true};
   }
-  const api={fanPolytope,parseCharacter,characterTerms,characterText,editPowers,helpers,helperOptions,kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,fitsFrame,references,readRef,refKeys,derivedDimension,numberFieldLabel,isNumberField,numberFieldLatticeSource,numberFieldPolynomialQuery,searchNumberField,sUnitLabel,sUnitSource,sUnitStatus,placeSource,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
+  const api={fanPolytope,parseCharacter,characterTerms,characterText,editPowers,helpers,helperOptions,kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,toricSide,fitsFrame,references,readRef,refKeys,derivedDimension,numberFieldLabel,isNumberField,numberFieldLatticeSource,numberFieldPolynomialQuery,searchNumberField,sUnitLabel,sUnitSource,sUnitStatus,placeSource,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
   if(typeof module!=='undefined'&&module.exports) module.exports=api; else root.MathWorkspaceSlicing=api;
 }(typeof window!=='undefined'?window:globalThis));

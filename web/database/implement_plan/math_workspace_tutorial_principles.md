@@ -98,6 +98,7 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
 - Do not write tutorial actions into the user's saved preferences (for example, Recent).
 
 ## Steps and copy
+- Introduce one new idea per step. Show the user an object before asking them to create another one from it.
 - Give every instruction a verb.
 - Every lit area must be usable or answer a click with “Not used in this step.”
 - Put explanations that experts can skip in a branch whose button names what it explains.
@@ -133,6 +134,8 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   gesture, reproduce it outside the tutorial and write down the product rule. Example: a canvas tab click shows
   the tab in the *focused* pane, and swaps panes if the tab is already shown in the other one. It does not
   always replace the right pane. Cues and tests must follow the rule, not one observed outcome.
+- Use `pairCue` whenever two pictures go side by side. Accept either order. Only cue a drag for a hidden tab,
+  to the pane that leaves the other picture visible.
 - **Do not assume hidden state.** Which pane is focused, what is selected, and which panel is open depend on
   what the user did before. Test every state the user can reach at that step, for example click vs drag and
   left vs right focus.

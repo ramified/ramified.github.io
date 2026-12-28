@@ -2080,7 +2080,7 @@
       const resolved=slicing.placeSource({kind,data},assetState.snapshot.assets);
       return window.MathWorkspacePlaces.label(data,resolved.ring,referenceName(data.field),resolved);
     }
-    if (slicing?.isAsset({kind,type})) return kind === 'frame' ? 'Point and full basis in R^'+data.ambientDimension : kind === 'variety' ? 'Toric variety · '+(data.fan?'fan':'affine cone') : (slicing.labels[kind]||kind)+' in R^'+data.ambientDimension;
+    if (slicing?.isAsset({kind,type})) return kind === 'frame' ? 'Point and full basis in '+(data.dual?'(R^'+data.ambientDimension+')*':'R^'+data.ambientDimension) : kind === 'variety' ? 'Toric variety · '+(data.fan?'fan':'affine cone') : (slicing.labels[kind]||kind)+' in R^'+data.ambientDimension;
     if (kind === 'dynkin') return (data.lie || 'Choose Lie type') + ' · vertices ' + data.vertices.join(', ') + (data.quiver ? ' · quiver' : '');
     if (kind === 'strands') return (data.lie || 'Choose Lie type') + ' · ' + data.generators.length + ' generators';
     if (kind === 'matrix') return data.construction ? data.construction.basis+' · '+(data.construction.lie||'Choose Lie type') : data.rows + ' × ' + data.cols + ' · ' + window.MathWorkspaceObjects.fieldLabel(assetByKey(data.field)?.data || data);
@@ -2705,7 +2705,7 @@
     }
     const source = kind === 'cone' && data.constructionMode === 'dual' && assetByKey(data.cone)?.name;
     const cone = source ? (source.includes('^') ? '{'+source+'}' : source)+'^\\vee' : '\\sigma';
-    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone,fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
+    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:data.dual?'F*':'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone,fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
     // Index the whole expression for subscripted and compound variety names.
     const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type);
     const numberedBase = grouped ? `(${base})` : base;

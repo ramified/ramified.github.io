@@ -64,6 +64,55 @@ for (const host of ['b', 'w']) {
 }
 console.log('PASS scoring, dead groups, confirmations, resume, komi, resignation and colours');
 
+const count = [0, 80, 1, 'n', 'd80', 'ow'];
+const requested = play(...count);
+assert.equal(requested.phase, 'score');
+assert.equal(requested.asked, 'w');
+assert.equal(requested.turn, 'w');
+assert.deepEqual(requested.ok, {b:false, w:true});
+assert.equal(play(...count, 'ob').phase, 'over');
+const corrected = play(...count, 'd80');
+assert.equal(corrected.asked, 'w');
+assert.deepEqual(corrected.ok, {b:false, w:false});
+assert.equal(play(...count, 'd80', 'ob').phase, 'score');
+assert.equal(play(...count, 'd80', 'ob', 'ow').phase, 'over');
+assert.deepEqual(play(...count, 'c'), play(0, 80, 1));
+assert.equal(play('p', 'n', 'ow', 'c', 'p').phase, 'play');
+assert.equal(play('p', 'n', 'ow', 'c', 'p', 'p').phase, 'score');
+assert.equal(play('n').asked, 'b');
+assert.equal(initial.asked, '');
+assert.deepEqual(initial.ok, {b:false, w:false});
+assert.throws(() => play(...ko, 'n', 'ow', 'c', 10), /打劫/);
+assert.throws(() => play(...count, 'n'));
+assert.throws(() => play(...scoring, 'n'));
+console.log('PASS count request, agreement, correction, resume, pass reset and ko');
+
+assert.deepEqual(play(0, 'ub', 'y'), play());
+assert.deepEqual(play(0, 80, 'ub', 'y'), play());
+assert.deepEqual(play(0, 80, 1, 'uw', 'y'), play(0));
+assert.deepEqual(play(1, 0, 9, 'ub', 'y'), play(1, 0));
+assert.deepEqual(play(...ko, 70, 71, 'uw', 'y'), play(...ko));
+assert.throws(() => play(...ko, 70, 71, 'uw', 'y', 10), /打劫/);
+assert.deepEqual(play(...ko, 'p', 'uw', 'y'), play(...ko));
+assert.deepEqual(play('p', 0, 'uw', 'y', 'p'), play('p', 'p'));
+assert.deepEqual(play(...count, 'c', 'ub', 'y', 'uw', 'y'), play(0));
+assert.deepEqual(play(0, 80, 1, 'uw', 'y', 'ub', 'y').canUndo, {b:false, w:false});
+const open = [0, 80, 'ub'];
+assert.deepEqual(play(...open), {...play(0, 80), undo:'b'});
+assert.deepEqual(play(...open, 'x'), {...play(0, 80), refused:'b'});
+assert.deepEqual(play(...open, 'x', 1), play(0, 80, 1));
+for (const move of [1, 'p', 'n', 'rb', 'rw']) {
+  assert.deepEqual(play(...open, move), play(0, 80, move));
+  assert.throws(() => play(...open, move, 'y'));
+}
+for (const log of [['ub'], ['uw'], [0, 'uw'], ['y'], ['x'], [...open, 'ub'], [...open, 'uw'],
+  [...open, 'x', 'y'], [...open, 'y', 'ub'], [...count, 'ub'], [...scoring, 'uw']]) {
+  assert.throws(() => play(...log));
+  assert.equal(go.valid(state(log)), false);
+}
+assert.ok(go.valid(state([...open, 'x', 'uw', 'y', 'n', 'ow', 'ob'])));
+console.log('PASS undo one or two moves, captures, ko, passes, repeat, refusal, cancellation and illegal requests');
+
 assert.ok(go.valid(state(ko, {g:999})));
 assert.ok(go.valid(state([], {size:13, komi:6.5, host:'w'})));
 assert.ok(go.valid(state([], {size:19, komi:0})));
@@ -89,7 +138,7 @@ console.log('PASS state validation, log bounds and deterministic merge ordering'
 
 assert.deepEqual([...go.connect('a')], [16, 13, 0, 4, 77, 81, 84, 84, 4, 2, 0, 180, 0, 1, 97]);
 assert.deepEqual([...go.subscribe('a')], [130, 6, 0, 1, 0, 1, 97, 0]);
-const topic = 'ramified-go/v1/ABC234';
+const topic = 'ramified-go/v2/ABC234';
 const text = '来下围棋，房间号：ABC234'.repeat(10);
 const bytes = go.publish(topic, text, true);
 assert.ok(bytes[1] & 128);

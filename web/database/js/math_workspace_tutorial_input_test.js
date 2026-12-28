@@ -920,7 +920,7 @@ function tutorialMath() {
   }
   assert.deepEqual(Array.from(splitTutorialMath('Try □(2, 1).'), ({ text, rows }) => [text, rows && Array.from(rows).join()]),
     [['Try ', undefined], ['(2, 1)', '2,1'], ['.', undefined]]);
-  const unrelated = 'Stable (GL), x₃, 3, 3 and 1/7.';
+  const unrelated = 'Stable (GL), q₃, 3, 3 and 1/7.';
   assert.deepEqual(Array.from(splitTutorialMath(unrelated), segment => [segment.text, segment.tex]), [[unrelated, undefined]]);
   assert.deepEqual(Array.from(splitTutorialMath('Double-click P to open it. Press Next.'), segment => [segment.text, segment.tex]),
     [['Double-click ', undefined], ['P', 'P'], [' to open it. Press Next.', undefined]]);
@@ -1914,6 +1914,7 @@ function vermaProgress() {
     assert.equal(text(openYoung), 'Expand ν to continue.');
     panel.node.classList.contains = () => false;
     diagramTab.dataset.shownIn = 'secondary';
+    pictureTab.dataset.shownIn = '';
     yd.hidden = false;
     assert.equal(openYoung.target(state).element, pictureTab);
     assert.equal(openYoung.target(state).dropPane, pane);
@@ -1929,6 +1930,7 @@ function vermaProgress() {
     wide = true;
     assert(!openYoung.done(state));
     canvas.hidden = false;
+    pictureTab.dataset.shownIn = 'primary';
     assert(openYoung.done(state));
     for (const step of [openYoung, boxesStep, three]) {
       start(step);
@@ -2583,18 +2585,19 @@ function toricProgress() {
     window, document, Event, CSS: { escape: s => s }, matchMedia: () => ({ matches: touch })
   });
   const { tutorials, findTutorial, splitTutorialMath } = window.MathWorkspaceTutorialCatalog;
-  const t = findTutorial('toric'), [create, dimension, make, open, pair, explore, closure, chart, weighted] = t.steps;
+  const t = findTutorial('toric'), [create, dimension, open, make, pair, explore, closure, chart, weighted] = t.steps;
   assert.equal(tutorials[tutorials.indexOf(findTutorial('tropical')) + 1], t);
   assert.equal(t.title, 'Toric varieties');
   assert.equal(t.blurb, 'Click the cones of a fan and see the orbits and charts of the projective plane.');
   assert.equal(t.resultTitle, 'P² has 7 orbits, one for each cone. ✨');
-  assert.equal(t.resultInstruction, 'Click a cone, a ray or the origin.');
+  assert.equal(t.resultInstruction, 'Click any cone: a region, a ray or the origin.');
   assert.equal(t.finishedTitle, 'Now you can read a fan. ✨');
   assert.equal(t.steps.length, 9);
   assert.deepEqual(Array.from(t.walkthroughSteps, step => step.done), [explore.done, closure.done, chart.done, weighted.done]);
   const shadow = { querySelector: s => controls.get(s), getElementById: s => controls.get(s) };
   let mode = 'orbit';
   const editor = { shadow, inspectorShadow: shadow, objectIO(action, value) {
+    if (action === 'toric-apply') return applied;
     if (action === 'toric-mode') { assert.equal(value.id, 'F'); return mode = value.mode || mode; }
     assert.equal(action, 'toric-pick'); return picked;
   } };
@@ -2619,7 +2622,7 @@ function toricProgress() {
   state.panels.push(input);
   t.refresh(state);
   assert(create.done(state));
-  assert.equal(create.doneText(state), 'Σ is a fan: cones that fit together. Press Next.');
+  assert.equal(create.doneText(state), 'Σ is a fan. Press Next.');
   assert.equal(text(dimension), 'Set Dimension to 2.');
   assert(!dimension.done(state));
   input.dimension.addEventListener('input', () => data.ambientDimension = Number(input.dimension.value));
@@ -2627,6 +2630,12 @@ function toricProgress() {
   assert(dimension.done(state));
   assert.equal(dimension.doneText, 'This is the fan of the projective plane P². Press Next.');
   state.api.panelsFit = () => !touch;
+  assert.equal(text(open), 'Double-click Σ to open it.');
+  state.panels.push(view);
+  assert(open.done(state));
+  assert.equal(open.doneText, 'Seven cones that fit together: 3 regions, 3 rays and the origin. Press Next.');
+  assert(make.unmasked(state).includes(controls.get('slice-viewport')));
+  assert(make.protect(state).includes(controls.get('slice-viewport')));
   assert.equal(text(make), 'Press Create polytope.');
   assert.equal(make.target(state).element, makeButton);
   assert(!make.done(state));
@@ -2635,14 +2644,52 @@ function toricProgress() {
   assert(make.done(state));
   assert.equal(make.doneText(state), 'P₂ is the polytope of Σ. Press Next.');
   assert.equal(make.target(state).allow.length, 0);
-  assert.equal(text(open), 'Double-click Σ to open it.');
-  state.panels.push(view);
-  assert(open.done(state));
-  assert.equal(open.doneText(state), 'Σ is open. Press Next.');
   pair.enter(state);
   assert.equal(text(pair), 'Double-click P₂ to open it.');
   assert.equal(pair.target(state).element, tile);
   state.panels.push(right);
+  const split = control('#workspace-split-view'), tabs = [fanTab, polyTab];
+  const panes = ['primary','secondary'].map(side => control('#workspace-canvas-pane-' + side));
+  // Reproduce selectCanvasTab: a click uses the focused pane, a drop chooses
+  // its destination. Showing a tab already in the other pane swaps them.
+  for (const a of [-1,0,1]) for (const b of [-1,0,1]) for (const single of [false,true]) {
+    for (const focus of [0,1]) for (const click of [-1,0,1]) {
+      const slots = [null,null];
+      let wide = !single;
+      split.getAttribute = () => String(wide);
+      function show(tab, side) {
+        if (slots[1-side] === tab) slots[1-side] = slots[side];
+        slots[side] = tab;
+      }
+      // When both are sent to the same pane only the last one remains.
+      if (a >= 0) show(fanTab, a);
+      if (b >= 0) show(polyTab, b);
+      if (click >= 0) show(tabs[click], focus);
+      pair.enter(state);
+      let drags = 0;
+      for (;;) {
+        for (const tab of tabs) tab.dataset.shownIn = wide && ['primary','secondary'][slots.indexOf(tab)] || '';
+        const drag = pair.target(state);
+        assert.equal(pair.done(state), wide && tabs.every(tab => slots.includes(tab)));
+        if (!wide) {
+          assert.equal(drag.element, split);
+          assert.equal(drag.text, 'Press Split view.');
+          wide = true;
+        } else if (pair.done(state)) {
+          assert(!drag.dropPane);
+          break;
+        } else {
+          assert(++drags <= 2);
+          assert.equal(drag.element, tabs.find(tab => !slots.includes(tab)), 'only drag a missing tab');
+          const side = slots[0] ? 1 : 0;
+          assert.equal(drag.dropPane, panes[side], 'preserve the other picture');
+          show(drag.element, side);
+        }
+      }
+    }
+  }
+  console.log('PASS pair cues for single and split views, both focused panes, tab clicks, swaps and drops');
+  fanTab.dataset.shownIn = '';
   polyTab.dataset.shownIn = 'secondary';
   assert(!pair.done(state));
   assert.equal(text(pair), 'Drag the Σ tab onto the left pane.');
@@ -2657,8 +2704,12 @@ function toricProgress() {
   explore.enter(state);
   assert.equal(text(explore), 'Select the Σ tab to continue.');
   assert(explore.workArea(state).includes(polyTab));
+  picked = { face:{key:'0',dimension:0}, mode };
+  assert(!explore.done(state));
+  assert.equal(text(explore), 'The inside of P has dimension 2: the orbit is (ℂ*)². Now tap another cone.');
+  explore.enter(state);
   view.node.hidden = false;
-  assert.equal(text(explore), 'Tap a cone of Σ, then look at the P₂ tab.');
+  assert.equal(text(explore), 'Tap any cone of Σ: a region, a ray or the origin.');
   touch = false;
   const math = require('./math_workspace/sources/js/toric_cone_math.js');
   const faces = () => math.analyzeFan({ ambientDimension: 2, cones: math.presetFan(data.preset, 2) }).faces;
@@ -2666,95 +2717,57 @@ function toricProgress() {
   const tex = text => Array.from(splitTutorialMath(text)).filter(s => s.tex).map(s => s.tex);
   assert.deepEqual(tex(dimension.doneText), ['\\mathbb{P}^{2}']);
   assert.deepEqual(tex(make.doneText(state)), ['P_2', '\\Sigma']);
-  const cues = ['Now click the origin.', 'Now click a ray.', 'Click a cone of Σ and watch P₂.'];
-  for (const order of ['210','201','120','102','021','012']) {
-    const click = d => choose(plane.find(f => f.dimension === d));
-    click(Number(order[0]));
-    explore.enter(state);
-    assert(!explore.done(state), 'fresh choices only');
-    const seen = new Set();
-    for (const d of [...order].map(Number)) {
-      const first = [2,1,0].find(i => !seen.has(i));
-      assert.equal(text(explore), cues[first]);
-      assert.equal(!!explore.target(state).outline?.[0]?.circle, first === 0);
-      click(d);
-      seen.add(d);
-      assert.equal(explore.done(state), seen.size === 3);
-      click(d);
-      assert.equal(explore.done(state), seen.size === 3, 'a repeated kind counts once');
-    }
-    assert.equal(explore.target(state).outline.length, 0);
-    assert.equal(explore.doneText, 'Each cone, each ray and the origin gives one orbit: 3 + 3 + 1 = 7. Press Next.');
-    for (const [box, label] of [[visible, 'Σ'], [labels, 'Labels']]) {
-      box.checked = false;
-      assert(!explore.done(state));
-      assert.equal(text(explore), 'Tick ' + label + '.');
-      box.checked = true;
-    }
-  }
-  const summary = control('.workspace-young-display-options > summary');
-  for (const [step, name, d] of [[closure, 'Closure', 1], [chart, 'Chart', 2]]) {
-    const start = mode, value = name.toLowerCase(), action = d === 1 ? 'a ray.' : 'a cone.';
-    const segment = control('[data-choice="toricMode"][value="' + value + '"]');
-    segment.textContent = name;
-    segment.hidden = true;
-    const correct = () => choose(plane.find(f => f.dimension === d));
+  const summary=control('.workspace-young-display-options > summary');
+  const prompt='Click any cone of Σ: a region, a ray or the origin.';
+  for (const [step,value] of [[explore,'orbit'],[closure,'closure'],[chart,'chart']]) {
+    const start=mode, segment=control('[data-choice="toricMode"][value="'+value+'"]');
+    segment.textContent=value[0].toUpperCase()+value.slice(1);
     step.enter(state);
-    assert.equal(step.target(state).element, summary);
-    assert.equal(text(step), 'Open Display options.');
-    correct();
-    assert(!step.done(state));
-    segment.hidden = false;
-    assert.equal(step.target(state).element, segment);
-    assert.equal(text(step), 'Set Click shows to ' + name + '.');
-    correct();
-    mode = value;
-    assert(!step.done(state), 'a click before the switch cannot count even within one frame');
-    assert.equal(text(step), 'Click ' + action);
-    touch = true;
-    assert.equal(text(step), 'Tap ' + action);
-    touch = false;
-    for (const wrong of [0,3-d]) {
-      choose(plane.find(f => f.dimension === wrong));
+    if (value!==start) {
+      segment.hidden=true;
+      assert.equal(step.target(state).element,summary);
+      segment.hidden=false;
+      assert.equal(text(step),'Set Click shows to '+segment.textContent+'.');
+      choose(plane[1]); mode=value;
+      assert(!step.done(state),'picks made before changing modes are ignored');
+    }
+    for (const order of [[4,5],[1,0],[0,6],[3,2],[5,1]]) {
+      step.enter(state);
+      assert.equal(mode,start,'Back restores entry mode');
+      mode=value;
       assert(!step.done(state));
-      assert.equal(text(step), 'That is ' + ['the origin','a ray','a cone'][wrong] + '. Click ' + action);
+      assert.equal(text(step),prompt+(step===explore?' Watch P.':''));
+      for (const i of [order[0],order[0]]) {
+        choose(plane[i]); assert(!step.done(state));
+        assert.match(text(step),/Now click another cone\.$/);
+      }
+      choose(plane[order[1]]); assert(step.done(state));
+      assert.match(step.doneText(state),/\n.* Press Next\.$/);
+      choose(plane[0]); assert(step.done(state));
+      assert(step.doneText(state).startsWith(['The inside of P has dimension 2: the orbit is (ℂ*)².',
+        'The closure is all of P².','The inside of P has the chart (ℂ*)².'][[explore,closure,chart].indexOf(step)]));
+      for(const [box,label] of [[visible,'Σ'],[labels,'Labels']]) {
+        box.checked=false;assert(!step.done(state));assert.equal(text(step),'Tick '+label+'.');box.checked=true;
+      }
     }
-    correct();
-    assert(step.done(state));
-    mode = start;
-    assert(!step.done(state));
-    assert.equal(text(step), 'Set Click shows to ' + name + '.');
-    mode = value;
-    assert(!step.done(state));
-    correct();
-    assert(step.done(state));
-    mode = 'orbit';
-    step.enter(state);
-    assert.equal(mode, start, 'Back restores the entry setting');
-    assert(!step.done(state));
-    mode = value;
-    correct();
-    assert(step.done(state));
+    if (start!==value) {mode=start;assert(!step.done(state));mode=value;assert(!step.done(state));}
   }
-  assert.equal(closure.doneText, 'The closure adds both ends: this is a P¹. Press Next.');
-  assert.equal(chart.doneText, 'Near every corner, P² looks like ℂ². Press Next.');
-  assert.deepEqual(tex(closure.doneText), ['\\mathbb{P}^{1}']);
-  assert.deepEqual(tex(chart.doneText), ['\\mathbb{P}^{2}', '\\mathbb{C}^{2}']);
+  assert.deepEqual(tex('ℂ × ℂ*, (ℂ*)ᵏ, P¹'),['\\mathbb{C} \\times \\mathbb{C}^{*}','(\\mathbb{C}^{*})^{k}','\\mathbb{P}^{1}']);
   weighted.enter(state);
   assert.equal(text(weighted), 'Set fan preset to weighted P(1,1,2).');
   data.preset = 'weighted-projective-space';
-  assert.equal(text(weighted), 'One chart is not ℂ² now. Find its cone.');
+  assert.equal(text(weighted), 'One corner chart is not ℂ² now. Find its region in Σ.');
   for (mode of ['chart','closure','orbit']) {
     choose(faces().find(f => f.dimension === 2 && f.smooth));
     assert(!weighted.done(state));
-    assert.equal(text(weighted), 'This chart is ℂ². Try another cone.');
+    assert.equal(text(weighted), 'This chart is ℂ². Try another region.');
     choose(faces().find(f => !f.smooth));
     assert(weighted.done(state));
   }
-  assert.equal(weighted.doneText, 'Its parallelogram has area 2, not 1, so this corner is singular. ✨');
+  assert.equal(weighted.doneText, 'The first lattice points on its two rays span a parallelogram of area 2, not 1: a singular corner. ✨');
   data.preset = 'projective-space';
   assert(!weighted.done(state));
-  console.log('PASS nine-step toric guide, paired views, six click orders, touch, mode changes, Back and singularity');
+  console.log('PASS nine-step toric guide, paired views, distinct cones, touch, mode changes, Back and singularity');
   const dual=findTutorial('dual-cones'), affine=findTutorial('affine-charts'), glue=findTutorial('gluing-charts');
   assert.equal(tutorials.length,17);
   assert.deepEqual(Array.from(tutorials.slice(tutorials.indexOf(t)+1,tutorials.indexOf(t)+4)),[dual,affine,glue]);
@@ -2763,57 +2776,49 @@ function toricProgress() {
   assert(!affine.startBlank && affine.example);
   assert.equal(glue.startBlank,undefined);
   for (const lesson of [dual,affine]) {
-    assert.equal(lesson.steps.length,6);
-    assert.deepEqual(Array.from(lesson.walkthroughSteps),Array.from(lesson.steps.slice(4)));
+    assert.equal(lesson.steps.length,lesson===dual?7:5);
+    assert.deepEqual(Array.from(lesson.walkthroughSteps),Array.from(lesson.steps.slice(-2)));
   }
-  assert.equal(glue.steps.length,5);
+  assert.equal(glue.steps.length,4);
   assert.deepEqual(Array.from(glue.walkthroughSteps),Array.from(glue.steps.slice(1)));
-  assert.deepEqual(tex('σ₂∨, fh = g², f⁻¹, f⁻²g'),['\\sigma_2^\\vee','fh = g^2','f^{-1}','f^{-2}g']);
-  const [setup,atCorner,side,other,smooth]=glue.steps;
+  assert.deepEqual(tex('σ₂∨, z₁z₃ = z₂⁴, x₁²/x₂ ≠ 0'),['\\sigma_2^\\vee','z_1z_3 = z_2^{4}','x_1^{2}/x_2 \\ne 0']);
+  const [setup,atCorner,side,last]=glue.steps;
   const layer=control('[data-scene-asset="P"][data-layer-control="visible"]');
   layer.checked=true; layer.closest=visible.closest;
   const coordinates=control('[data-layer-control="coordinates"]');
   coordinates.hidden=true;
-  const chooseSide=(f,ok=true)=>{choose(f); picked.smoothEnds=ok;};
-  const edges=plane.filter(f=>f.dimension===1), vertex=plane.find(f=>f.dimension===2);
+  const pickPoly=i=>{
+    const poly=math.fanPolytope(math.analyzeFan({ambientDimension:2,cones:math.presetFan(data.preset,2)}));
+    choose(poly.faces[i]); picked.coordinates=math.coordinates(poly,picked.face);
+  };
   for (touch of [false,true]) {
     const verb=touch?'Tap':'Click';
-    coordinates.checked=false;
-    data.preset='weighted-projective-space';
-    setup.enter(state);
-    assert.match(text(setup),/projective space/);
-    data.preset='projective-space';
-    right.node.hidden=touch;
+    mode='orbit';coordinates.checked=false; data.preset='projective-space';
+    setup.enter(state);right.node.hidden=touch;
     if(touch) assert.equal(text(setup),'Select the P₂ tab to continue.');
     right.node.hidden=false;
-    coordinates.hidden=true;
+    assert.equal(text(setup),'Set Click shows to Chart.');
+    mode='chart'; coordinates.hidden=true;
     assert.equal(text(setup),'Open Display options.');
-    coordinates.hidden=false;
-    assert.equal(text(setup),'Tick Coordinates.');
-    coordinates.checked=true;
-    assert(setup.done(state));
-    atCorner.enter(state);
-    assert.equal(text(atCorner),verb+' a corner of P₂.');
-    chooseSide(edges[0]); assert(!atCorner.done(state));
-    choose(vertex); assert(atCorner.done(state));
-    side.enter(state);
-    assert(!side.done(state));
-    choose(vertex); assert(!side.done(state));
-    chooseSide(edges[0]); assert(side.done(state));
-    other.enter(state);
-    chooseSide(edges[0]); assert(!other.done(state));
-    chooseSide(edges[1]); assert(other.done(state));
-    other.enter(state);
-    assert(!other.done(state),'Back to another side needs a fresh click');
-    chooseSide(edges[1]); assert(other.done(state));
-    smooth.enter(state);
-    assert.equal(text(smooth),'Set fan preset to weighted P(1,1,2).');
+    coordinates.hidden=false; assert.equal(text(setup),'Tick Coordinates.');
+    coordinates.checked=true; assert(setup.done(state));
+    for (const [step,i,kind] of [[atCorner,4,'corner'],[side,1,'side']]) {
+      step.enter(state);
+      assert.equal(text(step),verb+' a '+kind+' of P.');
+      pickPoly(i===4?1:4);assert(!step.done(state));assert.match(text(step),/^That is a /);
+      pickPoly(i);assert(!step.done(state));
+      pickPoly(i);assert(!step.done(state));
+      assert(text(step).includes(i===4?'x₂/x₁ and 1/x₁':'x₂ ≠ 0'));
+      pickPoly(i+1);assert(step.done(state));
+      assert(step.doneText(state).includes(i===4?'1/x₂ and x₁/x₂':'x₁ ≠ 0'));
+      step.enter(state);assert(!step.done(state));
+    }
+    last.enter(state);
+    assert.equal(text(last),'Set fan preset to weighted P(1,1,2).');
     data.preset='weighted-projective-space';
-    chooseSide(edges[0],false); assert(!smooth.done(state));
-    assert.equal(text(smooth),'One end is singular. Try another side.');
-    chooseSide(edges[1]); assert(smooth.done(state));
-    coordinates.checked=false; assert(!smooth.done(state));
-    assert.equal(text(smooth),'Tick Coordinates.');
+    pickPoly(6);assert(!last.done(state));assert.equal(text(last),'This chart is still ℂ[x₁, x₂]. Try another one.');
+    for(const i of [1,2,3,4,5]) {pickPoly(i);assert(last.done(state));}
+    coordinates.checked=false;assert(!last.done(state));assert.equal(text(last),'Tick Coordinates.');
   }
   for (touch of [false,true]) {
     let active, chosen;
@@ -2832,20 +2837,22 @@ function toricProgress() {
     assert.equal(chosen.id,'P'); assert.equal(chosen.dimension,1);
     right.propertyRenderer={editor};
   }
-  const [newCone,setupRays,makeDual,openDual,ray,angle]=dual.steps;
-  const [firstPoint,minimal,tick,changePreset,relation,cubic]=affine.steps;
-  assert.deepEqual(tex(setupRays.doneText),['\\sigma','u_1','u_2']);
-  assert.deepEqual(tex(ray.doneText),['\\sigma^\\vee','m','\\langle m, u\\rangle \\ge 0','u','\\sigma']);
-  assert.deepEqual(tex(firstPoint.doneText),['\\mathbb{C}[\\sigma^\\vee \\cap M]']);
-  assert.deepEqual(tex(changePreset.doneText),['f','g','h']);
-  assert.deepEqual(tex(relation.doneText),['g^2 = fh']);
-  assert.deepEqual(tex(cubic.doneText),['fh = g^3']);
+  const [newCone,setupRays,openCone,makeDual,openDual,ray,angle]=dual.steps;
+  const [tick,firstPoint,changePreset,relation,cubic]=affine.steps;
+  assert.deepEqual(tex(setupRays.doneText),['\\sigma','v_1','v_2']);
+  assert(tex(tick.doneText).includes('N^{*} = \\mathbb{Z}e_1^{*} \\oplus \\mathbb{Z}e_2^{*}'));
+  assert.deepEqual(tex(changePreset.doneText),['x_1^{2}/x_2','x_1','x_2']);
+  assert(tex(relation.doneText).includes('z_2^{2} = z_1z_3'));
   assert.deepEqual(tex('u or m, small m, h^{2,1} = 73'),['h^{2,1} = 73']);
   const presetBox=control('#toric-cone-preset'), apply=control('#toric-cone-apply-preset');
   const dualButton=control('[aria-label="Create dual cone"]'), manual=control('#toric-cone-apply-manual');
   const fields=[0,1,2,3].map(i=>control('coord'+i)), grid=control('#toric-cone-generators');
   grid.querySelectorAll=selector=>{assert.equal(selector,'[data-toric-coordinate]');return fields;};
   const source={kind:'cone',data:{ambientDimension:4,generators:[]}};
+  const points=control('[data-layer-control="functions"]'), row=control('preset-row');
+  points.click=()=>{points.checked=!points.checked;};
+  presetBox.closest=s=>s==='.slice-row'?row:null;
+  let applied=0;
   const setRays = rays => {
     source.data.generators=rays.map(coordinates=>({coordinates:coordinates.map(String)}));
     fields.forEach((field,i)=>field.value=String(rays[i%2][Math.floor(i/2)]));
@@ -2856,7 +2863,11 @@ function toricProgress() {
   canvas.width=canvas.height=400;
   const pick={objectId:'D',vertexKey:'function:2,0',x:300,y:200};
   let selection;
-  picture.propertyRenderer={editor:{shadow,inspectorShadow:shadow,objectIO:action=>action==='toric-pick'?picked:{selection,picks:[pick]}}};
+  picture.propertyRenderer={editor:{shadow,inspectorShadow:shadow,objectIO:(action,value)=>{
+    if(action==='toric-element') return math.basisElement(value);
+    if(action==='toric-chart') return math.dualCone(source.data).dual.chart;
+    return action==='toric-pick'?picked:{selection,picks:[pick]};
+  }}};
   const point=key=>{picked=undefined;selection={objectId:'D',vertexKey:'function:'+key};};
   const instruction=step=>step.target(c).text;
   control('[data-asset-key="C"]'); control('[data-asset-key="D"]');
@@ -2873,14 +2884,17 @@ function toricProgress() {
   presetBox.value='singular-simplicial';
   assert.equal(setupRays.target(c).element,apply);
   gen(presetBox.value); assert(setupRays.done(c));
+  assert.equal(instruction(openCone),'Double-tap σ to open it.');
+  c.panels.push(left);
+  assert(openCone.done(c));
+  assert.equal(openCone.doneText,'σ is everything between v₁ and v₂. Press Next.');
+  assert(makeDual.unmasked(c).includes(canvas));
   assert.equal(makeDual.target(c).element,dualButton);
   c.assets.set('D',{kind:'cone',plainName:'σ∨',data:{constructionMode:'dual',cone:'C'}});
   dual.refresh(c);
   assert(makeDual.done(c));
   assert.equal(makeDual.target(c).allow.length,0);
   openDual.enter(c);
-  assert.equal(instruction(openDual),'Double-tap σ to open it.');
-  c.panels.push(left);
   assert.equal(instruction(openDual),'Double-tap σ∨ to open it.');
   c.panels.push(picture);
   picture.node.hidden=true;
@@ -2895,11 +2909,12 @@ function toricProgress() {
   secondTab.dataset.shownIn='secondary';
   assert(openDual.done(c));
   for (touch of [false,true]) {
-    const verb=touch?'Tap':'Click', prompt=touch?'Tap a side of σ∨, between two dots.':'Click a ray of σ.';
+    const verb=touch?'Tap':'Click', prompt=touch?'Tap a side of σ∨.':'Click a ray of σ.';
     assert.equal(dual.resultInstruction,prompt);
     for (const example of [dual,affine,affine.example,t]) {
       const orthant=example===affine.example || example===t;
       let shownPair, promoted;
+      points.checked=false;
       labels.checked=true;
       labels.click=()=>{labels.checked=!labels.checked;};
       const prepared={keys:example===t?{fan:'F'}:{},assets:new Map(),seen:new Set(),api:{
@@ -2919,76 +2934,62 @@ function toricProgress() {
       assert.equal(prepared.assets.get('C').data.generators.map(g=>g.coordinates).join('|'),orthant?'1,0|0,1':'1,0|1,2');
       assert.deepEqual(shownPair,touch?[picture]:[left,picture]);
       assert.equal(promoted,c.panels[0]);
-      assert.equal(labels.checked,!orthant);
+      assert(labels.checked); assert.equal(points.checked,example===affine);
       if (!orthant) assert.equal(example.prepareWalkthrough(prepared),undefined);
     }
     gen('singular-simplicial');
     selection=undefined; choose({dimension:1}); ray.enter(c);
     assert.equal(instruction(ray),prompt);
     assert(!ray.done(c));
+    const pickRay=i=>choose({dimension:1,key:String(i),rayLabels:['v'+i]});
     for (const d of [0,2]) {
-      choose({dimension:d}); assert(!ray.done(c));
-      assert.equal(instruction(ray),'That is the '+(d?'cone. ':'origin. ')+prompt);
+      choose({dimension:d,rayLabels:[]});assert(!ray.done(c));
+      assert.equal(instruction(ray),'The dual of '+(d?'all of σ is σ∨.':'the origin is the whole plane.')+' Now '+verb.toLowerCase()+(touch?' a side.':' a ray.'));
     }
-    choose({dimension:1}); assert(ray.done(c));
-    angle.enter(c); assert(!angle.done(c));
-    assert.equal(instruction(angle),'Set the 2 in u₂ to 1.');
-    fields[3].value='1'; assert.equal(instruction(angle),'Press apply manual.');
-    assert(!angle.done(c));
-    for (const invalid of [[[0,0],[1,1]],[[1,0],[-1,0]],[[1,2],[1,0]],[[1,0],[1,'-']]]) {
-      setRays(invalid); assert(!angle.done(c));
+    for (const first of ['₁','₂']) {
+      ray.enter(c);
+      pickRay(first);assert(!ray.done(c));pickRay(first);assert(!ray.done(c));
+      assert(instruction(ray).includes('half-plane ⟨u, v'+first+'⟩ ≥ 0, edge included.'));
+      choose({dimension:0,rayLabels:[]});assert(!ray.done(c));assert.match(instruction(ray),touch?/the other side\./:/the other ray\./);
+      pickRay(first==='₁'?'₂':'₁');assert(ray.done(c));
+      assert.deepEqual(tex(ray.doneText),['\\sigma^\\vee = \\{ u \\in \\mathbb{R}^{2} \\mid','\\langle u, v\\rangle \\ge 0','v \\in \\sigma \\}']);
     }
-    for (const [rays,expected] of [
-      [[[1,0],[1,1]],'A narrower σ gives a wider σ∨. ✨'],
-      [[[1,-1],[1,2]],'A wider σ gives a narrower σ∨. ✨'],
-      [[[0,1],[-2,1]],'σ∨ changes with σ. ✨']
-    ]) {
-      setRays(rays); assert(angle.done(c)); assert.equal(angle.doneText(c),expected);
-    }
-    gen('positive-orthant');
-    labels.checked=false;
-    point('1,1'); firstPoint.enter(c); assert(!firstPoint.done(c));
+    gen('positive-orthant');points.hidden=true; assert.equal(instruction(tick),'Open Display options.');
+    points.hidden=false;assert.equal(instruction(tick),'Tick Lattice points.');
+    assert(!tick.done(c));points.click();assert(tick.done(c));
+    point('1,1'); firstPoint.enter(c);assert(!firstPoint.done(c));
     assert.equal(instruction(firstPoint),verb+' a lattice point of σ∨.');
-    point('0,0'); assert(!firstPoint.done(c));
-    point('1,1'); assert(firstPoint.done(c));
-    point('1,0'); assert(firstPoint.done(c));
-    minimal.enter(c); assert(!minimal.done(c));
-    point('1,0'); assert(minimal.done(c),'the same generator clicked again');
-    point('0,0'); assert(!minimal.done(c));
-    assert.equal(instruction(minimal),'That is the function 1. Try another point.');
-    point('2,0'); assert(!minimal.done(c));
-    assert.equal(instruction(minimal),'That is a sum. Try another point.');
-    c.hintUntil=0;
-    assert.equal(instruction(minimal),'Generators give every point by adding. '+verb+' a point that is not a sum.');
-    point('0,1'); assert(minimal.done(c));
-    labels.hidden=true; assert.equal(instruction(tick),'Open Display options.');
-    labels.hidden=false; assert.equal(instruction(tick),'Tick Labels.');
-    assert.equal(tick.target(c).place,'Labels');
-    assert(!tick.done(c)); labels.checked=true; assert(tick.done(c));
-    for (const step of [changePreset,cubic]) {
-      for (const node of [presetBox,apply,...fields,manual,canvas]) assert(step.workArea(c).includes(node));
-      assert(step.unmasked(c).includes(caption) && step.protect(c).includes(caption));
+    point('0,0');assert(!firstPoint.done(c));point('0,0');assert(!firstPoint.done(c));
+    assert(instruction(firstPoint).startsWith('The point 0 represents the basis element 1.'));
+    point('3,2');assert(firstPoint.done(c));assert(firstPoint.doneText(c).startsWith('The point 3e₁* + 2e₂* represents the basis element x₁³x₂².\n'));
+    point('1,0');assert(firstPoint.done(c));assert(firstPoint.doneText(c).includes('The point e₁*'));
+    assert.deepEqual(Array.from(changePreset.workArea(c)),[row]);
+    presetBox.value='positive-orthant';assert.equal(instruction(changePreset),'Set preset to singular simplicial.');
+    presetBox.value='singular-simplicial';assert.equal(instruction(changePreset),'Press apply.');
+    assert(!changePreset.done(c));gen(presetBox.value);assert(changePreset.done(c));
+    point('2,0');relation.enter(c);assert(!relation.done(c));
+    assert.equal(instruction(relation),verb+' the dashed circle.');assert(relation.target(c).outline[0].circle);
+    point('2,-1');assert(!relation.done(c));point('2,0');assert(relation.done(c));
+    for (const step of [angle,cubic]) {
+      gen('singular-simplicial');step.enter(c);assert(!step.done(c));
+      assert(step.workArea(c).includes(fields[0])&&!step.workArea(c).includes(presetBox));
+      assert(step.unmasked(c).includes(caption));
+      assert.equal(instruction(step),'Set the 2 in v₂ to '+(step===angle?'1':'3')+', or try your own numbers.');
+      fields[0].value='2';assert.equal(instruction(step),'Press apply manual.');
+      applied++;gen('singular-simplicial');assert(!step.done(c));assert.match(instruction(step),/same ray/);
+      setRays([[1,0],[-1,0]]);assert(!step.done(c));assert.match(instruction(step),/not on one line/);
+      for(const [v,angleText,ringText] of [
+        [[1,4],'A wider σ gives a narrower σ∨. ✨','Now z₁z₃ = z₂⁴: each cone has its own ring. ✨'],
+        [[2,3],'A narrower σ gives a wider σ∨. ✨','Now 4 generators and 3 relations: each cone has its own ring. ✨'],
+        [[0,1],'A wider σ gives a narrower σ∨. ✨','Now no relation is left: the chart is ℂ². ✨']
+      ]) {
+        setRays([[1,0],v]);assert(step.done(c));assert.equal(step.doneText(c),step===angle?angleText:ringText);
+      }
+      gen('singular-simplicial');assert(step.done(c));assert.match(step.doneText(c),/same ray/);
+      setRays([[1,0],[1,0]]);assert(step.done(c));assert.match(step.doneText(c),/not on one line/);
     }
-    presetBox.value='positive-orthant';
-    assert.equal(instruction(changePreset),'Set preset to singular simplicial.');
-    presetBox.value='singular-simplicial';
-    assert.equal(instruction(changePreset),'Press apply.');
-    assert(!changePreset.done(c));
-    gen(presetBox.value); assert(changePreset.done(c));
-    point('2,0'); relation.enter(c);
-    assert(!relation.done(c),'the same point before the step cannot count');
-    assert.equal(instruction(relation),verb+' the dashed circle.');
-    assert(relation.target(c).outline[0].circle);
-    point('2,-1'); assert(!relation.done(c));
-    point('2,0'); assert(relation.done(c));
-    assert.equal(instruction(cubic),'Set the 2 in u₂ to 3.');
-    fields[3].value='3'; assert.equal(instruction(cubic),'Press apply manual.');
-    assert(!cubic.done(c));
-    setRays([[1,0],[1,4]]); assert(!cubic.done(c));
-    setRays([[1,0],[1,3]]); assert(cubic.done(c));
-    gen('positive-orthant'); assert(!cubic.done(c));
   }
-  console.log('PASS dual cones, affine and gluing postscripts, both input modes, wrong picks, angles, labels and replay');
+  console.log('PASS dual cones, affine and gluing postscripts, both input modes, wrong picks, rays, rings, matrix edits and replay');
 }
 
 function weylProgress() {
@@ -3308,9 +3309,12 @@ function lrProgress() {
   const panes = new Element();
   const leftPane = new Element(), rightPane = new Element(), assetsTab = new Element();
   const lambdaTab = new Element(), muTab = new Element();
+  const split = new Element();
+  split.getAttribute = () => 'true';
   lambdaTab.dataset.canvasTab = 'lambda';
   muTab.dataset.canvasTab = 'mu';
   const elements = new Map([
+    ['#workspace-split-view', split],
     ['#workspace-canvas-panes', panes], ['#workspace-canvas-pane-primary', leftPane],
     ['#workspace-canvas-pane-secondary', rightPane],
     ['[data-canvas-tab="assets"]', assetsTab], ['[data-canvas-tab="lambda"]', lambdaTab],
@@ -3483,12 +3487,12 @@ function lrProgress() {
   assert(!tip.when({ api: { panelsFit: () => false } }));
   assert(tip.when({ api: { panelsFit: (a, b) => a === 'young-view' && b === 'young-view' } }));
   tip.enter(state);
-  assert.equal(tip.target(state).text, 'Drag the μ tab onto the right pane to bring it back.');
+  assert.equal(tip.target(state).text, 'Drag the λ tab onto the left pane to see both shapes beside the result.');
   for (touch of [false, true]) {
     tabClickLoop(tip, state, touch, lambda => {
       lambdaTab.dataset.shownIn = lambda ? 'secondary' : '';
       muTab.dataset.shownIn = lambda ? '' : 'secondary';
-      return lambda ? [muTab, lambdaTab, rightPane, 'μ tab onto the right pane', ' to bring it back']
+      return lambda ? [muTab, lambdaTab, leftPane, 'μ tab onto the left pane', ' to see both shapes beside the result']
         : [lambdaTab, muTab, leftPane, 'λ tab onto the left pane', ' to see both shapes beside the result'];
     });
   }
@@ -3498,7 +3502,10 @@ function lrProgress() {
   assert.deepEqual(Array.from(tip.unmasked(state)), [output]);
   lambdaTab.dataset.shownIn = 'primary';
   assert.equal(tip.done(state), true);
-  assert(!tip.target(state).clickHint({}, [lambdaTab]), 'no drag hint after the tip is complete');
+  assert(!tip.target(state).clickHint, 'no drag hint after the tip is complete');
+  lambdaTab.dataset.shownIn = 'secondary';
+  muTab.dataset.shownIn = 'primary';
+  assert(tip.done(state), 'either order works');
   computation.status = 'missing';
   computation.settings.fixedRank = true;
   compute.remove();

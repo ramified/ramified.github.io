@@ -15,20 +15,27 @@ button:disabled { opacity:.55; cursor:default }
 .primary { color:white; background:#0E6B63; border-color:#0E6B63 }
 h1 { margin:0 0 24px; font-size:30px }
 .row,header,footer { display:flex; align-items:center; gap:8px }
-label,input,#status,#count { flex:1; min-width:0 }
+label,input,#status { flex:1; min-width:0 }
 label,#presence { color:#55606B; font-size:14px }
 select { display:block; margin-top:5px; font-size:16px; color:#18212B; width:100%; padding:0 5px }
 #create { width:100%; margin-top:18px }
 form { border-top:1px solid #CBD2CC; margin-top:24px; padding-top:24px }
 #error { color:#A32B22; margin-top:6px }
 #error:empty { display:none }
-#room,svg { max-width:calc(100vh - 116px); max-width:calc(100dvh - 116px) }
-@media (max-height:460px) { #room { max-width:368px } }
+#room { display:flex; flex-direction:column; max-height:100vh; max-height:100dvh; max-width:calc(100vh - 100px); max-width:calc(100dvh - 100px) }
+@media (max-height:640px) { #room { max-width:540px } }
 #room.wait { max-width:368px }
+header,footer { flex:none }
+#status { word-break:keep-all; text-wrap:balance }
+#game { display:flex; flex-direction:column; min-height:0 }
+footer { flex-wrap:wrap }
+#count { flex:100 0 auto; max-width:100% }
+#actions { display:flex; flex:1 0 auto; gap:inherit }
+#actions button { flex:auto }
 #leave { font-size:24px; background:none; border:none; width:44px }
 #invite { text-align:center; padding:20px 0 64px }
 #code { font-size:40px; font-weight:600; letter-spacing:.12em; margin-bottom:16px; -webkit-user-select:all; user-select:all }
-svg { display:block; width:100%; margin:6px auto; background:#DDB878; touch-action:none; -webkit-user-select:none; user-select:none }
+svg { display:block; height:calc(100vw - 16px); min-height:0; margin:6px auto; background:#DDB878; touch-action:none; -webkit-user-select:none; user-select:none }
 @media (max-width:400px), (max-height:510px) { header,footer { font-size:15px; gap:5px } #presence { font-size:13px } }
 </style>
 <main id="start">
@@ -52,7 +59,7 @@ svg { display:block; width:100%; margin:6px auto; background:#DDB878; touch-acti
       </defs>
       <g id="drawing"></g><circle id="ghost" r=".46" opacity=".55" visibility="hidden"/>
     </svg>
-    <footer><span id="count"></span><button class="primary" id="action"></button><button id="second"></button></footer>
+    <footer><span id="count"></span><div id="actions"></div></footer>
   </section>
 </main>
 <script id="go-core">
@@ -63,7 +70,9 @@ var GoCore = (function () {
   const neighbors = (i,n) => [i-n, i+n, i%n ? i-1 : -1, i%n < n-1 ? i+1 : -1].filter(j => j >= 0 && j < n*n);
 
   function replay({size:n, komi, log}) {
-    const board = Array(n*n).fill(''), captures = {b:0,w:0}, dead = new Set(), ok = {b:false,w:false};
+    let board = Array(n*n).fill(''), captures = {b:0,w:0};
+    const dead = new Set(), ok = {b:false,w:false}, history = [], canUndo = c => history.some(p => p.turn === c);
+    let asked = '', undo = '', refused = '';
     let turn = 'b', phase = 'play', last = null, ko = null, passes = 0, score = null, result = null;
     // The same flood fill finds chains and the colours bordering empty regions.
     function group(i, grid = board) {
@@ -77,30 +86,47 @@ var GoCore = (function () {
 
     for (const move of log) {
       if (phase === 'over') throw Error('对局已结束');
+      refused = '';
       if (phase === 'score') {
         if (move === 'ob' || move === 'ow') {
-          if (ok[move[1]]) throw Error('已确认');
+          if (ok[move[1]]) throw Error('已同意');
           ok[move[1]] = true;
           if (ok.b && ok.w) phase = 'over';
         } else {
           ok.b = ok.w = false;
-          if (move === 'c') { phase = 'play'; dead.clear(); passes = 0; }
+          if (move === 'c') { phase = 'play'; dead.clear(); passes = 0; asked = ''; }
           else if (typeof move === 'string' && /^d(0|[1-9]\d{0,2})$/.test(move) && board[+move.slice(1)]) {
             for (const p of group(+move.slice(1)).points) dead.has(p) ? dead.delete(p) : dead.add(p);
           } else throw Error('请选择棋子');
         }
         continue;
       }
+      if (move === 'ub' || move === 'uw') {
+        if (undo || !canUndo(move[1])) throw Error('无法悔棋');
+        undo = move[1]; continue;
+      }
+      if (move === 'y' || move === 'x') {
+        if (!undo) throw Error('没有悔棋请求');
+        if (move === 'x') refused = undo;
+        else {
+          do { ({board,captures,turn,last,ko,passes} = history.pop()); } while (turn !== undo);
+        }
+        undo = ''; continue;
+      }
+      undo = '';
+      if (move === 'n') { phase = 'score'; asked = turn; continue; }
       if (move === 'rb' || move === 'rw') {
         result = {winner:other(move[1]), resign:true}; phase = 'over'; continue;
       }
+      const before = {board,captures,turn,last,ko,passes};
+      history.push(before);
       if (move === 'p') {
         ko = null;
         if (++passes === 2) phase = 'score';
       } else {
         if (!Number.isInteger(move) || move < 0 || move >= board.length) throw Error('落子无效');
         if (board[move]) throw Error('这里已有棋子');
-        const before = board.slice();
+        board = board.slice(); captures = {...captures};
         board[move] = turn;
         for (const j of neighbors(move,n)) if (board[j] === other(turn)) {
           const chain = group(j);
@@ -108,7 +134,7 @@ var GoCore = (function () {
         }
         if (!group(move).borders.has('')) throw Error('不能自杀');
         if (ko && board.every((c,i) => c === ko[i])) throw Error('打劫，先在别处下一手');
-        ko = before; last = move; passes = 0;
+        ko = before.board; last = move; passes = 0;
       }
       turn = other(turn);
     }
@@ -128,7 +154,8 @@ var GoCore = (function () {
       const diff = score.b - score.w - komi;
       result = {winner:diff > 0 ? 'b' : diff < 0 ? 'w' : '', margin:Math.abs(diff)};
     }
-    return {board, turn, phase, captures, last, dead, ok, score, result};
+    return {board, turn, phase, captures, last, dead, ok, score, result, passes, asked, undo, refused,
+      canUndo:{b:canUndo('b'),w:canUndo('w')}};
   }
 
   // Both players passed, so the borders are closed. A cluster is one colour's stones joined through empty points; its foes are the
@@ -257,7 +284,7 @@ var GoCore = (function () {
     // Leaving replaces the set, so late packets and reconnects cannot cross rooms.
     const pool = sockets, ws = new WebSocket('wss://' + host + '/mqtt','mqtt');
     pool.add(ws);
-    ws.binaryType = 'arraybuffer'; ws.topic = 'ramified-go/v1/' + code;
+    ws.binaryType = 'arraybuffer'; ws.topic = 'ramified-go/v2/' + code;
     ws.onopen = () => ws.send(GoCore.connect(from + index));
     const push = GoCore.reader(({type,flags,body}) => {
       if (type === 2) {
@@ -329,7 +356,8 @@ var GoCore = (function () {
 
   function act(move) {
     const next = move === null ? {...state,g:state.g+1,log:[]} : {...state,log:state.log.concat(move)};
-    if (move === 'p' && state.log[state.log.length-1] === 'p') next.log.push(...GoCore.deadStones(next).map(i => 'd'+i));
+    if (move === 'n' || (move === 'p' && view.passes === 1)) next.log.push(...GoCore.deadStones(next).map(i => 'd'+i));
+    if (move === 'n') next.log.push('o'+me);
     if (next.log.length > 2000) { $('status').textContent = '已达手数上限'; return; }
     try { adopt(next); } catch (e) { $('status').textContent = e.message; return; }
     broadcast(true);
@@ -337,31 +365,47 @@ var GoCore = (function () {
   function render() {
     const invite = seat === 'host' && !seen && state && !state.log.length, waiting = !state || invite;
     $('invite').hidden = !invite; $('game').hidden = waiting; $('room').classList.toggle('wait',waiting);
-    const status = $('status'), action = $('action'), second = $('second');
+    const status = $('status'), actions = $('actions');
     presence(); document.title = '围棋';
     if (waiting) { status.textContent = state ? '' : '等待对方打开网页…'; return; }
-    const {phase,turn,captures,score,ok,result} = view, host = GoCore.hostColor(state);
+    const {phase,turn,captures,score,ok,result,asked,undo,refused,canUndo,passes} = view, host = GoCore.hostColor(state);
     me = seat === 'host' ? host : GoCore.other(host);
-    $('count').textContent = score ? '黑 ' + score.b + ' · 白 ' + score.w + (state.komi ? ' + ' + state.komi : '') :
+    $('count').textContent = score ? '黑 ' + score.b + ' · 白 ' + score.w + (state.komi ? ' + ' + state.komi : '') +
+      (phase === 'score' ? '，判错可点棋子改' : '') :
       '提子 黑 ' + captures.b + ' · 白 ' + captures.w;
-    second.hidden = phase === 'over'; action.classList.toggle('primary',phase !== 'play');
+    let buttons;
     if (result) {
       const win = result.winner;
       const label = win ? color[win] + (result.resign ? '中盘胜' : '胜 ' + result.margin + ' 目') : '和棋';
-      status.textContent = label + (phase === 'score' ? '，判错可点棋子改' : !win ? '' : win === me ? '（你赢了）' : '（你输了）');
-    }
-    if (phase === 'over') {
-      action.textContent = '再来一局'; action.disabled = state.g === 999; action.onclick = () => act(null);
-    } else if (phase === 'score') {
-      action.textContent = ok[me] ? '等对方确认' : '确认'; action.disabled = ok[me]; action.onclick = () => act('o'+me);
-      second.textContent = '继续下'; second.onclick = () => act('c');
+      if (phase === 'over') {
+        status.textContent = label + (!win ? '' : win === me ? '（你赢了）' : '（你输了）');
+        buttons = [['再来一局',null,state.g === 999,true]];
+      } else {
+        const peerAsked = asked && asked !== me;
+        if (peerAsked && !ok[me]) document.title = '● 对方申请数子';
+        status.textContent = (peerAsked ? '对方申请数子：' : '') + label;
+        buttons = [[ok[me] ? '等对方同意' : '同意','o'+me,ok[me],true],['继续下','c']];
+      }
+    } else if (undo && undo !== me) {
+      document.title = '● 对方想悔棋';
+      status.textContent = '对方想悔棋';
+      buttons = [['同意','y',false,true],['不同意','x']];
     } else {
-      const mine = turn === me, pass = state.log[state.log.length-1] === 'p';
+      const mine = turn === me;
       if (mine) document.title = '● 轮到你了';
-      status.textContent = (pass ? (mine ? '对方停一手，' : '你停一手，') : '') +
+      const prefix = refused === me ? '对方不同意悔棋，' : state.log[state.log.length-1] === 'c' ? '继续下，' :
+        passes ? (mine ? '对方停一手，' : '你停一手，') : '';
+      status.textContent = undo ? '等对方同意悔棋' : prefix +
         (mine ? '轮到你' : '等对方落子') + '（' + color[turn] + '）';
-      action.textContent = '停一手'; action.disabled = !mine; action.onclick = () => act('p');
-      second.textContent = '认输'; second.onclick = () => { if (confirm('确定认输？')) act('r'+me); };
+      buttons = [['停一手','p',!mine],['数子','n',!mine],['悔棋','u'+me,!!undo || !canUndo[me]],['认输','r'+me]];
+    }
+    actions.textContent = '';
+    for (const [label,move,disabled,primary] of buttons) {
+      const button = document.createElement('button');
+      button.textContent = label; button.disabled = !!disabled;
+      if (primary) button.className = 'primary';
+      button.onclick = () => { if (move !== 'r'+me || confirm('确定认输？')) act(move); };
+      actions.appendChild(button);
     }
     draw();
   }
@@ -387,9 +431,8 @@ var GoCore = (function () {
   }
 
   function point(e) {
-    const n = state.size, rect = svg.getBoundingClientRect();
-    const at = v => Math.max(0,Math.min(n-1,Math.round(v*(n+.4)/rect.width-.7)));
-    return at(e.clientY-rect.top)*n + at(e.clientX-rect.left);
+    const n = state.size, m = svg.getScreenCTM(), at = v => Math.max(0,Math.min(n-1,Math.round(v)));
+    return at((e.clientY-m.f)/m.d)*n + at((e.clientX-m.e)/m.a);
   }
   function hover(i) {
     if (i === null || view.board[i]) { ghost.setAttribute('visibility','hidden'); return; }

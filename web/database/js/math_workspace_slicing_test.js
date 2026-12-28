@@ -219,7 +219,7 @@ const toric=require('./math_workspace/sources/js/toric_cone_math.js');
   assert.deepEqual(section.vertices.map(p=>p.numeric.join()).sort(),['1,1','1,4','4,1','4,4']);
   const orthant=toric.analyzeCone(input(...axes));
   assert(orthant.pointed && orthant.smooth && orthant.multiplicity==='1' && orthant.faceCount===4);
-  assert.equal(orthant.smoothCoordinateRing,'k[f, g]');
+  assert.equal(orthant.smoothCoordinateRing,'k[x₁, x₂]');
   console.log('math_workspace_slicing_test: orbit sets and counts, lattice volumes, lineality and fan validation passed');
 }
 
@@ -230,9 +230,36 @@ const kernel=require('node:vm').runInNewContext(explorer.slice(0,explorer.indexO
   const __key=window.MathWorkspaceSlicing.keyOf;
   ${panels.slice(panels.indexOf('const __sliceModel'),panels.indexOf('let __sliceSceneUI'))}
   ${panels.slice(panels.indexOf('function __sliceNative'),panels.indexOf('function __rememberSliceViews'))}
-  return {native:__sliceNative,${panels.slice(panels.indexOf('io(action,value)'),panels.lastIndexOf('});'))}};
+  ${panels.slice(panels.indexOf('function __sliceFrameData'),panels.indexOf('function __syncBoundFrameFields'))}
+  ${panels.slice(panels.indexOf('const __sceneCanRotate'),panels.indexOf('function __bindSceneGestures'))}
+  const __sliceNotify=()=>{__sliceFrame.data=__sliceFrameData();};
+  function turn(frame) {
+    __sliceFrame=frame;
+    state.ambientDim=3;state.p=frame.data.position.slice();state.frame=columnsFromRows(frame.data.basis);
+    __sceneRotate(__sceneRotationStart(),35,20,400);
+  }
+  return {native:__sliceNative,turn,${panels.slice(panels.indexOf('io(action,value)'),panels.lastIndexOf('});'))}};
 })();`,{performance,window:{ToricConeMath:toric,MathWorkspaceSlicing:slicing}});
 slicing.setKernel(kernel.io);
+{
+  const {panelRefs}=require('./math_workspace_defaults.js');
+  const definition=objects.definitions.find(d=>d.id==='geometry-view');
+  const fan=asset('fan','space',{ambientDimension:3}), P=asset('polytope','P',{fan:'fan:space',ambientDimension:3},'fan-polytope');
+  const graph=[fan,P], ensure=(kind,{data})=>{
+    const f=asset(kind,data.dual?'F*':'F',data);
+    graph.push(f);return f;
+  };
+  const frame=a=>graph.find(f=>slicing.keyOf(f)===panelRefsFor.get(a));
+  const panelRefsFor=new Map([fan,P].map(a=>[a,panelRefs(definition,{asset:slicing.keyOf(a)},graph,ensure).frame]));
+  assert.equal(frame(fan).id,'F');assert.equal(frame(P).id,'F*');
+  const original=structuredClone(frame(P).data);
+  kernel.turn(frame(fan));
+  assert.notDeepEqual(structuredClone(frame(fan).data.basis),slicing.identity(3));
+  assert.deepEqual(frame(P).data,original);
+  kernel.turn(frame(P));
+  assert.equal(frame(P).data.dual,true);
+  assert.notDeepEqual(structuredClone(frame(P).data.basis),original.basis);
+}
 function polytope(n,cones,coefficients) {
   const analysis=toric.analyzeFan({ambientDimension:n,cones});
   assert(analysis.valid,analysis.issues.join(' '));
@@ -253,32 +280,31 @@ function polytope(n,cones,coefficients) {
       for(const i of f.rayIndices) for(const j of match.rayIndices)
         assert.equal(vectors[i].reduce((s,x,k)=>s+x*analysis.extremeRays[j].numeric[k],0),0);
     }
-    assert(dual.generators.every((g,i)=>g.label===toric.indexedLabel('m',i+1)));
+    assert(dual.generators.every((g,i)=>g.label===toric.indexedLabel('u',i+1)));
     const twice=toric.dualCone(dual);
-    assert(twice.generators.every((g,i)=>g.label===toric.indexedLabel('u',i+1)));
+    assert(twice.generators.every((g,i)=>g.label===toric.indexedLabel('v',i+1)));
     assert.deepEqual(keys(twice.generators.map(g=>g.coordinates)),keys(vectors));
     return dual.dual.chart;
   }
   const axes=slicing.identity(2), smooth=check(axes,axes);
   assert.deepEqual(smooth.relations,[]);
-  assert.equal(smooth.ring,'ℂ[f, g]');
-  assert.deepEqual(toric.products(smooth,[2,1]),['f²g']);
-  assert.deepEqual(toric.products(smooth,[0,0]),['1']);
+  assert.equal(smooth.ring,'ℂ[x₁, x₂]');
+  for(const [v,x] of [[[2,1],'x₁²x₂'],[[0,0],'1'],[[-1,1],'x₂/x₁'],[[-1,0],'1/x₁'],[[2,-1],'x₁²/x₂'],[[-1,-1],'1/(x₁x₂)']])
+    assert.equal(toric.monomial(v),x);
+  const dual=toric.analyzeCone({ambientDimension:2,generators:axes.map(coordinates=>({coordinates}))});
+  assert.deepEqual(dual.faces.map(face=>toric.sliceCone(toric.faceDual(dual,face),[0,0],axes).vertices
+    .filter(p=>p.numeric.some(x=>x<0)).length),[0,2,2,3]);
   const singular=check([[1,0],[1,2]],[[0,1],[2,-1]]);
   assert.deepEqual(singular.vectors,[[2,-1],[1,0],[0,1]]);
-  assert.deepEqual(singular.relations,['fh = g²']);
-  assert.equal(singular.ring,'ℂ[f, g, h]/(fh − g²)');
+  assert.deepEqual(singular.relations,['z₁z₃ = z₂²']);
+  assert.equal(singular.ring,'ℂ[x₁²/x₂, x₁, x₂] ≅ ℂ[z₁, z₂, z₃]/(z₁z₃ − z₂²)');
   const cubic=check([[1,0],[1,3]],[[0,1],[3,-1]]);
-  assert.deepEqual(cubic.relations,['fh = g³']);
-  assert.equal(cubic.ring,'ℂ[f, g, h]/(fh − g³)');
+  assert.deepEqual(cubic.relations,['z₁z₃ = z₂³']);
+  assert.equal(cubic.ring,'ℂ[x₁³/x₂, x₁, x₂] ≅ ℂ[z₁, z₂, z₃]/(z₁z₃ − z₂³)');
   const four=check([[1,0],[2,3]],[[0,1],[3,-2]]);
-  assert.deepEqual(four.relations,['f₁f₃ = f₂²','f₁f₄ = f₂f₃','f₂f₄ = f₃²']);
-  assert.equal(four.ring,'ℂ[f₁, f₂, f₃, f₄]/(f₁f₃ − f₂², f₁f₄ − f₂f₃, f₂f₄ − f₃²)');
-  assert.deepEqual(toric.dualCone({ambientDimension:3,generators:toric.presetGenerators('singular-simplicial',3)}).dual.chart.relations,['f₂f₄ = f₃²']);
-  const paths=[];
-  assert.deepEqual(toric.products(singular,[2,0],steps=>paths.push(steps)),['g²','fh']);
-  assert.deepEqual(paths,[[[1,0],[1,0]],[[2,-1],[0,1]]]);
-  assert.equal(toric.products(singular,[10,0]).length,3);
+  assert.deepEqual(four.relations,['z₁z₃ = z₂²','z₁z₄ = z₂z₃','z₂z₄ = z₃²']);
+  assert.equal(four.ring,'ℂ[x₁³/x₂², x₁²/x₂, x₁, x₂] ≅ ℂ[z₁, z₂, z₃, z₄]/(z₁z₃ − z₂², z₁z₄ − z₂z₃, z₂z₄ − z₃²)');
+  assert.deepEqual(toric.dualCone({ambientDimension:3,generators:toric.presetGenerators('singular-simplicial',3)}).dual.chart.relations,['z₂z₄ = z₃²']);
   assert.deepEqual(check(slicing.identity(3),slicing.identity(3)).relations,[]);
   assert.equal(check([[1,0]],[[1,0],[0,1],[0,-1]]),null);
   assert.equal(check([[1,0],[0,1],[0,-1]],[[1,0]]),null);
@@ -295,9 +321,18 @@ function polytope(n,cones,coefficients) {
   for(const a of [asset('fan','f',{ambientDimension:2,constructionMode:'cone-list',cones:[primary]}),
     asset('variety','v',{dimension:2,cone:primary},'toric')])
     assert.equal(kernel.native(a,graph).data.cones[0].generators.length,2);
+  const fan=asset('fan','fan',{ambientDimension:2}), P=asset('polytope','P',{ambientDimension:2,fan:'fan:fan'},'fan-polytope');
+  const list=asset('fan','list',{ambientDimension:2,constructionMode:'cone-list',cones:[primary]});
+  const variety=asset('variety','v',{dimension:2,fan:'fan:list'},'toric'), point=asset('point','p',{ambientDimension:2});
+  const frames=[false,true].map(dual=>asset('frame',String(dual),{ambientDimension:2,dual}));
+  const assets=[...graph,d,dd,fan,P,list,variety,point,...frames], sides=[c,d,dd,fan,P,list,variety,point];
+  assert.deepEqual(sides.map(a=>slicing.toricSide(a,assets)),[false,true,false,false,true,true,true,undefined]);
+  for(const frame of frames) assert.deepEqual(sides.filter(a=>slicing.fitsFrame(a,frame,assets)),frame.data.dual?[d,P,list,variety,point]:[c,dd,fan,point]);
+  assert(!('dual' in frames[0].data));
+  assert.equal(slicing.resize(frames[1],3).dual,true);
   graph.find(a=>a.id==='c').data.generators=toric.presetGenerators('positive-orthant',2);
   assert.deepEqual(slicing.materialize(d,graph).data.dual.chart,smooth);
-  console.log('math_workspace_slicing_test: dual cones, linked keys, functions, products and live references passed');
+  console.log('math_workspace_slicing_test: dual cones, linked keys, Laurent monomials, frame sides and live references passed');
 }
 {
   function check(poly,count,edges,faces) {
@@ -320,15 +355,16 @@ function polytope(n,cones,coefficients) {
     if(n<=3) {
       const transitions=poly.faces.filter(f=>f.orbitDimension===1).map(f=>toric.coordinates(poly,f));
       assert.equal(toric.coordinates(poly,poly.faces[0]),null);
-      assert.equal(toric.coordinates(poly,poly.corners[0]).arrows.length,n);
-      if(preset==='projective-space') for(const {arrows,summary} of transitions) {
-        assert.equal(summary,n===2?'Glued where f ≠ 0: (f, g) ↦ (f⁻¹, f⁻¹g).':'Glued where f ≠ 0: (f, g, h) ↦ (f⁻¹, f⁻¹g, f⁻¹h).');
-        assert(arrows[0].vector.every((x,j)=>x===-arrows[n].vector[j]));
-      } else {
-        const chart=poly.charts[poly.corners.findIndex(c=>!c.smooth)];
-        assert.deepEqual(chart.relations,n===2?['fh = g²']:null);
-        assert.equal(chart.names.length,n===2?3:6);
-        if(n===2) assert.equal(transitions.find(t=>t.arrows.length===4).summary,'Glued where f ≠ 0: (f, g) ↦ (f⁻¹, f⁻²g).');
+      const weighted=preset==='weighted-projective-space';
+      assert(transitions.every(t=>t.summary.split('\n').length===3));
+      if(n===2) {
+        assert.deepEqual(poly.corners.map(c=>toric.coordinates(poly,c).summary),[
+          'cone(ρ₂, ρ₃): ℂ[x₂/x₁'+(weighted?'²':'')+', 1/x₁]',
+          'cone(ρ₁, ρ₃): ℂ[1/x₂, x₁/x₂'+(weighted?', x₁²/x₂':'')+']','cone(ρ₁, ρ₂): ℂ[x₁, x₂]']);
+        assert.deepEqual(transitions.map(t=>t.glue),['x₂','x₁',weighted?'x₁²/x₂':'x₁/x₂']);
+      } else if(!weighted) {
+        assert.deepEqual(transitions.map(t=>t.glue),['x₁/x₂','x₁/x₃','x₂/x₃','x₁','x₂','x₃']);
+        assert.equal(poly.charts[0].algebra,'ℂ[1/x₁, x₃/x₁, x₂/x₁]');
       }
     }
     assert.deepEqual(poly.points,Array.from({length:n+1},(_,i)=>Array.from({length:n},(_,j)=>
@@ -353,7 +389,10 @@ function polytope(n,cones,coefficients) {
   assert.match(polytope(2,ruled).issue,/do not fit/);
   const fit=polytope(2,ruled,ordered);
   check(fit,4,4,9);
-  assert.deepEqual(new Set(fit.faces.filter(f=>f.orbitDimension===1).map(f=>toric.coordinates(fit,f).arrows.at(-1).label)),new Set(['g','f³g','f⁻³g']));
+  const singular=polytope(2,cyclic([[1,0],[-1,2],[-1,-2]]).map(pair=>chart(...pair)));
+  const wall=singular.faces.find(f=>f.key==='1,0');
+  assert(wall.corners.every(i=>!singular.corners[i].smooth));
+  assert.match(toric.coordinates(singular,wall).summary,/^cone.*ℂ\[.*\ncone.*ℂ\[.*\nGlued where x₂ ≠ 0\.$/);
   assert.match(polytope(2,ruled.slice(1)).issue,/needs a complete fan/);
   const parts=ruled.map((c,i)=>asset('cone',String(i),{ambientDimension:2,...c}));
   const sigma=asset('fan','sigma',{ambientDimension:2,constructionMode:'cone-list',cones:parts.map(slicing.keyOf)});
@@ -385,9 +424,9 @@ function polytope(n,cones,coefficients) {
     let queries=0;
     const calculate=characterMath;
     characterMath=args=>{ queries+=args.weights.length; return calculate(args); };
-    return {state,exactSliceData,drawableData,supportsExact2DSliceType,normalizeLayerVisibility,
+    return {state,exactSliceData,drawableData,supportsExact2DSliceType,normalizeLayerVisibility,serializableObject,normalizeImportedSourceObject,
       drawObject,toricAnalysis,pickToricFace,toricChoice,toricCut,projectFramePoint,toricInteractionHint,orbitSum,drawToricConeProjection,drawExactSliceObject,toricConeCandidatesAt,
-      drawFunctions,drawSelectedVertex,drawCoordinates,coordinateChart,nearestPickCandidate,
+      drawFunctions,drawSelectedVertex,nearestPickCandidate,
       makeToricFanData,polygonArea,frameRadius,fundamentalWeightMatrixRows,characterLayer,queries:()=>queries};
   })();`,{performance,window:{ToricConeMath:toric},options:{
     toricMode:()=>mode,toricFace:key=>selection?.key===key?selection.face:null,pickToricFace:(key,face)=>selection={key,face}
@@ -477,23 +516,17 @@ function polytope(n,cones,coefficients) {
   dimension(2);
   const plane={id:'plane',data:engine.makeToricFanData(2),visibleSlice:true};
   const weighted={id:'weighted',data:engine.makeToricFanData(2,'weighted-projective-space'),visibleSlice:true};
-  state.objects=[weighted];
-  engine.pickToricFace(weighted,engine.toricAnalysis(weighted).faces.find(f=>!f.smooth));
-  assert.equal(engine.toricInteractionHint(),'cone(ρ₁, ρ₃) gives the orbit (ℂ*)⁰: a singular point.');
   const hint=(obj,f,m)=>{
     state.objects=[obj]; mode=m; engine.pickToricFace(obj,f);
     return engine.toricInteractionHint();
   };
   const planeFaces=engine.toricAnalysis(plane).faces, ray=planeFaces[2], corner=planeFaces.find(f=>f.label==='σ₃');
   assert.equal(engine.orbitSum(planeFaces),'3 + 3 + 1 = 7');
-  assert.equal(hint(plane,corner,'orbit'),'cone(ρ₁, ρ₂) gives the orbit (ℂ*)⁰: one point.');
-  assert.equal(hint(plane,corner,'closure'),'The closure of the orbit of cone(ρ₁, ρ₂) is one orbit.');
-  assert.equal(hint(plane,ray,'closure'),'The closure of the orbit of ρ₂ has 2 + 1 = 3 orbits.');
-  assert.equal(hint(plane,corner,'chart'),'The chart of cone(ρ₁, ρ₂) is ℂ²: 1 + 2 + 1 = 4 orbits.');
-  assert.equal(hint(plane,ray,'chart'),'The chart of ρ₂ is ℂ × ℂ*: 1 + 1 = 2 orbits.');
-  assert.equal(hint(plane,planeFaces[0],'chart'),'The chart of the origin is (ℂ*)²: one orbit.');
   const badFace=engine.toricAnalysis(weighted).faces.find(f=>!f.smooth);
-  assert.equal(hint(weighted,badFace,'chart'),'The chart of cone(ρ₁, ρ₃) is singular: 1 + 2 + 1 = 4 orbits.');
+  for(const m of ['orbit','closure','chart']) {
+    for(const f of [corner,ray,planeFaces[0]]) assert.equal(hint(plane,f,m),'');
+    assert.equal(hint(weighted,badFace,m),'The chart of cone(ρ₁, ρ₃) is singular.');
+  }
   mode='orbit';
   const dots=[], stack=[], noop=()=>{}, ctx={
     save(){stack.push({fillStyle:this.fillStyle,strokeStyle:this.strokeStyle,globalAlpha:this.globalAlpha,lineWidth:this.lineWidth,dashed:this.dashed,dashes});},
@@ -514,11 +547,13 @@ function polytope(n,cones,coefficients) {
     return dots;
   };
   const hit=(x,y)=>engine.toricConeCandidatesAt(200+40*x,200-40*y)[0]?.face;
-  assert.deepEqual(draw(plane),[[240,200],[200,160],[160,240],[200,200]]);
+  assert.deepEqual(draw(plane),[[200,200]]);
+  assert.deepEqual(Array.from(state.pickCandidates,c=>c.vertexKey),['toric-origin']);
+  assert.equal(hit(1,0).rayLabels[0],'ρ₁','the ray remains selectable at its first lattice point');
   engine.drawExactSliceObject(ctx,view,plane);
   assert.deepEqual([[1.4,1.3],[-1.6,1],[1,-1.7],[1.7,0],[0,1.7],[-1.5,-1.5],[0,0]].map(([x,y])=>hit(x,y).rayLabels.join()),
     ['ρ₁,ρ₂','ρ₂,ρ₃','ρ₁,ρ₃','ρ₁','ρ₂','ρ₃','']);
-  assert.deepEqual(draw(weighted),[[240,200],[200,160],[160,280],[240,200],[160,280],[200,200]]);
+  assert.deepEqual(draw(weighted),[[200,200]],'no extra dots on selected rays');
   assert.deepEqual(captions,['area 2']);
   assert.deepEqual(outlines.splice(0),[{path:[[200,200],[240,200],[200,280],[160,280]],dashes:[]}]);
   engine.drawExactSliceObject(ctx,view,weighted);
@@ -527,8 +562,8 @@ function polytope(n,cones,coefficients) {
   assert.equal(hit(-1.6,1).smooth,true);
   dimension(3);
   fan.visibleSlice=true;
-  assert.equal(hint(fan,faces.find(f=>f.label==='σ₄'),'chart'),'The chart of cone(ρ₁, ρ₂, ρ₃) is ℂ³: 1 + 3 + 3 + 1 = 8 orbits.');
-  assert.equal(hint(fan,faces[1],'closure'),'The closure of the orbit of ρ₁ has 3 + 3 + 1 = 7 orbits.');
+  assert.equal(hint(fan,faces.find(f=>f.label==='σ₄'),'chart'),'');
+  assert.equal(hint(fan,faces[1],'closure'),'');
   const space={id:'space',visibleProjection:true,data:engine.makeToricFanData(3,'weighted-projective-space')};
   const singularCorner=engine.toricAnalysis(space).faces.find(f=>!f.smooth&&!f.orbitDimension);
   for (const m of ['orbit','closure','chart']) {
@@ -542,7 +577,7 @@ function polytope(n,cones,coefficients) {
   }
   assert.equal(captions.length,4,'no boxes on smooth faces');
   const square={id:'square',visibleSlice:true,data:{objectType:'toric-cone',generators:toric.presetGenerators('square-cone',3)}};
-  assert.match(hint(square,engine.toricAnalysis(square).faces.at(-1),'orbit'),/a singular point \(4 rays in dimension 3\)\.$/);
+  assert.match(hint(square,engine.toricAnalysis(square).faces.at(-1),'orbit'),/is singular \(4 rays in dimension 3\)\.$/);
   const ink=[], paint={...ctx,
     beginPath(){this.center=null;}, setLineDash(dash){this.dashed=!!dash.length;},
     arc(x,y,r){this.center=[(x-view.centerX)/view.scale,(view.centerY-y)/view.scale];this.radius=r;},
@@ -596,7 +631,7 @@ function polytope(n,cones,coefficients) {
     P.visibleProjection=n===2;
     assert.deepEqual(marked(P,hit(-1,-1)),['point']);
     assert.deepEqual(marked(P,hit(-1,0.5)),['stroke','hollow','hollow']);
-    assert.equal(engine.toricInteractionHint(),'ρ₁ gives the orbit (ℂ*)'+'¹²'[n-2]+'.');
+    assert.equal(engine.toricInteractionHint(),'');
     mode='closure';
     assert.deepEqual(marked(P,hit(-1,0.5)),['stroke','point','point']);
     mode='orbit';
@@ -609,7 +644,7 @@ function polytope(n,cones,coefficients) {
         assert.equal(color,part.fill,'corner '+i+' matches its cone');
       });
     }
-    assert.equal(engine.toricInteractionHint(),'The origin gives the orbit (ℂ*)'+'²³'[n-2]+', which is dense.');
+    assert.equal(engine.toricInteractionHint(),'');
     if(n===3) {
       state.p[2]=3;
       assert.equal(exactSliceData(P).kind,'point');
@@ -622,56 +657,70 @@ function polytope(n,cones,coefficients) {
   {
     const source={ambientDimension:2,generators:toric.presetGenerators('singular-simplicial',2)};
     const dual={id:'dual',name:'σ^\\vee',labels:true,visibleSlice:true,data:{objectType:'toric-cone',functions:true,...toric.dualCone(source)}};
+    const saved=engine.serializableObject({...dual,name:'\\sigma^\\vee',plainName:'σ∨'});
+    const restored=engine.normalizeImportedSourceObject(saved);
+    assert.equal(restored.plainName,'σ∨','Back keeps the display name for the ring caption');
     state.objects=[dual]; state.pickCandidates=[];
     const dualAnalysis=engine.toricAnalysis(dual), full=dualAnalysis.faces.at(-1), origin=dualAnalysis.faces[0];
-    assert.equal(engine.toricInteractionHint(),'ℂ[σ∨ ∩ M] = ℂ[f, g, h]/(fh − g²)');
+    assert.equal(engine.toricInteractionHint(),'ℂ[σ∨ ∩ N*] = ℂ[x₁²/x₂, x₁, x₂] ≅ ℂ[z₁, z₂, z₃]/(z₁z₃ − z₂²)');
     const labels={...view};
     engine.drawFunctions(ctx,labels,dual,dual.data.dual.chart);
     const point=engine.nearestPickCandidate(280,200);
     assert.equal(point.vertexKey,'function:2,0');
     state.selectedVertex=point;
-    assert.equal(engine.toricInteractionHint(),'This point is the function g² = fh.');
+    assert.equal(engine.toricInteractionHint(),'2e₁* represents the basis element x₁².');
     engine.drawSelectedVertex(paint,view);
     assert.deepEqual(ink.at(-1),['point','#174e83',[2,0],1,7]);
     assert.equal(labels.toricLabels.length,3);
-    const pointHint=(x,y,on,off)=>{
+    const ring='ℂ[σ∨ ∩ N*] = '+dual.data.dual.chart.ring;
+    for(const [x,y,text] of [[3,2,'3e₁* + 2e₂* represents the basis element x₁³x₂².'],[2,-1,'2e₁* − e₂* represents the basis element x₁²/x₂.'],[0,0,'0 represents the basis element 1.']]) {
       state.selectedVertex=engine.nearestPickCandidate(200+x*40,200-y*40);
-      dual.labels=true; assert.equal(engine.toricInteractionHint(),on);
-      dual.labels=false; assert.equal(engine.toricInteractionHint(),off);
-    };
-    pointHint(2,0,'This point is the function g² = fh.','(2, 0) = 2(1, 0) = (2, −1) + (0, 1).');
-    pointHint(1,0,'g is not a sum of other points: a minimal generator.','(1, 0) is not a sum of other points.');
-    pointHint(0,0,'This point is the function 1.','(0, 0) is the function 1.');
+      for(const labels of [true,false]) { dual.labels=labels; assert.equal(engine.toricInteractionHint(),text); }
+    }
     state.selectedVertex=null;
-    assert.equal(engine.toricInteractionHint(),'The lattice points of σ∨ are a basis of the ring ℂ[σ∨ ∩ M].');
+    assert.equal(engine.toricInteractionHint(),ring);
     const bare={...view};
     state.viewport.showLabels=true;
     engine.drawFunctions(ctx,bare,dual,dual.data.dual.chart);
     assert(!bare.toricLabels,'the dual has its own Labels option');
     state.viewport.showLabels=false;
-    assert.equal(hint(dual,origin,'orbit'),'Here ⟨m, u₁⟩ = ⟨m, u₂⟩ = 0.');
+    assert.equal(hint(dual,origin,'orbit'),ring);
     assert.equal(selection.face,'generator-1|generator-2');
-    assert.equal(hint(dual,full,'orbit'),'Here ⟨m, u⟩ ≥ 0 for every u in the cone.');
-    dual.data.sourceName='σ';
-    assert.equal(engine.toricInteractionHint(),'Here ⟨m, u⟩ ≥ 0 for every u in σ.');
-    ink.length=0;
-    engine.drawFunctions(paint,{...view},dual,dual.data.dual.chart);
-    assert(ink.every(([,color,[x,y],alpha])=>color==='#174e83'&&alpha===(x>0&&x+2*y>0?1:.4)));
-    assert.equal(engine.toricChoice(dual,dualAnalysis).mark(origin),-1);
-    assert.equal(hint(dual,origin,'chart'),'Here ⟨m, u₁⟩ = ⟨m, u₂⟩ = 0.');
-    assert.equal(engine.toricChoice(dual,dualAnalysis).faces.length,4);
-    assert.equal(hint(dual,dualAnalysis.faces[1],'closure'),'Here ⟨m, u₁⟩ = 0.');
-    assert.equal(engine.toricChoice(dual,dualAnalysis).mark(origin),1);
-    selection=null; dual.labels=true;
-    dual.data.dual.chart=toric.dualCone({ambientDimension:2,generators:[[1,0],[3,4]].map(coordinates=>({coordinates}))}).dual.chart;
-    assert.equal(engine.toricInteractionHint(),'ℂ[σ∨ ∩ M] has 5 minimal generators and 6 relations.');
+    dual.data.functions=false;
+    assert.equal(hint(dual,full,'orbit'),'');
+    dual.visibleProjection=true;
+    const painted=[], strokes=[];
+    const brush={...paint,fill(){if(!this.center) painted.push([this.globalAlpha,path]);paint.fill.call(this);},
+      stroke(){if(this.lineWidth>=4) strokes.push(path);paint.stroke.call(this);}};
+    const region=dim=>{
+      ink.length=painted.length=strokes.length=0;
+      const match=dual.data.dual.faces.find(f=>f.dimension===dim && (!dim || f.rayIndices.includes(0)));
+      engine.pickToricFace(dual,dualAnalysis.faces.find(f=>f.key===match.dualKey));
+      engine.drawExactSliceObject(brush,view,dual);
+      engine.drawObject(brush,view,dual);
+      assert(ink.some(([op,,p])=>op==='point'&&String(p)==='0,0'));
+      assert(!ink.some(([op])=>op==='hollow'||op==='dash'));
+    };
+    region(1);
+    assert.equal(painted[0][0],.85*.4*.22);
+    assert.equal(painted[1][0],.85*.22);
+    assert(painted[0][1].some(([x,y])=>x>200&&y>200));
+    assert(strokes.some(line=>line.every(([x])=>x===200)&&line.some(([,y])=>y>200)&&line.some(([,y])=>y<200)));
+    region(0);
+    assert.equal(painted[0][1].filter(([x,y])=>x!==200&&y!==200).length,4);
+    assert.equal(strokes.length,0);
+    const sigma={id:'sigma',visibleSlice:true,data:{...source,objectType:'toric-cone'}};
+    assert.deepEqual(marked(sigma,engine.toricAnalysis(sigma).faces[1]),['stroke','point']);
+    selection=null;
+    state.objects=[dual];dual.data.functions=true;
+    for (const [a,b] of [[3,4],[6,7]]) {
+      dual.data.dual.chart=toric.dualCone({ambientDimension:2,generators:[[1,0],[a,b]].map(coordinates=>({coordinates}))}).dual.chart;
+      assert.equal(engine.toricInteractionHint(),a===3?'ℂ[σ∨ ∩ N*] = ℂ[x₁⁴/x₂³, x₁³/x₂², x₁²/x₂, x₁, x₂]':'ℂ[σ∨ ∩ N*] has 8 minimal generators.');
+    }
     dual.data.dual.chart=toric.dualCone({ambientDimension:3,generators:toric.presetGenerators('square-cone',3)}).dual.chart;
-    assert.equal(engine.toricInteractionHint(),'ℂ[σ∨ ∩ M] has 5 minimal generators.');
+    assert.match(engine.toricInteractionHint(),/^ℂ\[σ∨ ∩ N\*\] = ℂ\[[^\]]+\]$/);
     const P={id:'P',visibleSlice:true,data:{objectType:'fan-polytope',coordinates:true,polytope:polytope(2,toric.presetFan('projective-space',2))}};
-    assert.match(hint(P,P.data.polytope.faces[1],'orbit'),/Glued where f ≠ 0/);
-    const screen={...view};
-    engine.drawCoordinates(ctx,screen,P,engine.coordinateChart(P));
-    assert.equal(screen.toricLabels.length,4);
+    assert.match(hint(P,P.data.polytope.faces[1],'chart'),/\nGlued where x₂ ≠ 0\.$/);
     selection=null;
     for (const n of [3,4]) {
       dimension(n);
@@ -687,6 +736,7 @@ function polytope(n,cones,coefficients) {
     }
     dimension(2);
   }
+  mode='orbit';
   assert.deepEqual(marked(plane,corner),['fill','dash','dash','hollow']);
   assert.equal(ink.find(([op,,,alpha])=>op==='fill'&&alpha===.45)[1],palette[2]);
   assert.equal(ink.filter(([op,,,alpha])=>op==='fill'&&alpha<.1).length,3,'all cones fade');
@@ -698,28 +748,29 @@ function polytope(n,cones,coefficients) {
   assert.deepEqual(marked(plane,corner),['fill','stroke','stroke','point']);
   const half={id:'half',visibleSlice:true,data:{objectType:'toric-cone',generators:[[0,1],[0,-1],[1,0]].map((coordinates,i)=>({id:'h'+i,coordinates}))}};
   state.objects=[half];
-  assert.equal(draw(half).length,4);
+  assert.deepEqual(draw(half),[[200,200]]);
   engine.drawExactSliceObject(ctx,view,half);
   assert.equal(hit(0,-1.5).dimension,1);
   assert.equal(hit(1,1).dimension,2);
   assert(!hit(-1,1));
   assert.deepEqual(marked(half,hit(0,-1.5)),['stroke']);
-  assert.deepEqual(marked(half,hit(1,1)),['fill','dash']);
+  assert.deepEqual(marked(half,hit(1,1)),['fill','stroke']);
   assert.equal(engine.toricInteractionHint(),'');
   mode='orbit';
   const cone={id:'single',data:{objectType:'toric-cone',generators:[{id:'a',coordinates:['2','2']},{id:'b',coordinates:['1','9']}]}};
-  assert.deepEqual(draw(cone),[[240,160],[200,200]],'a nonprimitive generator is reduced and an out-of-view dot is omitted');
+  assert.deepEqual(draw(cone),[[200,200]]);
+  assert.equal(hit(1,1).dimension,1,'nonprimitive generator still gives a selectable ray');
   dimension(3);
   const singular={id:'singular',visibleSlice:true,data:{objectType:'toric-cone',generators:[
     {id:'a',coordinates:['1','0','0']},{id:'b',coordinates:['-1','-2','0']}
   ]}};
   state.objects=[singular];
   engine.pickToricFace(singular,engine.toricAnalysis(singular).faces.find(f=>!f.smooth));
-  assert.match(engine.toricInteractionHint(),/gives the orbit \(ℂ\*\)¹ of singular points\.$/);
+  assert.equal(engine.toricInteractionHint(),'The chart of cone(v₁, v₂) is singular.');
   dimension(2);
   state.objects=[plane];
   state.selectedVertex=state.pickCandidates[0]={objectId:'lattice',vertexKey:'m',latticePoint:true,ambient:[2,1]};
-  assert.equal(engine.toricInteractionHint(),'m = (2, 1): div(χᵐ) = 2D₁ + D₂ − 3D₃.');
+  assert.equal(engine.toricInteractionHint(),'u = (2, 1): div(χᵘ) = 2D₁ + D₂ − 3D₃.');
   state.selectedVertex=selection=null;
   state.pickCandidates=[];
   dimension(3);

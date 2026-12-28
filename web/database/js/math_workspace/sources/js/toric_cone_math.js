@@ -17,7 +17,7 @@
   }
 
   function rayLabel(label) {
-    return String(label).replace(/^\\?(rho|u)\\?_\{?(\d+)\}?$/, (_, symbol, number) =>
+    return String(label).replace(/^\\?(rho|u|v)\\?_\{?(\d+)\}?$/, (_, symbol, number) =>
       indexedLabel(symbol === "rho" ? "ρ" : symbol, number));
   }
 
@@ -917,7 +917,7 @@
     let smoothCoordinateRing = null;
     if (fullFace?.smooth) {
       const variables = [];
-      variables.push(...functionNames(polynomialVariables));
+      for (let i=1; i<=polynomialVariables; i++) variables.push(indexedLabel("x", i));
       if (torusVariables === 1) variables.push(`t_${polynomialVariables + 1}^{+/-1}`);
       else if (torusVariables > 1) variables.push(`t_${polynomialVariables + 1}^{+/-1},...,t_${ambientDimension}^{+/-1}`);
       smoothCoordinateRing = variables.length ? `k[${variables.join(", ")}]` : "k";
@@ -944,7 +944,7 @@
       canonical,
       singularFaceKeys: singularFaces.map((face) => face.key),
       quotientLattice,
-      semigroupRing: `k[sigma^vee intersect M]`,
+      semigroupRing: `ℂ[σ∨ ∩ N*]`,
       smoothCoordinateRing,
       torusFactorRank: torusVariables,
       metrics: { candidateChecks: budget.candidates },
@@ -961,7 +961,7 @@
     (Array.isArray(rawGenerators) ? rawGenerators : []).forEach((raw, sourceIndex) => {
       const entry = {
         id: String(raw?.id || `generator-${sourceIndex + 1}`),
-        label: rayLabel(raw?.label || indexedLabel("u", sourceIndex + 1)),
+        label: rayLabel(raw?.label || indexedLabel("v", sourceIndex + 1)),
         coordinates: Array.isArray(raw?.coordinates) ? raw.coordinates.map((value) => String(value)) : [],
         sourceIndex,
       };
@@ -1064,7 +1064,7 @@
 
   function presetGenerators(kind, ambientDimension) {
     const dimension = Math.max(2, Math.min(8, Math.round(Number(ambientDimension) || 2)));
-    const generator = (index, coordinates) => ({ id: `generator-${index + 1}`, label: indexedLabel("u", index + 1), coordinates: coordinates.map(String) });
+    const generator = (index, coordinates) => ({ id: `generator-${index + 1}`, label: indexedLabel("v", index + 1), coordinates: coordinates.map(String) });
     if (kind === "positive-orthant") {
       return Array.from({ length: dimension }, (_, index) => generator(index, Array.from({ length: dimension }, (_, coordinate) => coordinate === index ? 1 : 0)));
     }
@@ -1327,13 +1327,21 @@
     }
   }
 
-  const functionNames = count => Array.from({length:count}, (_,i) => count <= 3 ? "fgh"[i] : indexedLabel("f", i+1));
-  function monomial(names, powers) {
-    return powers.map((p,i) => !p ? "" : names[i] + (p === 1 ? "" :
-      String(p).replace(/[-\d]/g, c => c === "-" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[c]))).join("") || "1";
+  function monomial(powers, names = powers.map((_,i) => indexedLabel("x", i+1))) {
+    const factors = sign => powers.flatMap((x,i) => {
+      const p = sign*x;
+      return p > 0 ? [names[i] + (p === 1 ? "" : String(p).replace(/\d/g, d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]))] : [];
+    });
+    const denominator = factors(-1);
+    return (factors(1).join("") || "1") + (denominator.length > 1 ? "/("+denominator.join("")+")" : denominator.length ? "/"+denominator[0] : "");
   }
 
-  function dualGenerators(cone, symbol = "m") {
+  function basisElement(point) {
+    const terms = point.flatMap((x,i) => x ? [(x<0 ? " − " : " + ") + (Math.abs(x)===1 ? "" : Math.abs(x)) + indexedLabel("e",i+1)+"*"] : []);
+    return (terms.join("").replace(/^ (.) /, (_,sign)=>sign==="+"?"":"−") || "0") + " represents the basis element " + monomial(point) + ".";
+  }
+
+  function dualGenerators(cone, symbol = "u") {
     const {inequalities, spanEquations} = cone.hRepresentation;
     const vectors = inequalities.map(f => f.normalAmbient).concat(spanEquations.flatMap(e => [e.normal, negateVector(e.normal)]));
     return vectors.map((v,i) => ({id:"dual-"+i, label:indexedLabel(symbol, i+1), coordinates:primitiveVector(v, cone.ambientDimension).exact}));
@@ -1359,7 +1367,7 @@
     for (const p of points.sort((a,b)=>Number(a.degree-b.degree)))
       if (!basis.some(b=>b.values.every((x,i)=>x<=p.values[i]))) basis.push(p);
     const vectors=basis.map(p=>p.v).sort((a,b)=>n===2 ? b[0]*a[1]-a[0]*b[1] : a.reduce((c,x,i)=>c||x-b[i],0));
-    const names=functionNames(vectors.length);
+    const names=vectors.map((_,i)=>indexedLabel("z",i+1));
     let relations=[];
     if (n===2) {
       // Adjacent vectors form a positively oriented lattice basis. As j advances,
@@ -1369,73 +1377,54 @@
         const sum=vectors[i].map((x,d)=>x+vectors[j][d]);
         while (det(vectors[k+1],sum)>0) k++;
         const powers=[det(sum,vectors[k+1]),det(vectors[k],sum)];
-        relations.push(names[i]+names[j]+" = "+monomial(names.slice(k,k+2),powers));
+        relations.push(names[i]+names[j]+" = "+monomial(powers,names.slice(k,k+2)));
       }
     } else if (names.length===n+1) {
       const relation=primitiveVector(nullspace(transpose(vectors))[0],names.length).numeric;
       const sign=Math.sign(relation.find(Boolean));
-      const side=s=>monomial(names,relation.map(x=>Math.max(0,s*x)));
+      const side=s=>monomial(relation.map(x=>Math.max(0,s*x)),names);
       relations.push(side(sign)+" = "+side(-sign));
     } else if (names.length>n+1) relations=null;
-    const ring=!relations?names.length+" minimal generators":"ℂ["+names.join(", ")+"]"+
-      (relations.length?"/("+relations.map(r=>r.replace("=","−")).join(", ")+")":"");
-    return {vectors,names,relations,ring,rays:cone.extremeRays.map(r=>r.numeric)};
+    const functions=vectors.map(v=>monomial(v));
+    const algebra=functions.length>6 ? functions.length+" minimal generators" : "ℂ["+functions.join(", ")+"]";
+    const ring=algebra+(relations?.length && relations.length<=3 && functions.length<=6
+      ? " ≅ ℂ["+names.join(", ")+"]/("+relations.map(r=>r.replace("=","−")).join(", ")+")" : "");
+    return {vectors,names:functions,relations,algebra,ring,rays:cone.extremeRays.map(r=>r.numeric)};
   }
 
-  function products({vectors,names,rays}, point, trace, format=powers=>monomial(names,powers)) {
-    if (vectors.length===point.length && !trace) {
-      const powers=solveLinear(transpose(vectors),point).particular.map(x=>x.toNumber());
-      return powers.every(x=>Number.isInteger(x)&&x>=0)?[format(powers)]:[];
-    }
-    const results=[], stack=[[point,0,[]]];
-    while (stack.length && results.length<3) {
-      const [v,start,terms]=stack.pop();
-      if (!v.some(Boolean)) {
-        const powers=names.map(()=>0);
-        for (const i of terms) powers[i]++;
-        results.push(format(powers));
-        trace?.(terms.map(i=>vectors[i]));
-      } else for (let i=start;i<vectors.length;i++) {
-        const next=v.map((x,j)=>x-vectors[i][j]);
-        if (rays.every(r=>r.reduce((s,x,j)=>s+x*next[j],0)>=0)) stack.push([next,i,[...terms,i]]);
-      }
-    }
-    return results;
+  // Adding the negatives of the dual face retains exactly the inequalities vanishing on it.
+  function faceDual(dual, face) {
+    const inequalities = dual.facets.filter(f => subset(face.rayIds, f.rayIds));
+    return {...dual, facets:inequalities, hRepresentation:{...dual.hRepresentation, inequalities}};
   }
 
   function dualCone(data) {
     const cone=analyzeCone(data);
     if (!cone.valid) throw new Error(cone.issues[0]);
-    const generators=dualGenerators(cone,data.dual?.reversed?"u":"m");
+    const generators=dualGenerators(cone,data.dual?.reversed?"v":"u");
     // Each facet containing τ supplies one ray of its dual face modulo lineality.
     const faces=cone.faces.map(f=>{
       const ids=cone.facets.flatMap((facet,i)=>subset(f.rayIds,facet.rayIds)?[generators[i].id]:[]);
       const sharedKey=data.dual?.faces.find(g=>g.dualKey===f.key)?.sharedKey||f.key;
       return {...f,sharedKey,dualKey:ids.sort().join("|")||"0"};
     });
-    return {generators,dual:{faces,reversed:!data.dual?.reversed,pointed:cone.pointed,chart:chartFunctions(cone,generators)}};
+    return {generators,dual:{faces,reversed:!data.dual?.reversed,chart:chartFunctions(cone,generators)}};
   }
 
   function coordinates(poly, face) {
     if (!face || face.orbitDimension>1) return null;
-    const indices=face.corners.slice().sort((a,b)=>Number(poly.corners[b].smooth)-Number(poly.corners[a].smooth) ||
-      poly.points[a].reduce((c,x,i)=>c||x-poly.points[b][i],0));
-    const [a,b]=indices, first=poly.charts[a], second=poly.charts[b];
-    if (!first || (b!=null && !second)) return null;
-    const edge=v=>face.rayIndices.every(i=>poly.rays[i].numeric.reduce((s,x,j)=>s+x*v[j],0)===0);
-    const ordered=chart=>chart.vectors.slice().sort((u,v)=>Number(edge(v))-Number(edge(u)));
-    const arrows=(corner,vectors,names)=>vectors.map((vector,i)=>({corner,vector,label:names[i]}));
-    const names=second && poly.corners[a].smooth ? Array.from("fghijklm").slice(0,first.names.length) : first.names;
-    const from=ordered(first), result=arrows(a,from,names);
-    if (!second) return {arrows:result};
-    const to=ordered(second);
-    if (!poly.corners[a].smooth) return {arrows:result.concat(arrows(b,to,second.names))};
-    const powers=to.map(v=>solveLinear(transpose(from),v).particular.map(x=>x.toNumber()));
-    // Keep corresponding transverse coordinates in the same order at both ends.
-    const order=p=>p.findIndex((x,i)=>i>0 && x);
-    const labels=powers.map((p,i)=>({vector:to[i],label:monomial(names,p),index:order(p)})).sort((u,v)=>u.index-v.index);
-    return {arrows:result.concat(labels.map(l=>({...l,corner:b}))),
-      summary:"Glued where f ≠ 0: ("+names.join(", ")+") ↦ ("+labels.map(l=>l.label).join(", ")+")."};
+    const charts=face.corners.map(i=>poly.charts[i]);
+    if (charts.some(c=>!c)) return null;
+    const lines=face.corners.map((i,j)=>"cone("+poly.corners[i].rayLabels.join(", ")+"): "+charts[j].algebra);
+    let glue;
+    if (face.orbitDimension===1) {
+      const wall=face.rayIndices.map(i=>poly.rays[i].primitive);
+      const normal=primitiveVector(nullspace(wall)[0], wall[0].length).numeric;
+      const sign=Math.sign(normal.find(Boolean));
+      glue=monomial(normal.map(x=>x*sign));
+      lines.push("Glued where "+glue+" ≠ 0.");
+    }
+    return {names:charts[0].names,glue,summary:lines.join("\n")};
   }
 
   function chosenFaces(faces, face, mode) {
@@ -1469,7 +1458,7 @@
   }
 
   return {
-    chosenFaces, dualCone, chartFunctions, products, coordinates,
+    chosenFaces, dualCone, chartFunctions, monomial, basisElement, faceDual, coordinates,
     fanPolytope,
     DEFAULT_LIMITS,
     indexedLabel,

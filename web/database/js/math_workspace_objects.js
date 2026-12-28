@@ -325,7 +325,7 @@
       && (!spec.requiresField || rings.isField(asset))
       && (!(spec.id==='numberField'||spec.numberFieldOnly) || slicing.isNumberField(asset))
       && !(definition.geometryView&&asset.kind==='variety'&&asset.type!=='toric')
-      && !(spec.kind==='frame'&&definition.frameDimension&&asset.data.ambientDimension!==definition.frameDimension)
+      && (!definition.frameFits || definition.frameFits(asset))
       && (!spec.families || spec.families.includes(asset.data.family))
       && !(definition.engine === 'double-young' && asset.kind === 'young' && asset.type === 'generalized');
   }
@@ -1892,12 +1892,14 @@
       panel.computation.settings.fixedRank = fixedRank;
       refreshPanel(panel);
     }
+    function frameSource(refs) {
+      return [refs.asset,...refs.nodes].map(get).find(a=>slicing.toricSide(a,snapshot.assets)!=null) || get(refs.asset);
+    }
     function refreshReferenceSelectors(panel) {
       panel.selectors.forEach(({ row, select, spec, definition, read, operandSymbol, addButton, editButton }) => {
-        const source = definition.geometryView && get(panel.computation.refs.asset);
-        const view = definition.geometryView && spec.id === 'frame'
-          ? { ...definition, frameDimension: source && (slicing.materialize(source,snapshot.assets).data.ambientDimension ?? Number(source.data.dimension)) }
-          : definition;
+        const source = definition.slicingScene && spec.id === 'frame' && frameSource(panel.computation.refs);
+        const view = source
+          ? { ...definition, frameFits: frame => slicing.fitsFrame(source,frame,snapshot.assets) } : definition;
         const value = read();
         updateSelector(select, spec, view, value, operandSymbol);
         if (editButton) editButton.disabled = !get(value);
@@ -2140,13 +2142,21 @@
         }
       }
       if(type==='matrix-input' && !options.id)ensureMatrixField(assetKey);
-      // Restored panels retain exactly their saved references, including blanks.
-      if (!definition.input&&!options.id) {
+      // Older pictures put both lattices in one frame. Keep the primary object's side.
+      const source = definition.slicingScene && frameSource(refs);
+      const side = source && slicing.toricSide(source,snapshot.assets);
+      const migrate = source && side!=null && get(refs.frame) && side!==!!get(refs.frame).data.dual;
+      if (migrate) delete refs.frame;
+      if (!definition.input&&(!options.id||migrate)) {
           const revision = snapshot.revision;
           refs = root.MathWorkspaceDefaults.panelRefs(definition, refs, snapshot.assets, api.ensureDefault);
           if (api.snapshot().revision !== revision) api.publishDefaults();
           snapshot = api.snapshot();
       }
+      if (definition.slicingScene && get(refs.frame)) refs.nodes=refs.nodes.filter(key=>{
+        const dual=slicing.toricSide(get(key),snapshot.assets);
+        return dual==null||dual===!!get(refs.frame).data.dual;
+      });
       const id = options.id || `object-panel-${nextId + 1}`;
       nextId = Math.max(nextId, Number(id.match(/\d+$/)[0]));
       const node = element('section', 'card workspace-object-panel workspace-assets-inspector-card'), head = element('div', 'card-head'), title = element('span', 'card-head-label', definition.label);
@@ -2415,8 +2425,9 @@
               refs.nodes=[...nodes];
             }
           }
-          if(old&&old.ambientDimension!==ambientDimension&&get(refs.frame)?.isDefault&&ambientDimension<=8) {
-            refs.frame=keyOf(api.ensureDefault('frame',{data:{ambientDimension:Math.max(2,ambientDimension)}}));
+          const frame=get(refs.frame), dual=slicing.toricSide(source,snapshot.assets);
+          if(frame && old && ambientDimension<=8 && (frame.isDefault && old.ambientDimension!==ambientDimension || dual!=null && dual!==!!frame.data.dual)) {
+            refs.frame=keyOf(api.ensureDefault('frame',{data:{ambientDimension:Math.max(2,ambientDimension),dual}}));
             snapshot=api.snapshot();
           }
         }

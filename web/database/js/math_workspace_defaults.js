@@ -1,5 +1,6 @@
 (function (root) {
   'use strict';
+  const slicing = root.MathWorkspaceSlicing || (typeof require === 'function' && require('./math_workspace_slicing.js'));
   const keyOf = asset => asset.kind + ':' + asset.id;
   const weightLattice = (ambientDimension, lie) => ({data:{ambientDimension, basisMode:'dynkin', dynkinLatticeKind:'weight', ...(lie?{lie}:{})}});
   // Only omitted inputs get defaults. An explicitly empty or broken reference
@@ -67,7 +68,10 @@
           return asset.data.ambientDimension ?? asset.data.rows;
         };
         const dimensions = [...new Set(bound.filter(asset => asset.kind !== 'frame').map(dimension))];
-        if (dimensions.length === 1 && Number.isSafeInteger(dimensions[0]) && dimensions[0] >= 2 && dimensions[0] <= 8) put(spec.id, 'frame', { data: { ambientDimension: dimensions[0] } });
+        if (dimensions.length === 1 && Number.isSafeInteger(dimensions[0]) && dimensions[0] >= 2 && dimensions[0] <= 8) {
+          const dual = slicing.toricSide(get(refs.asset),assets) ?? bound.map(a => slicing.toricSide(a,assets)).find(side => side!=null);
+          put(spec.id, 'frame', { data: { ambientDimension: dimensions[0], ...(dual && {dual}) } });
+        }
       } else if (spec.kind === 'lie' && bound.some(asset => asset.kind === 'young')) {
         const rank = Math.max(3, ...bound.filter(asset => asset.kind === 'young').map(asset => asset.data.rows.length));
         if (rank <= 12) put(spec.id, 'lie', { data: { family: 'A', rank } });

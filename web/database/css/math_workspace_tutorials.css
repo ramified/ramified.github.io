@@ -109,7 +109,7 @@ body[data-tutorial-guide] #workspace-create-dialog [data-create-shortcuts] { dis
 .workspace-tutorial-close:is(:hover, :focus-visible) { color: var(--text); }
 .workspace-tutorial-guide p,
 .workspace-tutorial-note p { margin: 4px 0 8px; font-size: var(--ws-text-sm, 13px); line-height: 1.5; }
-.workspace-tutorial-guide > p { min-height: 3em; overflow-wrap: anywhere; }
+.workspace-tutorial-guide > p { min-height: 3em; white-space: pre-line; overflow-wrap: anywhere; }
 .workspace-tutorial-guide-tight > p { min-height: 0; }
 /* Reserve space for the detour copy before it replaces the instruction. */
 .workspace-tutorial-guide:has(> :is(.workspace-tutorial-detour-size, .workspace-tutorial-dock-size):not([hidden])) { display: grid; }

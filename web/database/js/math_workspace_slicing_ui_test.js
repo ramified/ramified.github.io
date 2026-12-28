@@ -330,7 +330,7 @@ async function checkToric(client,read) {
   }),[false,true,false],'Basis is optional for fans');
   const dots=()=>read(()=>scene.propertyRenderer.editor.objectIO('geometry').picks
     .filter(p=>p.vertexKey.startsWith('toric-generator:')).map(p=>p.ambient));
-  assert.deepEqual(await dots(),[[1,0],[0,1],[-1,-1]]);
+  assert.deepEqual(await dots(),[]);
   await read(()=>{rayLabels(toric.fan).click();rayLabels(toric.fan).click();}); // Redraw with paint recording active.
   const colors=()=>read(()=>[...new Set(canvas().getContext('2d').ink.filter(([op,,alpha])=>op==='fill'&&alpha<0.25).map(([,color])=>color))]);
   const marked=(right=false)=>read(right=>{
@@ -350,18 +350,12 @@ async function checkToric(client,read) {
   assert.deepEqual(await read(()=>[...faces().querySelectorAll('#toric-fan-cone-list .slice-toric-face-group')].map(g=>g.querySelectorAll('button').length)),[3,3,1]);
   const plane=async touch=>{
     await pick(1.6,1.3,touch);
-    await expect('σ₃ = cone(ρ₁, ρ₂)','cone(ρ₁, ρ₂) gives the orbit (ℂ*)⁰: one point.');
-    assert(await read(()=>{
-      const view=scene.propertyRenderer.editor.objectIO('view').viewport, c=canvas(), r=c.getBoundingClientRect();
-      const note=picture().getElementById('tropical-projection-note'), text=note.getBoundingClientRect();
-      const lower=r.top+r.height*(.5+view.boxRadius*view.zoom*Math.min(c.width,c.height)/9.2/c.height);
-      return text.width<=r.width && (text.height>1.5*parseFloat(getComputedStyle(note).lineHeight)||text.top>lower);
-    }),'a single-line orbit note clears the frame');
+    await expect('σ₃ = cone(ρ₁, ρ₂)','');
     assert((await marked()).includes('stroke'));
     await pick(1,0,touch);
-    await expect('ρ₁','ρ₁ gives the orbit (ℂ*)¹.');
+    await expect('ρ₁','');
     await pick(0,0,touch);
-    await expect('0 cone','The origin gives the orbit (ℂ*)², which is dense.');
+    await expect('0 cone','');
     assert((await marked()).includes('fill'));
     await pick(0,4.35,touch);
     await expect(null,'');
@@ -372,7 +366,7 @@ async function checkToric(client,read) {
   await plane(true);
   await client.send('Emulation.setTouchEmulationEnabled',{enabled:false});
   await fromList('ρ₂');
-  await expect('ρ₂','ρ₂ gives the orbit (ℂ*)¹.');
+  await expect('ρ₂','');
   assert((await marked()).includes('stroke'));
   assert(await read(()=>{
     const buttons=faceButtons(),active=buttons.find(b=>b.classList.contains('active'));
@@ -383,7 +377,7 @@ async function checkToric(client,read) {
   assert(await read(()=>rayLabels(toric.variety).checked),'toric varieties start with labels');
   assert((await marked()).includes('stroke'),'a variety highlights its fan selection');
   await pick(-1.5,-1.5);
-  await expect('ρ₃','ρ₃ gives the orbit (ℂ*)¹.');
+  await expect('ρ₃','');
   await read(()=>{
     setScene([toric.fan,toric.lattice]);
     const bound=picture().querySelector('[aria-label="Point bound"]');
@@ -391,7 +385,7 @@ async function checkToric(client,read) {
   });
   await settle();
   await pick(2,1);
-  await expect(null,'m = (2, 1): div(χᵐ) = 2D₁ + D₂ − 3D₃.');
+  await expect(null,'u = (2, 1): div(χᵘ) = 2D₁ + D₂ − 3D₃.');
   await read(()=>{
     setScene([toric.space],toric.depth);
     window.orbits=panels.open('fan-orbits',toric.space,'side',{newInstance:true});
@@ -400,17 +394,17 @@ async function checkToric(client,read) {
   assert.deepEqual(await read(()=>boxes(toric.space).map(b=>b.checked)),[true,true]);
   assert.equal((await colors()).length,3);
   await pick(1.5,1.2);
-  await expect('σ₄ = cone(ρ₁, ρ₂, ρ₃)','cone(ρ₁, ρ₂, ρ₃) gives the orbit (ℂ*)⁰: one point.');
+  await expect('σ₄ = cone(ρ₁, ρ₂, ρ₃)','');
   await read(()=>boxes(toric.space)[0].click()); // Slice alone at z = 1.
   await pick(1.7,0);
-  await expect('cone(ρ₁, ρ₃)','cone(ρ₁, ρ₃) gives the orbit (ℂ*)¹.');
+  await expect('cone(ρ₁, ρ₃)','');
   assert.deepEqual(await marked(),['stroke','stroke']); // The end on ρ₃ is hollow.
   await read(()=>boxes(toric.space).forEach(b=>b.click())); // Proj. alone.
   await settle();
   // ρ₃ points at the viewer, so it is a point, but it keeps its label.
   assert.equal(await read(()=>picture().querySelectorAll('.slice-canvas-label').length),4);
   await pick(0,2.4);
-  await expect('ρ₂','ρ₂ gives the orbit (ℂ*)².');
+  await expect('ρ₂','');
   await read(()=>{
     setScene([toric.cone]);
     window.orbits=panels.open('cone-faces',toric.cone,'side');
@@ -421,9 +415,9 @@ async function checkToric(client,read) {
   assert.deepEqual(await marked(),[]);
   assert.equal(await read(()=>faces().getElementById('toric-cone-face-info').childElementCount),0);
   assert(await read(()=>rayLabels(toric.cone).checked),'a new cone has labels');
-  assert.deepEqual(await dots(),[[1,0],[0,1]]);
+  assert.deepEqual(await dots(),[]);
   await pick(1.6,0);
-  await expect('u₁','u₁ gives the orbit (ℂ*)¹.');
+  await expect('v₁','');
   await read(()=>setScene([toric.cone,toric.fan]));
   await settle();
   await pick(1.2,1.2);
@@ -450,10 +444,10 @@ async function checkToric(client,read) {
     for(const type of ['keyDown','keyUp']) await client.send('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode});
   }
   await waitFor(()=>read(()=>preset().value==='weighted-projective-space'&&faceButtons().some(b=>b.textContent.includes('singular'))),5000,'immediate preset change');
-  assert.deepEqual(await dots(),[[1,0],[0,1],[-1,-2]]);
+  assert.deepEqual(await dots(),[]);
   assert.equal(await read(()=>rayLabels(toric.fan).checked),false,'a saved choice wins');
   await pick(1,-1);
-  await expect('σ₂ = cone(ρ₁, ρ₃)','cone(ρ₁, ρ₃) gives the orbit (ℂ*)⁰: a singular point.');
+  await expect('σ₂ = cone(ρ₁, ρ₃)','The chart of cone(ρ₁, ρ₃) is singular.');
   const middle=async control=>click(await read(async source=>{
     const button=source==='create'?fanModify.controls.querySelector('[aria-label="Create polytope"]'):coeff;
     button.scrollIntoView({block:'center'});
@@ -471,6 +465,7 @@ async function checkToric(client,read) {
     changeData(toric.fan,{preset:'projective-space'});
     toric.P=key(api.localAssetSnapshot().assets.find(a=>a.type==='fan-polytope'));
     window.other=panels.open('slicing-scene',toric.frame,'main',{newInstance:true,refs:{frame:toric.frame,nodes:[toric.P]}});
+    toric.dualFrame=other.computation.refs.frame;
     MathWorkspaceTutorialAPI.showSplit(scene,other);
     window.second=()=>other.propertyRenderer.editor.shadow;
     window.polyCanvas=()=>second().getElementById('slice-viewport');
@@ -479,10 +474,12 @@ async function checkToric(client,read) {
   });
   await ready(7);
   assert.equal(await read(()=>second().querySelector('[data-frame-control="visibleProjection"]').checked),false);
-  const sameNote=async pattern=>{
-    const [a,b]=await read(()=>[note(),second().getElementById('tropical-projection-note').textContent]);
-    assert.match(a,pattern);assert.equal(a,b);
-  };
+  assert.deepEqual(await read(()=>[savedByKey(toric.dualFrame).data.dual,savedByKey(toric.dualFrame).name,
+    second().querySelector('[data-scene-asset="'+toric.fan+'"]')===null]),[true,'F*',true]);
+  const smoothFace=async dimension=>assert.deepEqual(await read(()=>[scene,other].map(p=>{
+    const editor=p.propertyRenderer.editor;
+    return [editor.objectIO('toric-pick').face.dimension,editor.shadow.getElementById('tropical-projection-note').textContent];
+  })),[[dimension,''],[dimension,'']]);
   const switchMode=async(value,right=false)=>{
     const press=async action=>click(await read(async (right,action)=>{
       const root=right?second():picture(),id=(right?other:scene).computation.refs.nodes[0];
@@ -512,7 +509,7 @@ async function checkToric(client,read) {
     },points);
     const poly=[47,125,112], palette=[[123,92,184],[47,143,127],[201,95,147],[79,115,198]];
     const matches=color=>rgb=>rgb.every((v,i)=>Math.abs(v-color[i])<12);
-    const cut=await read(()=>other.computation.refs.frame===toric.depth&&polyBoxes()[1].checked);
+    const cut=await read(()=>other.computation.refs.frame===toric.dualDepth&&polyBoxes()[1].checked);
     for(const [center,edge] of pixels) {
       if(filled) assert((cut?[poly]:palette).some(color=>matches(color)(center)),'filled corner '+center);
       else {
@@ -521,10 +518,10 @@ async function checkToric(client,read) {
       }
     }
   };
-  const checkEdge=async(points,pattern)=>{
+  const checkEdge=async(points,dimension)=>{
     await endpoints(points,false);
     await switchMode('closure');
-    await sameNote(pattern);
+    await smoothFace(dimension);
     await endpoints(points,true);
     await switchMode('orbit',true);
     await endpoints(points,false);
@@ -533,43 +530,42 @@ async function checkToric(client,read) {
   assert.deepEqual(await marked(true),['fill']);
   assert.deepEqual(await read(()=>[...second().querySelectorAll('.slice-canvas-label')].map(e=>e.dataset.mathPlain)),['ρ₁','ρ₂','ρ₃']);
   await pick(1,0);
-  await checkEdge([[-1,-1],[-1,2]],/closure of the orbit of ρ₁ has 2 \+ 1 = 3 orbits/);
+  await checkEdge([[-1,-1],[-1,2]],1);
   await pick(0,0);
   assert.equal((await marked(true)).filter(op=>op==='fill').length,1);
   await pick(-1,-1,false,true);
-  await sameNote(/cone\(ρ₁, ρ₂\) gives the orbit \(ℂ\*\)⁰: one point/);
+  await smoothFace(2);
   assert((await marked()).includes('fill'));
   await switchMode('chart',true);
-  await sameNote(/is ℂ²: 1 \+ 2 \+ 1 = 4 orbits/);
+  await smoothFace(2);
   await endpoints([[-1,-1]],true);
   await endpoints([[-1,2],[2,-1]],false);
   await switchMode('orbit');
   await pick(-1,0.5,false,true);
-  await sameNote(/^ρ₁ gives the orbit \(ℂ\*\)¹/);
+  await smoothFace(1);
   assert((await marked()).includes('stroke'));
   await client.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
   await pick(0,0,true,true);
-  await sameNote(/^The origin gives the orbit \(ℂ\*\)², which is dense/);
+  await smoothFace(0);
   assert((await marked()).includes('fill'));
   await client.send('Emulation.setTouchEmulationEnabled',{enabled:false});
   await pick(-2,0,false,true);
   assert.deepEqual(await marked(),[]);assert.deepEqual(await marked(true),[]);
-  const coordLabels=()=>read(()=>[...second().querySelectorAll('.slice-canvas-label')].map(e=>e.dataset.mathPlain).filter(s=>s.startsWith('f')||s==='g'));
+  const caption=()=>read(()=>second().getElementById('tropical-projection-note').textContent);
   assert.equal(await read(()=>second().querySelector('[data-layer-control="coordinates"]').checked),false);
   await read(()=>second().querySelector('[data-layer-control="coordinates"]').click());
+  await settle();
   await pick(-1,-1,false,true);
-  assert.deepEqual(await coordLabels(),['f','g']);
+  assert.equal(await caption(),'cone(ρ₁, ρ₂): ℂ[x₁, x₂]');
   await pick(1,0);
-  assert.deepEqual(await coordLabels(),['f','g','f⁻¹','f⁻¹g']);
-  assert.equal(await read(()=>second().getElementById('tropical-projection-note').textContent),'Glued where f ≠ 0: (f, g) ↦ (f⁻¹, f⁻¹g).');
-  assert(await read(()=>{
-    const labels=[...second().querySelectorAll('.slice-canvas-label')].map(e=>e.getBoundingClientRect());
-    return labels.every((a,i)=>labels.slice(i+1).every(b=>a.right<=b.left||b.right<=a.left||a.top>=b.bottom||b.top>=a.bottom));
-  }),'arrow and facet labels do not overlap');
+  assert.equal(await caption(),'cone(ρ₁, ρ₃): ℂ[1/x₂, x₁/x₂]\ncone(ρ₁, ρ₂): ℂ[x₁, x₂]\nGlued where x₂ ≠ 0.');
+  assert.equal(await read(()=>note()),'');
+  assert(await read(()=>second().getElementById('tropical-projection-note').getBoundingClientRect().top>=polyCanvas().getBoundingClientRect().bottom-1));
   await read(()=>second().querySelector('[data-layer-control="coordinates"]').click());
   await read(()=>{
     toric.Q=key(api.createObjectAsset('polytope',{type:'fan-polytope',data:{fan:toric.space,ambientDimension:3}}));
-    Object.assign(other.computation.refs,{frame:toric.depth,nodes:[toric.Q]});
+    toric.dualDepth=key(api.createObjectAsset('frame',{data:{...savedByKey(toric.depth).data,dual:true}}));
+    Object.assign(other.computation.refs,{frame:toric.dualDepth,nodes:[toric.Q]});
     setScene([toric.space],toric.depth);
     if(!boxes(toric.space)[1].checked) boxes(toric.space)[1].click();
     polyBoxes()[1].click(); // P³ projection alone
@@ -582,18 +578,28 @@ async function checkToric(client,read) {
   await pick(0,0);
   assert.equal((await marked(true)).filter(op=>op==='fill').length,1);
   await pick(3,-1,false,true);
-  await sameNote(/cone\(ρ₂, ρ₃, ρ₄\) gives the orbit \(ℂ\*\)⁰: one point/);
+  await smoothFace(3);
   assert((await marked()).length);
   await pick(1,1,false,true); // This projected edge does not overlap another one.
-  await sameNote(/cone\(ρ₃, ρ₄\) gives the orbit \(ℂ\*\)¹/);
-  await checkEdge([[-1,3],[3,-1]],/2 \+ 1 = 3 orbits/);
+  await smoothFace(2);
+  await checkEdge([[-1,3],[3,-1]],2);
   assert((await marked()).length);
   await read(()=>polyBoxes().forEach(b=>b.click())); // Slice alone at z = 1
   await pick(-1,0,false,true);
-  await sameNote(/^ρ₁ gives the orbit \(ℂ\*\)²/);
-  await checkEdge([[-1,-1],[-1,1]],/3 \+ 3 \+ 1 = 7 orbits/);
+  await smoothFace(1);
+  await checkEdge([[-1,-1],[-1,1]],1);
+  const beforeTurn=await read(()=>[savedByKey(toric.depth).data,savedByKey(toric.dualDepth).data]);
+  const [x,y]=await read(()=>{const r=canvas().getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];});
+  await mouse(client,'mousePressed',x,y,1);
+  await mouse(client,'mouseMoved',x+35,y+20,1);
+  await mouse(client,'mouseReleased',x+35,y+20,0);
+  await settle();
+  assert.notDeepEqual(await read(()=>savedByKey(toric.depth).data),beforeTurn[0]);
+  assert.deepEqual(await read(()=>savedByKey(toric.dualDepth).data),beforeTurn[1]);
   await read(()=>{
-    Object.assign(other.computation.refs,{frame:toric.frame,nodes:[toric.P]});
+    // The unused default F* has been cleaned up meanwhile.
+    toric.dualFrame=key(api.createObjectAsset('frame',{data:{ambientDimension:2,dual:true}}));
+    Object.assign(other.computation.refs,{frame:toric.dualFrame,nodes:[toric.P]});
     setScene([toric.fan]);
     window.polyModify=panels.open('polytope-input',toric.P,'side');
     window.coeff=polyModify.controls.querySelector('[aria-label="Coefficients"]');
@@ -647,49 +653,50 @@ async function checkToric(client,read) {
   }),[true,true,false,true,false]);
   await read(()=>{
     setScene([toric.cone]);
-    Object.assign(other.computation.refs,{frame:toric.frame,nodes:[toric.dual]});
-    panels.refresh(); canvas().scrollIntoView({block:'center'});
+    window.other=panels.open('geometry-view',toric.dual,'main',{newInstance:true});
+    MathWorkspaceTutorialAPI.showSplit(scene,other);
+    canvas().scrollIntoView({block:'center'});
   });
-  const caption=()=>read(()=>second().getElementById('tropical-projection-note').textContent);
   const sigma=await read(()=>savedByKey(toric.cone).plainName);
-  const ring='ℂ['+sigma+'∨ ∩ M]';
-  await waitFor(async()=>await caption()===ring+' = ℂ[f, g]',5000,'dual chart');
-  assert.equal(await read(()=>second().querySelector('#tropical-projection-note sup').textContent),'∨');
-  assert.equal(await read(()=>second().querySelector('[data-frame-control="visibleProjection"]').checked),false);
+  const ring='ℂ['+sigma+'∨ ∩ N*]';
+  await waitFor(()=>read(()=>!!other.propertyRenderer&&!!second().querySelector('[data-layer-control="functions"]')),5000,'dual chart');
+  await read(()=>recordPaint(polyCanvas()));
+  assert.equal(await caption(),'');
+  assert(await read(()=>[...second().querySelectorAll('[data-frame-control]')].every(b=>b.checked)));
   const dualLabels=()=>read(()=>[...second().querySelectorAll('.slice-canvas-label')].map(e=>e.dataset.mathPlain).sort());
-  assert.deepEqual(await dualLabels(),['f','g']);
+  assert.deepEqual(await dualLabels(),['e₁*','e₂*','u₁','u₂']);
   const toggleFunctions=()=>read(()=>{const box=second().querySelector('[data-layer-control="functions"]');box.click();return box.checked;});
-  assert.equal(await toggleFunctions(),false);
-  assert.deepEqual(await dualLabels(),['m₁','m₂'],'the rays are named when the functions are hidden');
   assert.equal(await toggleFunctions(),true);
+  assert.deepEqual(await dualLabels(),['e₁*','e₂*','x₁','x₂']);
+  assert.equal(await read(()=>second().querySelector('#tropical-projection-note sup').textContent),'∨');
   await pick(1.5,0);
-  assert.match(await read(()=>note()),/^u₁ gives the orbit/);
-  assert.equal(await caption(),'Here ⟨m, u₁⟩ = 0.');
+  assert.equal(await read(()=>note()),'');
+  assert.equal(await caption(),ring+' = ℂ[x₁, x₂]');
   assert((await marked(true)).includes('stroke'));
   await pick(.5,.5,false,true);
-  assert.match(await read(()=>note()),/^The origin gives the orbit/);
-  assert.equal(await caption(),'Here ⟨m, u⟩ ≥ 0 for every u in '+sigma+'.');
+  assert.equal(await read(()=>note()),'');
+  assert.equal(await caption(),ring+' = ℂ[x₁, x₂]');
   await pick(2,1,false,true);
-  assert.equal(await caption(),'This point is the function f²g.');
+  assert.equal(await caption(),'2e₁* + e₂* represents the basis element x₁²x₂.');
   const toggleLabels=()=>read(()=>polyBoxes()[0].closest('.workspace-scene-choice-row').querySelector('[data-layer-control="labels"]').click());
   await toggleLabels();
-  assert.deepEqual(await dualLabels(),[]);
-  assert.equal(await caption(),'(2, 1) = 2(1, 0) + (0, 1).');
+  assert.deepEqual(await dualLabels(),['e₁*','e₂*']);
+  assert.equal(await caption(),'2e₁* + e₂* represents the basis element x₁²x₂.');
   await toggleLabels();
   await read(()=>changeData(toric.cone,{generators:[[1,0],[1,2]].map(coordinates=>({coordinates}))}));
   await settle();
-  assert.equal(await caption(),ring+' = ℂ[f, g, h]/(fh − g²)','changing rays clears a point even when it still exists');
+  assert.equal(await caption(),ring+' = ℂ[x₁²/x₂, x₁, x₂] ≅ ℂ[z₁, z₂, z₃]/(z₁z₃ − z₂²)','changing rays clears a point even when it still exists');
   await pick(2,0,false,true);
-  assert.equal(await caption(),'This point is the function g² = fh.');
+  assert.equal(await caption(),'2e₁* represents the basis element x₁².');
   assert.deepEqual(await read(()=>{
     const input=window.dualModify=panels.open('cone-input',toric.dual,'side');
     return [input.node.querySelector('[aria-label="Dual of"]').value===toric.cone,input.dimension.hidden,input.renderArea.hidden,
       input.chartRing.checkVisibility(),input.chartRing.textContent];
-  }),[true,true,true,true,'ℂ[f, g, h]/(fh − g²)']);
+  }),[true,true,true,true,'ℂ[x₁²/x₂, x₁, x₂] ≅ ℂ[z₁, z₂, z₃]/(z₁z₃ − z₂²)']);
   await read(()=>changeData(toric.cone,{generators:[[1,0],[3,4]].map(coordinates=>({coordinates}))}));
   await settle();
-  assert.equal(await caption(),ring+' has 5 minimal generators and 6 relations.');
-  assert.equal(await read(()=>dualModify.chartRing.textContent.split(' − ').length-1),6);
+  assert.equal(await caption(),ring+' = ℂ[x₁⁴/x₂³, x₁³/x₂², x₁²/x₂, x₁, x₂]');
+  assert.equal(await caption(),ring+' = '+await read(()=>dualModify.chartRing.textContent));
   await read(()=>{
     changeData(toric.cone,{generators:[[0,1],[0,-1],[1,0]].map(coordinates=>({coordinates}))});
     setScene([toric.cone]);
@@ -701,8 +708,8 @@ async function checkToric(client,read) {
   const lineNote='This cone contains a line. A toric variety needs a cone without lines.';
   await waitFor(()=>read(msg=>cardText(halfFaces,'toric-cone-face-list')===msg&&cardText(affine,'toric-cone-variety-info')===msg&&
     scene.propertyRenderer.editor.readObjectResult().objects[0].slice.kind==='polygon',lineNote),10000,'half plane');
-  assert(await read(()=>boxes(toric.cone)[0].closest('.workspace-scene-choice-row').querySelector('[data-choice="toricMode"]').closest('label').hidden));
-  assert.deepEqual(await dots(),[[0,1],[0,-1],[1,0]]);
+  assert(await read(()=>!boxes(toric.cone)[0].closest('.workspace-scene-choice-row').querySelector('[data-choice="toricMode"]')));
+  assert.deepEqual(await dots(),[]);
   await read(()=>canvas().scrollIntoView({block:'center'}));
   for (const [x,y,d] of [[0,1,1],[1,1,2]]) {
     await pick(x,y);
@@ -720,6 +727,14 @@ async function checkToric(client,read) {
     window.invalidVariety=panels.open('fan-divisors',key(v),'side');
   });
   await waitFor(()=>read(msg=>cardText(invalidVariety,'toric-fan-divisor-info')===msg,issue));
+  await click(await read(async()=>{
+    const root=panels.open('cone-input',toric.cone,'side').activeRenderer.editor.inspectorShadow;
+    const b=root.querySelector('[aria-label="Delete v₁"]');
+    if(b.title!=='Delete v₁') throw Error('Missing ray deletion title');
+    b.scrollIntoView({block:'center'});await new Promise(requestAnimationFrame);
+    const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};
+  }));
+  assert.deepEqual(await read(()=>savedByKey(toric.cone).data.generators.map(g=>g.label)),['v_2','v_3']);
 
 }
 

@@ -883,6 +883,7 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
         const r = await rect(pane);
         await drag(await point(tabs[0],.25),{x:r.x+r.width/2,y:r.y+40});
         await expect(3,true);
+        assert.deepEqual(await positions(),[left?'primary':'secondary',side], 'the visible diagram stays in its pane');
         assert((await diagramRect()).width && (await rect(canvas)).width);
       }
     }

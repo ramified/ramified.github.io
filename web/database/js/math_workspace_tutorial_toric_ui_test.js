@@ -5,13 +5,15 @@ const path = require('node:path');
 const { waitFor, delay } = require('./math_workspace_drag_regression_test.js');
 const { sceneBrowser, guide, next, back, canvas } = require('./math_workspace_tutorial_scene_ui.js');
 
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-28-toric-own-colours-rings');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-28-toric-notation-and-gluing');
 const note = '#workspace-tutorial-note', how = note + ' .workspace-tutorial-actions button';
 const modify = '[data-panel-type="fan-input"]', preset = '#toric-fan-preset';
 const summary = '.workspace-young-display-options > summary', tile = '[data-asset-key^="fan:"]';
 const polyTile = '[data-asset-key^="polytope:"]', createPoly = modify + ' [aria-label="Create polytope"]';
 const weighted = 'weighted-projective-space';
-const overlaps = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+// Compare painted edges. The guide snaps to whole pixels while outlines keep fractional coordinates.
+const overlaps = (a,b) => Math.round(Math.min(a.right,b.right)) > Math.round(Math.max(a.left,b.left))
+  && Math.round(Math.min(a.bottom,b.bottom)) > Math.round(Math.max(a.top,b.top));
 // The interior samples work in both fans. Only the third ray moves.
 const cones = [[1.4,1.3],[-1.6,1],[1,-1.7]], rays = [[1.7,0],[0,1.7],[-1.5,-1.5]], origin = [0,0];
 
@@ -58,7 +60,7 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         const f = await expect(step,done);
         assert(f.bar.top >= 0 && f.bar.bottom <= height+1, 'guide fits the viewport');
         // A phone cannot show the picture, the open options and the guide together; there the cue alone must be clear.
-        const pictures = (await panels()).filter(p => p.visible && !(touch && p.open)).flatMap(p => p.open && (!isCone || affine && step===3 && p.poly) ? [p.rect, p.options] : [p.rect])
+        const pictures = (await panels()).filter(p => p.visible && !(touch && p.open)).flatMap(p => p.open && (!isCone || affine && step===1 && p.poly) ? [p.rect, p.options] : [p.rect])
           .filter(c => c.top < height && c.bottom > 0).map(c => ({...c,top:Math.max(c.top,0),bottom:Math.min(height,c.bottom)}));
         for (const area of [...pictures,...f.rings])
           assert(!overlaps(f.bar,area), 'guide clears the pictures and cue at ' + step + ': ' + f.text);
@@ -121,6 +123,7 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         }
         await use(choice);
         await check(1,true);
+        if (!isCone) await textIs('Σ is a fan. Press Next.');
         const { asset } = await state();
         assert.equal(asset.plainName,isCone?'σ':'Σ');
         assert.equal(asset.data.ambientDimension,4);
@@ -133,16 +136,21 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         await check(2,!isCone);
         if (isCone) await selectPreset();
       }
-      async function makePoly() {
-        await point(createPoly,.5,.5,true);
-        await textIs('Press Create polytope.');
-        const y = await read(s=>document.querySelector(s).getBoundingClientRect().top,createPoly);
-        await click(createPoly);
-        await check(3,true);
-        await textIs('P is the polytope of Σ. Press Next.');
-        assert.equal(await read(s=>document.querySelector(s).getBoundingClientRect().top,createPoly),y);
-        await click(createPoly);
-        assert.equal(await read(()=>MathWorkspaceTutorialAPI.snapshot().assets.filter(a=>a.kind==='polytope').length),1);
+      async function makeSecond() {
+        const button = dual ? '[aria-label="Create dual cone"]' : createPoly;
+        await point(button,.5,.5,true);
+        await textIs(dual ? 'Press Create dual cone.' : 'Press Create polytope.');
+        const top = () => read(s=>document.querySelector(s).getBoundingClientRect().top,button);
+        const y = await top(), before = await check(4,false);
+        await shot('create-before');
+        await click(button);
+        const after = await check(4,true);
+        await textIs(dual ? 'σ∨ is the dual cone of σ. Press Next.' : 'P is the polytope of Σ. Press Next.');
+        assert.deepEqual(after.bar,before.bar);
+        assert.equal(await top(),y);
+        await shot('create-after');
+        await click(button);
+        assert.equal(await read(dual=>MathWorkspaceTutorialAPI.snapshot().assets.filter(a=>dual ? a.data.constructionMode==='dual' : a.kind==='polytope').length,dual),1);
       }
       async function open(enter = false) {
         const first = isCone ? '[data-asset-key="' + (await state()).key + '"]' : tile;
@@ -150,14 +158,12 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         if (enter && !touch) await key('Enter','Enter',13);
         else await press(await point(first),'left',2);
         await waitFor(async ()=>(await panels()).length===1,5000,'first picture open');
-        await check(4,!isCone);
-        if (!isCone) {
-          await revealPicture();
-          await textIs('Σ is open. Press Next.');
-        }
+        await check(3,true);
+        await revealPicture();
+        await textIs(dual ? 'σ is everything between v₁ and v₂. Press Next.' : 'Seven cones that fit together: 3 regions, 3 rays and the origin. Press Next.');
+        await shot('open');
       }
       async function pair(menu = false) {
-        if (isCone) await open(menu);
         const first=isCone?'σ':'Σ', second=isCone?'σ∨':'P';
         const selector=isCone ? await read(()=>{
           const api=MathWorkspaceTutorialAPI, d=api.snapshot().assets.find(a=>a.data.constructionMode==='dual');
@@ -176,13 +182,25 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         }
         await waitFor(async ()=>(await panels()).length===2,5000,second+' open');
         if (!touch) {
-          const from = await point(await tab(false),.25,.5,true);
+          const firstTab = await tab(false);
+          await point(firstTab,.25,.5,true);
           await textIs('Drag the '+first+' tab onto the left pane.');
+          // On replay via the menu, follow the original cue to cover the other order.
+          if (!menu) {
+            await click(firstTab);
+            await textIs('Drag the '+second+' tab onto the left pane.');
+            await check(5,false);
+            await shot('tab-click');
+          }
+          const from = await point(await tab(!menu),.25,.5,true);
           const pane = await read(()=>document.querySelector('#workspace-canvas-pane-primary').getBoundingClientRect().toJSON());
           await drag(from,{x:pane.left+pane.width/2,y:pane.top+40});
           await textIs(first+' and '+second+', side by side. Press Next.');
+          const pair = await panels();
+          assert(pair.find(p=>p.poly===!menu).rect.left < pair.find(p=>p.poly===menu).rect.left);
+          await shot(menu?'menu-drop':'tab-drop');
         } else await textIs(second+' is open in its own tab. Press Next.');
-        await check(isCone?4:5,true);
+        await check(5,true);
       }
       async function selectFan() {
         if (!await visible(canvas)) {
@@ -197,32 +215,28 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         const c = sceneProbe.find('#slice-viewport').getBoundingClientRect();
         return !!r && Math.abs(r.x+r.width/2-c.x-c.width/2)<2 && Math.abs(r.y+r.height/2-c.y-c.height/2)<2;
       });
+      const anyCone=verb+' any cone of Σ: a region, a ray or the origin.';
       async function explore(step,order,fromP) {
         await selectFan();
-        const cues = ['Now '+verb.toLowerCase()+' the origin.', 'Now '+verb.toLowerCase()+' a ray.', verb+' a cone of Σ'+(touch ? ', then look at the P tab.' : ' and watch P.')];
-        const seen = new Set();
-        for (const d of order) {
-          const first = [2,1,0].find(i => !seen.has(i));
-          await textIs(cues[first]);
-          assert.equal(await circle(),first===0,'only the origin has a dashed circle');
-          const inP = fromP===true || fromP===d;
-          if (inP && touch) await use(await tab(true));
-          const before = await check(step,false);
-          if (!seen.size) await shot('step-'+step+'-before');
-          await pick((inP?[[0,0],[-1,.5],[-1,-1]]:[origin,rays[2],cones[0]])[d],inP);
-          seen.add(d);
-          const after = await check(step,seen.size===3);
-          if (inP && touch) await use(await tab(false));
-          else if (seen.size===3) {
-            assert.deepEqual(after.bar,before.bar,'bar stays still on completion');
-            assert.deepEqual(after.holes.slice(after.rings.length),before.holes.slice(before.rings.length));
-          }
-        }
-        await textIs('Each cone, each ray and the origin gives one orbit: 3 + 3 + 1 = 7. Press Next.');
+        const facts=['The inside of P has dimension 2: the orbit is (ℂ*)².', 'This side of P has dimension 1: the orbit is ℂ*.',
+          'This corner of P has dimension 0: the orbit is a point.'];
+        const total='\nDimension k in P, codimension k in Σ: the orbit is (ℂ*)ᵏ. Press Next.';
+        await textIs(anyCone+(touch?'':' Watch P.'));
         assert(!await circle());
+        await shot('step-'+step+'-before');
+        for (const [i,d] of order.entries()) {
+          const inP=fromP===true||fromP===d;
+          if(inP&&touch) await use(await tab(true));
+          const region=i===1&&order[0]===2?1:0;
+          const p=(inP?[[0,0],[-1,.5],region?[2,-1]:[-1,-1]]:[origin,rays[2],cones[region]])[d];
+          await pick(p,inP);
+          if(!i) {await check(step,false);await pick(p,inP);}
+          await check(step,i>=1);
+          await textIs(facts[d]+(i?total:' Now '+verb.toLowerCase()+' another cone.'));
+          if(inP&&touch) await use(await tab(false));
+        }
         await shot('step-'+step+'-after');
-        await pick(cones[1]);
-        await check(step,true);
+        await pick(cones[1]);await check(step,true);await textIs(facts[2]+total);
       }
       async function modeIs(value) {
         assert.deepEqual((await panels()).map(p => p.mode),[value,value], 'shared Click shows setting');
@@ -262,26 +276,25 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
           await check(step,false);
         }
         await setting(mode,fromP);
-        const prompt=verb+(closure?' a ray.':' a cone.');
-        await textIs(prompt);
-        await check(step,false);
-        await pick(closure?cones[0]:rays[0]);
-        await textIs('That is '+(closure?'a cone. ':'a ray. ')+prompt);
+        await textIs(anyCone);
+        const first=fromP?[-1,.5]:rays[0];
+        await pick(first,fromP);await check(step,false);
+        await pick(first,fromP);await check(step,false);
+        await textIs((closure?'The closure adds both ends: this is a P¹.':'This side of P has the chart ℂ × ℂ*.')+' Now '+verb.toLowerCase()+' another cone.');
         const before=await check(step,false);
         await shot('step-'+step+'-before');
-        await pick(fromP?(closure?[-1,.5]:[-1,-1]):correct,fromP);
+        await pick(origin,fromP);
         const after=await check(step,true);
-        await textIs(closure?'The closure adds both ends: this is a P¹. Press Next.':'Near every corner, P² looks like ℂ². Press Next.');
-        assert.deepEqual(after.bar,before.bar);
+        await textIs(closure?'The closure is all of P².\nThe closure adds the boundary of the face in P. Press Next.'
+          :'The inside of P has the chart (ℂ*)².\nThe three corner charts ℂ² cover all of P². Press Next.');
+        assert.equal(after.bar.left,before.bar.left);
         assert.deepEqual(after.holes,before.holes);
         await shot('step-'+step+'-after');
         if(detour) {
           await use('[data-choice="toricMode"][value="orbit"]');
           await check(step,false);
-          await setting(mode);
-          await check(step,false);
-          await pick(correct);
-          await check(step,true);
+          await setting(mode);await check(step,false);
+          await pick(correct);await check(step,false);await pick(origin);await check(step,true);
         }
       }
       async function keepModify() {
@@ -299,11 +312,14 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         await key('Enter','Enter',13);
         await waitFor(async () => (await state()).asset.data.preset === weighted,5000,'weighted fan');
         await selectFan();
-        await textIs('One chart is not ℂ² now. Find its cone.');
+        await textIs('One corner chart is not ℂ² now. Find its region in Σ.');
         await shot('preset-after');
+        for(const [p,what] of [[rays[0],'a ray'],[origin,'the origin']]) {
+          await pick(p); await textIs('That is '+what+'. '+verb+' a region of Σ.');
+        }
         for (const p of cones.slice(0,2)) {
           await pick(p);
-          await textIs('This chart is ℂ². Try another cone.');
+          await textIs('This chart is ℂ². Try another region.');
           await check(step,false);
         }
         const before = await frame();
@@ -311,8 +327,8 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         const after = await check(step,true);
         assert.deepEqual(after.bar,before.bar);
         assert.deepEqual(after.rings,before.rings);
-        await textIs('Its parallelogram has area 2, not 1, so this corner is singular. ✨');
-        assert.match(await read(()=>sceneProbe.find('#tropical-projection-note').textContent),/is singular: 1 \+ 2 \+ 1 = 4 orbits/);
+        await textIs('The first lattice points on its two rays span a parallelogram of area 2, not 1: a singular corner. ✨');
+        assert.equal(await read(()=>sceneProbe.find('#tropical-projection-note').textContent),'The chart of cone(ρ₁, ρ₃) is singular.');
         await shot('singular');
         if (!seeds.length && width >= 1280) for (const poly of [false,true]) await screenshot(size+(poly?'-polytope-4x':'-box-4x'),(await read(poly=>{
           const panel = MathWorkspaceTutorialAPI.panels().find(p => !p.closed && p.definition.id==='geometry-view' &&
@@ -323,9 +339,9 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
       }
 
       const caption = () => read(()=>sceneProbe.pair(true).propertyRenderer.editor.shadow.getElementById('tropical-projection-note').textContent);
-      const ring = power => 'ℂ[σ∨ ∩ M] = ℂ[f, g, h]/(fh − g'+power+')';
+      const ring = power => 'ℂ[σ∨ ∩ N*] = ℂ[x₁'+power+'/x₂, x₁, x₂] ≅ ℂ[z₁, z₂, z₃]/(z₁z₃ − z₂'+power+')';
       const captionIs = async text => { await waitFor(async()=>await caption()===text,5000,text).catch(()=>{}); assert.equal(await caption(),text); };
-      const rayCue = touch?'Tap a side of σ∨, between two dots.':'Click a ray of σ.';
+      const rayCue = touch?'Tap a side of σ∨.':'Click a ray of σ.';
       const coneRays = async () => (await state()).asset.data.generators.map(g=>g.coordinates).join('|');
       async function selectPreset() {
         const selector='#toric-cone-preset';
@@ -340,117 +356,111 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         await waitFor(async()=>await coneRays()==='1,0|1,2',5000,'rays applied');
         if (affine) await captionIs(ring('²'));
       }
-      async function changeRay(step, value) {
-        const field='#toric-cone-generators [data-toric-coordinate="1"] + [data-toric-coordinate="1"]';
+      async function changeRay(step) {
         const apply='#toric-cone-apply-manual';
-        await point(field,.5,.5,true);
-        await textIs('Set the 2 in u₂ to '+(dual?'1.':'3.'));
-        await click(field);
-        await key('a','KeyA',65,2);
-        await client.send('Input.insertText',{text:String(value)});
-        await point(apply,.5,.5,true);
-        await textIs('Press apply manual.');
-        await check(step,false);
-        assert.equal(await coneRays(),'1,0|1,2');
+        const field=i=>'#toric-cone-generators [data-toric-coordinate="'+Math.floor(i/2)+'"]'+(i%2?' + [data-toric-coordinate]':'');
+        await point(field(3),.5,.5,true);
+        await textIs('Set the 2 in v₂ to '+(dual?'1':'3')+', or try your own numbers.');
         await shot('matrix-before');
-        await click(apply);
-        await check(step,true);
-        assert.equal(await coneRays(),'1,0|1,'+value);
-        await textIs(affine?'Now fh = g³: each cone has its own ring. ✨':value===1?'A narrower σ gives a wider σ∨. ✨':'A wider σ gives a narrower σ∨. ✨');
-        if (affine) await captionIs(ring('³'));
+        async function tryMatrix(values,done,text) {
+          const old=await coneRays();
+          for(const [i,value] of Object.entries(values)) {
+            await use(field(+i));await key('a','KeyA',65,2);
+            await client.send('Input.insertText',{text:String(value)});
+          }
+          await point(apply,.5,.5,true);await textIs('Press apply manual.');
+          assert.equal(await coneRays(),old);
+          await click(apply);await check(step,done);await textIs(text);
+        }
+        const same='A multiple spans the same ray, so σ is the same.', line='Give σ two rays that are not on one line.';
+        await tryMatrix({0:2},false,same);
+        await tryMatrix({3:0},false,line);
+        await tryMatrix({3:4},true,dual?'A wider σ gives a narrower σ∨. ✨':'Now z₁z₃ = z₂⁴: each cone has its own ring. ✨');
+        if(affine) await captionIs(ring('⁴'));
+        await tryMatrix({1:2,3:3},true,dual?'A narrower σ gives a wider σ∨. ✨':'Now 4 generators and 3 relations: each cone has its own ring. ✨');
+        await tryMatrix({0:2,1:1,3:2},true,same);
+        await tryMatrix({3:0},true,line);
+        await tryMatrix({3:dual?1:3},true,dual?'A narrower σ gives a wider σ∨. ✨':'Now z₁z₃ = z₂³: each cone has its own ring. ✨');
+        if(affine) await captionIs(ring('³'));
         await shot('matrix-after');
       }
       async function dualGuide(result,seed) {
         if (!result) {
-          const actions=[create,setDimension,()=>use('[aria-label="Create dual cone"]'),pair];
+          const actions=[create,setDimension,open,makeSecond,pair];
           for (const [i,act] of actions.entries()) {
             await act();
-            await forward(i+1,i===3?()=>pair(true):act);
+            await forward(i+1,i===4?()=>pair(true):i===2?()=>open(true):act);
           }
-          await captionIs(ring('²'));
+          await captionIs('');
         }
-        const step=result?1:5;
+        const step=result?1:6;
         async function chooseRay(fromDual) {
           await revealPicture();
           await textIs(rayCue);
-          await pick([0,0],touch);
-          await check(step,false);
-          await textIs('That is the origin. '+rayCue);
-          if (!touch) await captionIs('Here ⟨m, u⟩ ≥ 0 for every u in σ.');
-          await pick([1.5,1.5],touch);
-          await textIs('That is the cone. '+rayCue);
-          if (!touch) await captionIs('Here ⟨m, u₁⟩ = ⟨m, u₂⟩ = 0.');
-          await textIs(rayCue);
-          const before=await check(step,false);
+          for(const p of [origin,[1.5,1.5]]) {
+            await pick(p,touch);await check(step,false);
+            const whole=touch===(p===origin);
+            await textIs('The dual of '+(whole?'all of σ is σ∨.':'the origin is the whole plane.')+' Now '+verb.toLowerCase()+(touch?' a side.':' a ray.'));
+          }
+          await captionIs('');
+          const first=fromDual?[0,2.5]:[1.5,0];
+          await pick(first,fromDual);await check(step,false);
+          await pick(first,fromDual);await check(step,false);
+          await textIs('The dual of v₁ is the half-plane ⟨u, v₁⟩ ≥ 0, edge included. Now '+verb.toLowerCase()+' the other '+(touch?'side.':'ray.'));
           await shot('ray-before');
-          await pick(fromDual?[0,1.5]:[1.5,0],fromDual);
-          assert.deepEqual((await check(step,true)).bar,before.bar);
-          await captionIs('Here ⟨m, u₁⟩ = 0.');
+          await pick(fromDual?[3,-1.5]:[1,2],fromDual);
+          await check(step,true);
+          await textIs('σ∨ = { u ∈ ℝ² | ⟨u, v⟩ ≥ 0 for all v ∈ σ }\nIt is where the two half-planes overlap. Press Next.');
+          await captionIs('');
           await shot('ray-after');
+          if (!seeds.length && width >= 1280) await screenshot('dual-cones-'+size+'-formula-4x',await read(s=>{
+            const {x,y,width,height}=document.querySelector(s+' [aria-live]').getBoundingClientRect();
+            return {x:x+scrollX,y:y+scrollY,width,height,scale:4};
+          },guide));
         }
         await chooseRay(touch||!!(seed&1));
         await forward(step,()=>chooseRay(touch||!(seed&1)));
-        await changeRay(step+1,(result!==!!(seed&2))?3:1);
+        await changeRay(step+1);
         await finish(step+1);
       }
       async function affineGuide(result,seed) {
         if (!result) {
-          const axis=seed&1?[0,1]:[1,0];
+          const enable=async()=>{
+            if (!(await panels()).find(p=>p.poly).open) {
+              await point(summary,.5,.5,true);await textIs('Open Display options.');await click(summary);
+            }
+            const selector='[data-layer-control="functions"]';
+            await point(selector,.5,.5,true);await textIs('Tick Lattice points.');await shot('dots-before');
+            await click(selector);await check(1,true);await captionIs('ℂ[σ∨ ∩ N*] = ℂ[x₁, x₂]');await shot('dots-after');
+          };
           const first=async()=>{
             await revealPicture();
             await textIs(verb+' a lattice point of σ∨.');
-            await captionIs('The lattice points of σ∨ are a basis of the ring ℂ[σ∨ ∩ M].');
-            await pick([0,0],true); await check(1,false);
-            await captionIs('(0, 0) is the function 1.');
-            await pick([2,1],true); await check(1,true);
-            await captionIs('(2, 1) = 2(1, 0) + (0, 1).');
-            await pick(axis,true); await check(1,true);
-            await captionIs('('+axis.join(', ')+') is not a sum of other points.');
+            for(let i=0;i<2;i++) {await pick(origin,true);await check(2,false);}
+            await captionIs('0 represents the basis element 1.');
+            await textIs('The point 0 represents the basis element 1. Now '+verb.toLowerCase()+' another point.');
+            await pick([2,1],true);await check(2,true);
+            await captionIs('2e₁* + e₂* represents the basis element x₁²x₂.');
+            await pick(seed&1?[0,1]:[1,0],true);await check(2,true);
           };
-          const minimal=async wrong=>{
-            await revealPicture();
-            await textIs('Generators give every point by adding. '+verb+' a point that is not a sum.');
-            if (wrong) {
-              await pick([0,0],true); await check(2,false);
-              await textIs('That is the function 1. Try another point.');
-              await pick([2,0],true); await check(2,false);
-              await textIs('That is a sum. Try another point.');
-            }
-            await pick(axis,true); await check(2,true);
-          };
-          const labels=async()=>{
-            if (!(await panels()).find(p=>p.poly).open) {
-              await point(summary,.5,.5,true);
-              await textIs('Open Display options.');
-              await click(summary);
-            }
-            const box=await read(()=>'[data-scene-asset="'+sceneProbe.pair(true).computation.refs.nodes[0]+'"]');
-            const selector='.workspace-scene-choice-row:has('+box+') [data-layer-control="labels"]';
-            await point(selector,.5,.5,true);
-            await textIs('Tick Labels.');
-            await shot('labels-before');
-            await click(selector); await check(3,true);
-            await shot('labels-after');
-          };
-          await first(); await forward(1,first);
-          await minimal(false); await forward(2,()=>minimal(true));
-          await labels(); await forward(3,labels);
-          await selectPreset(); await forward(4,selectPreset);
+          await enable();await forward(1,enable);
+          await first();await forward(2,first);
+          await selectPreset();await forward(3,selectPreset);
         }
-        const step=result?1:5;
+        const step=result?1:4;
         async function relation() {
           await revealPicture();
           await textIs(verb+' the dashed circle.');
           assert(await read(()=>!!document.querySelector('.workspace-tutorial-ring[data-circle]:not([hidden])')));
           await pick([2,-1],true); await check(step,false);
-          await captionIs('f is not a sum of other points: a minimal generator.');
+          await captionIs('2e₁* − e₂* represents the basis element x₁²/x₂.');
           await shot('relation-before');
           await pick([2,0],true); await check(step,true);
-          await captionIs('This point is the function g² = fh.');
+          await captionIs('2e₁* represents the basis element x₁².');
           await shot('relation-after');
         }
         await relation(); await forward(step,relation);
-        await changeRay(step+1,3);
+        await changeRay(step+1);
         await finish(step+1);
       }
       async function glueGuide(result,seed) {
@@ -474,6 +484,10 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         async function enable() {
           await revealP();
           if (!(await panels()).find(p=>p.poly).open) await press(await pControl(summary));
+          if((await panels()).find(p=>p.poly).mode!=='chart') {
+            const chart=await pControl('[data-choice="toricMode"][value="chart"]');
+            await textIs('Set Click shows to Chart.');assert(chart.hit);await press(chart);await modeIs('chart');
+          }
           const box=await pControl('[data-layer-control="coordinates"]');
           await textIs('Tick Coordinates.');
           assert(box.hit);
@@ -486,41 +500,44 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         const corner=async()=>{
           await revealP();
           await pick(seed&1?[0,-1]:[0,0],true); await check(start,false);
-          await pick([-1,-1],true); await check(start,true);
+          for(let i=0;i<2;i++){await pick([-1,-1],true);await check(start,false);}
+          await pick([2,-1],true);await check(start,true);
+          await captionIs('cone(ρ₂, ρ₃): ℂ[x₂/x₁, 1/x₁]');
           await shot('corner');
         };
-        await corner(); await forward(start,corner);
-        const first=async()=>{
+        await corner();await forward(start,corner);
+        const sides=async()=>{
           await revealP();
-          await pick([-1,-1],true); await check(start+1,false);
-          await pick(touch?[0,-1]:rays[1],touch); await check(start+1,true);
-          assert.equal(await caption(),'Glued where f ≠ 0: (f, g) ↦ (f⁻¹, f⁻¹g).');
-        };
-        await first(); await forward(start+1,first);
-        const other=async()=>{
-          await revealP();
-          await pick([0,-1],true); await check(start+2,false);
-          await pick([-1,.5],true); await check(start+2,true);
+          await pick([-1,-1],true);await check(start+1,false);
+          await pick([0,-1],true);await check(start+1,false);
+          await pick([-1,.5],true);await check(start+1,true);
+          assert.equal((await caption()).split('\n').length,3);
+          assert.match(await caption(),/Glued where x₂ ≠ 0\./);
+          assert(await read(()=>{
+            const root=sceneProbe.pair(true).propertyRenderer.editor.shadow;
+            const note=root.getElementById('tropical-projection-note');
+            return getComputedStyle(note).whiteSpace==='pre-line' &&
+              note.getBoundingClientRect().top>=root.getElementById('slice-viewport').getBoundingClientRect().bottom-1;
+          }));
           await shot('another-side');
         };
-        await other(); await forward(start+2,other);
-        await use(preset); await key('End','End',35); await key('Enter','Enter',13);
+        await sides();await forward(start+1,sides);
+        await use(preset);await key('End','End',35);await key('Enter','Enter',13);
         await waitFor(async()=>(await state()).asset.data.preset===weighted);
         await revealP();
-        await pick([-1,0],true);
-        await textIs('One end is singular. Try another side.');
-        await check(start+3,false);
-        await pick([0,-1],true);
-        await check(start+3,true);
-        assert.equal(await caption(),'Glued where f ≠ 0: (f, g) ↦ (f⁻¹, f⁻²g).');
-        await shot('weighted-side');
-        await finish(start+3);
+        await pick([-1,-1],true);await check(start+2,false);
+        await textIs('This chart is still ℂ[x₁, x₂]. Try another one.');
+        await pick([0,.5],true);await check(start+2,true);
+        await textIs('Now x₁² appears: a different variety. ✨');
+        assert.match(await caption(),/Glued where x₁²\/x₂ ≠ 0\./);
+        await shot('weighted-side');await finish(start+2);
       }
       async function postscript(seed) {
         await visit('?tutorial='+lesson+'&mode=result');
         await waitFor(()=>visible(how),15000,'result');
-        assert.equal(await read(n=>document.querySelector(n+' h2').textContent,note),dual?'A cone and its dual cone. ✨':affine?'Lattice points are functions on the chart. ✨':'A side of P glues two charts. ✨');
-        await captionIs(isCone?ring('²'):'Glued where f ≠ 0: (f, g) ↦ (f⁻¹, f⁻¹g).');
+        assert.equal(await read(n=>document.querySelector(n+' h2').textContent,note),dual?'A cone and its dual cone. ✨':affine?'Each lattice point of σ∨ represents a basis element. ✨':'A side of P glues two charts. ✨');
+        if(isCone) await captionIs(dual?'':ring('²'));
+        else assert.match(await caption(),/Glued where x₂ ≠ 0\./);
         if (isCone) {
           assert.equal(await read(n=>document.querySelector(n+' > p').textContent,note),dual?rayCue:verb+' a lattice point.');
           const pair=await panels(), left=pair.find(p=>!p.poly), right=pair.find(p=>p.poly);
@@ -544,7 +561,7 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         await waitFor(()=>visible(how),15000,'result');
         assert.equal((await state()).asset.data.ambientDimension,2);
         assert.equal(await read(n=>document.querySelector(n+' h2').textContent,note),'P² has 7 orbits, one for each cone. ✨');
-        assert.equal(await read(n=>document.querySelector(n+' > p').textContent,note),verb+' a cone, a ray or the origin.');
+        assert.equal(await read(n=>document.querySelector(n+' > p').textContent,note),verb+' any cone: a region, a ray or the origin.');
         assert.deepEqual(await read(()=>MathWorkspaceTutorialAPI.panels().filter(p=>!p.closed&&p.location==='side')
           .map(p=>p.definition.id)),['fan-input']);
         const result = await panels(), box = await read(s=>document.querySelector(s).getBoundingClientRect().toJSON(),note);
@@ -557,7 +574,7 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         await pick(cones[0]);
         await click(how);
         await check(1,false);
-        await explore(1,[2,1,0],false);
+        await explore(1,[2,2,0],false);
         await forward(1);
         await learn(2,'closure',!touch);
         await forward(2);
@@ -574,10 +591,10 @@ async function run({ lesson='toric', seeds = [], viewports = ['1280x720','390x74
         await forward(1,create);
         await setDimension();
         await forward(2,setDimension);
-        await makePoly();
-        await forward(3,makePoly);
         await open();
-        await forward(4,()=>open(true));
+        await forward(3,()=>open(true));
+        await makeSecond();
+        await forward(4,makeSecond);
         await pair();
         await forward(5,()=>pair(true));
         await selectFan();

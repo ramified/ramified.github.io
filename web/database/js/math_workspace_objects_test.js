@@ -49,8 +49,13 @@ assert.deepEqual(model.contextFor({type:'sheaf-view',refs:{nodes:[]}},sheafGraph
 for(const kind of ['variety','sheaf','map']) assert.equal(model.capabilityFor({kind}).open,'sheaf-view');
 assert.equal(model.capabilityFor({kind:'variety',type:'toric'}).open,'sheaf-view');
 assert.equal(model.capabilityFor({kind:'variety',type:'toric'}).modify,'toric-variety-input');
+const savedRays=model.normalize('cone','cone',{ambientDimension:2,generators:[{coordinates:[1,0],label:'u₁'},{coordinates:[0,1]}]});
+assert.deepEqual(savedRays.generators.map(g=>g.label),['u₁','v_2'],'preserve saved names and name only new rays');
+const dualFrame=model.normalize('frame','frame',{ambientDimension:2,dual:true});
+assert.deepEqual(model.normalize('frame','frame',JSON.parse(JSON.stringify(dualFrame))),dualFrame);
+assert.equal(dualFrame.dual,true);
 const dualDefinition={ambientDimension:2,constructionMode:'dual',cone:'cone:c'};
-assert.deepEqual(model.normalize('cone','cone',{...dualDefinition,sourceName:'old',dual:{chart:{ring:'old'}}}),
+assert.deepEqual(model.normalize('cone','cone',{...dualDefinition,dual:{chart:{ring:'old'}}}),
   dualDefinition,'a dual cone stores only its reference and dimension, never a stale ring');
 const scene = { type: 'category-diagram', refs: { nodes: ['functor:f'] } };
 assert.equal(Object.keys(model.contextFor(scene, graphAssets).objects).length, 2, 'include endpoint dependencies once for an endofunctor');

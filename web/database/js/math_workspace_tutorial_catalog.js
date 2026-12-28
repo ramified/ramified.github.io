@@ -250,10 +250,14 @@
   const walkCards = state => visibleWalkPanels(state).flatMap(drawControls);
   const canvasPanes = () => $('#workspace-canvas-panes');
   const operandTabs = state => operandKeys(state).map(key => canvasTab(youngView(state, key)?.id || ''));
-  const sideBySide = state => {
-    const [lambda, mu] = operandTabs(state);
-    return lambda?.dataset.shownIn === 'primary' && mu?.dataset.shownIn === 'secondary';
-  };
+  // Two pictures side by side, in either order. No cue means that both are shown.
+  function pairCue(state, pair, purpose) {
+    const missing = pair.find(([tab]) => !tab.dataset.shownIn);
+    if (!missing) return;
+    if (singleView().getAttribute('aria-pressed') !== 'true') return cue(singleView(), 'Press Split view.');
+    const [other] = pair.find(entry => entry !== missing);
+    return dragTab(state, ...missing, other.dataset.shownIn !== 'primary', purpose);
+  }
   function dragTab(state, tab, name, left, purpose = '') {
     const side = left ? 'primary' : 'secondary', pane = $('#workspace-canvas-pane-' + side);
     const goal = `the ${name} tab onto the ${left ? 'left' : 'right'} pane`;
@@ -268,20 +272,21 @@
         }
       } };
   }
+  function shapeCue(state) {
+    const [lambda, mu] = operandTabs(state);
+    if (!lambda || !mu) return cue(null, 'Your result is ready.');
+    return pairCue(state, [[lambda, 'λ'], [mu, 'μ']], ' to see both shapes beside the result');
+  }
   const splitTip = {
     tip: true,
     when: state => state.api.panelsFit('young-view', 'young-view'),
     enter(state) { state.tabClicks = 0; },
-    done: sideBySide,
+    done: state => !shapeCue(state),
     doneText: 'Nice — both at once!',
     unmasked: state => [lrOutput(state)],
     workArea: state => operandTabs(state).filter(Boolean),
     target(state) {
-      const [lambda, mu] = operandTabs(state);
-      if (!lambda || !mu) return cue(null, 'Your result is ready.');
-      const restoreMu = mu.dataset.shownIn !== 'secondary';
-      return { ...dragTab(state, restoreMu ? mu : lambda, restoreMu ? 'μ' : 'λ', !restoreMu,
-        restoreMu ? ' to bring it back' : ' to see both shapes beside the result'),
+      return { ...(shapeCue(state) || cue(operandTabs(state)[0], '')),
         avoid: [canvasPanes(), lrOutput(state)].filter(Boolean) };
     }
   };
@@ -1071,26 +1076,22 @@
   const createPoly = panel => panel?.controls.querySelector('[aria-label="Create polytope"]');
   const bothFit = s => s.api.panelsFit('geometry-view', 'geometry-view');
   const tabOf = (s, scene) => canvasTab(scene.view(s)?.id);
-  const screens = s => pictures.flatMap(scene => scene.result(s));
+  const screens = s => [...pictures.flatMap(scene => scene.result(s)),poly.control('#tropical-projection-note')(s)].filter(Boolean);
   function openPair(first, second) {
     const pair = [first, second], area = s => pair.flatMap(scene => scene.result(s));
-    const done = s => !!first.view(s) && !!second.view(s) && (bothFit(s)
-      ? tabOf(s, first)?.dataset.shownIn === 'primary' && tabOf(s, second)?.dataset.shownIn === 'secondary'
-      : second.visible(s));
-    function target(s) {
+    function needed(s) {
       const missing = pair.find(scene => !scene.view(s));
       if (missing) return shown(assetTile(missing.key(s))) ? missing.openStep.target(s) : assetsCue(missing.displayName(s));
-      if (done(s)) return { ...cue(second.canvas(s), '', undefined, []), outline: [] };
-      if (!bothFit(s)) return panelCue(second.view(s), second.canvas(s), '', second.displayName(s));
-      const left = tabOf(s, first).dataset.shownIn !== 'primary', scene = left ? first : second;
-      return dragTab(s, tabOf(s, scene), scene.displayName(s), left);
+      if (bothFit(s)) return pairCue(s, pair.map(scene => [tabOf(s, scene), scene.displayName(s)]));
+      if (!second.visible(s)) return panelCue(second.view(s), second.canvas(s), '', second.displayName(s));
     }
     return {
-      ...second.openStep, clearOnPhone: true, protect: area, unmasked: area, done, target,
+      ...second.openStep, clearOnPhone: true, protect: area, unmasked: area, done: s => !needed(s),
+      target: s => needed(s) || { ...cue(second.canvas(s), '', undefined, []), outline: [] },
       enter(s) { s.tabClicks = 0; },
       doneText: s => bothFit(s) ? first.displayName(s) + ' and ' + second.displayName(s) + ', side by side. Press Next.'
         : second.displayName(s) + ' is open in its own tab. Press Next.',
-      waitingHint: s => target(s).text,
+      waitingHint: s => needed(s)?.text,
       perform(s) {
         const [left, right] = pair.map(scene => scene.view(s) || scene.open(s));
         if (bothFit(s)) s.api.showSplit(left, right);
@@ -1101,51 +1102,48 @@
   const weighted = 'weighted-projective-space';
   const fanEditor = s => fan.view(s).propertyRenderer.editor;
   const fanPick = s => fanEditor(s).objectIO('toric-pick');
+  function beginPicks(s,pick) {
+    s.lastPick=pick; s.picks=new Set(); s.fact=''; s.hintUntil=0; s.found=false;
+  }
+  function another(s,what) { return s.fact+' Now '+activate().toLowerCase()+' another '+what+'.'; }
+  const conclude = summary => s => s.fact+'\n'+summary+' Press Next.';
+  const clickMode = (s, mode) => fanEditor(s).objectIO('toric-mode',{id:fan.key(s),mode});
+  function modeCue(s,mode,scenes) {
+    const button = scene => pictureLayers(s,scene)[0]?.closest('.workspace-scene-choice-row')
+      ?.querySelector('[data-choice="toricMode"][value="'+mode+'"]');
+    const segment=scenes.map(button).find(shown);
+    return segment ? {...cue(segment,'Set Click shows to '+segment.textContent+'.'),place:'Click shows'}
+      : cue(scenes[0].summary(s),'Open Display options.');
+  }
   function pictureLayers(s, scene) {
     const visible = scene.control('[data-scene-asset="' + scene.key(s) + '"][data-layer-control="visible"]')(s);
     const labels = (visible || scene.slice(s))?.closest('.workspace-scene-choice-row')?.querySelector('[data-layer-control="labels"]');
     return [visible, scene.slice(s), labels].filter(Boolean);
   }
-  function fanStep(mode, doneText) {
-    const singular = !mode, explore = mode === 'orbit', ray = mode === 'closure';
-    const button = (s, scene) => pictureLayers(s, scene)[0]?.closest('.workspace-scene-choice-row')
-      ?.querySelector('[data-choice="toricMode"][value="' + mode + '"]');
-    const clickMode = (s, value) => fanEditor(s).objectIO('toric-mode', {id:fan.key(s), mode:value});
-    const instruction = () => activate() + (ray ? ' a ray.' : ' a cone.');
+  function fanStep(mode, facts, summary) {
+    const singular = !mode;
     const needsPreset = s => singular && fan.record(s).data.preset !== weighted;
-    const missing = s => [2, 1, 0].find(d => !s.kinds.has(d));
     const extras = s => [singular && fanPreset(s), ...pictures.map(p => !bothFit(s) && tabOf(s,p))].filter(Boolean);
     const area = s => [...extras(s), ...pictures.map(p => p.control('.workspace-native-surface')(s))].filter(Boolean);
     function target(s) {
       if (needsPreset(s)) {
         return { ...panelCue(fan.input(s), fanPreset(s), 'Set fan preset to weighted P(1,1,2).', fan.displayName(s) + ' · Modify'), place: 'fan preset' };
       }
+      const focus = s.fact && !bothFit(s) && poly.visible(s) ? poly : fan;
       for (const scene of pictures) {
         if (!scene.visible(s)) {
-          if (scene === fan || bothFit(s)) return panelCue(scene.view(s), scene.canvas(s), '', scene.displayName(s));
+          if (scene === focus || bothFit(s)) return panelCue(scene.view(s), scene.canvas(s), '', scene.displayName(s));
           continue;
         }
         const layer = pictureLayers(s, scene).find(box => !box.checked);
         if (layer) return scene.layerCue(s, layer, 'Tick ' + ({ visible: scene.displayName(s), visibleSlice: 'Slice', labels: 'Labels' })[layer.dataset.layerControl] + '.');
       }
-      if (mode && clickMode(s) !== mode) {
-        const scene = pictures.find(p => shown(button(s, p))) || fan;
-        const segment = button(s, scene);
-        return shown(segment) ? { ...cue(segment, 'Set Click shows to ' + segment.textContent + '.'), place: 'Click shows' }
-          : cue(fan.summary(s), 'Open Display options.');
-      }
-      const canvas = fan.canvas(s), kind = missing(s), verb = activate();
-      const text = Date.now() < s.hintUntil ? s.wrongFace
-        : singular ? 'One chart is not ℂ² now. Find its cone.'
-        : !explore ? instruction()
-        : kind === 2 ? verb + ' a cone of ' + fan.displayName(s) + (bothFit(s) ? ' and watch ' + poly.displayName(s) : ', then look at the ' + poly.displayName(s) + ' tab') + '.'
-        : 'Now ' + verb.toLowerCase() + (kind === 1 ? ' a ray.' : ' the origin.');
-      const next = cue(canvas, text);
-      if (explore && !kind) next.outline = kind == null ? [] : [pictureRing(canvas, () => {
-        const r = canvas.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-        return { left: x - 14, right: x + 14, top: y - 14, bottom: y + 14 };
-      })];
-      return next;
+      if (mode && clickMode(s)!==mode) return modeCue(s,mode,pictures);
+      const text = Date.now()<s.hintUntil ? s.wrongFace
+        : singular ? 'One corner chart is not ℂ² now. Find its region in Σ.'
+        : s.fact ? another(s,'cone') : activate()+' any cone of Σ: a region, a ray or the origin.'+
+          (mode==='orbit' && bothFit(s) && pictures.every(p=>p.visible(s)) ? ' Watch P.' : '');
+      return cue(focus.canvas(s),text);
     }
     return {
       ...fan.editing, backTo: 'start', place: 'the picture',
@@ -1154,35 +1152,35 @@
         const modes = s.fanModes ||= {};
         modes[mode] ??= clickMode(s);
         if (modes[mode] !== clickMode(s)) clickMode(s, modes[mode]);
-        s.lastPick = fanPick(s); s.kinds = new Set(); s.hintUntil = 0; s.found = false;
+        beginPicks(s,fanPick(s));
       },
       protect: s => [...screens(s), ...pictures.flatMap(p => [p.summary(s), p.menu(s)]), singular && fanPreset(s)].filter(Boolean),
       workArea: area, unmasked: s => [canvasPanes(), ...extras(s)], doneSpotlight: s => pictures.find(scene => scene.visible(s))?.canvas(s),
       done(s) {
         const pick = fanPick(s), face = pick?.face;
         const ready = !needsPreset(s) && (!mode || clickMode(s) === mode);
-        if (!ready) { s.found = false; s.hintUntil = 0; }
-        else if (face && pick !== s.lastPick && (!mode || pick.mode === mode)) {
-          s.kinds.add(face.dimension);
-          s.found = face.dimension === (ray ? 1 : 2) && (!singular || !face.smooth);
-          s.wrongFace = singular ? 'This chart is ℂ². Try another cone.'
-            : 'That is ' + ['the origin', 'a ray', 'a cone'][face.dimension] + '. ' + instruction();
-          s.hintUntil = !explore && !s.found && (!singular || face.dimension === 2) ? Date.now() + 2000 : 0;
+        if (!ready) beginPicks(s,pick);
+        else if (face && pick!==s.lastPick && (!mode || pick.mode===mode)) {
+          if (singular) {
+            s.found=face.dimension===2 && !face.smooth;
+            s.wrongFace=face.dimension===2 ? 'This chart is ℂ². Try another region.'
+              : 'That is '+(face.dimension?'a ray':'the origin')+'. '+activate()+' a region of Σ.';
+            s.hintUntil=s.found?0:Date.now()+2000;
+          } else {
+            s.picks.add(face.key);
+            s.fact=facts[face.dimension];
+          }
         }
-        s.lastPick = pick;
-        return ready && pictures.every(scene => pictureLayers(s, scene).every(box => box.checked))
-          && (explore ? missing(s) == null : s.found);
+        s.lastPick=pick;
+        return ready && pictures.every(scene=>pictureLayers(s,scene).every(box=>box.checked)) && (singular?s.found:s.picks.size>=2);
       },
-      target, waitingHint: s => target(s).text, doneText,
+      target, waitingHint:s=>target(s).text, doneText:singular?facts:conclude(summary),
       perform(s) {
         if (needsPreset(s)) s.api.update(fan.record(s), { data: { ...fan.record(s).data, preset: weighted } });
         for (const scene of pictures) for (const box of pictureLayers(s, scene)) if (!box.checked) box.click();
         if (mode && clickMode(s) !== mode) clickMode(s, mode);
-        if (explore) s.kinds = new Set([0, 1, 2]);
-        const canvas = fan.canvas(s), r = canvas.getBoundingClientRect();
-        const unit = Math.min(r.width, r.height) / 9.2 * fanEditor(s).objectIO('view').viewport.zoom;
-        canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width/2 + (explore ? 0 : unit),
-          clientY: r.top + r.height/2 + (singular ? unit : ray || explore ? 0 : -unit) }));
+        if (!singular) { clickChart(s,fan,0,0); this.done(s); }
+        clickChart(s,fan,1,singular?-1:1);
       }
     };
   }
@@ -1194,25 +1192,29 @@
     },
     blurb: 'Click the cones of a fan and see the orbits and charts of the projective plane.',
     resultTitle: 'P² has 7 orbits, one for each cone. ✨',
-    get resultInstruction() { return activate() + ' a cone, a ray or the origin.'; },
+    get resultInstruction() { return activate() + ' any cone: a region, a ray or the origin.'; },
     finishedTitle: 'Now you can read a fan. ✨',
     steps: [
-      { ...fan.createStep, doneText: s => fan.displayName(s) + ' is a fan: cones that fit together. Press Next.' },
+      { ...fan.createStep, doneText: s => fan.displayName(s) + ' is a fan. Press Next.' },
       { ...fan.dimensionStep(2), doneText: 'This is the fan of the projective plane P². Press Next.' },
+      { ...fan.openStep, protect: fan.result, clearOnPhone: true, place: 'Σ in Assets',
+        doneText: 'Seven cones that fit together: 3 regions, 3 rays and the origin. Press Next.' },
       {
         done: s => !!poly.record(s),
-        target: s => ({ ...cue(createPoly(fan.input(s)), 'Press Create polytope.'), ...(poly.record(s) && {allow: []}) }),
-        doneSpotlight: s => createPoly(fan.input(s)), unmasked: () => [assetsView()], avoid: () => [assetsView()],
+        target: s => ({ ...panelCue(fan.input(s), createPoly(fan.input(s)), 'Press Create polytope.', fan.displayName(s) + ' · Modify'), ...(poly.record(s) && {allow: []}) }),
+        doneSpotlight: s => createPoly(fan.input(s)), clearOnPhone: true, place: 'Create polytope', protect: fan.result,
+        unmasked: s => [assetsView(), ...fan.result(s)], avoid: () => [assetsView()],
         doneText: s => poly.displayName(s) + ' is the polytope of ' + fan.displayName(s) + '. Press Next.',
         waitingHint: 'Press Create polytope first.', perform: s => createPoly(fan.input(s)).click()
       },
-      { ...fan.openStep, protect: fan.result, clearOnPhone: true, place: 'Σ in Assets',
-        doneText: s => fan.displayName(s) + ' is open. Press Next.' },
       openPair(fan, poly),
-      fanStep('orbit', 'Each cone, each ray and the origin gives one orbit: 3 + 3 + 1 = 7. Press Next.'),
-      fanStep('closure', 'The closure adds both ends: this is a P¹. Press Next.'),
-      fanStep('chart', 'Near every corner, P² looks like ℂ². Press Next.'),
-      fanStep(null, 'Its parallelogram has area 2, not 1, so this corner is singular. ✨')
+      fanStep('orbit',['The inside of P has dimension 2: the orbit is (ℂ*)².', 'This side of P has dimension 1: the orbit is ℂ*.',
+        'This corner of P has dimension 0: the orbit is a point.'],'Dimension k in P, codimension k in Σ: the orbit is (ℂ*)ᵏ.'),
+      fanStep('closure',['The closure is all of P².', 'The closure adds both ends: this is a P¹.', 'A point is already closed.'],
+        'The closure adds the boundary of the face in P.'),
+      fanStep('chart',['The inside of P has the chart (ℂ*)².', 'This side of P has the chart ℂ × ℂ*.', 'This corner of P has the chart ℂ².'],
+        'The three corner charts ℂ² cover all of P².'),
+      fanStep(null, 'The first lattice points on its two rays span a parallelogram of area 2, not 1: a singular corner. ✨')
     ],
     get walkthroughSteps() { return this.steps.slice(5); },
     result(s) {
@@ -1247,59 +1249,69 @@
   const entries = s => Array.from(matrix(s)?.querySelectorAll('[data-toric-coordinate]') || []);
   const manual = s => coneControl(s,'apply-manual');
   const coneScreens = s => [cone.canvas(s), dual.canvas(s), dual.control('#tropical-projection-note')(s)].filter(Boolean);
-  const dualLabels = s => pictureLayers(s,dual).find(box => box.dataset.layerControl === 'labels');
+  const latticePoints = dual.control('[data-layer-control="functions"]');
   const rayInstruction = s => (s ? bothFit(s) : !matchMedia('(max-width: 620px)').matches)
-    ? activate() + ' a ray of σ.' : activate() + ' a side of σ∨, between two dots.';
-  function coneAngle(s) {
-    // Apply manual stores primitive integer columns. Two independent columns span a pointed plane cone.
-    const rays = generators(s);
-    if (rays.length !== 2 || rays.some(r => r.length !== 2 || r.some(x => !/^-?\d+$/.test(x)))) return;
-    const [[a,b],[c,d]] = rays.map(r => r.map(BigInt)), cross = a*d-b*c;
-    if (cross) return { key:rays.sort().join('|'), cross:cross<0n ? -cross : cross, dot:a*c+b*d };
+    ? activate() + ' a ray of σ.' : activate() + ' a side of σ∨.';
+  const chartOf = s => dual.view(s).propertyRenderer.editor.objectIO('toric-chart');
+  const applied = s => cone.input(s).activeRenderer.editor.objectIO('toric-apply');
+  function coneAngle(chart) {
+    if (!chart) return;
+    const [[a,b],[c,d]]=chart.rays.map(r=>r.map(BigInt)), cross=a*d-b*c;
+    return {key:chart.rays.slice().sort().join('|'),cross:cross<0n?-cross:cross,dot:a*c+b*d};
   }
-  function angleText(s) {
-    const before = s.initialAngle, after = coneAngle(s);
-    // The sign of sin(after − before) compares angles in (0, π) without rounding.
-    const change = after ? after.cross*before.dot - before.cross*after.dot : 0n;
+  function angleText(before,after) {
+    const change = after.cross*before.dot - before.cross*after.dot;
     return change < 0n ? 'A narrower σ gives a wider σ∨. ✨' : change > 0n ? 'A wider σ gives a narrower σ∨. ✨' : 'σ∨ changes with σ. ✨';
   }
+  function ringText({relations,names}) {
+    if (!relations.length) return 'Now no relation is left: the chart is ℂ². ✨';
+    return 'Now '+(relations.length===1 ? relations[0] : names.length+' generators and '+relations.length+' relations')+': each cone has its own ring. ✨';
+  }
   function rayStep(action, doneText) {
-    const setup = action === 'dimension', change = action === 'angle', edit = change || action === 'cubic';
-    const presets = s => [presetBox(s), applyPreset(s)];
-    const area = s => setup ? [cone.dimension(s), ...presets(s)]
-      : [...presets(s), ...entries(s), manual(s), dual.canvas(s), change && cone.canvas(s)].filter(Boolean);
-    const lit = s => setup ? area(s) : [...presets(s), matrix(s), manual(s), ...coneScreens(s)];
+    const change=action==='angle', edit=change||action==='ring';
+    const dimension=s=>action==='dimension'&&!coneDimension.done(s);
+    const area=s=>dimension(s)?[labelOf(cone.dimension(s))]:edit
+      ? [...entries(s),manual(s).parentElement,cone.canvas(s),dual.canvas(s)] : [presetBox(s).closest('.slice-row')];
+    const lit=s=>{
+      if (!edit) return [...area(s),...coneScreens(s)];
+      const panel=coneControl(s,'manual-panel');
+      return [...coneScreens(s),pictureRing(panel,()=>({
+        ...panel.getBoundingClientRect().toJSON(),top:entries(s)[0].getBoundingClientRect().top
+      }))];
+    };
+    function edited(s) {
+      const rays=generators(s);
+      return entries(s).some((field,i)=>field.value.trim()!==rays[i%rays.length]?.[Math.floor(i/rays.length)]);
+    }
     function target(s) {
-      if (setup && !coneDimension.done(s)) return coneDimension.target(s);
-      const fields = edit ? entries(s) : [], [a,c,b,d] = fields.map(e => e.value.trim());
-      let control = presetBox(s), text = 'Set preset to singular simplicial.';
-      const edited = [a,b]+'|'+[c,d] !== raysOf(s);
-      if (fields.length === 4 && (change ? edited || coneAngle(s) : [a,b,c].join() === '1,0,1')) {
-        const ready = change ? edited : d === '3';
-        control = ready ? manual(s) : fields[3];
-        const entry = d === '2' ? 'the 2' : 'the last entry';
-        text = ready ? 'Press apply manual.' : 'Set ' + entry + ' in u₂ to ' + (change ? '1.' : '3.');
-      } else if (control.value === singular) {
-        control = applyPreset(s);
-        text = 'Press apply.';
-      }
+      if (dimension(s)) return coneDimension.target(s);
+      let control=presetBox(s), text='Set preset to singular simplicial.';
+      if (edit) {
+        const ready=edited(s);
+        control=ready ? manual(s) : entries(s)[3];
+        text=ready?'Press apply manual.':s.feedback||'Set the 2 in v₂ to '+(change?'1':'3')+', or try your own numbers.';
+      } else if (control.value===singular) { control=applyPreset(s); text='Press apply.'; }
       return panelCue(cone.input(s),control,text,cone.displayName(s)+' · Modify');
     }
     return {
-      ...cone.editing, backTo:'start', placementAnchor:s=>cone.input(s).node, target, doneText, waitingHint:s=>target(s).text,
-      workArea:area, unmasked:lit, protect:lit, avoid:lit, doneSpotlight:edit ? manual : applyPreset,
-      enter(s) { if (change) s.initialAngle = coneAngle(s); },
-      done(s) {
-        if (change) { const angle = coneAngle(s); return !!angle && angle.key !== s.initialAngle.key; }
-        return coneDimension.done(s) && raysOf(s) === (edit ? '1,0|1,3' : '1,0|1,2');
+      ...cone.editing,backTo:'start',placementAnchor:s=>cone.input(s).node,target,waitingHint:s=>target(s).text,
+      workArea:area,unmasked:lit,protect:lit,avoid:lit,doneSpotlight:edit?manual:applyPreset,
+      enter(s) {
+        if (edit) { s.initialAngle=coneAngle(chartOf(s)); s.initialApply=applied(s); s.found=false; s.feedback=''; }
       },
+      done(s) {
+        if (!edit) return coneDimension.done(s)&&raysOf(s)==='1,0|1,2';
+        const chart=chartOf(s), angle=coneAngle(chart);
+        if (!angle) s.feedback='Give σ two rays that are not on one line.';
+        else if (angle.key===s.initialAngle.key) s.feedback=applied(s)===s.initialApply?'':'A multiple spans the same ray, so σ is the same.';
+        else { s.found=true; s.feedback=change?angleText(s.initialAngle,angle):ringText(chart); }
+        return s.found;
+      },
+      doneText:edit?s=>edited(s)?'Press apply manual.':s.feedback:doneText,
       perform(s) {
-        if (setup && !coneDimension.done(s)) coneDimension.perform(s);
-        if (!edit || entries(s).length !== 4) { presetBox(s).value = singular; applyPreset(s).click(); }
-        if (edit) {
-          entries(s).forEach((field,i) => field.value = [1,1,0,change ? 1 : 3][i]);
-          manual(s).click();
-        }
+        if (dimension(s)) coneDimension.perform(s);
+        if (!edit) { presetBox(s).value=singular; applyPreset(s).click(); }
+        else { entries(s).forEach((field,i)=>field.value=[1,1,0,change?1:3][i]??0); manual(s).click(); }
       }
     };
   }
@@ -1310,55 +1322,46 @@
     const x=r.left+p.x*r.width/canvas.width, y=r.top+p.y*r.height/canvas.height;
     return {left:x-14,top:y-14,right:x+14,bottom:y+14};
   }
-  function chartStep(action, doneText) {
-    const ray = action === 'ray', relation = action === 'relation', generator = action === 'generator';
-    const scene = s => ray && bothFit(s) ? cone : dual;
-    const area = s => [ray && cone.canvas(s), dual.canvas(s)].filter(Boolean);
-    // Opposite faces have complementary dimensions. Describe the picture the user clicked.
-    const choice = s => dualGeometry(s).selection || (ray && s.pickScene.view(s).propertyRenderer.editor.objectIO('toric-pick'));
+  function chartStep(action, summary) {
+    const ray=action==='ray', relation=action==='relation';
+    const scene=s=>ray&&bothFit(s)?cone:dual;
+    const choice=s=>ray?cone.view(s).propertyRenderer.editor.objectIO('toric-pick'):dualGeometry(s).selection;
     function target(s) {
-      const picture = scene(s), canvas = picture.canvas(s);
-      const text = Date.now() < s.hintUntil ? s.wrongChoice : ray ? rayInstruction(s)
-        : generator ? 'Generators give every point by adding. ' + activate() + ' a point that is not a sum.'
-        : activate() + (relation ? ' the dashed circle.' : ' a lattice point of σ∨.');
-      const next = panelCue(picture.view(s),canvas,text,picture.displayName(s));
-      if (ray) next.clickHint = (_,path) => {
-        if (path.includes(dual.canvas(s))) s.pickScene = dual;
-        if (path.includes(cone.canvas(s))) s.pickScene = cone;
-      };
-      if (relation && next.element === canvas) next.outline = s.found ? [] : [pictureRing(canvas,()=>pointBox(s))];
+      const picture=scene(s), canvas=picture.canvas(s);
+      const text=ray ? s.fact||rayInstruction(s) : relation
+        ? (Date.now()<s.hintUntil?'Try the circled dot at (2, 0).':activate()+' the dashed circle.')
+        : s.fact ? another(s,'point') : activate()+' a lattice point of σ∨.';
+      const next=panelCue(picture.view(s),canvas,text,picture.displayName(s));
+      if (relation && next.element===canvas) next.outline=s.found?[]:[pictureRing(canvas,()=>pointBox(s))];
       return next;
     }
     return {
-      ...dual.editing, backTo:'start', target, doneText, waitingHint:s=>target(s).text, place:'the picture',
-      workArea:area, unmasked:coneScreens, protect:coneScreens, avoid:coneScreens, doneSpotlight:s=>scene(s).canvas(s),
-      enter(s) {
-        s.pickScene = scene(s); s.lastPick = choice(s);
-        s.hintUntil = 0; s.found = false;
-      },
+      ...dual.editing,backTo:'start',target,doneText:ray||relation?summary:conclude(summary),waitingHint:s=>target(s).text,place:'the picture',
+      workArea:s=>[ray&&cone.canvas(s),dual.canvas(s)].filter(Boolean),unmasked:coneScreens,protect:coneScreens,avoid:coneScreens,doneSpotlight:s=>scene(s).canvas(s),
+      enter:s=>beginPicks(s,choice(s)),
       done(s) {
-        const pick = choice(s);
-        if (pick === s.lastPick) return s.found;
-        s.lastPick = pick;
-        const key = pick?.objectId === dual.key(s) && pick.vertexKey;
-        const origin = key === 'function:0,0';
-        if (ray) {
-          s.found = pick?.face?.dimension === 1;
-          s.wrongChoice = pick?.face || origin
-            ? 'That is the ' + (origin || pick.face.dimension === 0 ? 'origin. ' : 'cone. ') + rayInstruction(s)
-            : activate() + ' between the dots on a side.';
-        } else {
-          s.found = relation ? key === 'function:2,0' : generator ? key === 'function:1,0' || key === 'function:0,1'
-            : !!key && key.startsWith('function:') && !origin;
-          s.wrongChoice = origin ? 'That is the function 1. Try another point.'
-            : generator ? 'That is a sum. Try another point.' : 'Try the circled dot at (2, 0).';
+        const pick=choice(s);
+        if (pick && pick!==s.lastPick) {
+          const face=pick.face, key=pick.objectId===dual.key(s)&&pick.vertexKey;
+          if (ray && face) {
+            const v=face.rayLabels[0];
+            if (face.dimension===1) s.picks.add(face.key);
+            s.fact=['The dual of the origin is the whole plane.', 'The dual of '+v+' is the half-plane ⟨u, '+v+'⟩ ≥ 0, edge included.',
+              'The dual of all of σ is σ∨.'][face.dimension]+' Now '+activate().toLowerCase()+(s.picks.size?' the other ':' a ')+(bothFit(s)?'ray.':'side.');
+          } else if (relation) {
+            s.found=key==='function:2,0';
+            s.hintUntil=s.found?0:Date.now()+2000;
+          } else if (key && key.startsWith('function:')) {
+            s.picks.add(key);
+            s.fact='The point '+dual.view(s).propertyRenderer.editor.objectIO('toric-element',key.slice(9).split(',').map(Number));
+          }
         }
-        s.hintUntil = pick && !s.found ? Date.now()+2000 : 0;
-        return s.found;
+        s.lastPick=pick;
+        return relation?s.found:s.picks.size>=2;
       },
       perform(s) {
-        if (ray) dual.view(s).propertyRenderer.editor.objectIO('toric-face',{id:dual.key(s),dimension:1});
-        else clickChart(s,dual,generator ? 1 : 2,0);
+        if (!relation) { clickChart(s,dual,0,ray?2:0); this.done(s); }
+        clickChart(s,dual,2,ray?-1:0);
       }
     };
   }
@@ -1380,7 +1383,6 @@
         else s.api.revealPanel(right);
         s.api.promoteSidePanel(input);
         s.panels = s.api.panels();
-        if (orthant && dualLabels(s).checked) dualLabels(s).click();
       }
     };
   }
@@ -1400,81 +1402,100 @@
     resultTitle:'A cone and its dual cone. ✨', mathInstruction:true, get resultInstruction() { return rayInstruction(); },
     steps:[
       {...cone.createStep,doneText:'σ is a cone. Press Next.'},
-      rayStep('dimension','σ now has two rays, u₁ and u₂. Press Next.'),
-      {...toric.steps[2],done:s=>!!dual.record(s),doneSpotlight:s=>createDual(cone.input(s)),
-        target:s=>cue(createDual(cone.input(s)),'Press Create dual cone.',undefined,dual.record(s)?[]:undefined),
+      rayStep('dimension','σ now has two rays, v₁ and v₂. Press Next.'),
+      {...cone.openStep,protect:cone.result,clearOnPhone:true,place:'σ in Assets',
+        doneText:'σ is everything between v₁ and v₂. Press Next.'},
+      {...toric.steps[3],done:s=>!!dual.record(s),doneSpotlight:s=>createDual(cone.input(s)),
+        place:'Create dual cone',protect:cone.result,unmasked:s=>[assetsView(),...cone.result(s)],
+        target:s=>({...panelCue(cone.input(s),createDual(cone.input(s)),'Press Create dual cone.','σ · Modify'),...(dual.record(s)&&{allow:[]})}),
         waitingHint:'Press Create dual cone first.',perform:s=>createDual(cone.input(s)).click(),
         doneText:'σ∨ is the dual cone of σ. Press Next.'},
       openPair(cone,dual),
-      chartStep('ray','σ∨ is all m with ⟨m, u⟩ ≥ 0 for every u in σ. Press Next.'),
-      rayStep('angle',angleText)
+      chartStep('ray','σ∨ = { u ∈ ℝ² | ⟨u, v⟩ ≥ 0 for all v ∈ σ }\nIt is where the two half-planes overlap. Press Next.'),
+      rayStep('angle')
     ],
-    get walkthroughSteps() { return this.steps.slice(4); }
-  };
-  const labelsArea = s => [dual.summary(s), labelOf(dualLabels(s)), dual.canvas(s)];
-  const labelsStep = {
-    ...dual.editing, backTo:'start', workArea:labelsArea, unmasked:s=>[cone.canvas(s),dual.control('.workspace-native-surface')(s)],
-    protect:s=>[...coneScreens(s),dual.summary(s),dual.menu(s),labelOf(dualLabels(s))], done:s=>dualLabels(s).checked, doneSpotlight:s=>labelOf(dualLabels(s)),
-    target:s=>({...dual.layerCue(s,dualLabels(s),'Tick Labels.'),place:'Labels'}),
-    waitingHint:'Tick Labels first.', perform:s=>dualLabels(s).click(),
-    doneText:'f and g reach every point: they are the minimal generators. The chart is ℂ². Press Next.'
+    get walkthroughSteps() { return this.steps.slice(5); }
   };
   const affineCharts = {
     ...coneLesson, id:'affine-charts', title:'Affine charts', example:coneExample(true),
-    resultTitle:'Lattice points are functions on the chart. ✨', get resultInstruction() { return activate()+' a lattice point.'; },
+    resultTitle:'Each lattice point of σ∨ represents a basis element. ✨', get resultInstruction() { return activate()+' a lattice point.'; },
+    showResult(s) {
+      coneLesson.showResult(s);
+      if (!latticePoints(s).checked) latticePoints(s).click();
+    },
     prepareWalkthrough(s) {
       if (s.keys.fan) { this.example.result(s); this.example.showResult(s); return; }
-      if (coneLesson.prepareWalkthrough(s) || !dualLabels(s)?.checked || !dualGeometry(s).picks.some(p=>p.vertexKey==='function:2,0'))
+      if (coneLesson.prepareWalkthrough(s) || !latticePoints(s)?.checked || !dualGeometry(s).picks.some(p=>p.vertexKey==='function:2,0'))
         return 'This lesson needs the original example.';
     },
     steps:[
-      chartStep('point','Lattice points are a basis of the ring ℂ[σ∨ ∩ M]; adding them multiplies. Press Next.'),
-      chartStep('generator','Every set of generators must contain this point. Press Next.'),
-      labelsStep,
-      rayStep('preset','Now three points are not sums: f, g and h. Press Next.'),
-      chartStep('relation','Two sums for one point give a relation: g² = fh. Press Next.'),
-      rayStep('cubic','Now fh = g³: each cone has its own ring. ✨')
+      {...dual.editing, backTo:'start',workArea:s=>[dual.summary(s),labelOf(latticePoints(s)),dual.canvas(s)],
+        unmasked:s=>[cone.canvas(s),dual.control('.workspace-native-surface')(s)],protect:s=>[...coneScreens(s),dual.summary(s),dual.menu(s)],
+        done:s=>latticePoints(s).checked,doneSpotlight:s=>labelOf(latticePoints(s)),
+        target:s=>({...dual.layerCue(s,latticePoints(s),'Tick Lattice points.'),place:'Lattice points'}),
+        waitingHint:'Tick Lattice points first.',perform:s=>latticePoints(s).click(),
+        doneText:'The dots are σ∨ ∩ N*, where N* = ℤe₁* ⊕ ℤe₂* is the lattice of σ∨. Press Next.'},
+      chartStep('point','ℂ[σ∨ ∩ N*] is the ring of all sums of basis elements, like 5 + 2x₁ − x₁³x₂². Here it is ℂ[x₁, x₂], so the chart is ℂ².'),
+      rayStep('preset','Now three points are needed: x₁²/x₂, x₁ and x₂ are the minimal generators. Press Next.'),
+      chartStep('relation','2e₁* = e₁* + e₁* = (2e₁* − e₂*) + e₂*, so x₁ · x₁ = (x₁²/x₂) · x₂.\nCall the generators z₁, z₂, z₃: z₂² = z₁z₃. Press Next.'),
+      rayStep('ring')
     ],
-    get walkthroughSteps() { return this.steps.slice(4); }
+    get walkthroughSteps() { return this.steps.slice(3); }
   };
 
   const coords=s=>pictureLayers(s,poly)[0]?.closest('.workspace-scene-choice-row')?.querySelector('[data-layer-control="coordinates"]');
   const polyPick=s=>poly.view(s).propertyRenderer.editor.objectIO('toric-pick');
-  function glueStep(action,doneText) {
-    const setup=action==='setup', last=action==='smooth', corner=action==='corner', another=action==='another';
+  function glueStep(action,summary) {
+    const setup=action==='setup', last=action==='weighted', corner=action==='corner';
     const preset=last?weighted:'projective-space';
-    const ready=s=>fan.record(s).data.preset===preset && coords(s)?.checked;
-    const base=fanStep(setup||last?null:'orbit',doneText);
+    const prompt=()=>activate()+(last?' a corner or a side':corner?' a corner':' a side')+' of P.';
     function target(s) {
       if (fan.record(s).data.preset!==preset) return {...panelCue(fan.input(s),fanPreset(s),
         'Set fan preset to '+(last?'weighted P(1,1,2).':'projective space P^n.'),fan.displayName(s)+' · Modify'),place:'fan preset'};
       if (!poly.visible(s)) return panelCue(poly.view(s),poly.canvas(s),'',poly.displayName(s));
       const layer=pictureLayers(s,poly).find(box=>!box.checked);
       if (layer) return poly.layerCue(s,layer,'Tick '+(layer.dataset.layerControl==='labels'?'Labels':poly.displayName(s))+'.');
+      if (clickMode(s)!=='chart') return modeCue(s,'chart',[poly]);
       if (!coords(s)?.checked) return {...poly.layerCue(s,coords(s),'Tick Coordinates.'),place:'Coordinates'};
-      const what=last?'the side with two smooth corners.':another?'another side.':(corner?'a corner':'a side')+' of '+poly.displayName(s)+'.';
-      return cue(poly.canvas(s),Date.now()<s.hintUntil?s.wrongFace:activate()+' '+what);
+      return cue(poly.canvas(s),Date.now()<s.hintUntil?s.wrongFace:s.fact?another(s,action):prompt());
     }
+    const base=fanStep(last||setup?null:'chart');
     return {...base,target,waitingHint:s=>target(s).text,placementAnchor:s=>poly.view(s).node,doneSpotlight:poly.canvas,
-      enter(s) { s.lastPick=polyPick(s); s.found=false; s.hintUntil=0; if (another) s.previousSide=s.side; },
-      workArea:s=>[...pictures.flatMap(p=>[p.canvas(s),p.summary(s),!bothFit(s)&&tabOf(s,p)]),
-        labelOf(coords(s)),...pictureLayers(s,poly).map(labelOf),(setup||last)&&fanPreset(s)].filter(Boolean),
+      doneText:setup||last?summary:conclude(summary),
+      enter(s) {
+        const modes=s.glueModes||={};
+        modes[action]??=clickMode(s);
+        if (modes[action]!==clickMode(s)) clickMode(s,modes[action]);
+        beginPicks(s,polyPick(s));
+      },
       done(s) {
-        const pick=polyPick(s), face=pick?.face, ok=ready(s)&&pictureLayers(s,poly).every(b=>b.checked);
-        if (!ok) {s.found=false; s.hintUntil=0;}
-        else if (pick!==s.lastPick && face) {
-          s.found=face.dimension===(corner?2:1) && (!another||face.key!==s.previousSide) && (!last||pick.smoothEnds);
-          if (action==='side'&&s.found) s.side=face.key;
-          s.wrongFace=last&&face.dimension===1?'One end is singular. Try another side.':activate()+(corner?' a corner.':another?' another side.':' a side.');
-          s.hintUntil=s.found?0:Date.now()+2000;
+        const pick=polyPick(s), face=pick?.face, chart=pick?.coordinates;
+        const ready=fan.record(s).data.preset===preset && clickMode(s)==='chart' && coords(s)?.checked && pictureLayers(s,poly).every(b=>b.checked);
+        if (!ready) beginPicks(s,pick);
+        else if (!setup && pick!==s.lastPick && face && pick.mode==='chart') {
+          s.hintUntil=0;
+          if (!chart || !last && face.dimension!==(corner?2:1)) {
+            s.found=false;
+            s.wrongFace='That is '+['the inside','a side','a corner'][face.dimension]+'. '+prompt();
+            s.hintUntil=Date.now()+2000;
+          } else if (last) {
+            s.found=chart.summary.includes('²');
+            if (!s.found) {s.wrongFace='This chart is still ℂ[x₁, x₂]. Try another one.';s.hintUntil=Date.now()+2000;}
+          } else {
+            s.picks.add(face.key);
+            s.fact=corner?'The chart of this corner is ℂ² with the coordinates '+chart.names.join(' and ')+'.'
+              :'This side is where two charts overlap: '+chart.glue+' ≠ 0.';
+          }
         }
         s.lastPick=pick;
-        return !!ok && (setup||s.found);
+        return !!ready && (setup||s.found||s.picks.size>=2);
       },
       perform(s) {
         if (fan.record(s).data.preset!==preset) s.api.update(fan.record(s),{data:{...fan.record(s).data,preset}});
+        clickMode(s,'chart');
         for (const box of [...pictureLayers(s,poly),coords(s)]) if (!box.checked) box.click();
-        if (!setup) clickChart(s,poly,...(corner?[-1,-1]:another?[-1,0]:[0,-1]));
+        if (!setup && !last) { clickChart(s,poly,...(corner?[2,-1]:[-1,0])); this.done(s); }
+        if (!setup) clickChart(s,poly,corner?-1:0,-1);
       }
     };
   }
@@ -1482,17 +1503,17 @@
     id:'gluing-charts',title:'Gluing charts',parent:toric.id,resources:toric.resources,refresh:toric.refresh,result:toric.result,
     resultTitle:'A side of P glues two charts. ✨',get resultInstruction(){return activate()+' another side.';},
     steps:[
-      glueStep('setup','Press Next to choose a corner.'),
-      glueStep('corner','f and g are our names for the two functions here. Press Next.'),
-      glueStep('side','From one end to the other, f turns into f⁻¹. Press Next.'),
-      glueStep('another','The same formula: all three sides of P² glue alike. Press Next.'),
-      glueStep('smooth','Here g turns into f⁻²g: a different variety. ✨')
+      glueStep('setup','Every chart is written in the same x₁ and x₂, as in Affine charts. Press Next.'),
+      glueStep('corner','Every chart of P² is ℂ², with its own two coordinates.'),
+      glueStep('side','The same function has the same name in both charts: that is the gluing.'),
+      glueStep('weighted','Now x₁² appears: a different variety. ✨')
     ],
     get walkthroughSteps(){return this.steps.slice(1);},
     showResult(s) {
       toric.showResult(s);
       s.panels=s.api.panels();
       if (!bothFit(s)) s.api.revealPanel(poly.view(s));
+      clickMode(s,'chart');
       if (!coords(s).checked) coords(s).click();
       poly.view(s).propertyRenderer.editor.objectIO('toric-face',{id:poly.key(s),dimension:1});
     },
@@ -1846,14 +1867,9 @@
       const key = pair && asset && state.api.assetKey(asset), panel = key && youngView(state, key);
       const canvas = diagramControl(panel), name = nameOf(asset);
       if (panel && fits(state)) {
-        const hidden = !shown(panel.node);
-        if (!hidden && !shown(canvas)) return panelCue(panel, canvas, '', name);
-        if (hidden || !verma.visible(state)) {
-          if (singleView().getAttribute('aria-pressed') !== 'true') return cue(singleView(), 'Press Split view.');
-          const young = canvasTab(panel.id), picture = canvasTab(verma.view(state).id);
-          return hidden ? dragTab(state, young, name, picture.dataset.shownIn !== 'primary')
-            : dragTab(state, picture, 'χ', young.dataset.shownIn !== 'primary');
-        }
+        if (shown(panel.node) && !shown(canvas)) return panelCue(panel, canvas, '', name);
+        const drag = pairCue(state, [[canvasTab(panel.id), name], [canvasTab(verma.view(state).id), 'χ']]);
+        if (drag) return drag;
       }
       if (why) {
         if (!verma.visible(state)) return cue(canvasTab(verma.view(state).id), 'Select the χ tab to continue.');
@@ -2578,17 +2594,21 @@
 
   function splitTutorialMath(text) {
     const partition = String.raw`\(-?\d+(?:, *-?\d+)*\)`;
-    const toricMath = String.raw`ℂ\[σ∨ ∩ M\]|σ[₀-₉]*∨?|⟨m, u⟩ ≥ 0|u[₁₂]|\bu(?= in σ)|(?<=\ball )m\b|fh = g²|g² = fh|fh = g³|f⁻²g|f⁻¹|\b[fg]\b|\bh\b(?!\^)|P¹|P²|ℂ²|P\(1,1,2\)|[ΣP][₀-₉]+|Σ`;
+    const toricMath = String.raw`ℂ\[σ∨ ∩ N\*\]|σ∨ = \{ u ∈ ℝ² \||v ∈ σ \}|σ[₀-₉]*∨?|⟨u, v[₁₂]?⟩ ≥ 0|v[₁₂]|N\*(?: = ℤe₁\* ⊕ ℤe₂\*)?|\(ℂ\*\)[²ᵏ]|ℂ × ℂ\*|ℂ\*|ℂ\[x₁, x₂\]|5 \+ 2x₁ − x₁³x₂²|(?:1/|−?\d*)[exz][₀-₉][exz₀-₉⁰¹²³⁴-⁹*/]*(?: [·=+−≠] \(?(?:\d*[exz][₀-₉][exz₀-₉⁰¹²³⁴-⁹*/]*\)?|0))*|P¹|P²|ℂ²|P\(1,1,2\)|[ΣP][₀-₉]+|Σ|\bk\b`;
     const formulas = new RegExp(String.raw`${toricMath}|□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
     const segments = [];
     let start = 0;
     for (const match of text.matchAll(formulas)) {
       if (match.index > start) segments.push({ text: text.slice(start, match.index) });
       const plain = match[0].replace('□', '');
-      const tex = plain.replace(/([sσΣPu])([₀-₉]+)/g, (_, letter, digits) =>
+      const tex = plain.replace(/([sσΣPuvexz])([₀-₉]+)/g, (_, letter, digits) =>
         letter + '_' + (digits.length > 1 ? '{' + digits.normalize('NFKC') + '}' : digits.normalize('NFKC')))
         .replace(/v([²³⁴⁵])/g, (_, i) => 'v^' + '⁰¹²³⁴⁵'.indexOf(i))
-        .replaceAll('σ', '\\sigma').replaceAll('∨', '^\\vee').replaceAll('⁻¹','^{-1}').replaceAll('⁻²','^{-2}').replaceAll('g²','g^2').replaceAll('g³','g^3')
+        .replace('= {', '= \\{').replace('σ }', 'σ \\}').replace('∈', '\\in').replace('ℝ² |', '\\mathbb{R}^{2} \\mid')
+        .replace('ℂ*', '\\mathbb{C}^{*}').replace('ℂ ×', '\\mathbb{C} \\times').replace(')²', ')^{2}').replace(')ᵏ', ')^{k}')
+        .replaceAll('ℤ','\\mathbb{Z}').replaceAll('⊕','\\oplus').replaceAll('·','\\cdot').replaceAll('≠','\\ne')
+        .replace(/([Ne](?:_\d)?)\*/g,'$1^{*}').replace(/([xz]_\d)([⁰¹²³⁴-⁹]+)/g,(_,v,p)=>v+'^{'+p.normalize('NFKC')+'}')
+        .replaceAll('σ', '\\sigma').replaceAll('∨', '^\\vee')
         .replaceAll('⟨','\\langle ').replaceAll('⟩','\\rangle').replaceAll('ℂ[','\\mathbb{C}[').replaceAll('∩','\\cap')
         .replaceAll('Σ', '\\Sigma').replaceAll('P¹', '\\mathbb{P}^{1}').replaceAll('P²', '\\mathbb{P}^{2}').replaceAll('ℂ²', '\\mathbb{C}^{2}').replaceAll('P(', '\\mathbb{P}(')
         .replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')

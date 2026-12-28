@@ -214,7 +214,7 @@ const __originalSliceRender = renderAll, __originalReadouts = updateReadouts, __
 const __originalSourceLabel=sourceLabel;
 sourceLabel=function(object) {return objectTypeKey(object)==='workspace-frame'?'frame':__originalSourceLabel(object);};
 function __sliceFrameData() {
-  return {ambientDimension:state.ambientDim,position:state.p.slice(),basis:frameRows(state.frame).map(row=>row.slice())};
+  return {ambientDimension:state.ambientDim,...(__sliceFrame?.data.dual&&{dual:true}),position:state.p.slice(),basis:frameRows(state.frame).map(row=>row.slice())};
 }
 function __syncBoundFrameFields(previous) {
   if(!directInputHasFocus()||!previous?.basis||!previous.position||previous.ambientDimension!==state.ambientDim)return syncDirectInputFields();
@@ -331,7 +331,6 @@ function __sliceNative(asset,all) {
   Object.assign(data,__sliceInputModes.get(key)||{});
   // Enumeration extent and label rendering belong to this view.
   if(layer.data) Object.assign(data,layer.data);
-  if(data.dual) data.functions ??= true;
   const labels=layer.labels??(type==='toric-cone'||type==='toric-fan'||type==='fan-polytope'||hasDynkinBasis(data));
   return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection,visibleSlice:layer.visibleSlice,labels,style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
 }
@@ -392,7 +391,7 @@ function __rowSettings(o,row) {
   const labels=['labels','Labels',o], helper=row.lie&&__sliceModel().helpers[row.kind];
   const variant=helper?.field&&[helper.field,'',o.data,helper.variants];
   const table={
-    cone:[labels,o.data.dual?.chart&&state.ambientDim<=4&&['functions','Functions',o.data]],
+    cone:[labels,o.data.dual?.chart&&['functions','Lattice points',o.data]],
     polytope:[objectLabelsEnabled(o)&&labels,o.data.polytope&&['coordinates','Coordinates',o.data]],
     character:[['weightMode','',o.style,{numbers:'Numbers',dots:'Dots'}],o.data.tree&&['count','Count',o.style]],
     lattice:[variant,hasDynkinBasis(o.data)&&['labels',o.data.dynkinLatticeKind==='root'?'α':'ω',o],['pointSize','Size',o.style,'range']],
@@ -450,13 +449,10 @@ function __sceneChoices(groups) {
         if(!shown)return;
         if(bound!==o.data) {
           bound=o.data;settings.replaceChildren();updates=[];
-          if(['toric-cone','toric-fan','fan-polytope'].includes(type)) {
+          if(['toric-fan','fan-polytope'].includes(type)) {
             const label=node('label','Click shows');label.htmlFor='-';settings.append(label);
             const update=__segments(label,'toricMode',{orbit:'Orbit',closure:'Closure',chart:'Chart'},value=>options.toricMode(o.id,value));
-            updates.push(()=>{
-              label.hidden=type==='toric-cone'&&!(o.data.dual?.pointed??toricConeAnalysis(o)?.pointed);
-              update(options.toricMode(o.id));
-            });
+            updates.push(()=>update(options.toricMode(o.id)));
           }
           for(const [key,text,model,values] of __rowSettings(o,row)) {
             const label=node('label');settings.append(label);
@@ -523,7 +519,11 @@ renderAll = function() {
       __sliceSceneUI.clear.disabled=!visible.length;
       __sliceSceneUI.collect.disabled=!__sliceFrame;
       __syncSceneDepth();
-      const canvas=$('slice-viewport');
+      const canvas=$('slice-viewport'),note=$('tropical-projection-note');
+      const separate=shown.some(o=>o.data.polytope&&o.data.coordinates || o.data.dual?.chart&&o.data.functions);
+      if(separate!==(canvas.parentElement.nextElementSibling===note)) {
+        if(separate) canvas.parentElement.after(note); else __sliceSceneUI.equation.before(note);
+      }
       if(!__sceneDrag&&['default','grab',''].includes(canvas.style.cursor))canvas.style.cursor=__sceneCanRotate()?'grab':'default';
       // A flat picture cannot turn, so one finger scrolls the page over it. Two fingers still zoom.
       canvas.style.touchAction=__sceneCanRotate()?'none':'pan-x pan-y';
@@ -607,7 +607,15 @@ function __sliceApply(snapshot,ref,binding={}) {
       }
       if(__panelConfig.mode==='scene'&&frame) {
         const object=state.objects.find(o=>o.id===__key(frame)), objects=__sceneObjects();
-        if(object) object.visibleProjection=__sliceLayers.get(object.id)?.visibleProjection??(!objects.length||objects.some(o=>!['character','weyl-chambers','toric-cone','toric-fan','fan-polytope'].includes(objectTypeKey(o))&&!hasDynkinBasis(o.data)));
+        if(object) {
+          const saved=__sliceLayers.get(object.id), cone=objects.some(o=>objectTypeKey(o)==='toric-cone');
+          object.visibleProjection=saved?.visibleProjection??(cone||!objects.length||objects.some(o=>!['character','weyl-chambers','toric-fan','fan-polytope'].includes(objectTypeKey(o))&&!hasDynkinBasis(o.data)));
+          if(objects.some(o=>model.toricSide(all.find(a=>__key(a)===o.id),all)!=null)) {
+            object.labels=saved?.labels??cone;
+            object.data.latticeBasis=true;
+            object.data.rays=identityFrame(n).map((direction,i)=>({origin:Array(n).fill(0),direction,length:1,label:window.ToricConeMath.indexedLabel('e',i+1)+(frame.data.dual?'*':'')}));
+          }
+        }
         // Among chambers alone, the axes look like more walls.
         if(!__sliceSourceSignature) state.viewport.showAxes=!objects.length||objects.some(o=>objectTypeKey(o)!=='weyl-chambers');
         for(const o of objects) if(bound!=null&&o.data.latticeBoundRadius!=null&&(!old.has(o.id)||old.get(o.id).__dependency)) o.data.latticeBoundRadius=bound;
@@ -754,7 +762,7 @@ __editor.setAssetAdapter({
       canvas.removeAttribute('aria-describedby');
       const note=document.createElement('span');
       note.id='tropical-projection-note';note.className='slice-card-note';note.setAttribute('role','status');
-      note.style.cssText='white-space:normal;line-height:1.2;overflow-wrap:anywhere';
+      note.style.cssText='white-space:pre-line;line-height:1.2;overflow-wrap:anywhere';
       const equation=document.createElement('span'),corner=document.createElement('div');
       equation.id='slice-equation';equation.className='slice-motion-value';
       corner.style.cssText='position:absolute;inset:auto 8px 1px;display:flex;flex-wrap:wrap;justify-content:space-between;pointer-events:none;white-space:nowrap';
@@ -776,9 +784,11 @@ __editor.setAssetAdapter({
         __publishSceneFrame();
       },true);
       __panelStyle('.workspace-scene-control-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px 7px;min-width:0}.workspace-scene-control-group label:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin:0}.workspace-scene-control-group input[type="checkbox"]{margin:0}.workspace-scene-control-group input[type="range"]{width:min(96px,23cqw)}.workspace-scene-control-group #screen-zoom{width:min(96px,23cqw);min-width:64px;flex:initial}.workspace-scene-control-group .btn{padding:3px 8px}[data-scene-control-group="actions"]{margin-left:auto;gap:4px}');
-      __panelStyle('.workspace-native-content:has(>.workspace-scene-depth){display:flex;flex-direction:column}.workspace-native-content>.slice-stage-wrap{flex:1;min-height:0!important;height:auto!important}.workspace-scene-depth{flex:none;flex-wrap:nowrap;padding:4px 0}.workspace-scene-depth .slice-motion-value{min-width:5ch;font-variant-numeric:tabular-nums}');
+      __panelStyle('.workspace-native-content:has(>.workspace-scene-depth){display:flex;flex-direction:column}.workspace-native-content>.slice-stage-wrap{flex:1;min-height:0!important;height:auto!important}.workspace-native-content>.slice-card-note{min-height:3lh;padding:2px 8px}.workspace-scene-depth{flex:none;flex-wrap:nowrap;padding:4px 0}.workspace-scene-depth .slice-motion-value{min-width:5ch;font-variant-numeric:tabular-nums}');
       __panelStyle('.workspace-young-display-options-controls>div{display:grid;min-width:0;gap:6px}.workspace-scene-rows{border-top:1px solid var(--border);padding-top:6px}.workspace-scene-choice-row{display:grid;align-items:center;grid-template-columns:16px minmax(0,6em) minmax(0,1fr);gap:4px;min-height:28px}.workspace-scene-choice-row>span{overflow-wrap:anywhere}.workspace-scene-choice-row>label{display:grid;place-items:center;margin:0}.workspace-scene-rows input[type="range"]{width:48px}.workspace-scene-rows .slice-segmented{flex-wrap:wrap}.workspace-scene-rows.multi .workspace-scene-choice-row{grid-template-columns:32px 32px minmax(0,6em) minmax(0,1fr)}.workspace-scene-rows .workspace-scene-control-group{gap:4px}.workspace-scene-choice-row .workspace-scene-control-group label{white-space:nowrap}.workspace-scene-rows.multi [role="group"]>div:first-child>span:nth-child(-n+2){width:32px;text-align:center;font-size:.75rem}@container(min-width:680px){.workspace-young-display-options-controls{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}.workspace-scene-rows{border-top:0;border-left:1px solid var(--border);padding:0 0 0 12px}}');
       const surface=__editor.mountObjectSurfaces({content:[canvas.parentElement,depthRow]});
+      // The caption and the depth row share the panel, so measure what is left for the picture.
+      __editor.setViewportElement(canvas.parentElement);
       const picture=document.createElement('div');picture.append(view,frame);
       __mountDisplayOptions(surface.shell,[picture,rows],reset);
       axes.style.minHeight='28px';
@@ -793,6 +803,9 @@ __editor.setAssetAdapter({
   result:__sliceResult,
   io(action,value) {
     if(action==='toric-pick') return state.toricPick;
+    if(action==='toric-apply') return state.toricApply;
+    if(action==='toric-element') return window.ToricConeMath.basisElement(value);
+    if(action==='toric-chart') return __sceneObjects().find(o=>o.data.dual)?.data.dual.chart;
     if(action==='toric-mode') {
       if(value) return options.toricMode(value.id,value.mode);
       if(__sliceSceneUI) { __sliceSceneUI.updates.forEach(update=>update()); draw(); }
@@ -807,7 +820,7 @@ __editor.setAssetAdapter({
         const object=__sceneObjects().find(o=>options.toricFace(o.id));
         // A new pick has its own identity even when the same face is clicked twice.
         state.toricPick=object&&{objectId:object.id,mode:options.toricMode(object.id),face:selectedToricFace(object,toricAnalysis(object))};
-        if(object?.data.polytope && state.toricPick.face) state.toricPick.smoothEnds=state.toricPick.face.corners.every(i=>object.data.polytope.corners[i].smooth);
+        if(object?.data.polytope) state.toricPick.coordinates=window.ToricConeMath.coordinates(object.data.polytope,state.toricPick.face);
         if(object) state.selectedVertex=null;
         hideToricConePickMenu();
         draw();

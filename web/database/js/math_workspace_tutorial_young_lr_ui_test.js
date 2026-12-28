@@ -666,9 +666,9 @@ async function run() {
           // Skipping selection in Assets leaves the right pane focused after drawing μ.
           assert.equal((await workspaceCheckpoint()).focusedPane, 'secondary');
           for (const [tab, message] of [
-            [lambda, /^Drag the μ tab onto the right pane to bring it back\.$/],
+            [lambda, /^Drag the μ tab onto the left pane to see both shapes beside the result\.$/],
             [mu, /^Don't click it: drag the λ tab onto the left pane\.$/],
-            [lambda, /^Don't click it: drag the μ tab onto the right pane\.$/],
+            [lambda, /^Don't click it: drag the μ tab onto the left pane\.$/],
             [mu, /^Click, click, click… 🙃 Drag the λ tab onto the left pane\.$/]
           ]) {
             await delay(550);

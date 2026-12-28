@@ -3894,7 +3894,7 @@
       sourceId: String(cone?.sourceId || ""),
       generators: (Array.isArray(cone?.generators) ? cone.generators : []).map((generator, index) => ({
         id: String(generator?.id || `generator-${index + 1}`),
-        label: String(generator?.label || window.ToricConeMath.indexedLabel("u", index + 1)),
+        label: String(generator?.label || window.ToricConeMath.indexedLabel("v", index + 1)),
         coordinates: resizeVector(Array.isArray(generator?.coordinates) ? generator.coordinates : [], n).map((value) => String(value ?? "0")),
       })),
     };
@@ -4633,7 +4633,7 @@
         .filter((input) => input.dataset.toricGeneratorId === generator.id)
         .sort((left, right) => Number(left.dataset.toricCoordinate) - Number(right.dataset.toricCoordinate))
         .map((input) => input.value.trim());
-      generator.label = labelInput?.value.trim() || generator.label || window.ToricConeMath.indexedLabel("u", index + 1);
+      generator.label = labelInput?.value.trim() || generator.label || window.ToricConeMath.indexedLabel("v", index + 1);
       generator.coordinates = coordinates;
       try {
         const primitive = window.ToricConeMath.primitiveVector(coordinates, state.ambientDim);
@@ -4644,6 +4644,7 @@
     });
     object.data.preset = "zero";
     invalidateToricAnalysis(object);
+    state.toricApply = (state.toricApply || 0) + 1;
     state.lastWarning = `Manual ray matrix applied; columns were primitive-normalized where valid.`;
     syncObjectPanel();
     renderAll();
@@ -4660,22 +4661,6 @@
     const generators = object?.data?.generators || [];
     if (!generators.length) return "";
     return toricGeneratorMatrixRows(object, dimension).map((row) => row.join(", ")).join("\n");
-  }
-
-  function deleteToricConeObject(object, message = "Toric cone deleted with its affine variety.") {
-    invalidateToricAnalysis(object);
-    state.objects = state.objects.filter((candidate) => candidate.id !== object.id);
-    if (!state.objects.length) state.objects = [makeObjectForType("cartesian-frame")];
-    state.activeObjectId = state.objects[0].id;
-    state.sourceMode = "modify";
-    state.selectedVertex = null;
-    clearVectorTargetSession();
-    state.activeTropicalDistrict = null;
-    clearWeylInteraction();
-    state.lastWarning = message;
-    syncObjectSelect();
-    syncObjectPanel();
-    renderAll();
   }
 
   function displayToricGenerators(object) {
@@ -4704,7 +4689,7 @@
 
     const corner = document.createElement("span");
     corner.className = "slice-toric-matrix-corner";
-    corner.textContent = "U";
+    corner.textContent = "V";
     grid.append(corner);
 
     generators.forEach((generator, index) => {
@@ -4720,12 +4705,10 @@
       remove.className = "slice-icon-btn";
       remove.type = "button";
       remove.textContent = "x";
-      remove.title = "delete this cone and its affine variety";
-      remove.setAttribute("aria-label", `Delete cone because ${generator.label} is being deleted`);
-      remove.addEventListener("click", () => {
-        const confirmed = typeof window.confirm !== "function" || window.confirm(`Deleting ${generator.label} deletes the entire cone ${object.name} and U_sigma. Continue?`);
-        if (confirmed) deleteToricConeObject(object, `${object.name} deleted because generator ${generator.label} was deleted.`);
-      });
+      remove.title = "Delete " + generator.label;
+      remove.setAttribute("aria-label", remove.title);
+      remove.addEventListener("click", () => replaceToricGenerators(object,
+        object.data.generators.filter(g=>g.id!==generator.id), generator.label+" deleted."));
       head.append(label, remove);
       grid.append(head);
     });
@@ -4954,11 +4937,9 @@
   }
 
   function toricChoice(object, analysis) {
-    const face = selectedToricFace(object, analysis);
-    const dual = object.data.dual;
-    const mode = (dual?.pointed ?? analysis?.pointed) === false ? "orbit" : options.toricMode?.(object.id) || "orbit";
-    const local = dual?.reversed && mode!=="orbit" ? mode==="closure" ? "chart" : "closure" : mode;
-    const faces = window.ToricConeMath.chosenFaces(analysis?.faces, face, local);
+    const face = object.data.dual?.reversed ? null : selectedToricFace(object, analysis);
+    const mode = objectTypeKey(object)==="toric-cone" ? "chart" : options.toricMode?.(object.id) || "orbit";
+    const faces = window.ToricConeMath.chosenFaces(analysis?.faces, face, mode);
     const included = new Set(faces.map(f => f.key));
     function mark(f) {
       if (included.has(f.key)) return 1;
@@ -4968,68 +4949,35 @@
     return {face, mode, faces, mark};
   }
 
-  function coordinateChart(object) {
-    const {polytope,coordinates}=object.data;
-    if (polytope && coordinates && (object.visibleProjection || state.ambientDim===2))
-      return window.ToricConeMath.coordinates(polytope,selectedToricFace(object,polytope));
-  }
-
-  function functionPointHint(object, point) {
-    const chart = object.data.dual.chart, labels = shouldDrawObjectLabels(object);
-    const tuple = v => "(" + v.join(", ").replace(/-/g,"−") + ")";
-    const here = labels ? "This point" : tuple(point);
-    if (!point.some(Boolean)) return here + " is the function 1.";
-    const i = chart.vectors.findIndex(v => v.every((x,j) => x === point[j]));
-    if (i >= 0) return labels ? chart.names[i] + " is not a sum of other points: a minimal generator."
-      : here + " is not a sum of other points.";
-    const sum = powers => powers.flatMap((p,j) => p ? [(p === 1 ? "" : p) + tuple(chart.vectors[j])] : []).join(" + ");
-    const values = window.ToricConeMath.products(chart, point, null, labels ? undefined : sum);
-    return here + (labels ? " is the function " : " = ") + values.join(" = ") + ".";
-  }
-
   function dualHint(object) {
-    const {dual, sourceName} = object.data, {chart} = dual;
-    const key = options.toricFace?.(object.id);
-    const face = key && dual.faces.find(f => f.sharedKey === key);
-    if (face) return face.rayLabels.length ? "Here " + face.rayLabels.map(u => "⟨m, " + u + "⟩").join(" = ") + " = 0."
-      : "Here ⟨m, u⟩ ≥ 0 for every u in " + (sourceName || "the cone") + ".";
-    if (!chart) return "";
-    const name = (object.plainName || object.name || "σ∨").replace(/\^\\vee\b/g, "∨"), ring = "ℂ[" + name + " ∩ M]";
-    if (!shouldDrawObjectLabels(object)) return "The lattice points of " + name + " are a basis of the ring " + ring + ".";
-    if (chart.relations?.length <= 3) return ring + " = " + chart.ring;
-    return ring + " has " + chart.names.length + " minimal generators" +
-      (chart.relations ? " and " + chart.relations.length + " relations." : ".");
+    const {chart} = object.data.dual;
+    if (!object.data.functions || !chart) return "";
+    const name = (object.plainName || object.name || "σ∨").replace(/\^\\vee\b/g, "∨"), ring = "ℂ[" + name + " ∩ N*]";
+    return ring + (chart.names.length > 6 ? " has " + chart.algebra + "." : " = " + chart.ring);
   }
 
   function toricInteractionHint() {
     const candidate = currentSelectedCandidate();
-    if (candidate?.functionPoint) return functionPointHint(state.objects.find(o=>o.id===candidate.objectId), candidate.ambient);
+    if (candidate?.functionPoint) return window.ToricConeMath.basisElement(candidate.ambient);
     const info = candidate?.latticePoint && toricCharacterInfoForCandidate(candidate);
-    if (info) return info.error || `m = (${info.coordinates.join(", ")}): div(χᵐ) = ${info.divisor}.`;
+    if (info) return info.error || `u = (${info.coordinates.join(", ")}): div(χᵘ) = ${info.divisor}.`;
     const visible = state.objects.filter(o => o.visibleProjection || o.visibleSlice);
     for (const o of visible) if (objectTypeKey(o) === "toric-fan") {
       const problem = toricFanAnalysis(o).issues?.[0];
       if (problem) return problem;
     }
-    const gluing=visible.map(coordinateChart).find(c=>c?.summary);
-    if (gluing) return gluing.summary;
+    for (const o of visible) if (o.data.polytope && o.data.coordinates) {
+      const face=selectedToricFace(o,o.data.polytope);
+      if (face) return window.ToricConeMath.coordinates(o.data.polytope,face)?.summary || "";
+    }
     const chosen = visible.filter(o => options.toricFace?.(o.id));
     const object = chosen.find(o => o.data.dual) || chosen[0] || visible.find(o => o.data.dual?.chart);
     if (!object) return "";
     if (object.data.dual) return dualHint(object);
-    const {face, mode, faces} = toricChoice(object, toricAnalysis(object));
-    if (face?.orbitDimension == null) return "";
-    const {dimension: d, orbitDimension: k, smooth} = face;
-    const name = d ? toricFaceLabel(face) : "the origin";
-    const count = faces.length === 1 ? "one orbit" : orbitSum(faces) + " orbits";
-    if (mode === "closure") return `The closure of the orbit of ${name} ${faces.length === 1 ? "is" : "has"} ${count}.`;
-    if (mode === "chart") {
-      const space = !d ? torus(k) : ["ℂ" + (d === 1 ? "" : exponent[d]), k === 1 ? "ℂ*" : k && torus(k)].filter(Boolean).join(" × ");
-      return `The chart of ${name} is ${smooth ? space : "singular"}: ${count}.`;
-    }
-    const detail = !d ? ", which is dense" : !k ? smooth ? ": one point" : ": a singular point" : smooth ? "" : " of singular points";
-    const reason = face.simplicial ? "" : ` (${face.rayIndices.length} rays in dimension ${d})`;
-    return `${d ? name : "The origin"} gives the orbit ${torus(k)}${detail}${reason}.`;
+    const face = selectedToricFace(object, toricAnalysis(object));
+    if (face?.orbitDimension == null || face.smooth) return "";
+    const reason = face.simplicial ? "" : ` (${face.rayIndices.length} rays in dimension ${face.dimension})`;
+    return `The chart of ${toricFaceLabel(face)} is singular${reason}.`;
   }
 
   function renderToricFaceInfo(object, analysis, face) {
@@ -5132,8 +5080,8 @@
     const chart = window.ToricConeMath.chartFunctions(analysis);
     appendWeightInfoRow(output, "coordinate ring", chart?.ring || analysis.smoothCoordinateRing || analysis.semigroupRing);
     appendWeightInfoRow(output, "dual cone", analysis.extremeRays.length
-      ? analysis.extremeRays.map((ray) => `<m, ${ray.label}> >= 0`).join("; ")
-      : "sigma^vee = M_R");
+      ? analysis.extremeRays.map((ray) => `<u, ${ray.label}> >= 0`).join("; ")
+      : "sigma^vee = (N*)_R");
     appendWeightInfoRow(output, "simplicial", analysis.simplicial ? "yes; U_sigma is Q-factorial" : "no; U_sigma is not Q-factorial");
     appendWeightInfoRow(output, "smooth", analysis.smooth ? "yes; U_sigma is factorial" : "no; singular");
     appendWeightInfoRow(output, "multiplicity", analysis.multiplicity ?? "not a single simplicial index");
@@ -5261,7 +5209,7 @@
     select.innerHTML = "";
     const standard = document.createElement("option");
     standard.value = "";
-    standard.textContent = "standard M = Z^n (any integral lattice point)";
+    standard.textContent = "standard N* = Z^n (any integral lattice point)";
     select.append(standard);
     state.objects.filter((candidate) => objectTypeKey(candidate) === "lattice").forEach((lattice) => {
       const option = document.createElement("option");
@@ -5335,10 +5283,10 @@
     appendWeightInfoRow(output, "Cl(X_Σ)", analysis.classGroup.display);
     appendWeightInfoRow(output, "canonical divisor", analysis.canonicalDivisor);
     appendWeightInfoRow(output, "Cartier data", "integral piecewise-linear support functions on Sigma");
-    appendWeightInfoRow(output, "characters", "div(χᵐ) = ∑ ⟨m, ρᵢ⟩Dᵢ");
+    appendWeightInfoRow(output, "characters", "div(χᵘ) = ∑ ⟨u, ρᵢ⟩Dᵢ");
     appendWeightInfoRow(output, "click source", object.data?.characterLatticeSourceId
       ? state.objects.find((candidate) => candidate.id === object.data.characterLatticeSourceId)?.name || "missing linked lattice"
-      : "any visible integral point in the standard character lattice M");
+      : "any visible integral point in the standard character lattice N*");
     (analysis.rays || []).forEach((ray) => {
       const row = document.createElement("div");
       row.className = "slice-toric-fan-ray";
@@ -8541,7 +8489,7 @@
       }
       return {
         id,
-        label: String(raw?.label || "").trim() || window.ToricConeMath.indexedLabel("u", index + 1),
+        label: String(raw?.label || "").trim() || window.ToricConeMath.indexedLabel("v", index + 1),
         coordinates,
       };
     });
@@ -8555,7 +8503,7 @@
       generatorInputMode: normalizeMatrixInputMode(data.generatorInputMode),
       generatorImportOrientation: normalizeToricImportOrientation(data.generatorImportOrientation),
       description: data.description || `Rational polyhedral cone in N_R of rank ${n}.`,
-      ...(data.dual ? { dual: data.dual, functions: data.functions, cone: data.cone, sourceName: data.sourceName } : {}),
+      ...(data.dual ? { dual: data.dual, functions: data.functions, cone: data.cone } : {}),
     };
   }
 
@@ -8730,6 +8678,7 @@
     const normalized = {
       id: object.id || `object-${objectCounter++}`,
       name: String(object.name || data.name || "object").trim(),
+      plainName: object.plainName,
       kind: isFormulaSet ? "formula" : isTropical ? "tropical" : isWeyl ? "weyl" : isDynkin ? "dynkin" : isRootSet ? "geometry" : isLattice ? "lattice" : isVoronoi ? "voronoi" : isToric ? "toric" : data.kind || object.kind || "geometry",
       visibleProjection: object.visibleProjection ?? object.projectionVisible ?? object.visible,
       visibleSlice: object.visibleSlice ?? object.sliceVisible,
@@ -8799,6 +8748,7 @@
     return {
       id: normalized.id,
       name: normalized.name,
+      plainName: normalized.plainName,
       kind: normalized.kind,
       visibleProjection: normalized.visibleProjection,
       visibleSlice: normalized.visibleSlice,
@@ -8930,7 +8880,7 @@
     } catch {
       // The editable draft keeps invalid coordinates for diagnosis.
     }
-    object.data.generators.push({ id, label: String(label || window.ToricConeMath.indexedLabel("u", index + 1)), coordinates: normalized });
+    object.data.generators.push({ id, label: String(label || window.ToricConeMath.indexedLabel("v", index + 1)), coordinates: normalized });
     object.data.preset = "zero";
     invalidateToricAnalysis(object);
     state.lastWarning = `${object.data.generators[index].label} added to ${object.name}.`;
@@ -8957,7 +8907,7 @@
       });
       const primitive = window.ToricConeMath.primitiveVector(entries, dimension);
       const coordinates = primitive.zero ? entries : primitive.exact;
-      return { id: "", label: window.ToricConeMath.indexedLabel("u", rowIndex + 1), coordinates };
+      return { id: "", label: window.ToricConeMath.indexedLabel("v", rowIndex + 1), coordinates };
     });
   }
 
@@ -8967,12 +8917,12 @@
     }
     const rows = String(raw || "").split(/\n|;/).map(cleanMatrixRowText).filter(Boolean);
     if (!rows.length) return [];
-    if (rows.length !== dimension) throw new Error(`Ray matrix U needs ${dimension} rows, one for each ambient coordinate.`);
+    if (rows.length !== dimension) throw new Error(`Ray matrix V needs ${dimension} rows, one for each ambient coordinate.`);
     const entriesByRow = rows.map((row) => splitMatrixRowEntries(row));
     const rayCount = entriesByRow[0].length;
     if (!rayCount) return [];
     if (rayCount > TORIC_ANALYSIS_LIMITS.maxGenerators) {
-      throw new Error(`Ray matrix U has ${rayCount} columns; the limit is ${TORIC_ANALYSIS_LIMITS.maxGenerators}.`);
+      throw new Error(`Ray matrix V has ${rayCount} columns; the limit is ${TORIC_ANALYSIS_LIMITS.maxGenerators}.`);
     }
     entriesByRow.forEach((entries, row) => {
       if (entries.length !== rayCount) throw new Error(`Ray matrix row ${row + 1} needs ${rayCount} entries.`);
@@ -8989,7 +8939,7 @@
       const primitive = window.ToricConeMath.primitiveVector(entries, dimension);
       return {
         id: "",
-        label: window.ToricConeMath.indexedLabel("u", column + 1),
+        label: window.ToricConeMath.indexedLabel("v", column + 1),
         coordinates: primitive.zero ? entries : primitive.exact,
       };
     });
@@ -9006,7 +8956,7 @@
       return {
         ...generator,
         id,
-        label: String(prior?.label || generator.label || "").trim() || window.ToricConeMath.indexedLabel("u", index + 1),
+        label: String(prior?.label || generator.label || "").trim() || window.ToricConeMath.indexedLabel("v", index + 1),
       };
     });
   }
@@ -9179,7 +9129,7 @@
       const source = state.objects.find((candidate) => candidate.id === object.data.characterLatticeSourceId);
       state.lastWarning = source
         ? `${source.name} supplies clickable characters for ${object.name}.`
-        : `Standard M = Z^${state.ambientDim} supplies clickable characters for ${object.name}.`;
+        : `Standard N* = Z^${state.ambientDim} supplies clickable characters for ${object.name}.`;
       renderAll();
     });
     document.addEventListener("pointerdown", (event) => {
@@ -11023,16 +10973,16 @@
 
   function renderToricCharacterInfo(output, info, candidate) {
     appendWeightInfoRow(output, "source", `${info.object?.plainName || info.object?.name || "toric variety"} / ${candidate.objectName}`);
-    appendWeightInfoRow(output, "m in M", `(${info.coordinates.join(", ")})`);
+    appendWeightInfoRow(output, "u in N*", `(${info.coordinates.join(", ")})`);
     if (info.error) {
       appendWeightInfoRow(output, "status", info.error);
       return;
     }
-    appendWeightInfoRow(output, "character", { plain: `chi^m, m = (${info.coordinates.join(", ")})`, tex: `\\chi^m,\\quad m=${vectorToTex(info.coordinates, 0)}` });
-    appendWeightInfoRow(output, "ray pairings", info.analysis.rays.map((ray, index) => `<m,${ray.label}> = ${info.pairings[index]}`).join("; ") || "none");
-    appendWeightInfoRow(output, "principal divisor", `div(χᵐ) = ${info.divisor}`);
-    appendWeightInfoRow(output, "local Cartier data", `m_sigma = m on all ${info.analysis.maximalConeCount} maximal cone charts`);
-    appendWeightInfoRow(output, "equivariant bundle", "O_X with m-linearization; the underlying line bundle is trivial");
+    appendWeightInfoRow(output, "character", { plain: `chi^u, u = (${info.coordinates.join(", ")})`, tex: `\\chi^u,\\quad u=${vectorToTex(info.coordinates, 0)}` });
+    appendWeightInfoRow(output, "ray pairings", info.analysis.rays.map((ray, index) => `<u,${ray.label}> = ${info.pairings[index]}`).join("; ") || "none");
+    appendWeightInfoRow(output, "principal divisor", `div(χᵘ) = ${info.divisor}`);
+    appendWeightInfoRow(output, "local Cartier data", `u_sigma = u on all ${info.analysis.maximalConeCount} maximal cone charts`);
+    appendWeightInfoRow(output, "equivariant bundle", "O_X with u-linearization; the underlying line bundle is trivial");
     appendWeightInfoRow(output, "general case", "T-equivariant line bundles are integral piecewise-linear support functions on the fan");
   }
 
@@ -11687,11 +11637,11 @@
     for (const o of characters) if (o.visibleProjection) projections.set(o,o.layer.projection.filter(e=>indexWeight(o,e,occupied)));
     view.circle=p=>circles.get(pixel(p))||0;
     view.rootRadius=p=>circles.has(pixel(p)) ? circles.get(pixel(p))+3*ratio : 0;
-    // The frame is a reference: it lies under the objects.
-    const isFrame = o => objectTypeKey(o) === "workspace-frame";
+    // Put the unit arrows above the toric rays that share their directions.
+    const isFrame = o => objectTypeKey(o) === "workspace-frame" && !o.data.latticeBasis;
     for (const object of [...state.objects.filter(isFrame), ...state.objects.filter(o => !isFrame(o))]) {
       if (object.visibleSlice && isWeylKlLabelMode(object.data.weylLabelMode) && !state.weylKlTargetChamber) interactionHint ||= "Click a chamber to see its Kazhdan–Lusztig polynomials.";
-      if (!object.visibleProjection || projections.has(object)) continue;
+      if (!object.visibleProjection || object.data.latticeBasis || projections.has(object)) continue;
       const hint = drawObject(ctx, view, object, { registerPick: true });
       if (hint && !projectionHint) projectionHint = hint;
     }
@@ -11701,9 +11651,8 @@
     for (const [o,entries] of projections) drawWeightValues(ctx,view,entries,o.style.weightMode||"numbers",null,o.visibleSlice);
     for (const o of slices) if (!behindGrid(o)) drawExactSliceObject(ctx, view, o);
     for (const o of state.objects) if (o.visibleProjection || o.visibleSlice) {
-      if (state.ambientDim<=4 && o.data.functions && o.data.dual?.chart) drawFunctions(ctx,view,o,o.data.dual.chart);
-      const chart=coordinateChart(o);
-      if (chart) drawCoordinates(ctx,view,o,chart);
+      if (o.data.latticeBasis && o.visibleProjection) drawObject(ctx,view,o,{registerPick:false});
+      if (o.data.functions && o.data.dual?.chart) drawFunctions(ctx,view,o,o.data.dual.chart);
     }
     interactionHint = toricInteractionHint() || interactionHint;
     const note = $("tropical-projection-note");
@@ -11885,6 +11834,13 @@
       if (rawData.objectType === "workspace-frame") {
         view.hasFrame = true;
       }
+      if (rawData.latticeBasis) {
+        if (object.labels && Math.hypot(tip.x-origin.x,tip.y-origin.y)>view.ratio) {
+          const other=projectAmbient(data.rays.reduce((sum,r)=>r===ray?sum:add(sum,r.direction),ray.origin),view);
+          functionLabel(view,tip,ray.label,Math.atan2(origin.y-other.y,origin.x-other.x),color);
+        }
+        continue;
+      }
       const originKey = `ray-origin:${origin.ambient.map((value) => fmt(value, 6)).join(",")}`;
       if (!rayOriginKeys.has(originKey)) {
         rayOriginKeys.add(originKey);
@@ -12056,16 +12012,11 @@
       if (entry.status === "redundant" || entry.status === "duplicate") ctx.setLineDash([5 * view.ratio, 4 * view.ratio]);
       line(ctx, origin.x, origin.y, tip.x, tip.y);
       drawArrowHead(ctx, origin, tip, arrowSize);
-      const inView = viewportPointInside(primitive.frameCoords) && canvasHalf.every((half, i) => Math.abs(primitive.frameCoords[i]) <= half);
-      if (inView) drawPoint(ctx, primitive.x, primitive.y, Math.max(options.pointSize, 4 * view.ratio));
-      if (mark) marked.push({tip, primitive, inView, mark});
+      if (mark) marked.push({tip, mark});
       ctx.restore();
-      if (registerPick) {
-        if (inView) recordPickCandidate(object, primitive, entry.label, `toric-generator:${key}`, Math.max(options.pointSize, 5 * view.ratio));
-        if (analysis?.valid) recordToricConeCandidate(object, {faceKey: key}, [origin, tip], view);
-      }
+      if (registerPick && analysis?.valid) recordToricConeCandidate(object, {faceKey: key}, [origin, tip], view);
       // In the plane, the function names already mark the first point of every ray of a dual cone.
-      if (shouldDrawObjectLabels(object) && !(object.data.functions && state.ambientDim === 2)) {
+      if (shouldDrawObjectLabels(object) && !(object.data.functions && object.data.dual?.chart && state.ambientDim === 2)) {
         // Beside the end of the ray, so that neither the ray nor the box crosses the label.
         const length = Math.hypot(tip.x - origin.x, tip.y - origin.y) / view.ratio;
         const [ux, uy] = length ? [tip.x - origin.x, tip.y - origin.y].map(d => d / view.ratio / length) : [0.5, -0.5];
@@ -12076,10 +12027,9 @@
     ctx.fillStyle = ctx.strokeStyle = baseColor;
     ctx.globalAlpha = 1;
     ctx.lineWidth = baseLineWidth;
-    for (const {tip, primitive, inView, mark} of marked) {
+    for (const {tip, mark} of marked) {
       toricLine(ctx, view, origin, tip, mark);
       drawArrowHead(ctx, origin, tip, arrowSize);
-      if (inView) toricDot(ctx, view, primitive, Math.max(options.pointSize, 6 * view.ratio), mark);
     }
     if (!object.data.dual) drawToricBox(ctx, view, choice.face, analysis?.rays || analysis?.extremeRays);
     ctx.globalAlpha = alpha;
@@ -12220,7 +12170,7 @@
       const x=p.x/view.ratio+offsetX, y=p.y/view.ratio+offsetY;
       if (used.some(q=>Math.abs(x-q.x)<w+q.w && Math.abs(y-q.y)<22)) continue;
       used.push({x,y,w});
-      const tex=label.replace(/[₀-₉]+/g,s=>"_{"+s.normalize("NFKC")+"}")
+      const tex=label.replace("*","^{*}").replace(/[₀-₉]+/g,s=>"_{"+s.normalize("NFKC")+"}")
         .replace(/[⁻⁰¹²³⁴-⁹]+/g,s=>"^{"+s.normalize("NFKC").replace("−","-")+"}");
       addCanvasMathLabel(view,p,label,tex,{centered:true,offsetX,offsetY,color});
       return;
@@ -12239,7 +12189,6 @@
     if (!det) return;
     const extent=i=>Math.min(radius,canvasHalf[0])*Math.abs(u[i])+Math.min(radius,canvasHalf[1])*Math.abs(v[i]);
     const generators=new Map(chart.vectors.map((m,i)=>[m.join(),chart.names[i]]));
-    const analysis=toricAnalysis(object), choice=toricChoice(object,analysis);
     ctx.save();
     ctx.fillStyle=ctx.strokeStyle=functionColor;
     for (let i=Math.ceil(p[a]-extent(a)-1e-8);i<=p[a]+extent(a)+1e-8;i++)
@@ -12251,46 +12200,10 @@
         const point=m.map(Math.round);
         if (chart.rays.some(r=>dot(point,r)<0)) continue;
         const q=projectAmbient(point,view), label=generators.get(point.join()), size=(label?5:2.6)*view.ratio;
-        const key=choice.face && toricFaceKeyAtPoint(object,analysis,state.frame,y,0);
-        const face=key && analysis.faces.find(f=>f.key===key), mark=face && choice.mark(face);
-        ctx.globalAlpha=choice.face && mark!==1 ? toricFade : 1;
         drawPoint(ctx,q.x,q.y,size);
         if (label && shouldDrawObjectLabels(object)) functionLabel(view,q,label,-Math.PI/4,functionColor);
         recordPickCandidate(object,q,label||point.join(), "function:"+point.join(),size,{functionPoint:true});
       }
-    // Trace each factorization from the origin, including both routes to g² = fh.
-    const selected=currentSelectedCandidate();
-    if (selected?.functionPoint && selected.objectId===object.id && !p.some(Boolean)) {
-      ctx.globalAlpha=1;
-      ctx.lineWidth=1.6*view.ratio;
-      window.ToricConeMath.products(chart,selected.ambient,steps=>{
-        let start=projectAmbient(p,view);
-        for (const vector of steps) {
-          const end=projectAmbient(add(start.ambient,vector),view);
-          line(ctx,start.x,start.y,end.x,end.y);
-          drawArrowHead(ctx,start,end,10*view.ratio);
-          start=end;
-        }
-      });
-    }
-    ctx.restore();
-  }
-
-  function drawCoordinates(ctx,view,object,chart) {
-    const points=object.data.polytope.points, color="#174e83";
-    const center=projectAmbient(points.reduce(add).map(x=>x/points.length),view);
-    ctx.save();
-    ctx.fillStyle=ctx.strokeStyle=color;
-    ctx.lineWidth=2.5*view.ratio;
-    for (const {corner,vector,label} of chart.arrows) {
-      const p=projectAmbient(points[corner],view), q=projectAmbient(add(points[corner],vector),view);
-      line(ctx,p.x,p.y,q.x,q.y);
-      drawArrowHead(ctx,p,q,10*view.ratio);
-      // The outward normal keeps the two reciprocal labels outside their common side.
-      let dx=q.y-p.y, dy=p.x-q.x;
-      if (dx*(center.x-p.x)+dy*(center.y-p.y)>0) {dx=-dx;dy=-dy;}
-      functionLabel(view,q,label,Math.atan2(dy,dx),color);
-    }
     ctx.restore();
   }
 
@@ -12348,7 +12261,7 @@
       return drawObject(ctx,view,object,{...options,slice});
     }
     if (slice.kind === "character") return drawWeightValues(ctx,view,slice.entries,object.style.weightMode||"numbers");
-    if (slice.kind === "empty") return;
+    if (slice.kind === "empty" && !object.data.dual?.reversed) return;
     const style = object.style || {};
     const color = style.color || "#2f7d70";
     const alpha = clamp(finiteNumber(style.opacity, 0.85), 0.05, 1);
@@ -12365,9 +12278,25 @@
     ctx.lineJoin = "round";
     applyViewportCanvasClip(ctx, view);
 
+    // Only the supporting lines of the enlarged cone are boundaries.
+    const dualFace = object.data.dual?.reversed && selectedToricFace(object, slice.analysis);
+    if (dualFace) {
+      const expanded = window.ToricConeMath.faceDual(slice.analysis,dualFace);
+      const points = (exactToricConeSlice(expanded).vertices || []).map(v=>projectFramePoint(v.y,view));
+      ctx.save();
+      ctx.globalAlpha = alpha * toricFade;
+      ctx.strokeStyle = "transparent";
+      drawFace(ctx,points);
+      ctx.restore();
+      points.forEach((a,i)=>{
+        const b=points[(i+1)%points.length];
+        if (expanded.facets.some(({normalNumeric:n})=>Math.abs(dot(n,a.ambient))+Math.abs(dot(n,b.ambient))<1e-8 &&
+            Math.hypot(dot(n,state.frame[0]),dot(n,state.frame[1]))>1e-10)) toricLine(ctx,view,a,b,1);
+      });
+    }
     if (["polygon","segment","point","toric-fan"].includes(slice.kind)) {
       const shapes = new Map();
-      const highlightCut = (slice.toricCone || slice.kind === "toric-fan" || object.data.polytope) && selectedToricFace(object, toricAnalysis(object));
+      const highlightCut = !dualFace && (slice.toricCone || slice.kind === "toric-fan" || object.data.polytope) && selectedToricFace(object, toricAnalysis(object));
       for (const part of slice.parts || [slice]) {
         ctx.fillStyle = part.fill || color;
         const projected = (part.vertices || [part.point]).map(vertex => projectFramePoint(vertex.y, view));
@@ -12394,6 +12323,8 @@
         });
       }
       if (shapes.size) drawToricMarks(ctx, view, object, shapes, pointSize);
+      if (dualFace && !object.visibleProjection && slice.analysis.pointed && onSlicePlane(state.p))
+        toricDot(ctx,view,projectAmbient(Array(state.ambientDim).fill(0),view),pointSize,1);
     } else if (slice.kind === "circle") {
       const center = projectFramePoint(slice.center.y, view);
       ctx.globalAlpha = alpha * 0.2;
