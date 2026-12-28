@@ -1319,7 +1319,7 @@ function vermaProgress() {
   for (const lesson of catalog.tutorials.filter(t => t.id !== 'knot-pd')) {
     for (const key of ['result', 'showResult', 'readResult', 'prepareWalkthrough']) assert.equal(typeof lesson[key], 'function');
     assert(lesson.walkthroughSteps.length && lesson.steps.length);
-    assert.equal(lesson.parent, [chambers, t, products, plethysm].includes(lesson) ? main.id : lesson === kl ? weyl.id : undefined);
+    assert.equal(lesson.parent, [chambers, t, products, plethysm].includes(lesson) ? main.id : lesson === kl ? weyl.id : ['dual-cones','affine-charts','gluing-charts'].includes(lesson.id) ? 'toric' : undefined);
   }
   assert.equal(main.steps.length, 5);
   assert.equal(chambers.steps.length, 3);
@@ -2583,20 +2583,28 @@ function toricProgress() {
     window, document, Event, CSS: { escape: s => s }, matchMedia: () => ({ matches: touch })
   });
   const { tutorials, findTutorial, splitTutorialMath } = window.MathWorkspaceTutorialCatalog;
-  const t = findTutorial('toric'), [create, dimension, open, cone, ray, origin, weighted] = t.steps;
+  const t = findTutorial('toric'), [create, dimension, make, open, pair, explore, closure, chart, weighted] = t.steps;
   assert.equal(tutorials[tutorials.indexOf(findTutorial('tropical')) + 1], t);
   assert.equal(t.title, 'Toric varieties');
-  assert.equal(t.blurb, 'See the projective plane as a fan. Each cone is an orbit of the torus.');
-  assert.equal(t.resultTitle, 'Three points, three lines and one open orbit make up P². ✨');
+  assert.equal(t.blurb, 'Click the cones of a fan and see the orbits and charts of the projective plane.');
+  assert.equal(t.resultTitle, 'P² has 7 orbits, one for each cone. ✨');
   assert.equal(t.resultInstruction, 'Click a cone, a ray or the origin.');
   assert.equal(t.finishedTitle, 'Now you can read a fan. ✨');
-  assert.equal(t.steps.length, 7);
-  assert.deepEqual(Array.from(t.walkthroughSteps, step => step.done), [cone.done, ray.done, origin.done]);
+  assert.equal(t.steps.length, 9);
+  assert.deepEqual(Array.from(t.walkthroughSteps, step => step.done), [explore.done, closure.done, chart.done, weighted.done]);
   const shadow = { querySelector: s => controls.get(s), getElementById: s => controls.get(s) };
-  const editor = { shadow, inspectorShadow: shadow, objectIO(action) { assert.equal(action, 'toric-pick'); return picked; } };
-  const input = { definition: { id: 'fan-input' }, assetKey: 'F', node: control('modify'), dimension: control('dimension'),
+  let mode = 'orbit';
+  const editor = { shadow, inspectorShadow: shadow, objectIO(action, value) {
+    if (action === 'toric-mode') { assert.equal(value.id, 'F'); return mode = value.mode || mode; }
+    assert.equal(action, 'toric-pick'); return picked;
+  } };
+  const input = { definition: { id: 'fan-input' }, assetKey: 'F', controls: shadow, node: control('modify'), dimension: control('dimension'),
     head: control('header'), activeRenderer: { editor } };
-  const view = { definition: { id: 'geometry-view' }, node: control('view'), computation: { refs: { nodes: ['F'] } }, propertyRenderer: { editor } };
+  const scene = id => ({ id, definition: { id: 'geometry-view' }, node: control('view' + id),
+    computation: { refs: { nodes: [id] } }, propertyRenderer: { editor } });
+  const view = scene('F'), right = scene('P');
+  const fanTab = control('[data-canvas-tab="F"]'), polyTab = control('[data-canvas-tab="P"]');
+  const tile = control('[data-asset-key="P"]'), makeButton = control('[aria-label="Create polytope"]');
   const visible = control('[data-scene-asset="F"][data-layer-control="visible"]'), labels = control('[data-layer-control="labels"]');
   visible.closest = s => s === '.workspace-scene-choice-row' ? shadow : null;
   visible.dataset.layerControl = 'visible';
@@ -2611,76 +2619,376 @@ function toricProgress() {
   state.panels.push(input);
   t.refresh(state);
   assert(create.done(state));
-  assert.equal(create.doneText, 'Σ is a fan: cones that fit together. Press Next.');
+  assert.equal(create.doneText(state), 'Σ is a fan: cones that fit together. Press Next.');
   assert.equal(text(dimension), 'Set Dimension to 2.');
   assert(!dimension.done(state));
   input.dimension.addEventListener('input', () => data.ambientDimension = Number(input.dimension.value));
   dimension.perform(state);
   assert(dimension.done(state));
   assert.equal(dimension.doneText, 'This is the fan of the projective plane P². Press Next.');
+  state.api.panelsFit = () => !touch;
+  assert.equal(text(make), 'Press Create polytope.');
+  assert.equal(make.target(state).element, makeButton);
+  assert(!make.done(state));
+  state.assets.set('P', { kind: 'polytope', type: 'fan-polytope', data: { fan: 'F' }, plainName: 'P₂' });
+  t.refresh(state);
+  assert(make.done(state));
+  assert.equal(make.doneText(state), 'P₂ is the polytope of Σ. Press Next.');
+  assert.equal(make.target(state).allow.length, 0);
   assert.equal(text(open), 'Double-click Σ to open it.');
   state.panels.push(view);
   assert(open.done(state));
-  assert.equal(open.doneText, 'Each cone, each ray and the origin stands for an orbit of the torus. Press Next.');
+  assert.equal(open.doneText(state), 'Σ is open. Press Next.');
+  pair.enter(state);
+  assert.equal(text(pair), 'Double-click P₂ to open it.');
+  assert.equal(pair.target(state).element, tile);
+  state.panels.push(right);
+  polyTab.dataset.shownIn = 'secondary';
+  assert(!pair.done(state));
+  assert.equal(text(pair), 'Drag the Σ tab onto the left pane.');
+  fanTab.dataset.shownIn = 'primary';
+  assert(pair.done(state));
+  assert.equal(pair.doneText(state), 'Σ and P₂, side by side. Press Next.');
+  touch = true;
+  view.node.hidden = true;
+  delete fanTab.dataset.shownIn;
+  assert(pair.done(state));
+  assert.equal(pair.doneText(state), 'P₂ is open in its own tab. Press Next.');
+  explore.enter(state);
+  assert.equal(text(explore), 'Select the Σ tab to continue.');
+  assert(explore.workArea(state).includes(polyTab));
+  view.node.hidden = false;
+  assert.equal(text(explore), 'Tap a cone of Σ, then look at the P₂ tab.');
+  touch = false;
   const math = require('./math_workspace/sources/js/toric_cone_math.js');
   const faces = () => math.analyzeFan({ ambientDimension: 2, cones: math.presetFan(data.preset, 2) }).faces;
-  const plane = faces(), choose = face => { picked = { objectId: 'F', face }; };
+  const plane = faces(), choose = face => { picked = { objectId: 'F', face, mode }; };
   const tex = text => Array.from(splitTutorialMath(text)).filter(s => s.tex).map(s => s.tex);
   assert.deepEqual(tex(dimension.doneText), ['\\mathbb{P}^{2}']);
-  const names = ['the origin', 'a ray', 'a cone'];
-  for (const [d, step] of [origin, ray, cone].entries()) {
-    const targets = plane.filter(f => f.dimension === d);
-    choose(targets[0]);
-    step.enter(state);
-    assert(!step.done(state), 'an earlier selection does not complete this step');
-    const action = [' the origin.', ' a ray.', ' inside a colored cone.'][d];
-    assert.equal(text(step), 'Click' + action);
-    if (!d) assert(step.target(state).outline[0].circle);
-    touch = true;
-    assert.equal(text(step), 'Tap' + action);
-    for (const f of plane.filter(f => f.dimension !== d)) {
-      choose(f);
-      assert(!step.done(state));
-      assert.equal(text(step), 'That is ' + names[f.dimension] + '. Tap' + action);
+  assert.deepEqual(tex(make.doneText(state)), ['P_2', '\\Sigma']);
+  const cues = ['Now click the origin.', 'Now click a ray.', 'Click a cone of Σ and watch P₂.'];
+  for (const order of ['210','201','120','102','021','012']) {
+    const click = d => choose(plane.find(f => f.dimension === d));
+    click(Number(order[0]));
+    explore.enter(state);
+    assert(!explore.done(state), 'fresh choices only');
+    const seen = new Set();
+    for (const d of [...order].map(Number)) {
+      const first = [2,1,0].find(i => !seen.has(i));
+      assert.equal(text(explore), cues[first]);
+      assert.equal(!!explore.target(state).outline?.[0]?.circle, first === 0);
+      click(d);
+      seen.add(d);
+      assert.equal(explore.done(state), seen.size === 3);
+      click(d);
+      assert.equal(explore.done(state), seen.size === 3, 'a repeated kind counts once');
     }
-    touch = false;
-    for (const f of targets) {
-      choose(f);
-      assert(step.done(state));
-      const expected = {
-        'ρ₁,ρ₂': 'x₁ = x₂ = 0: the fixed point [0 : 0 : 1]', 'ρ₁,ρ₃': 'x₁ = x₃ = 0: the fixed point [0 : 1 : 0]',
-        'ρ₂,ρ₃': 'x₂ = x₃ = 0: the fixed point [1 : 0 : 0]', 'ρ₁': 'only x₁ = 0: a line without two points',
-        'ρ₂': 'only x₂ = 0: a line without two points', 'ρ₃': 'only x₃ = 0: a line without two points',
-        '': 'no coordinate is 0: the open orbit'
-      };
-      assert.equal(step.doneText(state), 'Here ' + expected[f.rayLabels] + '. Press Next.');
-      assert.equal(tex(step.doneText(state)).length, d);
-      step.enter(state);
-      assert(!step.done(state));
-      choose(f);
-      assert(step.done(state), 'a second click on the same face counts');
-    }
+    assert.equal(explore.target(state).outline.length, 0);
+    assert.equal(explore.doneText, 'Each cone, each ray and the origin gives one orbit: 3 + 3 + 1 = 7. Press Next.');
     for (const [box, label] of [[visible, 'Σ'], [labels, 'Labels']]) {
       box.checked = false;
-      assert(!step.done(state));
-      assert.equal(text(step), 'Tick ' + label + '.');
+      assert(!explore.done(state));
+      assert.equal(text(explore), 'Tick ' + label + '.');
       box.checked = true;
     }
   }
+  const summary = control('.workspace-young-display-options > summary');
+  for (const [step, name, d] of [[closure, 'Closure', 1], [chart, 'Chart', 2]]) {
+    const start = mode, value = name.toLowerCase(), action = d === 1 ? 'a ray.' : 'a cone.';
+    const segment = control('[data-choice="toricMode"][value="' + value + '"]');
+    segment.textContent = name;
+    segment.hidden = true;
+    const correct = () => choose(plane.find(f => f.dimension === d));
+    step.enter(state);
+    assert.equal(step.target(state).element, summary);
+    assert.equal(text(step), 'Open Display options.');
+    correct();
+    assert(!step.done(state));
+    segment.hidden = false;
+    assert.equal(step.target(state).element, segment);
+    assert.equal(text(step), 'Set Click shows to ' + name + '.');
+    correct();
+    mode = value;
+    assert(!step.done(state), 'a click before the switch cannot count even within one frame');
+    assert.equal(text(step), 'Click ' + action);
+    touch = true;
+    assert.equal(text(step), 'Tap ' + action);
+    touch = false;
+    for (const wrong of [0,3-d]) {
+      choose(plane.find(f => f.dimension === wrong));
+      assert(!step.done(state));
+      assert.equal(text(step), 'That is ' + ['the origin','a ray','a cone'][wrong] + '. Click ' + action);
+    }
+    correct();
+    assert(step.done(state));
+    mode = start;
+    assert(!step.done(state));
+    assert.equal(text(step), 'Set Click shows to ' + name + '.');
+    mode = value;
+    assert(!step.done(state));
+    correct();
+    assert(step.done(state));
+    mode = 'orbit';
+    step.enter(state);
+    assert.equal(mode, start, 'Back restores the entry setting');
+    assert(!step.done(state));
+    mode = value;
+    correct();
+    assert(step.done(state));
+  }
+  assert.equal(closure.doneText, 'The closure adds both ends: this is a P¹. Press Next.');
+  assert.equal(chart.doneText, 'Near every corner, P² looks like ℂ². Press Next.');
+  assert.deepEqual(tex(closure.doneText), ['\\mathbb{P}^{1}']);
+  assert.deepEqual(tex(chart.doneText), ['\\mathbb{P}^{2}', '\\mathbb{C}^{2}']);
   weighted.enter(state);
   assert.equal(text(weighted), 'Set fan preset to weighted P(1,1,2).');
   data.preset = 'weighted-projective-space';
-  assert.equal(text(weighted), 'One fixed point is now singular. Find its cone.');
-  choose(faces().find(f => f.dimension === 2 && f.smooth));
-  assert(!weighted.done(state));
-  assert.equal(text(weighted), 'This point is smooth. Try another cone.');
-  choose(faces().find(f => !f.smooth));
-  assert(weighted.done(state));
-  assert.equal(weighted.doneText, 'det((1, 0), (−1, −2)) = −2, not ±1, so this point is singular. ✨');
-  assert.deepEqual(tex(weighted.doneText), ['\\det((1, 0), (-1, -2)) = -2', '\\pm 1']);
+  assert.equal(text(weighted), 'One chart is not ℂ² now. Find its cone.');
+  for (mode of ['chart','closure','orbit']) {
+    choose(faces().find(f => f.dimension === 2 && f.smooth));
+    assert(!weighted.done(state));
+    assert.equal(text(weighted), 'This chart is ℂ². Try another cone.');
+    choose(faces().find(f => !f.smooth));
+    assert(weighted.done(state));
+  }
+  assert.equal(weighted.doneText, 'Its parallelogram has area 2, not 1, so this corner is singular. ✨');
   data.preset = 'projective-space';
   assert(!weighted.done(state));
-  console.log('PASS toric guide, all P² orbits, fresh picks, touch, singularity and math');
+  console.log('PASS nine-step toric guide, paired views, six click orders, touch, mode changes, Back and singularity');
+  const dual=findTutorial('dual-cones'), affine=findTutorial('affine-charts'), glue=findTutorial('gluing-charts');
+  assert.equal(tutorials.length,17);
+  assert.deepEqual(Array.from(tutorials.slice(tutorials.indexOf(t)+1,tutorials.indexOf(t)+4)),[dual,affine,glue]);
+  assert.equal(dual.startBlank,true);
+  assert.equal(dual.createKind,'cone');
+  assert(!affine.startBlank && affine.example);
+  assert.equal(glue.startBlank,undefined);
+  for (const lesson of [dual,affine]) {
+    assert.equal(lesson.steps.length,6);
+    assert.deepEqual(Array.from(lesson.walkthroughSteps),Array.from(lesson.steps.slice(4)));
+  }
+  assert.equal(glue.steps.length,5);
+  assert.deepEqual(Array.from(glue.walkthroughSteps),Array.from(glue.steps.slice(1)));
+  assert.deepEqual(tex('σ₂∨, fh = g², f⁻¹, f⁻²g'),['\\sigma_2^\\vee','fh = g^2','f^{-1}','f^{-2}g']);
+  const [setup,atCorner,side,other,smooth]=glue.steps;
+  const layer=control('[data-scene-asset="P"][data-layer-control="visible"]');
+  layer.checked=true; layer.closest=visible.closest;
+  const coordinates=control('[data-layer-control="coordinates"]');
+  coordinates.hidden=true;
+  const chooseSide=(f,ok=true)=>{choose(f); picked.smoothEnds=ok;};
+  const edges=plane.filter(f=>f.dimension===1), vertex=plane.find(f=>f.dimension===2);
+  for (touch of [false,true]) {
+    const verb=touch?'Tap':'Click';
+    coordinates.checked=false;
+    data.preset='weighted-projective-space';
+    setup.enter(state);
+    assert.match(text(setup),/projective space/);
+    data.preset='projective-space';
+    right.node.hidden=touch;
+    if(touch) assert.equal(text(setup),'Select the P₂ tab to continue.');
+    right.node.hidden=false;
+    coordinates.hidden=true;
+    assert.equal(text(setup),'Open Display options.');
+    coordinates.hidden=false;
+    assert.equal(text(setup),'Tick Coordinates.');
+    coordinates.checked=true;
+    assert(setup.done(state));
+    atCorner.enter(state);
+    assert.equal(text(atCorner),verb+' a corner of P₂.');
+    chooseSide(edges[0]); assert(!atCorner.done(state));
+    choose(vertex); assert(atCorner.done(state));
+    side.enter(state);
+    assert(!side.done(state));
+    choose(vertex); assert(!side.done(state));
+    chooseSide(edges[0]); assert(side.done(state));
+    other.enter(state);
+    chooseSide(edges[0]); assert(!other.done(state));
+    chooseSide(edges[1]); assert(other.done(state));
+    other.enter(state);
+    assert(!other.done(state),'Back to another side needs a fresh click');
+    chooseSide(edges[1]); assert(other.done(state));
+    smooth.enter(state);
+    assert.equal(text(smooth),'Set fan preset to weighted P(1,1,2).');
+    data.preset='weighted-projective-space';
+    chooseSide(edges[0],false); assert(!smooth.done(state));
+    assert.equal(text(smooth),'One end is singular. Try another side.');
+    chooseSide(edges[1]); assert(smooth.done(state));
+    coordinates.checked=false; assert(!smooth.done(state));
+    assert.equal(text(smooth),'Tick Coordinates.');
+  }
+  for (touch of [false,true]) {
+    let active, chosen;
+    const result={...state,sceneViews:{},panels:[input,view],api:{
+      panelsFit:()=>!touch, openPanel:(type,key)=>{assert.equal(key,'P');return right;},
+      panels:()=>[input,view,right], focusPanels(){},showSplit(){},promoteSidePanel(){},revealPanel:p=>active=p
+    }};
+    coordinates.checked=false;
+    coordinates.click=()=>coordinates.checked=true;
+    right.propertyRenderer={editor:{shadow,inspectorShadow:shadow,objectIO:(action,value)=>{
+      assert.equal(action,'toric-face');chosen=value;
+    }}};
+    glue.showResult(result);
+    if(touch) assert.equal(active,right);
+    assert(coordinates.checked);
+    assert.equal(chosen.id,'P'); assert.equal(chosen.dimension,1);
+    right.propertyRenderer={editor};
+  }
+  const [newCone,setupRays,makeDual,openDual,ray,angle]=dual.steps;
+  const [firstPoint,minimal,tick,changePreset,relation,cubic]=affine.steps;
+  assert.deepEqual(tex(setupRays.doneText),['\\sigma','u_1','u_2']);
+  assert.deepEqual(tex(ray.doneText),['\\sigma^\\vee','m','\\langle m, u\\rangle \\ge 0','u','\\sigma']);
+  assert.deepEqual(tex(firstPoint.doneText),['\\mathbb{C}[\\sigma^\\vee \\cap M]']);
+  assert.deepEqual(tex(changePreset.doneText),['f','g','h']);
+  assert.deepEqual(tex(relation.doneText),['g^2 = fh']);
+  assert.deepEqual(tex(cubic.doneText),['fh = g^3']);
+  assert.deepEqual(tex('u or m, small m, h^{2,1} = 73'),['h^{2,1} = 73']);
+  const presetBox=control('#toric-cone-preset'), apply=control('#toric-cone-apply-preset');
+  const dualButton=control('[aria-label="Create dual cone"]'), manual=control('#toric-cone-apply-manual');
+  const fields=[0,1,2,3].map(i=>control('coord'+i)), grid=control('#toric-cone-generators');
+  grid.querySelectorAll=selector=>{assert.equal(selector,'[data-toric-coordinate]');return fields;};
+  const source={kind:'cone',data:{ambientDimension:4,generators:[]}};
+  const setRays = rays => {
+    source.data.generators=rays.map(coordinates=>({coordinates:coordinates.map(String)}));
+    fields.forEach((field,i)=>field.value=String(rays[i%2][Math.floor(i/2)]));
+  };
+  const gen=preset=>setRays(math.presetGenerators(preset,2).map(g=>g.coordinates));
+  const c={...state,keys:{},seen:new Set(),assets:new Map(),panels:[]};
+  const left=scene('C'), picture=scene('D'), canvas=controls.get('slice-viewport');
+  canvas.width=canvas.height=400;
+  const pick={objectId:'D',vertexKey:'function:2,0',x:300,y:200};
+  let selection;
+  picture.propertyRenderer={editor:{shadow,inspectorShadow:shadow,objectIO:action=>action==='toric-pick'?picked:{selection,picks:[pick]}}};
+  const point=key=>{picked=undefined;selection={objectId:'D',vertexKey:'function:'+key};};
+  const instruction=step=>step.target(c).text;
+  control('[data-asset-key="C"]'); control('[data-asset-key="D"]');
+  control('[data-scene-asset="D"][data-layer-control="visible"]').closest=visible.closest;
+  const caption=control('#tropical-projection-note');
+  const firstTab=control('[data-canvas-tab="C"]'), secondTab=control('[data-canvas-tab="D"]');
+  c.assets.set('C',source);
+  c.panels.push({...input,assetKey:'C',definition:{id:'cone-input'}});
+  dual.refresh(c);
+  assert(newCone.done(c)); assert(!setupRays.done(c));
+  assert.equal(instruction(setupRays),'Set Dimension to 2.');
+  source.data.ambientDimension=2; assert(!setupRays.done(c));
+  assert.equal(instruction(setupRays),'Set preset to singular simplicial.');
+  presetBox.value='singular-simplicial';
+  assert.equal(setupRays.target(c).element,apply);
+  gen(presetBox.value); assert(setupRays.done(c));
+  assert.equal(makeDual.target(c).element,dualButton);
+  c.assets.set('D',{kind:'cone',plainName:'σ∨',data:{constructionMode:'dual',cone:'C'}});
+  dual.refresh(c);
+  assert(makeDual.done(c));
+  assert.equal(makeDual.target(c).allow.length,0);
+  openDual.enter(c);
+  assert.equal(instruction(openDual),'Double-tap σ to open it.');
+  c.panels.push(left);
+  assert.equal(instruction(openDual),'Double-tap σ∨ to open it.');
+  c.panels.push(picture);
+  picture.node.hidden=true;
+  assert(!openDual.done(c));
+  assert.equal(openDual.target(c).element,secondTab);
+  picture.node.hidden=false;
+  assert(openDual.done(c));
+  touch=false;
+  assert.equal(instruction(openDual),'Drag the σ tab onto the left pane.');
+  firstTab.dataset.shownIn='primary';
+  assert.equal(instruction(openDual),'Drag the σ∨ tab onto the right pane.');
+  secondTab.dataset.shownIn='secondary';
+  assert(openDual.done(c));
+  for (touch of [false,true]) {
+    const verb=touch?'Tap':'Click', prompt=touch?'Tap a side of σ∨, between two dots.':'Click a ray of σ.';
+    assert.equal(dual.resultInstruction,prompt);
+    for (const example of [dual,affine,affine.example,t]) {
+      const orthant=example===affine.example || example===t;
+      let shownPair, promoted;
+      labels.checked=true;
+      labels.click=()=>{labels.checked=!labels.checked;};
+      const prepared={keys:example===t?{fan:'F'}:{},assets:new Map(),seen:new Set(),api:{
+        create(kind,name,data) {
+          const key=data.constructionMode==='dual'?'D':'C';
+          prepared.assets.set(key,{kind,data});
+          return key;
+        },
+        assetKey:key=>key, panelsFit:()=>!touch, panels:()=>c.panels,
+        openPanel:(type,key)=>type==='cone-input'?c.panels[0]:key==='C'?left:picture,
+        focusPanels:panels=>assert.deepEqual(Array.from(panels),[left,picture,c.panels[0]]),
+        promoteSidePanel:p=>promoted=p, revealPanel:p=>shownPair=[p], showSplit:(a,b)=>shownPair=[a,b]
+      }};
+      if (example===t) affine.prepareWalkthrough(prepared);
+      else { example.result(prepared); example.showResult(prepared); }
+      assert.equal(prepared.assets.get('D').data.cone,'C');
+      assert.equal(prepared.assets.get('C').data.generators.map(g=>g.coordinates).join('|'),orthant?'1,0|0,1':'1,0|1,2');
+      assert.deepEqual(shownPair,touch?[picture]:[left,picture]);
+      assert.equal(promoted,c.panels[0]);
+      assert.equal(labels.checked,!orthant);
+      if (!orthant) assert.equal(example.prepareWalkthrough(prepared),undefined);
+    }
+    gen('singular-simplicial');
+    selection=undefined; choose({dimension:1}); ray.enter(c);
+    assert.equal(instruction(ray),prompt);
+    assert(!ray.done(c));
+    for (const d of [0,2]) {
+      choose({dimension:d}); assert(!ray.done(c));
+      assert.equal(instruction(ray),'That is the '+(d?'cone. ':'origin. ')+prompt);
+    }
+    choose({dimension:1}); assert(ray.done(c));
+    angle.enter(c); assert(!angle.done(c));
+    assert.equal(instruction(angle),'Set the 2 in u₂ to 1.');
+    fields[3].value='1'; assert.equal(instruction(angle),'Press apply manual.');
+    assert(!angle.done(c));
+    for (const invalid of [[[0,0],[1,1]],[[1,0],[-1,0]],[[1,2],[1,0]],[[1,0],[1,'-']]]) {
+      setRays(invalid); assert(!angle.done(c));
+    }
+    for (const [rays,expected] of [
+      [[[1,0],[1,1]],'A narrower σ gives a wider σ∨. ✨'],
+      [[[1,-1],[1,2]],'A wider σ gives a narrower σ∨. ✨'],
+      [[[0,1],[-2,1]],'σ∨ changes with σ. ✨']
+    ]) {
+      setRays(rays); assert(angle.done(c)); assert.equal(angle.doneText(c),expected);
+    }
+    gen('positive-orthant');
+    labels.checked=false;
+    point('1,1'); firstPoint.enter(c); assert(!firstPoint.done(c));
+    assert.equal(instruction(firstPoint),verb+' a lattice point of σ∨.');
+    point('0,0'); assert(!firstPoint.done(c));
+    point('1,1'); assert(firstPoint.done(c));
+    point('1,0'); assert(firstPoint.done(c));
+    minimal.enter(c); assert(!minimal.done(c));
+    point('1,0'); assert(minimal.done(c),'the same generator clicked again');
+    point('0,0'); assert(!minimal.done(c));
+    assert.equal(instruction(minimal),'That is the function 1. Try another point.');
+    point('2,0'); assert(!minimal.done(c));
+    assert.equal(instruction(minimal),'That is a sum. Try another point.');
+    c.hintUntil=0;
+    assert.equal(instruction(minimal),'Generators give every point by adding. '+verb+' a point that is not a sum.');
+    point('0,1'); assert(minimal.done(c));
+    labels.hidden=true; assert.equal(instruction(tick),'Open Display options.');
+    labels.hidden=false; assert.equal(instruction(tick),'Tick Labels.');
+    assert.equal(tick.target(c).place,'Labels');
+    assert(!tick.done(c)); labels.checked=true; assert(tick.done(c));
+    for (const step of [changePreset,cubic]) {
+      for (const node of [presetBox,apply,...fields,manual,canvas]) assert(step.workArea(c).includes(node));
+      assert(step.unmasked(c).includes(caption) && step.protect(c).includes(caption));
+    }
+    presetBox.value='positive-orthant';
+    assert.equal(instruction(changePreset),'Set preset to singular simplicial.');
+    presetBox.value='singular-simplicial';
+    assert.equal(instruction(changePreset),'Press apply.');
+    assert(!changePreset.done(c));
+    gen(presetBox.value); assert(changePreset.done(c));
+    point('2,0'); relation.enter(c);
+    assert(!relation.done(c),'the same point before the step cannot count');
+    assert.equal(instruction(relation),verb+' the dashed circle.');
+    assert(relation.target(c).outline[0].circle);
+    point('2,-1'); assert(!relation.done(c));
+    point('2,0'); assert(relation.done(c));
+    assert.equal(instruction(cubic),'Set the 2 in u₂ to 3.');
+    fields[3].value='3'; assert.equal(instruction(cubic),'Press apply manual.');
+    assert(!cubic.done(c));
+    setRays([[1,0],[1,4]]); assert(!cubic.done(c));
+    setRays([[1,0],[1,3]]); assert(cubic.done(c));
+    gen('positive-orthant'); assert(!cubic.done(c));
+  }
+  console.log('PASS dual cones, affine and gluing postscripts, both input modes, wrong picks, angles, labels and replay');
 }
 
 function weylProgress() {

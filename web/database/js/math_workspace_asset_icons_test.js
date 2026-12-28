@@ -43,7 +43,7 @@ assert.equal(icons.describe(young([1,1,1,1,1,1])).source,'generic');
 assert.equal(icons.describe(young([3,0,-3],'generalized')).source,'diagram');
 assert.equal(icons.describe(young([4,-3],'generalized')).source,'generic');
 assert.deepEqual(icons.describe(young([2,0,-2],'generalized')).rows,[2,0,-2]);
-for (const name of ['X','\\lambda','\\mathcal{F}^{st}_{2}','F_2','\\mathbb{K}','α','X_{a_{2}}']) assert(icons.letterName(name),name);
+for (const name of ['X','\\lambda','\\mathcal{F}^{st}_{2}','F_2','\\mathbb{K}','α','X_{a_{2}}','\\sigma^\\vee']) assert(icons.letterName(name),name);
 for (const name of ['XY','X+Y','\\operatorname{Hom}','X_{2','F_2_3','\\mathcal{FG}','F_{\\href{x}{y}}']) assert(!icons.letterName(name),name);
 for (const name of ['(X_{2,3})_{2}', '(\\mathbb{P}^{3})_{12}']) {
   assert.deepEqual(icons.describe({kind:'variety',type:'complete-intersection',name,data:{}}),{source:'name',name},'grouped CI copy retains its actual formula icon');

@@ -5,7 +5,7 @@
   const kinds = Object.keys(labels), keyOf = a => a ? a.kind + ':' + a.id : '';
   const clone = value => JSON.parse(JSON.stringify(value));
   const subtypes = Object.fromEntries(kinds.map(kind => [kind, [[kind, labels[kind]]]]));
-  subtypes.polytope = [['regular-polytope','Regular polytope'],['simplex','Simplex']];
+  subtypes.polytope = [['regular-polytope','Regular polytope'],['simplex','Simplex'],['fan-polytope','Polytope of a fan']];
   subtypes.place = [['place','Place']];
   const nativeTypes = { polytope: 'regular-polytope', sphere: 'sphere', point: 'point', vector: 'vector', roots: 'root-set', lattice: 'lattice', voronoi: 'voronoi-diagram', formula: 'formula-set', tropical: 'tropical-polynomial', weyl: 'weyl-chambers', character: 'character', cone: 'toric-cone', fan: 'toric-fan', matrix: 'matrix', lie: 'dynkin-type' };
   const regularFamilies = ['regular-simplex','hypercube','cross-polytope','dodecahedron','icosahedron','24-cell','120-cell','600-cell'];
@@ -187,7 +187,11 @@
     const zero = () => { if(n>256) throw new Error('Supply explicit coordinates for this dimension.'); return Array(n).fill(0); };
     if(kind==='frame') return {...base,position:vector(source.position??zero(),n,'Frame point'),basis:rows(source.basis??defaults(),n,'Frame basis',true)};
     if(kind==='polytope') {
-      if(!['regular-polytope','simplex'].includes(type)) throw new Error('Unsupported polytope type.');
+      if(type==='fan-polytope') {
+        const coefficients=source.coefficients??[];
+        if(!Array.isArray(coefficients)||!coefficients.every(Number.isSafeInteger)) throw new Error('Supply integer coefficients.');
+        return {...base,fan:String(source.fan||''),coefficients:coefficients.slice()};
+      }
       const family=choice(source.family,regularFamilies,'hypercube','regular polytope family'), scale=number(source.scale??1,'Scale');
       if(scale<=0) throw new Error('Scale must be positive.');
       if(type==='regular-polytope' && (['dodecahedron','icosahedron'].includes(family)&&n!==3 || ['24-cell','120-cell','600-cell'].includes(family)&&n!==4)) throw new Error('This regular polytope family requires its original ambient dimension.');
@@ -221,6 +225,7 @@
       return {...base,tropicalInput,tropicalConvention,...(tropicalNotationMode==='u'?{}:{tropicalNotationMode})};
     }
     if(kind==='cone') {
+      if(source.constructionMode==='dual') return {...base,constructionMode:'dual',cone:String(source.cone||'')};
       const generators=source.generators??[];
       if(!Array.isArray(generators)) throw new Error('Supply a list of cone generators.');
       const ids=new Set();
@@ -282,8 +287,10 @@
     if(asset.kind==='character'||asset.kind==='voronoi') add('lattice','lattice','Lattice');
     if(asset.kind==='character') add('diagrams','young','Diagram',true,true);
     if(asset.kind==='voronoi') add('point','point','Cell center');
+    if(asset.type==='fan-polytope') add('fan','fan','Fan');
     if(asset.kind==='fan'&&d.constructionMode==='cone-list') add('cones','cone','Maximal cones',false,true);
-    if(['fan','cone'].includes(asset.kind)) add('characterLattice','lattice','Character lattice',true);
+    if(d.constructionMode==='dual') add('cone','cone','Dual of');
+    else if(['fan','cone'].includes(asset.kind)) add('characterLattice','lattice','Character lattice',true);
     if(asset.kind==='variety'&&asset.type==='toric') { add('fan','fan','Fan',!!d.cone); add('cone','cone','Affine cone',!!d.fan); }
     return result;
   }
@@ -477,6 +484,8 @@
       const n=construction ? referencedAsset(assets,construction.lie,'lie')?.data.rank : rows===cols ? rows : null;
       return n==null ? null : {n,source:'matrix',sourceKey:data.matrix};
     }
+    if(asset.type==='fan-polytope') return from(data.fan,'fan','ambientDimension');
+    if(data.constructionMode==='dual') return from(data.cone,'cone','ambientDimension');
     if(kind==='character'||kind==='voronoi') return from(data.lattice,'lattice','ambientDimension');
     if(['fan','cone'].includes(kind)) {
       const lattice=from(data.characterLattice,'lattice','ambientDimension');
@@ -562,7 +571,20 @@
     return [...new Set(missing)];
   }
   function inputIssues(asset,assets) { return issues(asset,assets).filter(message=>!(asset.kind==='lattice'&&asset.data.basisMode==='lmfdb-field'&&[chooseNumberField,searchNumberField].includes(message))&&!(asset.kind==='fan'&&message==='Maximal cones is required.')); }
+  const duals=new Map();
   function materialize(asset,assets) {
+    if(asset.data.constructionMode==='dual') {
+      const inputs=closure([asset.data.cone],assets);
+      if(inputs.missing.length||!inputs.assets.length) throw new Error(inputs.missing[0]||'Choose a cone.');
+      const key=keyOf(asset),signature=JSON.stringify(inputs.assets.map(a=>[keyOf(a),a.data]));
+      if(duals.get(key)?.signature!==signature) {
+        const source=materialize(inputs.assets[0],assets).data;
+        const value=math('dual-cone',source);
+        duals.set(key,{signature,value:{...value,ambientDimension:source.ambientDimension}});
+      }
+      const sourceName=inputs.assets[0].plainName||inputs.assets[0].name;
+      return {...asset,data:{...asset.data,...duals.get(key).value,sourceName}};
+    }
     if(asset.kind==='character') {
       let {terms,note,tree}=characterTerms(asset,assets);
       while(tree?.op==='()') tree=tree.args[0];
@@ -594,6 +616,20 @@
     }
     return asset;
   }
+  const polytopes=new Map();
+  function fanPolytope(asset,assets) {
+    const fan=referencedAsset(assets,asset.data.fan,'fan');
+    if(!fan) return null;
+    const inputs=closure([asset.data.fan],assets);
+    if(inputs.missing.length) return null;
+    const key=keyOf(asset), name=asset.plainName||asset.name;
+    const signature=JSON.stringify([inputs.assets.map(a=>a.data),asset.data.coefficients,name]);
+    if(polytopes.get(key)?.signature!==signature) {
+      const value=math('fan-polytope',{fan,assets:inputs.assets,coefficients:asset.data.coefficients,name});
+      polytopes.set(key,{signature,value});
+    }
+    return polytopes.get(key).value;
+  }
   function context(computation,assets,definition) {
     const selected=[...Object.values(computation.refs).filter(v=>typeof v==='string'&&v),...(computation.refs.nodes||[])];
     const result=closure(selected,assets),missing=result.missing.slice(),objects={};
@@ -603,6 +639,10 @@
       else if(asset&&(!(spec.kinds||[spec.kind]).includes(asset.kind)||spec.subtype&&asset.type!==spec.subtype)) missing.push('Choose a compatible '+spec.label+'.');
     }
     for(const asset of result.assets) { objects[keyOf(asset)]=asset; missing.push(...issues(asset,assets)); }
+    if(!missing.length) for(const asset of result.assets) if(asset.type==='fan-polytope') {
+      const issue=fanPolytope(asset,assets)?.issue;
+      if(issue) missing.push(issue);
+    }
     const frame=assets.find(a=>keyOf(a)===computation.refs.frame);
     if(definition.id==='lattice-character') {const lattice=assets.find(a=>keyOf(a)===computation.refs.lattice),point=assets.find(a=>keyOf(a)===computation.refs.point);if(lattice&&point&&lattice.data.ambientDimension!==point.data.ambientDimension)missing.push('The point and lattice must have the same ambient dimension.');}
     if(frame) for(const key of computation.refs.nodes||[]) {
@@ -709,6 +749,6 @@
     if(field) data[field]=variant;
     return {data,defaultOnly:true};
   }
-  const api={parseCharacter,characterTerms,characterText,editPowers,helpers,helperOptions,kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,fitsFrame,references,readRef,refKeys,derivedDimension,numberFieldLabel,isNumberField,numberFieldLatticeSource,numberFieldPolynomialQuery,searchNumberField,sUnitLabel,sUnitSource,sUnitStatus,placeSource,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
+  const api={fanPolytope,parseCharacter,characterTerms,characterText,editPowers,helpers,helperOptions,kinds,labels,subtypes,nativeTypes,normalize,resize,number,dimension,identity,vector,rows,independent,isAsset,inputType,renderable,fitsFrame,references,readRef,refKeys,derivedDimension,numberFieldLabel,isNumberField,numberFieldLatticeSource,numberFieldPolynomialQuery,searchNumberField,sUnitLabel,sUnitSource,sUnitStatus,placeSource,closure,issues,inputIssues,materialize,context,prepareImport,definitions,math,setKernel,clone,keyOf};
   if(typeof module!=='undefined'&&module.exports) module.exports=api; else root.MathWorkspaceSlicing=api;
 }(typeof window!=='undefined'?window:globalThis));

@@ -469,13 +469,29 @@
     const panels = new Map(), computations = new Map(), ioRenderers = new Map(), legacyViews=new Map(), dynkinFocus=new Map(),dynkinSelectionModes=new Map();
     let nextId = 0, snapshot = api.snapshot(), toricFace = null;
     const get = key => snapshot.assets.find(asset => keyOf(asset) === key);
-    const toricKey = key => get(key)?.data.fan || key;
+    const toricKey = key => {
+      const seen=new Set();
+      while(get(key)?.data.constructionMode==='dual'&&!seen.has(key)) { seen.add(key); key=get(key).data.cone; }
+      return get(key)?.data.fan || key;
+    };
+    const toricModes = new Map();
+    function toricMode(key, value) {
+      key = toricKey(key);
+      if (value && value !== toricModes.get(key)) {
+        toricModes.set(key, value);
+        redrawToric('toric-mode');
+      }
+      return toricModes.get(key) || 'orbit';
+    }
     function pickToricFace(key, face) {
       if (!key && !toricFace) return;
       toricFace = key ? {key:toricKey(key), face} : null;
+      redrawToric('toric-face');
+    }
+    function redrawToric(action) {
       for (const panel of panels.values()) {
         const renderer = panel.propertyRenderer;
-        if (renderer?.engine === 'slice' && (!panel.closed || !panel.definition.slicingScene)) renderer.editor.objectIO('toric-face');
+        if (renderer?.engine === 'slice' && (!panel.closed || !panel.definition.slicingScene)) renderer.editor.objectIO(action);
       }
     }
     const numberFieldLookups = new Map(), sUnitSearches = new Map();
@@ -552,7 +568,7 @@
         },
         onRemoveDiagramAssets:keys=>{panel.computation.refs.nodes=panel.computation.refs.nodes.filter(key=>!keys.includes(key));refreshPanel(panel);},
         onSceneAttach:(row,variant)=>attachSceneRow(panel,row,variant),
-        toricFace:key=>toricFace && toricKey(key)===toricFace.key ? toricFace.face : null, pickToricFace,
+        toricFace:key=>toricFace && toricKey(key)===toricFace.key ? toricFace.face : null, pickToricFace, toricMode,
         characterInput:key=>[...panels.values()].find(p=>p.insert&&!p.closed&&p.assetKey===key), pickWeight, onCharacterUndo:undoCharacter,
         onOverviewAction: action => overviewAction(panel,action),
         onRemoveOverviewAsset: key => removeOverviewAsset(panel,key),
@@ -1309,16 +1325,44 @@
         panel.dimensionDerived=derived; panel.dimensionValue=value; panel.dimensionHint=hint;
         const dimensionField=field('Dimension',n); dimensionField.append(derived);
         dimensionRow=dimensionField; panel.controls.append(dimensionRow);
+        if(kind==='cone') {
+          panel.chartRing=element('span','workspace-dimension-derived');
+          panel.controls.append(Object.assign(field('Ring',panel.chartRing),{hidden:true}));
+        }
       }
       if(kind==='polytope') {
-        const type=element('select','workspace-control'); type.append(...slicing.subtypes.polytope.map(([v,t])=>new Option(t,v))); panel.slicingType=type;
-        type.addEventListener('change',()=>{const a=get(panel.assetKey); if(a) api.update(refOf(a),{type:type.value,data:normalize(a.kind,type.value,a.data)});}); panel.controls.append(field('Type',type));
+        const type=element('select','workspace-control'); type.append(...slicing.subtypes.polytope.map(([v,t])=>new Option(t,v)));
+        type.addEventListener('change',()=>{const a=get(panel.assetKey); if(a) api.update(refOf(a),{type:type.value,data:normalize(a.kind,type.value,a.data)});}); panel.controls.insertBefore(field('Type',type),dimensionRow);
+        referenceControl(panel,slot('fan','Fan','fan'),definition,()=>get(panel.assetKey)?.data.fan||'',fan=>commit({fan}));
+        const row=panel.selectors.find(entry=>entry.spec.id==='fan').row;
+        panel.controls.insertBefore(row,dimensionRow);
+        const box=element('input','workspace-control'); box.type='text'; box.setAttribute('aria-label','Coefficients');
+        const coefficientsRow=field('Coefficients',box); panel.controls.append(coefficientsRow);
+        panel.refreshPolytope=asset=>{
+          type.value=asset.type;
+          row.hidden=coefficientsRow.hidden=asset.type!=='fan-polytope';
+          if(!row.hidden) {
+            const values=slicing.fanPolytope(asset,snapshot.assets)?.coefficients;
+            box.disabled=!values?.length;
+            sync(box,values?.join(', ')||'');
+          }
+        };
+        listen(box,event=>{
+          const asset=get(panel.assetKey), count=slicing.fanPolytope(asset,snapshot.assets)?.coefficients.length;
+          const fields=box.value.trim().split(/\s*,\s*|\s+/), coefficients=fields.map(Number);
+          if(fields.length===count&&fields.every(s=>/^[+-]?\d+$/.test(s))&&coefficients.every(Number.isSafeInteger)) {
+            if(String(coefficients)!==String(asset.data.coefficients)) commit({coefficients});
+            sync(box,coefficients.join(', '));
+            feedback(panel);
+          } else if(event.type==='change') feedback(panel,'Enter '+count+' whole numbers, one for each ray.',true);
+        });
       }
       if(kind==='lattice') {
         const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['root','Root lattice'],['weight','Weight lattice'],['lmfdb-field',slicing.numberFieldLabel],['s-units',slicing.sUnitLabel]].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
         mode.addEventListener('change',()=>commit(['root','weight'].includes(mode.value)?{basisMode:'dynkin',dynkinLatticeKind:mode.value}:{basisMode:mode.value})); panel.controls.append(field('Construction',mode));
       }
       const specs=kind==='variety'?[slot('fan','Fan','fan',{optional:true}),slot('cone','Affine cone','cone',{optional:true})]:['roots','weyl','lattice'].includes(kind)?[lie(),...(kind==='lattice'?[slot('matrix','Basis matrix','matrix')]:[])]:kind==='voronoi'?[slot('lattice','Lattice','lattice'),slot('point','Cell center','point')]:['fan','cone'].includes(kind)?[slot('characterLattice','Character lattice','lattice',{optional:true,emptyLabel:'None'})]:[];
+      if(kind==='cone') specs.push(slot('cone','Dual of','cone'));
       specs.forEach(spec=>referenceControl(panel,spec,definition,()=>get(panel.assetKey)?.data[spec.id]||'',value=>commit({[spec.id]:value,...(kind==='variety'?{[spec.id==='fan'?'cone':'fan']:''}:{}),...(kind==='lattice'&&spec.id==='matrix'?{basisMode:'matrix-object'}:{})}),kind==='lattice'&&spec.id==='matrix'?{
         edit:()=>editMatrixAsset(latticeBasisMatrix(panel)),
         create:()=>{const asset=get(panel.assetKey);if(!asset)return;if(asset.data.basisMode==='matrix-input')latticeBasisMatrix(panel);else{const n=asset.data.ambientDimension,matrix=api.create('matrix',{data:normalize('matrix','matrix',{rows:n,cols:n,dataType:'real'})});commit({basisMode:'matrix-object',matrix:keyOf(matrix)});}}
@@ -1360,7 +1404,21 @@
         panel.coneChoices=element('div','workspace-object-scene-choices'); panel.controls.append(panel.coneChoices);
       }
       if(kind==='character') characterInput(panel,commit);
-      if(kind==='cone'||kind==='fan') panel.controls.append(button('Create toric variety',()=>{const asset=get(panel.assetKey); if(!asset) return; const v=api.create('variety',{type:'toric',data:{[kind]:keyOf(asset),dimension:asset.data.ambientDimension}}); open('toric-variety-input',keyOf(v),'side');}));
+      if(kind==='cone'||kind==='fan') {
+        const actions=element('div','workspace-form-actions');
+        actions.append(button('Create toric variety',()=>{
+          const asset=get(panel.assetKey);
+          const v=api.create('variety',{type:'toric',data:{[kind]:keyOf(asset),dimension:asset.data.ambientDimension}});
+          open('toric-variety-input',keyOf(v),'side');
+        }));
+        if(kind==='cone') actions.append(button('Create dual cone',()=>{
+          api.create('cone',{data:{constructionMode:'dual',cone:panel.assetKey}});
+        }));
+        if(kind==='fan') actions.append(button('Create polytope',()=>{
+          api.create('polytope',{type:'fan-polytope',data:{fan:panel.assetKey}});
+        }));
+        panel.controls.append(actions);
+      }
     }
     function dimensionHint(derived) {
       if(derived.source==='s-units') return derived.n==null?'from K and S':`from K and S (rank ${derived.n})`;
@@ -1425,7 +1483,7 @@
         root.CalculatorInputSettings.syncEditableValue(panel.dimension,derived?.n??asset.data.ambientDimension,{force:changedTarget});
       }
       panel.refreshCharacter?.(asset.data,asset.plainName||asset.name);
-      if(panel.slicingType) panel.slicingType.value=asset.type;
+      panel.refreshPolytope?.(asset);
       if(panel.latticeMode) {
         panel.latticeMode.value=asset.data.basisMode==='dynkin'?asset.data.dynkinLatticeKind:asset.data.basisMode;
         const numberFieldMode=asset.data.basisMode==='lmfdb-field';
@@ -1449,6 +1507,7 @@
       }
       if(panel.fanMode) panel.fanMode.value=asset.data.constructionMode;
       panel.selectors.forEach(({row,spec,select})=>{
+        if(asset.kind==='cone'&&spec.id!=='asset') row.hidden=(spec.id==='cone')!==(asset.data.constructionMode==='dual');
         if(asset.kind==='lattice'&&spec.id!=='asset') {
           if(spec.id==='numberField') row.hidden=!['lmfdb-field','s-units'].includes(asset.data.basisMode);
           else if(spec.id==='lie') row.hidden=asset.data.basisMode!=='dynkin';
@@ -1591,6 +1650,11 @@
       if(asset&&format!=='json'&&snapshot.diagnostics?.[key]&&!snapshot.diagnostics[key].valid)throw new Error('Needs repair: '+diagnostics.messages(snapshot.diagnostics[key],snapshot.assets).join(' '));
       if (asset && ['sage','macaulay2'].includes(format)) {
         if (!window.MathWorkspaceIO.casFormats(asset).includes(format)) throw new Error('This object has no supported native definition in the selected computer algebra system.');
+        if (asset.data.constructionMode==='dual') {
+          const loader=root.MathWorkspaceLoader;
+          if(loader?.needs(['slice'])) return loader.ensure(['slice']).then(()=>exportText(key,format));
+          return window.MathWorkspaceIO.casExport(slicing.materialize(asset,snapshot.assets),format);
+        }
         if (asset.kind !== 'matrix') return window.MathWorkspaceIO.casExport(asset, format);
       }
       if (asset) {
@@ -1926,10 +1990,15 @@
               feedback(panel, panel.inputIssues.join(' '), !!panel.inputIssues.length);
             }
           }
+          if(panel.chartRing) {
+            const chart=asset?.data.constructionMode==='dual'&&!panel.inputIssues.length ? slicing.materialize(asset,snapshot.assets).data.dual.chart : null;
+            panel.chartRing.parentElement.hidden=!chart;
+            panel.chartRing.textContent=chart?.ring||'';
+          }
           if(asset&&structures.kinds.includes(asset.kind))refreshStructureInput(panel,asset);
           panel.title.textContent = `${asset?.plainName || asset?.name || 'Choose an asset'} · Modify`;
           updateDensity(panel); projectInput(panel);
-          panel.renderArea.hidden = !asset || !!panel.inputIssues?.length || !panel.definition.engine;
+          panel.renderArea.hidden = !asset || asset.data.constructionMode==='dual' || !!panel.inputIssues?.length || !panel.definition.engine;
           if (!asset) feedback(panel, panel.assetKey ? 'The referenced asset was deleted. Choose another asset.' : 'Choose or create an asset to edit.');
         } else if(panel.definition.topologyView){
           const context=contextFor(panel.computation,snapshot.assets,snapshot.diagnostics),asset=context.objects.asset;
@@ -2423,6 +2492,7 @@
         panel.node.remove();
       }
       toricFace = null;
+      toricModes.clear();
       panels.clear(); computations.clear(); legacyViews.clear(); dynkinFocus.clear();dynkinSelectionModes.clear(); registry.clear(); nextId = 0;
     }
     function restorePanels(saved) {

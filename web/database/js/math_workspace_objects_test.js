@@ -49,6 +49,9 @@ assert.deepEqual(model.contextFor({type:'sheaf-view',refs:{nodes:[]}},sheafGraph
 for(const kind of ['variety','sheaf','map']) assert.equal(model.capabilityFor({kind}).open,'sheaf-view');
 assert.equal(model.capabilityFor({kind:'variety',type:'toric'}).open,'sheaf-view');
 assert.equal(model.capabilityFor({kind:'variety',type:'toric'}).modify,'toric-variety-input');
+const dualDefinition={ambientDimension:2,constructionMode:'dual',cone:'cone:c'};
+assert.deepEqual(model.normalize('cone','cone',{...dualDefinition,sourceName:'old',dual:{chart:{ring:'old'}}}),
+  dualDefinition,'a dual cone stores only its reference and dimension, never a stale ring');
 const scene = { type: 'category-diagram', refs: { nodes: ['functor:f'] } };
 assert.equal(Object.keys(model.contextFor(scene, graphAssets).objects).length, 2, 'include endpoint dependencies once for an endofunctor');
 assert.equal(model.contextFor(scene, graphAssets.slice(1)).missing.length, 2, 'missing endpoints stay missing');

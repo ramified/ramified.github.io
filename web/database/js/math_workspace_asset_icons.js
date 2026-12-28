@@ -56,7 +56,7 @@
         if (!/^[A-Za-z0-9\s+\-.,{}\\_^]*$/.test(content) || /\\(?:href|html|style|class|require|def|newcommand)\b/.test(content)) return false;
         text = text.slice(end + 1);
       } else {
-        const m = text.match(new RegExp('^(?:' + atom + '|[0-9])')); if (!m) return false;
+        const m = text.match(new RegExp('^(?:' + atom + '|\\\\vee(?![A-Za-z])|[0-9])')); if (!m) return false;
         text = text.slice(m[0].length);
       }
     }

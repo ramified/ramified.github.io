@@ -593,8 +593,9 @@
     function view(state) {
       const current = state.panels.find(p => !p.closed && p.definition.id === 'geometry-view'
         && p.computation.refs.nodes?.includes(key(state)));
-      if (current) state.sceneView = current;
-      return state.panels.find(p => p === state.sceneView && !p.closed);
+      const views = state.sceneViews ||= {};
+      if (current) views[role] = current;
+      return state.panels.find(p => p === views[role] && !p.closed);
     }
     const frame = state => state.assets.get(view(state)?.computation.refs.frame);
     const canvas = state => native(view(state), 'slice-viewport');
@@ -665,13 +666,14 @@
       waitingHint: 'Set Dimension to ' + number + ' first.',
       perform(state) { const field = dimension(state); field.value = String(number); field.dispatchEvent(new Event('input', { bubbles: true })); }
     });
+    const displayName = state => record(state)?.plainName || name;
     const openStep = {
       done: visible,
       target(state) {
         if (visible(state)) return { ...cue(canvas(state), '', undefined, []), outline: [canvas(state)], areaHint: earlyDrag(state) };
         const tile = assetTile(key(state));
         const action = state.api.selected().join() === key(state) && menuItem('Open', 'asset-item');
-        return action ? menuCue(action, 'Choose Open.', tile) : cue(tile, (coarse() ? 'Double-tap ' : 'Double-click ') + name + ' to open it.');
+        return action ? menuCue(action, 'Choose Open.', tile) : cue(tile, (coarse() ? 'Double-tap ' : 'Double-click ') + displayName(state) + ' to open it.');
       },
       avoid: state => [assetsView(), view(state)?.node],
       unmasked: result,
@@ -762,7 +764,7 @@
       state.api.promoteSidePanel(input(state));
       state.api.revealPanel(view(state));
     }
-    return { key, record, input, dimension, view, canvas, depth, control, projection, slice, menu, summary, layerCue, result, visible, earlyDrag,
+    return { key, record, displayName, input, dimension, view, canvas, depth, control, projection, slice, menu, summary, layerCue, result, visible, earlyDrag,
       avoid, editing, refresh, create, open, createStep, dimensionStep, openStep, rotation, moveStep, zoom, singleStep, options, zoomStep, showWithInput };
   }
 
@@ -1062,101 +1064,440 @@
     walkthroughSteps: [{ ...turnTropical, doneText: 'On each line, three terms tie. At each dot, four do.' }, moveTropical]
   };
 
-  const fan = sceneLesson('fan', 'fan', 'Σ', 'Fan', 'Press Next to choose a cone.');
-  const fanPreset = state => fan.input(state)?.activeRenderer?.editor?.inspectorShadow?.querySelector('#toric-fan-preset');
+  const fan = sceneLesson('fan', 'fan', 'Σ', 'Fan', 'Press Next to open the polytope.');
+  const poly = sceneLesson('poly', 'polytope', 'P', 'Polytope');
+  const pictures = [fan, poly];
+  const fanPreset = s => fan.input(s)?.activeRenderer?.editor?.inspectorShadow?.querySelector('#toric-fan-preset');
+  const createPoly = panel => panel?.controls.querySelector('[aria-label="Create polytope"]');
+  const bothFit = s => s.api.panelsFit('geometry-view', 'geometry-view');
+  const tabOf = (s, scene) => canvasTab(scene.view(s)?.id);
+  const screens = s => pictures.flatMap(scene => scene.result(s));
+  function openPair(first, second) {
+    const pair = [first, second], area = s => pair.flatMap(scene => scene.result(s));
+    const done = s => !!first.view(s) && !!second.view(s) && (bothFit(s)
+      ? tabOf(s, first)?.dataset.shownIn === 'primary' && tabOf(s, second)?.dataset.shownIn === 'secondary'
+      : second.visible(s));
+    function target(s) {
+      const missing = pair.find(scene => !scene.view(s));
+      if (missing) return shown(assetTile(missing.key(s))) ? missing.openStep.target(s) : assetsCue(missing.displayName(s));
+      if (done(s)) return { ...cue(second.canvas(s), '', undefined, []), outline: [] };
+      if (!bothFit(s)) return panelCue(second.view(s), second.canvas(s), '', second.displayName(s));
+      const left = tabOf(s, first).dataset.shownIn !== 'primary', scene = left ? first : second;
+      return dragTab(s, tabOf(s, scene), scene.displayName(s), left);
+    }
+    return {
+      ...second.openStep, clearOnPhone: true, protect: area, unmasked: area, done, target,
+      enter(s) { s.tabClicks = 0; },
+      doneText: s => bothFit(s) ? first.displayName(s) + ' and ' + second.displayName(s) + ', side by side. Press Next.'
+        : second.displayName(s) + ' is open in its own tab. Press Next.',
+      waitingHint: s => target(s).text,
+      perform(s) {
+        const [left, right] = pair.map(scene => scene.view(s) || scene.open(s));
+        if (bothFit(s)) s.api.showSplit(left, right);
+        else s.api.revealPanel(right);
+      }
+    };
+  }
   const weighted = 'weighted-projective-space';
-  const fanEditor = state => fan.view(state).propertyRenderer.editor;
-  const fanPick = state => fanEditor(state).objectIO('toric-pick');
-  function missingFanLayers(state) {
-    const visible = fan.control(`[data-scene-asset="${fan.key(state)}"][data-layer-control="visible"]`)(state);
-    const labels = (visible || fan.slice(state))?.closest('.workspace-scene-choice-row')?.querySelector('[data-layer-control="labels"]');
-    return [visible, fan.slice(state), labels].filter(box => box && !box.checked);
+  const fanEditor = s => fan.view(s).propertyRenderer.editor;
+  const fanPick = s => fanEditor(s).objectIO('toric-pick');
+  function pictureLayers(s, scene) {
+    const visible = scene.control('[data-scene-asset="' + scene.key(s) + '"][data-layer-control="visible"]')(s);
+    const labels = (visible || scene.slice(s))?.closest('.workspace-scene-choice-row')?.querySelector('[data-layer-control="labels"]');
+    return [visible, scene.slice(s), labels].filter(Boolean);
   }
-  function orbitText(dimension, face) {
-    if (!dimension) return 'Here no coordinate is 0: the open orbit. Press Next.';
-    const rays = face?.dimension === dimension ? face.rayIndices : dimension === 1 ? [2] : [0, 1];
-    const zeros = rays.map(i => 'x' + '₁₂₃'[i]).join(' = ') + ' = 0';
-    if (dimension === 1) return 'Here only ' + zeros + ': a line without two points. Press Next.';
-    const point = [0, 1, 2].map(i => rays.includes(i) ? 0 : 1).join(' : ');
-    return 'Here ' + zeros + ': the fixed point [' + point + ']. Press Next.';
-  }
-  function orbitStep(dimension, singular = false) {
-    const pick = (state, current = fanPick(state)) => current !== state.startPick && current?.objectId === fan.key(state) && current.face;
-    const matches = face => face?.dimension === dimension && (!singular || !face.smooth);
-    const needsPreset = state => singular && fan.record(state).data.preset !== weighted;
-    const extra = state => singular ? [fanPreset(state)].filter(Boolean) : [];
-    const instruction = () => singular ? 'One fixed point is now singular. Find its cone.'
-      : activate() + [' the origin.', ' a ray.', ' inside a colored cone.'][dimension];
-    function target(state) {
-      if (needsPreset(state)) {
-        state.startPick = fanPick(state);
-        return { ...cue(fanPreset(state), 'Set fan preset to weighted P(1,1,2).'), place: 'Σ · Modify' };
+  function fanStep(mode, doneText) {
+    const singular = !mode, explore = mode === 'orbit', ray = mode === 'closure';
+    const button = (s, scene) => pictureLayers(s, scene)[0]?.closest('.workspace-scene-choice-row')
+      ?.querySelector('[data-choice="toricMode"][value="' + mode + '"]');
+    const clickMode = (s, value) => fanEditor(s).objectIO('toric-mode', {id:fan.key(s), mode:value});
+    const instruction = () => activate() + (ray ? ' a ray.' : ' a cone.');
+    const needsPreset = s => singular && fan.record(s).data.preset !== weighted;
+    const missing = s => [2, 1, 0].find(d => !s.kinds.has(d));
+    const extras = s => [singular && fanPreset(s), ...pictures.map(p => !bothFit(s) && tabOf(s,p))].filter(Boolean);
+    const area = s => [...extras(s), ...pictures.map(p => p.control('.workspace-native-surface')(s))].filter(Boolean);
+    function target(s) {
+      if (needsPreset(s)) {
+        return { ...panelCue(fan.input(s), fanPreset(s), 'Set fan preset to weighted P(1,1,2).', fan.displayName(s) + ' · Modify'), place: 'fan preset' };
       }
-      if (!fan.visible(state)) return panelCue(fan.view(state), fan.canvas(state), '', 'Σ · Projection / 2D Slice');
-      const [layer] = missingFanLayers(state);
-      if (layer) return fan.layerCue(state, layer, 'Tick ' + ({ visible: 'Σ', visibleSlice: 'Slice', labels: 'Labels' })[layer.dataset.layerControl] + '.');
-      const canvas = fan.canvas(state), current = fanPick(state), face = pick(state, current);
-      if (state.lastPick !== current) {
-        state.lastPick = current;
-        state.hintUntil = Date.now() + 2000;
+      for (const scene of pictures) {
+        if (!scene.visible(s)) {
+          if (scene === fan || bothFit(s)) return panelCue(scene.view(s), scene.canvas(s), '', scene.displayName(s));
+          continue;
+        }
+        const layer = pictureLayers(s, scene).find(box => !box.checked);
+        if (layer) return scene.layerCue(s, layer, 'Tick ' + ({ visible: scene.displayName(s), visibleSlice: 'Slice', labels: 'Labels' })[layer.dataset.layerControl] + '.');
       }
-      const wrong = face && !matches(face) && Date.now() < state.hintUntil;
-      const text = !wrong ? instruction() : singular ? 'This point is smooth. Try another cone.'
-        : 'That is ' + ['the origin', 'a ray', 'a cone'][face.dimension] + '. ' + instruction();
+      if (mode && clickMode(s) !== mode) {
+        const scene = pictures.find(p => shown(button(s, p))) || fan;
+        const segment = button(s, scene);
+        return shown(segment) ? { ...cue(segment, 'Set Click shows to ' + segment.textContent + '.'), place: 'Click shows' }
+          : cue(fan.summary(s), 'Open Display options.');
+      }
+      const canvas = fan.canvas(s), kind = missing(s), verb = activate();
+      const text = Date.now() < s.hintUntil ? s.wrongFace
+        : singular ? 'One chart is not ℂ² now. Find its cone.'
+        : !explore ? instruction()
+        : kind === 2 ? verb + ' a cone of ' + fan.displayName(s) + (bothFit(s) ? ' and watch ' + poly.displayName(s) : ', then look at the ' + poly.displayName(s) + ' tab') + '.'
+        : 'Now ' + verb.toLowerCase() + (kind === 1 ? ' a ray.' : ' the origin.');
       const next = cue(canvas, text);
-      if (!dimension) next.outline = matches(face) ? [] : [pictureRing(canvas, () => {
+      if (explore && !kind) next.outline = kind == null ? [] : [pictureRing(canvas, () => {
         const r = canvas.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         return { left: x - 14, right: x + 14, top: y - 14, bottom: y + 14 };
       })];
       return next;
     }
-    return fan.options({
-      backTo: 'start', place: 'the picture',
-      enter(state) { state.startPick = state.lastPick = fanPick(state); },
-      protect: state => [...fan.editing.protect(state), ...extra(state)],
-      done: state => !needsPreset(state) && fan.visible(state) && !missingFanLayers(state).length && matches(pick(state)),
-      target, waitingHint: state => target(state).text,
-      doneText: singular ? 'det((1, 0), (−1, −2)) = −2, not ±1, so this point is singular. ✨' : state => orbitText(dimension, pick(state)),
-      perform(state) {
-        if (needsPreset(state)) state.api.update(fan.record(state), { data: { ...fan.record(state).data, preset: weighted } });
-        for (const layer of missingFanLayers(state)) layer.click();
-        const canvas = fan.canvas(state), r = canvas.getBoundingClientRect();
-        const unit = Math.min(r.width, r.height) / 9.2 * fanEditor(state).objectIO('view').viewport.zoom;
-        const clientX = r.left + r.width / 2 + (dimension ? unit : 0);
-        const clientY = r.top + r.height / 2 + (singular ? unit : dimension === 2 ? -unit : 0);
-        canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY }));
+    return {
+      ...fan.editing, backTo: 'start', place: 'the picture',
+      enter(s) {
+        // Workspace snapshots deliberately omit the shared display setting.
+        const modes = s.fanModes ||= {};
+        modes[mode] ??= clickMode(s);
+        if (modes[mode] !== clickMode(s)) clickMode(s, modes[mode]);
+        s.lastPick = fanPick(s); s.kinds = new Set(); s.hintUntil = 0; s.found = false;
+      },
+      protect: s => [...screens(s), ...pictures.flatMap(p => [p.summary(s), p.menu(s)]), singular && fanPreset(s)].filter(Boolean),
+      workArea: area, unmasked: s => [canvasPanes(), ...extras(s)], doneSpotlight: s => pictures.find(scene => scene.visible(s))?.canvas(s),
+      done(s) {
+        const pick = fanPick(s), face = pick?.face;
+        const ready = !needsPreset(s) && (!mode || clickMode(s) === mode);
+        if (!ready) { s.found = false; s.hintUntil = 0; }
+        else if (face && pick !== s.lastPick && (!mode || pick.mode === mode)) {
+          s.kinds.add(face.dimension);
+          s.found = face.dimension === (ray ? 1 : 2) && (!singular || !face.smooth);
+          s.wrongFace = singular ? 'This chart is ℂ². Try another cone.'
+            : 'That is ' + ['the origin', 'a ray', 'a cone'][face.dimension] + '. ' + instruction();
+          s.hintUntil = !explore && !s.found && (!singular || face.dimension === 2) ? Date.now() + 2000 : 0;
+        }
+        s.lastPick = pick;
+        return ready && pictures.every(scene => pictureLayers(s, scene).every(box => box.checked))
+          && (explore ? missing(s) == null : s.found);
+      },
+      target, waitingHint: s => target(s).text, doneText,
+      perform(s) {
+        if (needsPreset(s)) s.api.update(fan.record(s), { data: { ...fan.record(s).data, preset: weighted } });
+        for (const scene of pictures) for (const box of pictureLayers(s, scene)) if (!box.checked) box.click();
+        if (mode && clickMode(s) !== mode) clickMode(s, mode);
+        if (explore) s.kinds = new Set([0, 1, 2]);
+        const canvas = fan.canvas(s), r = canvas.getBoundingClientRect();
+        const unit = Math.min(r.width, r.height) / 9.2 * fanEditor(s).objectIO('view').viewport.zoom;
+        canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width/2 + (explore ? 0 : unit),
+          clientY: r.top + r.height/2 + (singular ? unit : ray || explore ? 0 : -unit) }));
       }
-    }, extra);
+    };
   }
   const toric = {
-    id: 'toric', title: 'Toric varieties', createKind: 'fan', resources: ['slice'], refresh: fan.refresh,
-    blurb: 'See the projective plane as a fan. Each cone is an orbit of the torus.',
-    resultTitle: 'Three points, three lines and one open orbit make up P². ✨',
+    id: 'toric', title: 'Toric varieties', createKind: 'fan', resources: ['slice'],
+    refresh(s) {
+      fan.refresh(s);
+      if (!poly.record(s)) s.keys.poly = [...s.assets].find(([,a]) => a.type === 'fan-polytope' && a.data.fan === fan.key(s))?.[0];
+    },
+    blurb: 'Click the cones of a fan and see the orbits and charts of the projective plane.',
+    resultTitle: 'P² has 7 orbits, one for each cone. ✨',
     get resultInstruction() { return activate() + ' a cone, a ray or the origin.'; },
     finishedTitle: 'Now you can read a fan. ✨',
     steps: [
-      { ...fan.createStep, doneText: 'Σ is a fan: cones that fit together. Press Next.' },
+      { ...fan.createStep, doneText: s => fan.displayName(s) + ' is a fan: cones that fit together. Press Next.' },
       { ...fan.dimensionStep(2), doneText: 'This is the fan of the projective plane P². Press Next.' },
+      {
+        done: s => !!poly.record(s),
+        target: s => ({ ...cue(createPoly(fan.input(s)), 'Press Create polytope.'), ...(poly.record(s) && {allow: []}) }),
+        doneSpotlight: s => createPoly(fan.input(s)), unmasked: () => [assetsView()], avoid: () => [assetsView()],
+        doneText: s => poly.displayName(s) + ' is the polytope of ' + fan.displayName(s) + '. Press Next.',
+        waitingHint: 'Press Create polytope first.', perform: s => createPoly(fan.input(s)).click()
+      },
       { ...fan.openStep, protect: fan.result, clearOnPhone: true, place: 'Σ in Assets',
-        doneText: 'Each cone, each ray and the origin stands for an orbit of the torus. Press Next.' },
-      orbitStep(2), orbitStep(1), orbitStep(0), orbitStep(2, true)
+        doneText: s => fan.displayName(s) + ' is open. Press Next.' },
+      openPair(fan, poly),
+      fanStep('orbit', 'Each cone, each ray and the origin gives one orbit: 3 + 3 + 1 = 7. Press Next.'),
+      fanStep('closure', 'The closure adds both ends: this is a P¹. Press Next.'),
+      fanStep('chart', 'Near every corner, P² looks like ℂ². Press Next.'),
+      fanStep(null, 'Its parallelogram has area 2, not 1, so this corner is singular. ✨')
     ],
-    get walkthroughSteps() { return [this.steps[3], this.steps[4], { ...this.steps[5], doneText: 'Here no coordinate is 0: the open orbit. Press Done.' }]; },
-    result(state) {
-      fan.create(state, { ambientDimension: 2 });
-      state.orbits = state.api.openPanel('fan-orbits', fan.key(state), 'side');
-      fan.open(state);
+    get walkthroughSteps() { return this.steps.slice(5); },
+    result(s) {
+      fan.create(s, { ambientDimension: 2 });
+      createPoly(s.api.openPanel('fan-input', fan.key(s), 'side')).click();
+      fan.open(s);
     },
-    showResult(state) {
-      state.api.focusPanels([fan.view(state), state.orbits]);
-      state.api.promoteSidePanel(state.orbits);
-      state.api.revealPanel(fan.view(state));
+    showResult(s) {
+      this.refresh(s);
+      const left = fan.view(s), right = poly.open(s), input = fan.input(s);
+      s.api.focusPanels([left, right, input]);
+      if (bothFit(s)) s.api.showSplit(left, right);
+      else s.api.revealPanel(left);
+      s.api.promoteSidePanel(input);
     },
-    readResult: state => ({ output: fan.canvas(state), above: true }),
-    prepareWalkthrough(state) {
-      if (!fan.visible(state) || fan.record(state)?.data.preset !== 'projective-space' || fan.record(state).data.ambientDimension !== 2)
+    readResult: s => ({ output: fan.canvas(s), above: true }),
+    prepareWalkthrough(s) {
+      if (!fan.view(s) || !poly.view(s) || !fan.input(s) || fan.record(s)?.data.preset !== 'projective-space' || fan.record(s).data.ambientDimension !== 2)
         return 'This lesson needs the original example.';
     }
+  };
+
+  const cone = sceneLesson('cone','cone','σ','Rational cone'), dual = sceneLesson('dual','cone','σ∨','Rational cone');
+  const createDual = panel => panel.controls.querySelector('[aria-label="Create dual cone"]');
+  const coneControl = (s,id) => cone.input(s)?.activeRenderer?.editor?.inspectorShadow?.querySelector('#toric-cone-'+id);
+  const presetBox = s => coneControl(s,'preset'), applyPreset = s => coneControl(s,'apply-preset');
+  const dualGeometry = s => dual.view(s)?.propertyRenderer.editor.objectIO('geometry');
+  const singular = 'singular-simplicial', coneDimension = cone.dimensionStep(2);
+  const generators = s => cone.record(s).data.generators.map(g => g.coordinates);
+  const raysOf = s => generators(s).join('|');
+  const matrix = s => coneControl(s,'generators');
+  const entries = s => Array.from(matrix(s)?.querySelectorAll('[data-toric-coordinate]') || []);
+  const manual = s => coneControl(s,'apply-manual');
+  const coneScreens = s => [cone.canvas(s), dual.canvas(s), dual.control('#tropical-projection-note')(s)].filter(Boolean);
+  const dualLabels = s => pictureLayers(s,dual).find(box => box.dataset.layerControl === 'labels');
+  const rayInstruction = s => (s ? bothFit(s) : !matchMedia('(max-width: 620px)').matches)
+    ? activate() + ' a ray of σ.' : activate() + ' a side of σ∨, between two dots.';
+  function coneAngle(s) {
+    // Apply manual stores primitive integer columns. Two independent columns span a pointed plane cone.
+    const rays = generators(s);
+    if (rays.length !== 2 || rays.some(r => r.length !== 2 || r.some(x => !/^-?\d+$/.test(x)))) return;
+    const [[a,b],[c,d]] = rays.map(r => r.map(BigInt)), cross = a*d-b*c;
+    if (cross) return { key:rays.sort().join('|'), cross:cross<0n ? -cross : cross, dot:a*c+b*d };
+  }
+  function angleText(s) {
+    const before = s.initialAngle, after = coneAngle(s);
+    // The sign of sin(after − before) compares angles in (0, π) without rounding.
+    const change = after ? after.cross*before.dot - before.cross*after.dot : 0n;
+    return change < 0n ? 'A narrower σ gives a wider σ∨. ✨' : change > 0n ? 'A wider σ gives a narrower σ∨. ✨' : 'σ∨ changes with σ. ✨';
+  }
+  function rayStep(action, doneText) {
+    const setup = action === 'dimension', change = action === 'angle', edit = change || action === 'cubic';
+    const presets = s => [presetBox(s), applyPreset(s)];
+    const area = s => setup ? [cone.dimension(s), ...presets(s)]
+      : [...presets(s), ...entries(s), manual(s), dual.canvas(s), change && cone.canvas(s)].filter(Boolean);
+    const lit = s => setup ? area(s) : [...presets(s), matrix(s), manual(s), ...coneScreens(s)];
+    function target(s) {
+      if (setup && !coneDimension.done(s)) return coneDimension.target(s);
+      const fields = edit ? entries(s) : [], [a,c,b,d] = fields.map(e => e.value.trim());
+      let control = presetBox(s), text = 'Set preset to singular simplicial.';
+      const edited = [a,b]+'|'+[c,d] !== raysOf(s);
+      if (fields.length === 4 && (change ? edited || coneAngle(s) : [a,b,c].join() === '1,0,1')) {
+        const ready = change ? edited : d === '3';
+        control = ready ? manual(s) : fields[3];
+        const entry = d === '2' ? 'the 2' : 'the last entry';
+        text = ready ? 'Press apply manual.' : 'Set ' + entry + ' in u₂ to ' + (change ? '1.' : '3.');
+      } else if (control.value === singular) {
+        control = applyPreset(s);
+        text = 'Press apply.';
+      }
+      return panelCue(cone.input(s),control,text,cone.displayName(s)+' · Modify');
+    }
+    return {
+      ...cone.editing, backTo:'start', placementAnchor:s=>cone.input(s).node, target, doneText, waitingHint:s=>target(s).text,
+      workArea:area, unmasked:lit, protect:lit, avoid:lit, doneSpotlight:edit ? manual : applyPreset,
+      enter(s) { if (change) s.initialAngle = coneAngle(s); },
+      done(s) {
+        if (change) { const angle = coneAngle(s); return !!angle && angle.key !== s.initialAngle.key; }
+        return coneDimension.done(s) && raysOf(s) === (edit ? '1,0|1,3' : '1,0|1,2');
+      },
+      perform(s) {
+        if (setup && !coneDimension.done(s)) coneDimension.perform(s);
+        if (!edit || entries(s).length !== 4) { presetBox(s).value = singular; applyPreset(s).click(); }
+        if (edit) {
+          entries(s).forEach((field,i) => field.value = [1,1,0,change ? 1 : 3][i]);
+          manual(s).click();
+        }
+      }
+    };
+  }
+  function pointBox(s) {
+    const canvas=dual.canvas(s), r=canvas.getBoundingClientRect();
+    const p=dualGeometry(s).picks.find(p=>p.objectId===dual.key(s) && p.vertexKey==='function:2,0');
+    if (!p) return {};
+    const x=r.left+p.x*r.width/canvas.width, y=r.top+p.y*r.height/canvas.height;
+    return {left:x-14,top:y-14,right:x+14,bottom:y+14};
+  }
+  function chartStep(action, doneText) {
+    const ray = action === 'ray', relation = action === 'relation', generator = action === 'generator';
+    const scene = s => ray && bothFit(s) ? cone : dual;
+    const area = s => [ray && cone.canvas(s), dual.canvas(s)].filter(Boolean);
+    // Opposite faces have complementary dimensions. Describe the picture the user clicked.
+    const choice = s => dualGeometry(s).selection || (ray && s.pickScene.view(s).propertyRenderer.editor.objectIO('toric-pick'));
+    function target(s) {
+      const picture = scene(s), canvas = picture.canvas(s);
+      const text = Date.now() < s.hintUntil ? s.wrongChoice : ray ? rayInstruction(s)
+        : generator ? 'Generators give every point by adding. ' + activate() + ' a point that is not a sum.'
+        : activate() + (relation ? ' the dashed circle.' : ' a lattice point of σ∨.');
+      const next = panelCue(picture.view(s),canvas,text,picture.displayName(s));
+      if (ray) next.clickHint = (_,path) => {
+        if (path.includes(dual.canvas(s))) s.pickScene = dual;
+        if (path.includes(cone.canvas(s))) s.pickScene = cone;
+      };
+      if (relation && next.element === canvas) next.outline = s.found ? [] : [pictureRing(canvas,()=>pointBox(s))];
+      return next;
+    }
+    return {
+      ...dual.editing, backTo:'start', target, doneText, waitingHint:s=>target(s).text, place:'the picture',
+      workArea:area, unmasked:coneScreens, protect:coneScreens, avoid:coneScreens, doneSpotlight:s=>scene(s).canvas(s),
+      enter(s) {
+        s.pickScene = scene(s); s.lastPick = choice(s);
+        s.hintUntil = 0; s.found = false;
+      },
+      done(s) {
+        const pick = choice(s);
+        if (pick === s.lastPick) return s.found;
+        s.lastPick = pick;
+        const key = pick?.objectId === dual.key(s) && pick.vertexKey;
+        const origin = key === 'function:0,0';
+        if (ray) {
+          s.found = pick?.face?.dimension === 1;
+          s.wrongChoice = pick?.face || origin
+            ? 'That is the ' + (origin || pick.face.dimension === 0 ? 'origin. ' : 'cone. ') + rayInstruction(s)
+            : activate() + ' between the dots on a side.';
+        } else {
+          s.found = relation ? key === 'function:2,0' : generator ? key === 'function:1,0' || key === 'function:0,1'
+            : !!key && key.startsWith('function:') && !origin;
+          s.wrongChoice = origin ? 'That is the function 1. Try another point.'
+            : generator ? 'That is a sum. Try another point.' : 'Try the circled dot at (2, 0).';
+        }
+        s.hintUntil = pick && !s.found ? Date.now()+2000 : 0;
+        return s.found;
+      },
+      perform(s) {
+        if (ray) dual.view(s).propertyRenderer.editor.objectIO('toric-face',{id:dual.key(s),dimension:1});
+        else clickChart(s,dual,generator ? 1 : 2,0);
+      }
+    };
+  }
+  function clickChart(s,scene,a,b) {
+    const c=scene.canvas(s), r=c.getBoundingClientRect(), scale=Math.min(r.width,r.height)/9.2*scene.view(s).propertyRenderer.editor.objectIO('view').viewport.zoom;
+    c.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+r.width/2+a*scale,clientY:r.top+r.height/2-b*scale}));
+  }
+  function coneExample(orthant = false) {
+    return {
+      result(s) {
+        const rays = [[1,0],orthant ? [0,1] : [1,2]];
+        cone.create(s,{ambientDimension:2,generators:rays.map(coordinates=>({coordinates}))});
+        s.keys.dual = s.api.assetKey(s.api.create('cone','',{constructionMode:'dual',cone:cone.key(s)}));
+      },
+      showResult(s) {
+        const input = s.api.openPanel('cone-input',cone.key(s),'side'), left = cone.open(s), right = dual.open(s);
+        s.api.focusPanels([left,right,input]);
+        if (bothFit(s)) s.api.showSplit(left,right);
+        else s.api.revealPanel(right);
+        s.api.promoteSidePanel(input);
+        s.panels = s.api.panels();
+        if (orthant && dualLabels(s).checked) dualLabels(s).click();
+      }
+    };
+  }
+  const coneLesson = {
+    parent:toric.id, resources:toric.resources, ...coneExample(),
+    refresh(s) {
+      cone.refresh(s);
+      s.keys.dual=[...s.assets].find(([,a])=>a.kind==='cone'&&a.data.cone===cone.key(s)&&a.data.constructionMode==='dual')?.[0];
+    },
+    readResult:s=>({output:bothFit(s) ? cone.canvas(s) : dual.canvas(s),above:true}),
+    prepareWalkthrough(s) {
+      if (!cone.view(s) || !dual.view(s) || !cone.input(s) || raysOf(s) !== '1,0|1,2') return 'This lesson needs the original example.';
+    }
+  };
+  const dualCones = {
+    ...coneLesson, id:'dual-cones', title:'Dual cones', startBlank:true, createKind:'cone',
+    resultTitle:'A cone and its dual cone. ✨', mathInstruction:true, get resultInstruction() { return rayInstruction(); },
+    steps:[
+      {...cone.createStep,doneText:'σ is a cone. Press Next.'},
+      rayStep('dimension','σ now has two rays, u₁ and u₂. Press Next.'),
+      {...toric.steps[2],done:s=>!!dual.record(s),doneSpotlight:s=>createDual(cone.input(s)),
+        target:s=>cue(createDual(cone.input(s)),'Press Create dual cone.',undefined,dual.record(s)?[]:undefined),
+        waitingHint:'Press Create dual cone first.',perform:s=>createDual(cone.input(s)).click(),
+        doneText:'σ∨ is the dual cone of σ. Press Next.'},
+      openPair(cone,dual),
+      chartStep('ray','σ∨ is all m with ⟨m, u⟩ ≥ 0 for every u in σ. Press Next.'),
+      rayStep('angle',angleText)
+    ],
+    get walkthroughSteps() { return this.steps.slice(4); }
+  };
+  const labelsArea = s => [dual.summary(s), labelOf(dualLabels(s)), dual.canvas(s)];
+  const labelsStep = {
+    ...dual.editing, backTo:'start', workArea:labelsArea, unmasked:s=>[cone.canvas(s),dual.control('.workspace-native-surface')(s)],
+    protect:s=>[...coneScreens(s),dual.summary(s),dual.menu(s),labelOf(dualLabels(s))], done:s=>dualLabels(s).checked, doneSpotlight:s=>labelOf(dualLabels(s)),
+    target:s=>({...dual.layerCue(s,dualLabels(s),'Tick Labels.'),place:'Labels'}),
+    waitingHint:'Tick Labels first.', perform:s=>dualLabels(s).click(),
+    doneText:'f and g reach every point: they are the minimal generators. The chart is ℂ². Press Next.'
+  };
+  const affineCharts = {
+    ...coneLesson, id:'affine-charts', title:'Affine charts', example:coneExample(true),
+    resultTitle:'Lattice points are functions on the chart. ✨', get resultInstruction() { return activate()+' a lattice point.'; },
+    prepareWalkthrough(s) {
+      if (s.keys.fan) { this.example.result(s); this.example.showResult(s); return; }
+      if (coneLesson.prepareWalkthrough(s) || !dualLabels(s)?.checked || !dualGeometry(s).picks.some(p=>p.vertexKey==='function:2,0'))
+        return 'This lesson needs the original example.';
+    },
+    steps:[
+      chartStep('point','Lattice points are a basis of the ring ℂ[σ∨ ∩ M]; adding them multiplies. Press Next.'),
+      chartStep('generator','Every set of generators must contain this point. Press Next.'),
+      labelsStep,
+      rayStep('preset','Now three points are not sums: f, g and h. Press Next.'),
+      chartStep('relation','Two sums for one point give a relation: g² = fh. Press Next.'),
+      rayStep('cubic','Now fh = g³: each cone has its own ring. ✨')
+    ],
+    get walkthroughSteps() { return this.steps.slice(4); }
+  };
+
+  const coords=s=>pictureLayers(s,poly)[0]?.closest('.workspace-scene-choice-row')?.querySelector('[data-layer-control="coordinates"]');
+  const polyPick=s=>poly.view(s).propertyRenderer.editor.objectIO('toric-pick');
+  function glueStep(action,doneText) {
+    const setup=action==='setup', last=action==='smooth', corner=action==='corner', another=action==='another';
+    const preset=last?weighted:'projective-space';
+    const ready=s=>fan.record(s).data.preset===preset && coords(s)?.checked;
+    const base=fanStep(setup||last?null:'orbit',doneText);
+    function target(s) {
+      if (fan.record(s).data.preset!==preset) return {...panelCue(fan.input(s),fanPreset(s),
+        'Set fan preset to '+(last?'weighted P(1,1,2).':'projective space P^n.'),fan.displayName(s)+' · Modify'),place:'fan preset'};
+      if (!poly.visible(s)) return panelCue(poly.view(s),poly.canvas(s),'',poly.displayName(s));
+      const layer=pictureLayers(s,poly).find(box=>!box.checked);
+      if (layer) return poly.layerCue(s,layer,'Tick '+(layer.dataset.layerControl==='labels'?'Labels':poly.displayName(s))+'.');
+      if (!coords(s)?.checked) return {...poly.layerCue(s,coords(s),'Tick Coordinates.'),place:'Coordinates'};
+      const what=last?'the side with two smooth corners.':another?'another side.':(corner?'a corner':'a side')+' of '+poly.displayName(s)+'.';
+      return cue(poly.canvas(s),Date.now()<s.hintUntil?s.wrongFace:activate()+' '+what);
+    }
+    return {...base,target,waitingHint:s=>target(s).text,placementAnchor:s=>poly.view(s).node,doneSpotlight:poly.canvas,
+      enter(s) { s.lastPick=polyPick(s); s.found=false; s.hintUntil=0; if (another) s.previousSide=s.side; },
+      workArea:s=>[...pictures.flatMap(p=>[p.canvas(s),p.summary(s),!bothFit(s)&&tabOf(s,p)]),
+        labelOf(coords(s)),...pictureLayers(s,poly).map(labelOf),(setup||last)&&fanPreset(s)].filter(Boolean),
+      done(s) {
+        const pick=polyPick(s), face=pick?.face, ok=ready(s)&&pictureLayers(s,poly).every(b=>b.checked);
+        if (!ok) {s.found=false; s.hintUntil=0;}
+        else if (pick!==s.lastPick && face) {
+          s.found=face.dimension===(corner?2:1) && (!another||face.key!==s.previousSide) && (!last||pick.smoothEnds);
+          if (action==='side'&&s.found) s.side=face.key;
+          s.wrongFace=last&&face.dimension===1?'One end is singular. Try another side.':activate()+(corner?' a corner.':another?' another side.':' a side.');
+          s.hintUntil=s.found?0:Date.now()+2000;
+        }
+        s.lastPick=pick;
+        return !!ok && (setup||s.found);
+      },
+      perform(s) {
+        if (fan.record(s).data.preset!==preset) s.api.update(fan.record(s),{data:{...fan.record(s).data,preset}});
+        for (const box of [...pictureLayers(s,poly),coords(s)]) if (!box.checked) box.click();
+        if (!setup) clickChart(s,poly,...(corner?[-1,-1]:another?[-1,0]:[0,-1]));
+      }
+    };
+  }
+  const gluingCharts = {
+    id:'gluing-charts',title:'Gluing charts',parent:toric.id,resources:toric.resources,refresh:toric.refresh,result:toric.result,
+    resultTitle:'A side of P glues two charts. ✨',get resultInstruction(){return activate()+' another side.';},
+    steps:[
+      glueStep('setup','Press Next to choose a corner.'),
+      glueStep('corner','f and g are our names for the two functions here. Press Next.'),
+      glueStep('side','From one end to the other, f turns into f⁻¹. Press Next.'),
+      glueStep('another','The same formula: all three sides of P² glue alike. Press Next.'),
+      glueStep('smooth','Here g turns into f⁻²g: a different variety. ✨')
+    ],
+    get walkthroughSteps(){return this.steps.slice(1);},
+    showResult(s) {
+      toric.showResult(s);
+      s.panels=s.api.panels();
+      if (!bothFit(s)) s.api.revealPanel(poly.view(s));
+      if (!coords(s).checked) coords(s).click();
+      poly.view(s).propertyRenderer.editor.objectIO('toric-face',{id:poly.key(s),dimension:1});
+    },
+    prepareWalkthrough(s) { if (!fan.view(s)||!poly.view(s)||!fan.input(s)||fan.record(s).data.ambientDimension!==2) return 'This lesson needs the original example.'; },
+    readResult:s=>({output:poly.canvas(s),above:true})
   };
 
   const verma = sceneLesson('verma', 'character', 'χ', 'Formal character', "Hold on — you'll click a weight in a moment.");
@@ -2226,7 +2567,7 @@
       const output = lrOutput(state);
       return { output, equation: outputEquation(output) };
     }
-  }, ciTutorial, cubeTutorial, tropicalTutorial, toric, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl, ...knotLessons()];
+  }, ciTutorial, cubeTutorial, tropicalTutorial, toric, dualCones, affineCharts, gluingCharts, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl, ...knotLessons()];
 
   const findTutorial = id => tutorials.find(entry => entry.id === id);
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
@@ -2237,17 +2578,20 @@
 
   function splitTutorialMath(text) {
     const partition = String.raw`\(-?\d+(?:, *-?\d+)*\)`;
-    const toricMath = String.raw`Σ|P²|P\(1,1,2\)|(?:x[₁-₃] = ){1,2}0(?=:|$)|\[[01] : [01] : [01]\]|det\(\(1, 0\), \(−1, −2\)\) = −2|±1`;
+    const toricMath = String.raw`ℂ\[σ∨ ∩ M\]|σ[₀-₉]*∨?|⟨m, u⟩ ≥ 0|u[₁₂]|\bu(?= in σ)|(?<=\ball )m\b|fh = g²|g² = fh|fh = g³|f⁻²g|f⁻¹|\b[fg]\b|\bh\b(?!\^)|P¹|P²|ℂ²|P\(1,1,2\)|[ΣP][₀-₉]+|Σ`;
     const formulas = new RegExp(String.raw`${toricMath}|□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
     const segments = [];
     let start = 0;
     for (const match of text.matchAll(formulas)) {
       if (match.index > start) segments.push({ text: text.slice(start, match.index) });
       const plain = match[0].replace('□', '');
-      const tex = plain.replace(/([sx])([₁-₈])/g, (_, letter, i) => letter + '_' + '₀₁₂₃₄₅₆₇₈'.indexOf(i))
+      const tex = plain.replace(/([sσΣPu])([₀-₉]+)/g, (_, letter, digits) =>
+        letter + '_' + (digits.length > 1 ? '{' + digits.normalize('NFKC') + '}' : digits.normalize('NFKC')))
         .replace(/v([²³⁴⁵])/g, (_, i) => 'v^' + '⁰¹²³⁴⁵'.indexOf(i))
-        .replaceAll('Σ', '\\Sigma').replaceAll('P²', '\\mathbb{P}^{2}').replaceAll('P(', '\\mathbb{P}(')
-        .replaceAll('det(', '\\det(').replaceAll('±', '\\pm ').replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
+        .replaceAll('σ', '\\sigma').replaceAll('∨', '^\\vee').replaceAll('⁻¹','^{-1}').replaceAll('⁻²','^{-2}').replaceAll('g²','g^2').replaceAll('g³','g^3')
+        .replaceAll('⟨','\\langle ').replaceAll('⟩','\\rangle').replaceAll('ℂ[','\\mathbb{C}[').replaceAll('∩','\\cap')
+        .replaceAll('Σ', '\\Sigma').replaceAll('P¹', '\\mathbb{P}^{1}').replaceAll('P²', '\\mathbb{P}^{2}').replaceAll('ℂ²', '\\mathbb{C}^{2}').replaceAll('P(', '\\mathbb{P}(')
+        .replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
         .replaceAll('⊗', '\\otimes').replaceAll('ω₁', '\\omega_1').replaceAll('ω₂', '\\omega_2').replaceAll('≥', '\\ge').replaceAll('ℙ⁵', '\\mathbb{P}^{5}');
       segments.push({ text: plain, tex, ...(plain !== match[0] && { rows: plain.match(/\d+/g) }) });
       start = match.index + match[0].length;

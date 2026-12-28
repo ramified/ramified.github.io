@@ -829,10 +829,11 @@
     return left.every((entry) => rightSet.has(entry));
   }
 
-  function analyzeValidCone(normalized, unique, relativeUnique, basis, dimension, ambientDimension, limits, budget) {
+  function analyzeValidCone(normalized, unique, relativeUnique, basis, dimension, ambientDimension, limits, budget, lines = []) {
+    const rank = dimension - lines.length;
     const redundant = new Map();
     for (let index = 0; index < relativeUnique.length; index += 1) {
-      const witness = conicCombinationWitness(index, relativeUnique, dimension, budget);
+      const witness = conicCombinationWitness(index, relativeUnique, rank, budget);
       if (witness) redundant.set(index, witness);
     }
     const extremeUniqueIndices = relativeUnique.map((_, index) => index).filter((index) => !redundant.has(index));
@@ -840,57 +841,69 @@
       id: unique[uniqueIndex].id,
       label: unique[uniqueIndex].label,
       sourceIndex: unique[uniqueIndex].sourceIndex,
-      uniqueIndex,
+      uniqueIndex: unique[uniqueIndex].uniqueIndex,
       rayIndex: index,
       primitive: unique[uniqueIndex].primitive.exact,
       numeric: unique[uniqueIndex].primitive.numeric,
     }));
     const relativeRays = extremeUniqueIndices.map((index) => relativeUnique[index]);
-    const facetsRaw = enumerateFacets(relativeRays, dimension, budget);
-    const facesRaw = enumerateFaces(extremeRays.length, facetsRaw, relativeRays, dimension, limits);
+    const facetsRaw = enumerateFacets(relativeRays, rank, budget);
+    const facesRaw = enumerateFaces(extremeRays.length, facetsRaw, relativeRays, rank, limits);
     const faceDetails = facesRaw.map((face) => {
-      const rays = face.rayIndices.map((index) => extremeRays[index].primitive.map(BigInt));
-      const simplicial = face.rayIndices.length === face.dimension;
-      const multiplicity = simplicial ? gcdMaximalMinors(rays, ambientDimension, face.dimension, budget) : null;
-      const smooth = simplicial && multiplicity === 1n;
+      const d = face.dimension + lines.length;
       return {
         key: faceKey(face.rayIndices, extremeRays),
-        dimension: face.dimension,
-        codimension: ambientDimension - face.dimension,
+        dimension: d,
+        codimension: ambientDimension - d,
         rayIndices: face.rayIndices,
         rayIds: face.rayIndices.map((index) => extremeRays[index].id),
         rayLabels: face.rayIndices.map((index) => extremeRays[index].label),
-        simplicial,
-        smooth,
-        multiplicity: multiplicity == null ? null : multiplicity.toString(),
-        orbitDimension: ambientDimension - face.dimension,
       };
     });
     faceDetails.forEach((face) => {
       face.facets = faceDetails.filter((candidate) => candidate.dimension === face.dimension - 1 && subset(candidate.rayIndices, face.rayIndices)).map((candidate) => candidate.key);
       face.cofaces = faceDetails.filter((candidate) => candidate.dimension === face.dimension + 1 && subset(face.rayIndices, candidate.rayIndices)).map((candidate) => candidate.key);
-      face.orbitClosureFaceKeys = faceDetails.filter((candidate) => subset(face.rayIndices, candidate.rayIndices)).map((candidate) => candidate.key);
     });
-    const faceByKey = new Map(faceDetails.map((face) => [face.key, face]));
-    const singularFaces = faceDetails.filter((face) => !face.smooth && face.dimension > 0 && face.facets.every((key) => faceByKey.get(key)?.smooth));
-    const fullFace = faceDetails.find((face) => face.dimension === dimension && face.rayIndices.length === extremeRays.length) || faceDetails[faceDetails.length - 1];
-    const functionals = coordinateFunctionals(basis.map((vector) => vector.map((entry) => new Rational(entry))), ambientDimension);
+    // The first coordinates span L. Quotient inequalities vanish on those coordinates.
+    const functionals = coordinateFunctionals(basis, ambientDimension).slice(lines.length);
     const inequalities = facetsRaw.map((facet, index) => {
       const ambient = ambientFunctional(facet.normal, functionals, ambientDimension);
       return {
         id: `facet-${index + 1}`,
         faceKey: faceKey(facet.rayIndices, extremeRays),
         rayIds: facet.rayIndices.map((rayIndex) => extremeRays[rayIndex].id),
-        normalRelative: exactVectorToSerializable(facet.normal),
+        normalRelative: [...lines.map(() => "0"), ...exactVectorToSerializable(facet.normal)],
         normalAmbient: exactVectorToSerializable(ambient),
         normalNumeric: numericVector(ambient),
       };
     });
-    const spanEquations = nullspace(basis.map((vector) => vector.map((entry) => new Rational(entry))), ambientDimension).map((normal) => ({
+    const spanEquations = nullspace(basis, ambientDimension).map((normal) => ({
       normal: exactVectorToSerializable(normal),
       numeric: numericVector(normal),
     }));
+    const geometry = {
+      status: "computed", valid: true, pointed: !lines.length, ambientDimension, dimension,
+      codimension: ambientDimension - dimension, enteredGeneratorCount: normalized.length,
+      uniqueGeneratorCount: normalized.filter(g => !g.duplicateOf).length, extremeRayCount: extremeRays.length,
+      facetCount: facetsRaw.length, faceCount: faceDetails.length, extremeRays,
+      facets: inequalities, faces: faceDetails, hRepresentation: { inequalities, spanEquations }, issues: [],
+    };
+    if (lines.length) return {
+      ...geometry, linealityBasis: lines.map(exactVectorToSerializable), generators: normalized,
+      metrics: { candidateChecks: budget.candidates }, warnings: [],
+    };
     const rayVectors = extremeRays.map((ray) => ray.primitive.map(BigInt));
+    for (const face of faceDetails) {
+      face.simplicial = face.rayIndices.length === face.dimension;
+      const rays = face.rayIndices.map(i => rayVectors[i]);
+      face.multiplicity = face.simplicial ? String(gcdMaximalMinors(rays, ambientDimension, face.dimension, budget)) : null;
+      face.smooth = face.multiplicity === "1";
+      face.orbitDimension = face.codimension;
+      face.orbitClosureFaceKeys = chosenFaces(faceDetails, face, "closure").map(f => f.key);
+    }
+    const faceByKey = new Map(faceDetails.map((face) => [face.key, face]));
+    const singularFaces = faceDetails.filter((face) => !face.smooth && face.dimension > 0 && face.facets.every((key) => faceByKey.get(key)?.smooth));
+    const fullFace = faceDetails.at(-1);
     const divisorClassGroup = classGroup(rayVectors, ambientDimension);
     const canonical = canonicalDivisorAnalysis(rayVectors, ambientDimension);
     let quotientLattice = null;
@@ -904,24 +917,13 @@
     let smoothCoordinateRing = null;
     if (fullFace?.smooth) {
       const variables = [];
-      if (polynomialVariables === 1) variables.push("x_1");
-      else if (polynomialVariables > 1) variables.push(`x_1,...,x_${polynomialVariables}`);
+      variables.push(...functionNames(polynomialVariables));
       if (torusVariables === 1) variables.push(`t_${polynomialVariables + 1}^{+/-1}`);
       else if (torusVariables > 1) variables.push(`t_${polynomialVariables + 1}^{+/-1},...,t_${ambientDimension}^{+/-1}`);
       smoothCoordinateRing = variables.length ? `k[${variables.join(", ")}]` : "k";
     }
     return {
-      status: "computed",
-      valid: true,
-      pointed: true,
-      ambientDimension,
-      dimension,
-      codimension: ambientDimension - dimension,
-      enteredGeneratorCount: normalized.length,
-      uniqueGeneratorCount: unique.length,
-      extremeRayCount: extremeRays.length,
-      facetCount: facetsRaw.length,
-      faceCount: faceDetails.length,
+      ...geometry,
       generators: normalized.map((entry) => ({
         id: entry.id,
         label: entry.label,
@@ -933,10 +935,6 @@
         redundancyWitness: redundant.has(entry.uniqueIndex) ? redundant.get(entry.uniqueIndex).map((index) => unique[index].id) : [],
         error: entry.error || "",
       })),
-      extremeRays,
-      facets: inequalities,
-      faces: faceDetails,
-      hRepresentation: { inequalities, spanEquations },
       simplicial: !!fullFace?.simplicial,
       smooth: !!fullFace?.smooth,
       multiplicity: fullFace?.multiplicity ?? null,
@@ -953,7 +951,6 @@
       warnings: normalized.filter((entry) => entry.duplicateOf).map((entry) => `${entry.label} duplicates ${entry.duplicateOf}.`).concat(
         Array.from(redundant.entries()).map(([index]) => `${unique[index].label} is a redundant generator, not an extremal ray.`)
       ),
-      issues: [],
     };
   }
 
@@ -1016,33 +1013,14 @@
     const budget = makeBudget(limits);
     try {
       const vectors = unique.map((entry) => entry.primitive.integers);
-      const basis = selectIndependentBasis(vectors, ambientDimension);
+      let basis = selectIndependentBasis(vectors, ambientDimension);
       const dimension = basis.length;
-      if (!unique.length) {
-        if (invalidEntries.length) {
-          return {
-            status: "invalid",
-            valid: false,
-            pointed: true,
-            ambientDimension,
-            dimension: 0,
-            codimension: ambientDimension,
-            generators: basicGenerators,
-            issues: invalidEntries.map((entry) => entry.error || `${entry.label} is the zero vector, not a ray.`),
-            warnings: [],
-          };
-        }
-        return analyzeValidCone(normalized, unique, [], [], 0, ambientDimension, limits, budget);
-      }
-      const relativeVectors = vectors.map((vector) => coordinatesInBasis(vector, basis, ambientDimension));
-      const dependence = findPositiveDependence(relativeVectors, dimension, budget);
-      if (invalidEntries.length || dependence) {
+      if (invalidEntries.length) {
         const issues = invalidEntries.map((entry) => entry.error || `${entry.label} is the zero vector, not a ray.`);
-        if (dependence) issues.push(`The cone contains a line: ${dependence.map((index) => unique[index].label).join(", ")} have a nonnegative dependence summing to zero.`);
         return {
           status: "invalid",
           valid: false,
-          pointed: !dependence,
+          pointed: true,
           ambientDimension,
           dimension,
           codimension: ambientDimension - dimension,
@@ -1052,7 +1030,24 @@
           metrics: { candidateChecks: budget.candidates },
         };
       }
-      return analyzeValidCone(normalized, unique, relativeVectors, basis, dimension, ambientDimension, limits, budget);
+      // Every vector in a minimal positive dependence belongs to the lineality space.
+      // Repeat in the quotient, keeping one original lift per nonzero direction.
+      let lines = [], lifts = unique;
+      for (;;) {
+        const relative = lifts.map(g => coordinatesInBasis(g.primitive.integers, basis, ambientDimension).slice(lines.length));
+        const witness = findPositiveDependence(relative, dimension - lines.length, budget);
+        if (!witness) return analyzeValidCone(lines.length ? basicGenerators : normalized, lifts, relative,
+          basis, dimension, ambientDimension, limits, budget, lines);
+        lines = selectIndependentBasis([...lines, ...witness.map(i => lifts[i].primitive.integers)], ambientDimension);
+        basis = selectIndependentBasis([...lines, ...basis], ambientDimension);
+        const annihilator = nullspace(lines, ambientDimension), seen = new Set();
+        lifts = lifts.filter(g => {
+          const q = primitiveVector(quotientVector(g.primitive.integers, annihilator), annihilator.length);
+          if (q.zero || seen.has(q.key)) return false;
+          seen.add(q.key);
+          return true;
+        });
+      }
     } catch (error) {
       if (!(error instanceof ComplexityError)) throw error;
       return {
@@ -1194,7 +1189,7 @@
     }
     const coneAnalyses = rawCones.map((cone, index) => ({
       id: String(cone?.id || `cone-${index + 1}`),
-      label: cone?.sourceId && cone.label || indexedLabel("σ", index + 1),
+      label: cone?.label || indexedLabel("σ", index + 1),
       sourceId: String(cone?.sourceId || ""),
       analysis: analyzeCone({ ambientDimension, generators: cone?.generators || [] }, limits),
     }));
@@ -1202,6 +1197,7 @@
     const warnings = [];
     coneAnalyses.forEach((cone) => {
       if (!cone.analysis.valid) issues.push(`${cone.label}: ${(cone.analysis.issues || [cone.analysis.status]).join(" ")}`);
+      else if (!cone.analysis.pointed) issues.push(`${cone.label} contains a line. A fan needs cones without lines.`);
     });
     if (issues.length) {
       return { status: "invalid", valid: false, ambientDimension, coneCount: rawCones.length, cones: coneAnalyses, issues, warnings };
@@ -1240,17 +1236,17 @@
       }));
       const rayIndexByKey = new Map(rays.map((ray) => [ray.key, ray.rayIndex]));
       const faceMap = new Map();
-      const ensureFace = (rayKeys, dimension, coneId, smooth) => {
+      const ensureFace = (rayKeys, {dimension, smooth, simplicial, multiplicity}, coneId) => {
         const key = rayKeys.slice().sort().join("|") || "0";
         if (!faceMap.has(key)) faceMap.set(key, {
-          key, dimension, smooth, rayKeys: rayKeys.sort((a, b) => rayIndexByKey.get(a) - rayIndexByKey.get(b)), coneIds: [],
+          key, dimension, smooth, simplicial, multiplicity, rayKeys: rayKeys.sort((a, b) => rayIndexByKey.get(a) - rayIndexByKey.get(b)), coneIds: [],
         });
         const face = faceMap.get(key);
         if (coneId && !face.coneIds.includes(coneId)) face.coneIds.push(coneId);
       };
-      ensureFace([], 0, "", true);
+      ensureFace([], {dimension: 0, smooth: true, simplicial: true, multiplicity: "1"});
       coneAnalyses.forEach((cone) => cone.analysis.faces.forEach((face) => {
-        ensureFace(Array.from(faceRayKeySet(cone.analysis, face)), face.dimension, cone.id, face.smooth);
+        ensureFace(Array.from(faceRayKeySet(cone.analysis, face)), face, cone.id);
       }));
       if (faceMap.size > limits.maxFaces) throw new ComplexityError(`Fan face lattice exceeded ${limits.maxFaces.toLocaleString()} faces.`);
       const distinctCones = [];
@@ -1331,7 +1327,150 @@
     }
   }
 
+  const functionNames = count => Array.from({length:count}, (_,i) => count <= 3 ? "fgh"[i] : indexedLabel("f", i+1));
+  function monomial(names, powers) {
+    return powers.map((p,i) => !p ? "" : names[i] + (p === 1 ? "" :
+      String(p).replace(/[-\d]/g, c => c === "-" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[c]))).join("") || "1";
+  }
+
+  function dualGenerators(cone, symbol = "m") {
+    const {inequalities, spanEquations} = cone.hRepresentation;
+    const vectors = inequalities.map(f => f.normalAmbient).concat(spanEquations.flatMap(e => [e.normal, negateVector(e.normal)]));
+    return vectors.map((v,i) => ({id:"dual-"+i, label:indexedLabel(symbol, i+1), coordinates:primitiveVector(v, cone.ambientDimension).exact}));
+  }
+
+  function chartFunctions(cone, generators = cone.valid && dualGenerators(cone)) {
+    if (!cone.pointed || cone.codimension) return null;
+    const n = cone.ambientDimension, lo = Array(n).fill(0), hi = lo.slice();
+    for (const g of generators) g.coordinates.forEach((v,i) => (v < 0 ? lo : hi)[i] += Number(v));
+    const widths = hi.map((x,i) => x-lo[i]+1), count = widths.reduce((a,b) => a*b);
+    if (count > 20000) return null;
+    // The pairings embed the semigroup in an orthant. Subtraction is possible
+    // exactly when every pairing stays nonnegative. Process smaller sums first.
+    const rays = cone.extremeRays.map(r => r.primitive.map(BigInt)), points = [];
+    for (let k=0; k<count; k++) {
+      let q=k;
+      const v=widths.map((w,i) => {const t=q%w; q=Math.floor(q/w); return lo[i]+t;});
+      if (!v.some(Boolean)) continue;
+      const values=rays.map(r => r.reduce((s,x,i) => s+x*BigInt(v[i]),0n));
+      if (values.every(t => t>=0n)) points.push({v,values,degree:values.reduce((a,b)=>a+b)});
+    }
+    const basis=[];
+    for (const p of points.sort((a,b)=>Number(a.degree-b.degree)))
+      if (!basis.some(b=>b.values.every((x,i)=>x<=p.values[i]))) basis.push(p);
+    const vectors=basis.map(p=>p.v).sort((a,b)=>n===2 ? b[0]*a[1]-a[0]*b[1] : a.reduce((c,x,i)=>c||x-b[i],0));
+    const names=functionNames(vectors.length);
+    let relations=[];
+    if (n===2) {
+      // Adjacent vectors form a positively oriented lattice basis. As j advances,
+      // the sums with a fixed vector sweep the sectors in angular order.
+      const det=(a,b)=>a[0]*b[1]-a[1]*b[0];
+      for (let i=0;i<vectors.length;i++) for (let j=i+2,k=i;j<vectors.length;j++) {
+        const sum=vectors[i].map((x,d)=>x+vectors[j][d]);
+        while (det(vectors[k+1],sum)>0) k++;
+        const powers=[det(sum,vectors[k+1]),det(vectors[k],sum)];
+        relations.push(names[i]+names[j]+" = "+monomial(names.slice(k,k+2),powers));
+      }
+    } else if (names.length===n+1) {
+      const relation=primitiveVector(nullspace(transpose(vectors))[0],names.length).numeric;
+      const sign=Math.sign(relation.find(Boolean));
+      const side=s=>monomial(names,relation.map(x=>Math.max(0,s*x)));
+      relations.push(side(sign)+" = "+side(-sign));
+    } else if (names.length>n+1) relations=null;
+    const ring=!relations?names.length+" minimal generators":"ℂ["+names.join(", ")+"]"+
+      (relations.length?"/("+relations.map(r=>r.replace("=","−")).join(", ")+")":"");
+    return {vectors,names,relations,ring,rays:cone.extremeRays.map(r=>r.numeric)};
+  }
+
+  function products({vectors,names,rays}, point, trace, format=powers=>monomial(names,powers)) {
+    if (vectors.length===point.length && !trace) {
+      const powers=solveLinear(transpose(vectors),point).particular.map(x=>x.toNumber());
+      return powers.every(x=>Number.isInteger(x)&&x>=0)?[format(powers)]:[];
+    }
+    const results=[], stack=[[point,0,[]]];
+    while (stack.length && results.length<3) {
+      const [v,start,terms]=stack.pop();
+      if (!v.some(Boolean)) {
+        const powers=names.map(()=>0);
+        for (const i of terms) powers[i]++;
+        results.push(format(powers));
+        trace?.(terms.map(i=>vectors[i]));
+      } else for (let i=start;i<vectors.length;i++) {
+        const next=v.map((x,j)=>x-vectors[i][j]);
+        if (rays.every(r=>r.reduce((s,x,j)=>s+x*next[j],0)>=0)) stack.push([next,i,[...terms,i]]);
+      }
+    }
+    return results;
+  }
+
+  function dualCone(data) {
+    const cone=analyzeCone(data);
+    if (!cone.valid) throw new Error(cone.issues[0]);
+    const generators=dualGenerators(cone,data.dual?.reversed?"u":"m");
+    // Each facet containing τ supplies one ray of its dual face modulo lineality.
+    const faces=cone.faces.map(f=>{
+      const ids=cone.facets.flatMap((facet,i)=>subset(f.rayIds,facet.rayIds)?[generators[i].id]:[]);
+      const sharedKey=data.dual?.faces.find(g=>g.dualKey===f.key)?.sharedKey||f.key;
+      return {...f,sharedKey,dualKey:ids.sort().join("|")||"0"};
+    });
+    return {generators,dual:{faces,reversed:!data.dual?.reversed,pointed:cone.pointed,chart:chartFunctions(cone,generators)}};
+  }
+
+  function coordinates(poly, face) {
+    if (!face || face.orbitDimension>1) return null;
+    const indices=face.corners.slice().sort((a,b)=>Number(poly.corners[b].smooth)-Number(poly.corners[a].smooth) ||
+      poly.points[a].reduce((c,x,i)=>c||x-poly.points[b][i],0));
+    const [a,b]=indices, first=poly.charts[a], second=poly.charts[b];
+    if (!first || (b!=null && !second)) return null;
+    const edge=v=>face.rayIndices.every(i=>poly.rays[i].numeric.reduce((s,x,j)=>s+x*v[j],0)===0);
+    const ordered=chart=>chart.vectors.slice().sort((u,v)=>Number(edge(v))-Number(edge(u)));
+    const arrows=(corner,vectors,names)=>vectors.map((vector,i)=>({corner,vector,label:names[i]}));
+    const names=second && poly.corners[a].smooth ? Array.from("fghijklm").slice(0,first.names.length) : first.names;
+    const from=ordered(first), result=arrows(a,from,names);
+    if (!second) return {arrows:result};
+    const to=ordered(second);
+    if (!poly.corners[a].smooth) return {arrows:result.concat(arrows(b,to,second.names))};
+    const powers=to.map(v=>solveLinear(transpose(from),v).particular.map(x=>x.toNumber()));
+    // Keep corresponding transverse coordinates in the same order at both ends.
+    const order=p=>p.findIndex((x,i)=>i>0 && x);
+    const labels=powers.map((p,i)=>({vector:to[i],label:monomial(names,p),index:order(p)})).sort((u,v)=>u.index-v.index);
+    return {arrows:result.concat(labels.map(l=>({...l,corner:b}))),
+      summary:"Glued where f ≠ 0: ("+names.join(", ")+") ↦ ("+labels.map(l=>l.label).join(", ")+")."};
+  }
+
+  function chosenFaces(faces, face, mode) {
+    if (!face) return [];
+    if (mode === "closure") return faces.filter(f => subset(face.rayIndices, f.rayIndices));
+    if (mode === "chart") return faces.filter(f => subset(f.rayIndices, face.rayIndices));
+    return [face];
+  }
+
+  function fanPolytope(fan, values = [], name = "P") {
+    const { rays = [], maximalConeIds, ambientDimension: n } = fan;
+    const coefficients = values.length === rays.length ? values : rays.map(() => 1);
+    if (!fan.complete) return { coefficients, issue: "This polytope needs a complete fan." };
+    // Index corners by maximal cone, retaining the original cone index for its colour.
+    const faces = fan.faces.map(face => ({ ...face,
+      corners: face.coneIds.map(id => maximalConeIds.indexOf(id)).filter(i => i >= 0),
+    }));
+    const corners = maximalConeIds.map(id => faces.find(f => f.dimension === n && f.coneIds.includes(id)));
+    const points = [];
+    for (const { rayIndices } of corners) {
+      const solution = solveLinear(rayIndices.map(i => rays[i].primitive), rayIndices.map(i => -coefficients[i]), n);
+      if (!solution.consistent || rays.some((ray, i) => !rayIndices.includes(i) &&
+          dotRational(solution.particular, ray.primitive).add(coefficients[i]).sign() <= 0))
+        return { coefficients, issue: "These coefficients do not fit the fan. Change them in " + name + " · Modify." };
+      points.push(solution.particular.map(x => x.toNumber()));
+    }
+    const edges = faces.filter(f => f.orbitDimension === 1).map(f => f.corners);
+    return { valid: true, rays, faces, corners, points, edges, coefficients,
+      charts: maximalConeIds.map(id => chartFunctions(fan.cones.find(c => c.id === id).analysis)),
+      colorIndices: maximalConeIds.map(id => fan.cones.findIndex(c => c.id === id)) };
+  }
+
   return {
+    chosenFaces, dualCone, chartFunctions, products, coordinates,
+    fanPolytope,
     DEFAULT_LIMITS,
     indexedLabel,
     rayLabel,

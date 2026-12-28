@@ -1060,7 +1060,7 @@
   }
 
   function plainAssetName(value, { fraktur = true, scripts = fraktur } = {}) {
-    let text = String(value || '').replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, command) => TEX_GREEK[command] || match);
+    let text = String(value || '').replace(/\^\\vee\b/g, '∨').replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, command) => TEX_GREEK[command] || match);
     text = text.replace(/\\mathbb\s*\{([^{}]*)\}/g, (_, letters) => letters.replace(/[A-Z]/g, letter =>
       DOUBLE_STRUCK_EXCEPTIONS[letter] || String.fromCodePoint(0x1d538 + letter.charCodeAt(0) - 65)));
     if (fraktur) {
@@ -1754,7 +1754,7 @@
   }
   function updateSlicingDimensions(record, next) {
     const key = assetKey(record), affected = new Set([key]);
-    if (!['lie','matrix','roots','weyl','character','lattice','voronoi','cone','fan','field','place'].includes(next.kind)) return affected;
+    if (!['lie','matrix','roots','weyl','character','lattice','voronoi','cone','fan','polytope','field','place'].includes(next.kind)) return affected;
     const oldData=record.data, data=next.data;
     const dimensions=next.kind==='field' ? ['dataType','numberFieldSymbol','numberFieldPolynomial'] : ['rank','rows','cols','ambientDimension'];
     if (!['place','lattice'].includes(next.kind)&&dimensions.every(field=>oldData[field]===data[field])
@@ -2703,7 +2703,9 @@
         }
       }
     }
-    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone:'\\sigma',fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
+    const source = kind === 'cone' && data.constructionMode === 'dual' && assetByKey(data.cone)?.name;
+    const cone = source ? (source.includes('^') ? '{'+source+'}' : source)+'^\\vee' : '\\sigma';
+    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone,fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
     // Index the whole expression for subscripted and compound variety names.
     const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type);
     const numberedBase = grouped ? `(${base})` : base;
@@ -2724,6 +2726,8 @@
     const firstVariety = assetState.snapshot.assets.find((asset) => asset.kind === 'variety');
     const source = options.data || (firstVariety && kind === 'sheaf' && isDirectSheafType(type) ? { base: assetKey(firstVariety) } : firstVariety && kind === 'map' && type === 'ordinary' ? { domain: assetKey(firstVariety), codomain: assetKey(firstVariety) } : {});
     const supplied = options.defaults === false ? source : window.MathWorkspaceDefaults.assetData(kind, type, source, ensureDefaultDependency);
+    if(type==='fan-polytope'&&supplied.fan) supplied.ambientDimension=assetByKey(supplied.fan)?.data.ambientDimension??supplied.ambientDimension;
+    if(kind==='cone'&&supplied.constructionMode==='dual') supplied.ambientDimension=assetByKey(supplied.cone)?.data.ambientDimension??supplied.ambientDimension;
     if(kind==='character'&&supplied.lattice) supplied.ambientDimension=assetByKey(supplied.lattice)?.data.ambientDimension??supplied.ambientDimension;
     let data = normalizedAssetData(kind, type, supplied);
     if(kind==='lattice'&&data.basisMode==='s-units') {

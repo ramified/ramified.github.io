@@ -79,7 +79,7 @@
   function finishResult(state, definition, finished = false) {
     const actions = [];
     const restart = lesson => () => { launch(lesson.id, 'guide'); };
-    const begin = lesson => lesson.startBlank ? restart(lesson) : () => {
+    const begin = lesson => lesson.startBlank && lesson !== definition ? restart(lesson) : () => {
       readWorkspace(state);
       const hint = lesson.prepareWalkthrough(state);
       if (hint) return hint;
@@ -95,6 +95,7 @@
     if (!output) throw new Error(copy.failed);
     const box = note(finished && definition.finishedTitle || definition.resultTitle, !finished && equation, actions, !finished && definition.resultInstruction,
       () => launch(definition.id, 'result'));
+    if (!finished && definition.mathInstruction) writeTutorialText(box.querySelector(':scope > p'), definition.resultInstruction);
     const scroll = () => output.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     if (!finished) scroll();
     const rect = output.getBoundingClientRect();
