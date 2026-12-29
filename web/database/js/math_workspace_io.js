@@ -81,11 +81,14 @@
   // Keep those snapshots in the backup, but remove their retired UI surfaces.
   function retireCalculatorLayout(value) {
     if (!value.calculators.length) return value;
-    const workspace = value.workspace;
     const retired = new Set(value.calculators.map(item => item.id));
-    for (const panel of workspace.dockedPanels || []) {
+    for (const panel of value.workspace.dockedPanels || []) {
       if (panel.source === 'native-card') retired.add(panel.id);
     }
+    return retirePanels(value, retired);
+  }
+  function retirePanels(value, retired) {
+    const workspace = value.workspace;
     workspace.dockedPanels = (workspace.dockedPanels || []).filter(panel => !retired.has(panel.id));
     const hadRetiredTab = workspace.tabs.some(id => retired.has(id));
     workspace.tabs = workspace.tabs.filter(id => !retired.has(id));
@@ -97,7 +100,7 @@
       workspace.focusedPane = 'primary';
     }
     if (retired.has(workspace.inspectorSourceId)) workspace.inspectorSourceId = 'assets';
-    workspace.inspectorOrder = workspace.inspectorOrder.filter(key => !retired.has(key) && !value.calculators.some(item => key === 'calculator:' + item.id));
+    workspace.inspectorOrder = workspace.inspectorOrder.filter(key => !retired.has(key) && !(value.calculators||[]).some(item => key === 'calculator:' + item.id));
     return value;
   }
   function validate(value, { subtypes, definitions, nameKey, validName, normalize, references }) {
@@ -207,7 +210,14 @@
     n /= a; d /= a;
     return d === 1n ? String(n) : '(' + n + '/' + d + ')';
   }
-  const api = { schema, clone, parse, validate, migrateHomologyCards, retireAssetsInputLayout, retireCalculatorLayout, casFormats, casExport };
+  function remapFunctionReferences(kind,data,ids) {
+    const mapped=key=>{if(!ids.has(key))throw new Error('Missing dependency '+key+'.');return ids.get(key);};
+    if(kind==='meromorphic')data.refs=data.refs.map(mapped);
+    if(kind==='variety'&&data.genus?.kind==='reference')data.genus.ref=mapped(data.genus.ref);
+    if(kind==='number'&&data.field)data.field=mapped(data.field);
+  }
+  const api = { schema, clone, parse, validate, migrateHomologyCards, retireAssetsInputLayout, retireCalculatorLayout, retirePanels, casFormats, casExport };
+  api.remapFunctionReferences=remapFunctionReferences;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MathWorkspaceIO = api;
 }(typeof window !== 'undefined' ? window : globalThis));

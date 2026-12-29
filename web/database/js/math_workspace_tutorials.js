@@ -95,7 +95,11 @@
     if (!output) throw new Error(copy.failed);
     const box = note(finished && definition.finishedTitle || definition.resultTitle, !finished && equation, actions, !finished && definition.resultInstruction,
       () => launch(definition.id, 'result'));
-    if (!finished && definition.mathInstruction) writeTutorialText(box.querySelector(':scope > p'), definition.resultInstruction);
+    if (!finished && definition.mathInstruction) {
+      const write = () => writeTutorialText(box.querySelector(':scope > p'), definition.resultInstruction);
+      write();
+      window.addEventListener('workspace-mathjax-ready', write, { once: true });
+    }
     const scroll = () => output.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     if (!finished) scroll();
     const rect = output.getBoundingClientRect();
@@ -236,11 +240,10 @@
         const marker = rings[outlined.findIndex(rect => rect.circle && !rect.points)];
         if (marker !== circle) {
           blink?.cancel();
-          circle?.removeAttribute('data-circle');
           circle = marker;
-          circle?.setAttribute('data-circle', '');
           input();
         }
+        rings.forEach((node, i) => node.toggleAttribute('data-circle', !!outlined[i]?.circle && !outlined[i].points));
         outlined.forEach((rect, i) => {
           const width = rect.right - rect.left + 6, height = rect.bottom - rect.top + 6;
           moveBox(rings[i], rect.left - 3, rect.top - 3);

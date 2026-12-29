@@ -2109,13 +2109,13 @@ Defaulting to 2020, but this will stop working in the future.`)),h.ecmaVersion=1
     overflow: visible;
   }
   .orbit-box-positive {
-    fill: color-mix(in srgb, var(--accent) 24%, var(--surface));
-    stroke: var(--accent);
+    fill: #d3e5df;
+    stroke: #2f7d70;
     stroke-width: 0.7;
   }
   .orbit-box-negative {
-    fill: color-mix(in srgb, var(--accent2) 30%, var(--surface));
-    stroke: var(--accent2);
+    fill: #eadfd2;
+    stroke: #7f5b3b;
     stroke-width: 0.7;
   }
   .orbit-box-shift {
@@ -2124,7 +2124,7 @@ Defaulting to 2020, but this will stop working in the future.`)),h.ecmaVersion=1
     stroke-width: 0.7;
   }
   .orbit-zero-axis {
-    stroke: var(--text);
+    stroke: #7c8a88;
     stroke-width: 1.2;
     stroke-dasharray: 2 2;
     vector-effect: non-scaling-stroke;

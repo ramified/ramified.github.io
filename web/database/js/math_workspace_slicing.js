@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
   const places = root.MathWorkspacePlaces || (typeof require === 'function' ? require('./math_workspace_places.js') : null);
+  const tropical = root.MathWorkspaceTropical || (typeof require === 'function' ? require('./math_workspace_tropical.js') : null);
   const labels = { frame: 'Frame', polytope: 'Polytope', sphere: 'Sphere', point: 'Coordinate point', vector: 'Vector', roots: 'Roots', lattice: 'Lattice', voronoi: 'Voronoi cell', formula: 'Equations', tropical: 'Tropical polynomial', weyl: 'Weyl chambers', character: 'Formal character', cone: 'Rational cone', fan: 'Fan' };
   const kinds = Object.keys(labels), keyOf = a => a ? a.kind + ':' + a.id : '';
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -202,7 +203,8 @@
     if(kind==='vector') return {...base,vector:vector(source.vector??defaults()[0],n),label:String(source.label||'v')};
     if(kind==='roots'||kind==='weyl') return {...base,lie:String(source.lie||''),...(kind==='roots'?{rootSignMode:choice(source.rootSignMode,['all','positive','simple'],'all','root sign mode')}:{})};
     if(kind==='lattice') {
-      const basisMode=choice(source.basisMode,['matrix-input','matrix-object','dynkin','lmfdb-field','s-units'],'matrix-input','lattice construction');
+      const basisMode=choice(source.basisMode,['matrix-input','matrix-object','dynkin','lmfdb-field','s-units','graph-cycles'],'matrix-input','lattice construction');
+      if(basisMode==='graph-cycles') return {...base,basisMode,graph:String(source.graph||'')};
       if(basisMode==='matrix-input') return {...base,basisMode,basisRows:rows(source.basisRows??defaults(),n,'Lattice basis',true)};
       if(basisMode==='matrix-object') return {...base,basisMode,matrix:String(source.matrix||'')};
       if(basisMode==='dynkin') return {...base,basisMode,lie:String(source.lie||''),dynkinLatticeKind:choice(source.dynkinLatticeKind,['root','weight'],'root','Dynkin lattice')};
@@ -292,6 +294,9 @@
     if(['roots','weyl'].includes(asset.kind)||asset.kind==='lattice'&&d.basisMode==='dynkin') add('lie','lie','Lie type');
     if(asset.kind==='matrix'&&d.construction) result.push({field:'construction.lie',kind:'lie',label:'Lie type'});
     if(asset.kind==='matrix') add('field','field','Coefficient ring',true);
+    if(asset.kind==='lattice'&&d.basisMode==='graph-cycles') add('graph','dual-graph','Graph');
+    if(asset.kind==='dual-graph') add('source','mosaic-diagram','Mosaic Diagram',true);
+    if(asset.kind==='mosaic-diagram') add('space','mosaic-space','Mosaic space');
     if(asset.kind==='lattice'&&d.basisMode==='matrix-object') add('matrix','matrix','Basis matrix');
     if(asset.kind==='lattice'&&['lmfdb-field','s-units'].includes(d.basisMode)) add('numberField','field',numberFieldLabel,true);
     if(asset.kind==='lattice'&&d.basisMode==='s-units') add('places','place','Places',true,true);
@@ -480,6 +485,10 @@
       return source ? {n:source.data[field],source:kind,sourceKey:key} : null;
     };
     if(['roots','weyl'].includes(kind)||kind==='lattice'&&data.basisMode==='dynkin') return from(data.lie,'lie','rank');
+    if(kind==='lattice'&&data.basisMode==='graph-cycles'){
+      const {rank}=tropical.source(asset,assets);
+      return rank==null?null:{n:rank,source:'graph-cycles',sourceKey:data.graph};
+    }
     if(kind==='lattice'&&data.basisMode==='lmfdb-field') {
       const {n}=numberFieldLatticeSource(asset,assets);
       return n==null ? null : {n,source:'field',sourceKey:data.numberField};
@@ -538,6 +547,12 @@
     const result=closure([keyOf(asset)],assets),missing=result.missing.slice(),get=k=>assets.find(a=>keyOf(a)===k);
     for(const a of result.assets) {
       let d=a.data;
+      // Board rows do not give an ambient dimension for the graph drawn on it.
+      if(a.kind==='dual-graph'||a.kind==='mosaic-diagram')continue;
+      if(d.basisMode==='graph-cycles'){
+        missing.push(...tropical.issues(a,assets));
+        continue;
+      }
       if(a.kind==='matrix') { try { d=materialize(a,assets).data; } catch(error) { missing.push(error.message); } }
       const numberField=a.kind==='lattice'&&d.basisMode==='lmfdb-field' ? numberFieldLatticeSource(a,assets) : null;
       const sUnits=a.kind==='lattice'&&d.basisMode==='s-units' ? sUnitSource(a,assets) : null;
@@ -585,6 +600,12 @@
   function inputIssues(asset,assets) { return issues(asset,assets).filter(message=>!(asset.kind==='lattice'&&asset.data.basisMode==='lmfdb-field'&&[chooseNumberField,searchNumberField].includes(message))&&!(asset.kind==='fan'&&message==='Maximal cones is required.')); }
   const duals=new Map();
   function materialize(asset,assets) {
+    if(asset.data.basisMode==='graph-cycles'){
+      const {graph,rank}=tropical.source(asset,assets);
+      if(!graph||rank<2||rank>8)return asset;
+      const jacobian=tropical.jacobian(graph.data);
+      return {...asset,jacobian,data:{...asset.data,ambientDimension:rank,basisRows:jacobian.basisRows}};
+    }
     if(asset.data.constructionMode==='dual') {
       const inputs=closure([asset.data.cone],assets);
       if(inputs.missing.length||!inputs.assets.length) throw new Error(inputs.missing[0]||'Choose a cone.');
@@ -670,11 +691,11 @@
     const add=(kind,type,data,name,key)=>{ const item={kind,type,data:normalizeObject(kind,type,data),name:String(name||labels[kind]||kind),id:key||'import-'+(++serial)}; records.push(item); return keyOf(item); };
     const normal=a=>add(a.kind,a.type||a.kind,a.data,a.name,a.id);
     if(value.module!=='higher-dimensional-slice-explorer') {
-      if(!isAsset(value)&&value.kind!=='matrix') throw new Error('This is not a supported slicing asset.');
+      if(!isAsset(value)&&!tropical.kinds.includes(value.kind)&&value.kind!=='matrix') throw new Error('This is not a supported slicing asset.');
       if(!value.data||typeof value.data!=='object') throw new Error('The imported asset has no mathematical data.');
       if(value.dependencies!=null&&!Array.isArray(value.dependencies)) throw new Error('Dependencies must be an array of assets.');
       for(const dependency of value.dependencies||[]) {
-        if(!dependency.id||!dependency.data||!(isAsset(dependency)||['matrix','lie','field','young'].includes(dependency.kind))) throw new Error('Invalid slicing dependency.');
+        if(!dependency.id||!dependency.data||!(isAsset(dependency)||['matrix','lie','field','young','dual-graph','mosaic-diagram','mosaic-space'].includes(dependency.kind))) throw new Error('Invalid slicing dependency.');
         normal(dependency);
       }
       const primary=normal({...value,id:'import-primary'});

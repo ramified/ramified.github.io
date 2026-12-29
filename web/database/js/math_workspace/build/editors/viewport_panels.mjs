@@ -33,7 +33,7 @@ resizeCanvas=function(){
 };
 document.addEventListener('DOMContentLoaded',()=>__editor.setViewportElement(refs.canvasWrap));
 __editor.setAssetAdapter({viewport:()=>{
-  if(__mosaicConfig.operation==='dual-graph-view'){__mosaicGraphViewport();if(state.dualGraphData)renderVisibleDualGraphVisualizations(state.dualGraphData);return;}
+  if(__mosaicConfig.operation==='dual-graph-view'){if(state.dualGraphData)renderVisibleDualGraphVisualizations(state.dualGraphData);return;}
   resizeCanvas();draw(poincareReport);
 }});
 `,
@@ -80,7 +80,7 @@ resize=function(){
 __editor.setAssetAdapter({viewport:()=>resize()});
 `,
   'js/dynkin_diagram_calculator.js':helpers+centered+String.raw`
-__viewportStyle('.workspace-native-surface[data-surface-role="view"] .dynkin-stage{position:relative}.workspace-native-surface[data-surface-role="view"] #dynkin-canvas{position:absolute;flex:none;border:0;background:transparent;box-shadow:none}');
+__viewportStyle('.workspace-native-surface[data-surface-role="view"] .dynkin-stage{position:relative;background:#fffdf8}.workspace-native-surface[data-surface-role="view"] #dynkin-canvas{position:absolute;flex:none;border:0;background:transparent;box-shadow:none}');
 const __viewportOriginalDraw=drawDynkin;
 drawDynkin=function(){
   const canvas=$('dynkin-canvas'),size=__editor.getViewport();

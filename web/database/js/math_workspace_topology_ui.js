@@ -18,7 +18,7 @@
     const save=data=>{try{update(data);dirty=false;refresh(true);feedback('');}catch(error){feedback(error.message,true);}};
     const apply=button('Apply definition',()=>{try{const a=read();if(!a||a.data.source)return;
       const value=JSON.parse(a.kind==='knot'&&/^\s*PD\s*\[/.test(code.value)?code.value.replace(/^\s*PD/,'').replace(/\bX(?=\s*\[)/g,''):code.value);
-      save(model.normalize(a.kind,a.kind==='knot'&&Array.isArray(value)?{pd:value,circles:0}:value));}catch(error){feedback(error instanceof SyntaxError?'Could not read this code. Check the brackets and commas.':error.message,true);}});apply.dataset.topologyApply='';
+      save(model.normalize(a.kind,a.kind==='dual-graph'?{...a.data,...model.definition(a.kind,value)}:Array.isArray(value)?{pd:value,circles:0}:value));}catch(error){feedback(error instanceof SyntaxError?'Could not read this code. Check the brackets and commas.':error.message,true);}});apply.dataset.topologyApply='';
     const reset=button('Reset draft',()=>{dirty=false;refresh(true);feedback('');});reset.dataset.topologyReset='';
     const detach=button('Make independent',()=>{const a=read();if(a)try{save(model.detach(a,assets()));}catch(error){feedback(error.message,true);}});detach.dataset.topologyDetach='';
     const edit=button('Edit source',()=>{
@@ -42,7 +42,7 @@
         },error=>feedback(error.message,true));
         return;
       }
-      try{const data=choice.generator==='moduli'?model.moduliPreset(Number(genus.value),Number(markings.value)):choice.generator?generatePreset(choice.generator):model.normalize(a.kind,choice.data);save(data);}catch(error){feedback(error.message,true);}
+      try{const data=choice.generator==='moduli'?model.moduliPreset(Number(genus.value),Number(markings.value)):choice.generator?generatePreset(choice.generator):model.normalize(a.kind,choice.data);save(a.kind==='dual-graph'?{...data,dual:true,metric:a.data.metric}:data);}catch(error){feedback(error.message,true);}
     }
     preset.addEventListener('change',()=>{const a=read(),choice=preset.value!==''&&model.presets[a?.kind]?.[Number(preset.value)];parameters.hidden=choice?.generator!=='moduli';load.disabled=!choice?.generator||!!a?.data.source;if(choice&&!choice.generator)loadPreset();});
     root.CalculatorInputSettings.listenEditable(code,'input',()=>{dirty=true;},{commitHandled:true});

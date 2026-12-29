@@ -1237,11 +1237,13 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
 }
 
 async function catalogue() {
+  const guideOnly = ['knot-pd'];
+  const ids = ['young-lr', 'hodge-ci', 'cube', 'tropical', 'tropical-jacobian', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'zeros-and-poles', 'knots', 'knot-pd'];
   await sceneBrowser('character', review, async ({client, viewport, read, navigate, screenshot}) => {
     await navigate();
     const url = await read(() => new URL('math_workspace_tutorials.html', location.href).href);
     await client.send('Page.navigate', { url });
-    await waitFor(() => read(() => document.querySelectorAll('article').length === 17), 12000, 'every lesson');
+    await waitFor(() => read(n => document.querySelectorAll('article').length === n, ids.length), 12000, 'every lesson');
     for (const [width, height] of [[1495,746], [390,740], [360,640]]) {
       await viewport(width, height, width < 600);
       await delay(350);
@@ -1252,19 +1254,19 @@ async function catalogue() {
           links: links.map(a => [a.textContent, a.getAttribute('href')]) };
       }));
       assert(await read(() => document.documentElement.scrollWidth <= innerWidth));
-      const ids = ['young-lr', 'hodge-ci', 'cube', 'tropical', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'knots', 'knot-pd'];
       for (const [i, row] of rows.entries()) {
-        const child = postscripts.includes(row.name.replace(/^Postscript: /, '')) || ['dual-cones', 'affine-charts', 'gluing-charts', 'kl-polynomials', 'knot-pd'].includes(ids[i]);
+        const child = postscripts.includes(row.name.replace(/^Postscript: /, '')) || ['dual-cones', 'affine-charts', 'gluing-charts', 'kl-polynomials', ...guideOnly].includes(ids[i]);
         assert.equal(row.level, child ? 'H3' : 'H2');
         assert.equal(row.blurb, !child);
         assert.equal(row.ghost, child);
         assert.equal(row.left > rows[0].left, child);
         if (width > 740) assert.equal(row.x, rows[0].x);
         else assert(row.y >= row.bottom);
-        assert.deepEqual(row.links, (ids[i] === 'knot-pd' ? ['guide'] : ['result', 'guide']).map(mode => [mode === 'guide' ? 'Guide me' : 'Show me the result',
+        assert.deepEqual(row.links, (guideOnly.includes(ids[i]) ? ['guide'] : ['result', 'guide']).map(mode => [mode === 'guide' ? 'Guide me' : 'Show me the result',
           'math_workspace.html?tutorial=' + ids[i] + '&mode=' + mode]));
       }
-      assert.deepEqual(rows.slice(4).map(r => r.name), ['Toric varieties', 'Postscript: Dual cones', 'Postscript: Affine charts', 'Postscript: Gluing charts', 'Irreducible representations', ...postscripts.map(name => 'Postscript: ' + name), 'Weyl chambers', 'Postscript: Kazhdan–Lusztig polynomials', 'Knots and links', 'Postscript: Enter a knot as text']);
+      assert.deepEqual(rows.slice(4).map(r => r.name), ['Tropical Jacobian', 'Toric varieties', 'Postscript: Dual cones', 'Postscript: Affine charts', 'Postscript: Gluing charts', 'Irreducible representations', ...postscripts.map(name => 'Postscript: ' + name), 'Weyl chambers', 'Postscript: Kazhdan–Lusztig polynomials',
+        'Zeros and poles of ζ(s)', 'Knots and links', 'Postscript: Enter a knot as text']);
       await read(() => scrollTo(0, document.documentElement.scrollHeight));
       await screenshot('catalogue-' + width + 'x' + height + '-after-end');
       await read(() => scrollTo(0, 0));

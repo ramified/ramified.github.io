@@ -176,10 +176,11 @@
     return cue(addTab(), 'Open + to bring Assets back.');
   }
 
-  function openDiagramCue(state, key, name) {
+  function openDiagramCue(state, key, name, short = false) {
     const tile = assetTile(key);
     if (!shown(tile)) return assetsCue(name);
-    const text = coarse() ? `Double-tap ${name}, or long-press it and choose Open.`
+    const text = short ? `${coarse() ? 'Double-tap' : 'Double-click'} ${name} to open it.`
+      : coarse() ? `Double-tap ${name}, or long-press it and choose Open.`
       : `Double-click ${name}, or right-click it and choose Open.`;
     const open = state.api.selected().join() === key && menuItem('Open', 'asset-item');
     return open ? menuCue(open, 'Choose Open.', tile) : cue(tile, text);
@@ -1077,24 +1078,24 @@
   const bothFit = s => s.api.panelsFit('geometry-view', 'geometry-view');
   const tabOf = (s, scene) => canvasTab(scene.view(s)?.id);
   const screens = s => [...pictures.flatMap(scene => scene.result(s)),poly.control('#tropical-projection-note')(s)].filter(Boolean);
-  function openPair(first, second) {
+  function openPair(first, second, fit = bothFit) {
     const pair = [first, second], area = s => pair.flatMap(scene => scene.result(s));
     function needed(s) {
       const missing = pair.find(scene => !scene.view(s));
       if (missing) return shown(assetTile(missing.key(s))) ? missing.openStep.target(s) : assetsCue(missing.displayName(s));
-      if (bothFit(s)) return pairCue(s, pair.map(scene => [tabOf(s, scene), scene.displayName(s)]));
+      if (fit(s)) return pairCue(s, pair.map(scene => [tabOf(s, scene), scene.displayName(s)]));
       if (!second.visible(s)) return panelCue(second.view(s), second.canvas(s), '', second.displayName(s));
     }
     return {
       ...second.openStep, clearOnPhone: true, protect: area, unmasked: area, done: s => !needed(s),
       target: s => needed(s) || { ...cue(second.canvas(s), '', undefined, []), outline: [] },
       enter(s) { s.tabClicks = 0; },
-      doneText: s => bothFit(s) ? first.displayName(s) + ' and ' + second.displayName(s) + ', side by side. Press Next.'
+      doneText: s => fit(s) ? first.displayName(s) + ' and ' + second.displayName(s) + ', side by side. Press Next.'
         : second.displayName(s) + ' is open in its own tab. Press Next.',
       waitingHint: s => needed(s)?.text,
       perform(s) {
         const [left, right] = pair.map(scene => scene.view(s) || scene.open(s));
-        if (bothFit(s)) s.api.showSplit(left, right);
+        if (fit(s)) s.api.showSplit(left, right);
         else s.api.revealPanel(right);
       }
     };
@@ -2117,8 +2118,8 @@
   function knotLessons() {
     const mosaicKind = 'mosaic-diagram', infoLabel = 'Knot / Link Information';
     const pdCode = 'PD[X[1,5,2,4], X[3,1,4,6], X[5,3,6,2]]';
-    const knotPanel = (s, type) => s.panels.find(p => !p.closed && p.definition.id === type
-      && (p.definition.input ? p.assetKey : p.computation.refs.asset) === (type.startsWith('knot') ? s.keys.K : s.keys.D));
+    const knotPanel = (s, type, key = type.startsWith('knot') ? s.keys.K : s.keys.D) => s.panels.find(p => !p.closed && p.definition.id === type
+      && (p.definition.input ? p.assetKey : p.computation.refs.asset) === key);
     const knot = s => s.assets.get(s.keys.K), board = s => s.assets.get(s.keys.D);
     const info = s => knotPanel(s, 'knot-info'), kView = s => knotPanel(s, 'knot-view');
     const picture = s => kView(s)?.renderArea.querySelector('[data-knot-drawing]');
@@ -2147,7 +2148,7 @@
       if (!shown(mode)) return boardCue(s, summary(s), 'Open Drawing tools.');
       if (needed === 'tiling') return boardCue(s, mode, 'Set Mode to Tiling.');
       if (needed === 'draw' || !action) return boardCue(s, mode, 'Set Mode to Draw.');
-      const label = { rotate: 'Rotate tile', reorder: 'Reorder strands', randomize: 'Reconnect strands' }[needed];
+      const label = { rotate: 'Rotate tile', reorder: 'Reorder strands', randomize: 'Reconnect strands', vertex: 'Add junctions', edge: 'Draw edge' }[needed];
       return boardCue(s, action, `Set Click action to ${label}.`);
     }
     function undoBoard(s, back) {
@@ -2224,19 +2225,20 @@
       protect: s => [canvas(s), generate(s), identification(s)],
       perform(s) { generate(s).click(); }
     };
-    function knotStart(mosaic) {
+    function knotStart(mosaic, follow) {
       const kind = mosaic ? mosaicKind : 'knot', label = mosaic ? 'Mosaic Diagram' : 'Knot / Link', name = mosaic ? 'D' : 'K';
       const created = s => !!s.keys[name];
       return {
-        done: created, detour: createDetour, avoid: () => [assetsView()],
+        done: s => created(s) && (!follow || follow.done(s)), detour: createDetour, avoid: () => [assetsView()],
         ...(mosaic && { ...besideBoard, workArea: onBoard.workArea, doneSpotlight: boardArea }),
-        target: s => mosaic && created(s) ? cue(boardArea(s), '', undefined, []) : createObjectCue(kind, label, label, name, true, created(s)),
-        waitingHint: 'Choose ' + label + '.',
+        target: s => mosaic && created(s) ? follow?.target(s) || cue(boardArea(s), '', undefined, []) : createObjectCue(kind, label, label, name, true, created(s)),
+        waitingHint: s => follow && created(s) ? follow.target(s).text : 'Choose ' + label + '.',
         doneText: mosaic ? 'D is an empty board. Press Next.' : 'K is a plain circle. Press Next.',
         perform(s) {
-          const key = s.api.assetKey(s.api.create(kind));
-          s.api.openPanel(kind + '-input', key, 'side');
+          const key = s.keys[name] || s.api.assetKey(s.api.create(kind));
+          const input = s.api.openPanel(kind + '-input', key, 'side');
           if (mosaic) s.api.openPanel('mosaic-view', key, 'main');
+          follow?.perform(input);
           $('#workspace-create-dialog[open]')?.close();
         }
       };
@@ -2281,7 +2283,7 @@
       [2,1,[[0,1]]], [2,3,[[2,3]]], [4,2,[[4,5]]]]);
     const strokeTiles = trefoilTiles.map((t, i) => i === 0 || i === 2 ? { ...t, tile: [...t.tile].reverse() } : t);
     const strokePath = [3,0,1,5,2,0,4,1,2].map(i => trefoilTiles[i]);
-    function boardRing(editor, canvas, hex, trace = false) {
+    function boardRing(editor, canvas, hex, trace, closed) {
       const points = () => {
         const r = canvas.getBoundingClientRect(), g = editor.objectIO('mosaic-geometry');
         if (!g) return [];
@@ -2290,8 +2292,10 @@
           return [r.left + r.width * x, r.top + r.height * y];
         };
         if (trace) {
-          const path = strokePath.map(center), mid = (p,q) => p.map((v,j) => (v + q[j]) / 2);
+          const path = trace.map(center), mid = (p,q) => p.map((v,j) => (v + q[j]) / 2);
           const arcs = path.map((c,i) => { // the same circular arcs that the board draws
+            if (!closed && !i) return [c, mid(c, path[1])];
+            if (!closed && i === path.length-1) return [mid(path[i-1], c), c];
             const a = mid(path.at(i-1), c), b = mid(c, path[(i+1)%path.length]);
             const weight = Math.hypot(a[0]-b[0], a[1]-b[1]) / Math.hypot(a[0]-c[0], a[1]-c[1]);
             return [0,.125,.25,.375,.5,.625,.75,.875,1].map(t => {
@@ -2300,7 +2304,7 @@
             });
           });
           // A crossing visits the same cell twice. Keep those two arcs separate.
-          return hex ? arcs.filter((_,i) => strokePath[i] === hex) : [arcs.flat()];
+          return hex ? arcs.filter((_,i) => trace[i] === hex) : [arcs.flat()];
         }
         const [x,y] = center(hex), radius = r.width * g.radius;
         return Array.from({ length: 6 }, (_,i) => [x + radius * Math.cos((i+.5)*Math.PI/3), y + radius * Math.sin((i+.5)*Math.PI/3)]);
@@ -2308,7 +2312,9 @@
       const band = trace ? () => .27 * canvas.getBoundingClientRect().width * editor.objectIO('mosaic-geometry').radius : undefined;
       return { points, band, ...pictureRing(canvas, () => {
         const p = trace ? points().flat() : points(), xs = p.map(v => v[0]), ys = p.map(v => v[1]);
-        return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+        // A straight trace can have zero height or width before its stroke is painted.
+        const pad = trace && !closed ? band()/2 : 0;
+        return { left: Math.min(...xs)-pad, right: Math.max(...xs)+pad, top: Math.min(...ys)-pad, bottom: Math.max(...ys)+pad };
       }) };
     }
     const tilingStep = {
@@ -2370,7 +2376,7 @@
           if (target.element !== active) return target;
           const outline = swatch ? [swatch] : [], editor = dView(s).propertyRenderer.editor;
           if (t) outline.push(boardRing(editor, canvas(s), t));
-          if (stroke ? !s.crossings : rotate) outline.push(boardRing(editor, canvas(s), t, true));
+          if (stroke ? !s.crossings : rotate) outline.push(boardRing(editor, canvas(s), t, strokePath, true));
           else if (!t) outline.push(canvas(s));
           return { ...target, outline };
         },
@@ -2453,8 +2459,10 @@
         for (const [key, a] of s.assets) {
           if (a.kind === mosaicKind) s.keys.D ||= key;
           if (a.kind === 'knot') s.keys.K ||= key;
+          if (a.kind === 'dual-graph' && a.data.source === s.keys.D) s.keys.G ||= key;
+          if (a.kind === 'lattice' && a.data.basisMode === 'graph-cycles' && a.data.graph === s.keys.G) s.keys.J ||= key;
         }
-        if (!board(s) || s.lastBoard === board(s)) return;
+        if (!board(s) || board(s).data.diagramType === 'dual' || s.lastBoard === board(s)) return;
         s.lastBoard = board(s);
         // Prefer the last crossing in reading order. Even after all crossings
         // disappear, Reconnect still works on a tile with two separate arcs.
@@ -2503,9 +2511,380 @@
       ...knotCommon, id: 'knot-pd', title: 'Enter a knot as text', parent: knots.id, startBlank: true, createKind: 'knot',
       steps: [knotStart(false), openK, pdStep, nameStep, switchStep, simplifyTip]
     };
-    return [knots, pd];
+
+    const diagram = s => $('[data-mosaic-diagram-type]', dInput(s)?.controls);
+    const graphStart = knotStart(true, {
+      done: s => board(s).data.diagramType === 'dual',
+      target: s => panelCue(dInput(s), diagram(s), 'Set Diagram to Graph.', 'D · Modify'),
+      perform: panel => chooseValue($('[data-mosaic-diagram-type]', panel.controls), 'dual')
+    });
+    const loop = cells([[3,4,[[2,4]]],[4,3,[[5,3]]],[4,2,[[0,4]]],[3,2,[[1,5]]],[2,2,[[2,0]]],[2,3,[[3,1]]]]);
+    const ends = [loop[3], loop[0]], centre = { row: 3, col: 3, tile: [[3,0]] };
+    const tiles = s => board(s).data.tiles, vertices = s => tiles(s).filter(t => t.tile.type === 'vertex');
+    // The board reports open ends instead of cycles whenever the drawing is unfinished.
+    const cycles = s => Number(tool(s, 'status-line')?.textContent.match(/^1 component, (\d+) cycles?$/)?.[1] || 0);
+    const ready = s => cycles(s) >= 2 && cycles(s) <= 8 && vertices(s).length > 0;
+    function traceStep(stage, done, doneText) {
+      const junctions = stage === 3, action = junctions ? 'vertex' : 'edge';
+      const step = {
+        ...onBoard, backTo: 'done', doneSpotlight: canvas, done, doneText,
+        waitingHint: s => step.target(s).text,
+        target(s, back) {
+          const c = canvas(s), open = openEnds(s), count = vertices(s).length;
+          if (!shown(c)) return boardCue(s, c, '');
+          if (done(s)) return { ...cue(c, ''), outline: [] };
+          if (stage === 2 && tiles(s).length) return boardCue(s, clear(s),
+            open ? open + '. Connect them, or press Clear.' : 'Draw just one loop. Press Clear.');
+          if (stage === 4 && clickAction(s)?.value === 'vertex') return toolCue(s, 'edge');
+          if (stage > 2 && (!cycles(s) || cycles(s) > 8 || !junctions && count < 2)) return undoBoard(s, back);
+          if (modeControl(s)?.value !== 'draw') return toolCue(s, 'draw');
+          if (clickAction(s)?.value !== action) return toolCue(s, action);
+          const editor = dView(s).propertyRenderer.editor;
+          if (junctions) {
+            const spots = ends.filter(t => tileAt(tiles(s), t)?.length).slice(0, 2-count);
+            if (!spots.length) return cue(c, activate() + ' a cell on the loop.');
+            const outline = spots.map(t => ({ ...boardRing(editor, c, t), points: undefined }));
+            return { ...cue(c, activate() + (spots.length > 1 ? ' both dashed circles.' : ' the dashed circle.')), outline };
+          }
+          const closed = stage === 2, path = closed ? loop : [ends[0], centre, ends[1]];
+          if (!closed && (ends.some(t => tileAt(tiles(s), t)?.type !== 'vertex') || tileAt(tiles(s), centre)))
+            return cue(c, 'Draw an edge between two vertices.');
+          return { ...cue(c, closed ? 'Draw the highlighted loop in one stroke.' : 'Draw the highlighted edge between them.'),
+            outline: [boardRing(editor, c, null, path, closed)],
+            clickHint(event, path) {
+              if (path.includes(c) && !openEnds(s) && cycles(s) === (closed ? 0 : 1))
+                return closed ? 'Drag all the way around the loop.' : 'Drag from one vertex to the other.';
+            } };
+        },
+        perform(s) {
+          const target = loop.map(t => stage === 2 || !ends.includes(t) ? t : { ...t,
+            tile: { type: 'vertex', edges: t.tile[0].concat(junctions ? [] : t === loop[0] ? 3 : 0) } });
+          if (stage === 4) target.push(centre);
+          s.api.update(board(s), { data: { ...board(s).data, tiles: target } });
+        }
+      };
+      return step;
+    }
+    const graphView = s => knotPanel(s, 'dual-graph-view', s.keys.G);
+    const graphControl = (s,id) => graphView(s)?.propertyRenderer?.editor.environment.document.getElementById(id);
+    const graphPicture = s => graphControl(s,'dual-graph-canvas');
+    const generateGraph = s => tools(s)?.querySelector('[data-mosaic-generate="dual-graph"]');
+    const generateG = {
+      ...onBoard, done: s => !!s.keys.G && ready(s), doneSpotlight: graphPicture,
+      unmasked: s => [boardArea(s), graphPicture(s)], protect: s => [canvas(s), generateGraph(s), graphPicture(s)],
+      doneText: 'G is the graph you drew. Press Next.', waitingHint: 'Press Generate Graph.',
+      target: (s, back) => !ready(s) ? undoBoard(s, back) : s.keys.G ? cue(graphPicture(s), '', undefined, [])
+        : boardCue(s, generateGraph(s), 'Press Generate Graph.'),
+      perform: s => generateGraph(s).click()
+    };
+    const gInput = s => knotPanel(s, 'dual-graph-input', s.keys.G);
+    const metric = s => $('[aria-label="Metric graph"]', gInput(s)?.controls);
+    const graph = {
+      key: s => s.keys.G, displayName: () => 'G', view: graphView,
+      result: s => [graphPicture(s),graphControl(s,'graph-points')].filter(Boolean),
+      open: s => s.api.openPanel('dual-graph-view', s.keys.G, 'main'),
+      openStep: { target: s => openDiagramCue(s, s.keys.G, 'G', true) }
+    };
+    const j = sceneLesson('J', 'lattice', 'J', 'Jacobian');
+    const fit = s => s.api.panelsFit('dual-graph-view', 'geometry-view');
+    const pair = openPair(graph, j, fit);
+    const lengths = s => [...gInput(s)?.controls.querySelectorAll('input[aria-label^="Length of "]') || []];
+    const lengthRows = s => lengths(s)[0]?.closest('.workspace-graph-lengths');
+    const edits = s => [...graph.result(s), ...lengths(s)];
+    function modifyGraph(s,control,text) {
+      if(gInput(s)) return panelCue(gInput(s),control,text,'G · Modify');
+      const tile = assetTile(s.keys.G), modify = menuItem('Modify', 'asset-item');
+      if(!shown(tile)) return assetsCue('G');
+      return modify ? menuCue(modify, 'Choose Modify.', tile)
+        : cue(tile, (coarse() ? 'Long-press' : 'Right-click') + ' G and choose Modify.');
+    }
+    const changed = s => {
+      const values = s.assets.get(s.keys.G).data.lengths;
+      return (s.editedLength || values.some(n => n !== 1)) && lengths(s).every((box,i) => Number(box.value) === values[i]);
+    };
+    // Open shows the picture. Modify is a separate Assets action and can occupy the same pane.
+    const lengthStep = {
+      keepFocus: true, backTo: 'done', clearOnPhone: true,
+      enter(s,restoredDone) {
+        s.editedLength=!!restoredDone;
+        const edit=e=>{if(lengths(s).includes(e.target)&&e.target.valueAsNumber>0&&!e.isComposing)s.editedLength=true;};
+        document.addEventListener('input',edit);
+        return ()=>document.removeEventListener('input',edit);
+      },
+      done: s => shown(graphPicture(s)) && changed(s),
+      doneText: 'A longer edge is drawn longer. Press Next.',
+      workArea: s => [...edits(s), canvasTab(gInput(s)?.id)],
+      unmasked: s => [!gInput(s) && assetsView(), ...graph.result(s), lengthRows(s)].filter(Boolean),
+      protect: edits, doneSpotlight: graphPicture,
+      waitingHint: s => lengthStep.target(s).text,
+      target(s) {
+        if (!graphView(s)) return graph.openStep.target(s);
+        if (changed(s) && !shown(graphPicture(s))) return cue(tabOf(s, graph), 'Open G to see the new length.');
+        const boxes = lengths(s), next = modifyGraph(s, boxes[0], 'Set a length to 2, or try your own.');
+        return next.element === boxes[0] ? { ...next, outline: [lengthRows(s)] } : next;
+      },
+      perform(s) {
+        const input = gInput(s) || s.api.openPanel('dual-graph-input', s.keys.G, 'side');
+        const box = input.controls.querySelector('input[aria-label^="Length of "]');
+        box.value = '2'; box.dispatchEvent(new Event('input', { bubbles: true }));
+        if(!graphView(s)) graph.open(s);
+      }
+    };
+    const createJ = s => $('[aria-label="Create Jacobian"]', gInput(s)?.controls);
+    const jacobianStep = {
+      ...pair, done: s => !!s.keys.J && pair.done(s),
+      workArea: s => [...edits(s), ...(pair.workArea?.(s) || [])],
+      unmasked: s => [...pair.unmasked(s), lengthRows(s)],
+      target: s => !s.keys.J ? modifyGraph(s, createJ(s), 'Press Create Jacobian.')
+        : !j.view(s) ? openDiagramCue(s, s.keys.J, 'J', true) : pair.target(s),
+      waitingHint: s => jacobianStep.target(s).text,
+      doneText(s) {
+        const n = j.record(s)?.data.ambientDimension;
+        return 'J is ' + (n > 2 ? n + '-dimensional space' : 'the plane') + ' modulo this lattice, so G repeats. Press Next.';
+      },
+      perform(s) {
+        s.keys.J ||= s.api.assetKey(s.api.create('lattice', '', { basisMode: 'graph-cycles', graph: s.keys.G }));
+        pair.perform(s);
+      }
+    };
+
+    const points = s => s.assets.get(s.keys.G).data.points;
+    const livePoints = s => s.api.snapshot().assets.find(a => s.api.assetKey(a) === s.keys.G)?.data.points || [];
+    const dragPoint = {
+      clearOnPhone: true, protect: pair.protect, unmasked: jacobianStep.unmasked,
+      workArea: s => [...edits(s), !fit(s) && tabOf(s,graph)].filter(Boolean),
+      doneSpotlight: s => fit(s) ? graphPicture(s) : j.canvas(s),
+      enter(s) {
+        s.crossed = false; s.hintUntil = 0;
+        const canvas = graphPicture(s);
+        // The native handlers publish additions on press and flush a pending drag on release.
+        let start;
+        const down = () => { start = livePoints(s); s.hintUntil = 0; };
+        const up = () => {
+          const end = livePoints(s);
+          // Removing a point shifts the other indices.
+          if (start?.length === end.length) {
+            if (start.some((p,i) => p.edge !== end[i].edge)) s.crossed = true;
+            else if (start.some((p,i) => p.at !== end[i].at)) s.hintUntil = Date.now()+2000;
+          }
+          start = null;
+        };
+        canvas.addEventListener('pointerdown', down);
+        canvas.addEventListener('pointerup', up);
+        return () => { canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointerup', up); };
+      },
+      done: s => !!points(s).length && s.crossed && (fit(s) || j.visible(s)),
+      doneText(s) {
+        const list = points(s), degree = window.MathWorkspaceTropical.degree({ points: list });
+        if (list.length === 1 && degree === 1) return 'E follows p₁ along G in J: this is the Abel–Jacobi map p ↦ p − p₀. ✨';
+        const terms = [...list.map((p,i) => [p.coefficient, 'p' + window.MathWorkspacePlaces.subscript(i+1)]), ...(degree ? [[-degree, 'p₀']] : [])];
+        const sum = terms.map(([n,p],i) => (n < 0 ? i ? ' − ' : '−' : i ? ' + ' : '') + (Math.abs(n) === 1 ? '' : Math.abs(n)) + p).join('');
+        return 'Points of J are divisor classes of degree 0. E marks ' + sum + '.';
+      },
+      target(s) {
+        if (!points(s).length) s.crossed=false;
+        if (s.crossed && !fit(s)) return j.visible(s) ? cue(j.canvas(s), '', undefined, []) : cue(tabOf(s,j), 'Open J to see it.');
+        if (!shown(graphPicture(s))) return cue(tabOf(s,graph), points(s).length ? 'Open G to move a point.' : 'Open G to add a point.');
+        const text = !points(s).length ? activate() + ' an edge of G to add a point.'
+          : Date.now() < s.hintUntil ? 'Drag it past a vertex, onto another edge.'
+          : 'Drag a point to another edge. Watch J.';
+        return { ...cue(graphPicture(s), text), clickHint: (event,path) => {
+          if (path.includes(graphPicture(s)) && !livePoints(s).length)
+            return activate() + ' directly on an edge.';
+        } };
+      },
+      waitingHint: s => dragPoint.target(s).text,
+      perform(s) {
+        const g = s.assets.get(s.keys.G), point = { edge: points(s)[0]?.edge === 0 ? 1 : 0, at: .5, coefficient: 1 };
+        s.api.update(g, { data: { ...g.data, points: [point, ...points(s).slice(1)] } });
+        s.crossed = true;
+        if (!fit(s)) s.api.revealPanel(j.view(s));
+      }
+    };
+    const jacobian = {
+      ...knotCommon, id: 'tropical-jacobian', title: 'Tropical Jacobian', createKind: mosaicKind,
+      resources: [...knotCommon.resources, 'slice'],
+      blurb: 'Draw a graph, give its edges lengths, and see how it sits in its Jacobian.',
+      resultTitle: 'G in its Jacobian J: every point of G has a place in J. ✨',
+      get resultInstruction() { return fit({ api: window.MathWorkspaceTutorialAPI }) ? 'Drag p₁ along G.' : 'Drag p₁ along G, then open J.'; },
+      mathInstruction: true, walkthroughSteps: [dragPoint],
+      steps: [
+        { ...graphStart, doneSpotlight: diagram, unmasked: s => [boardArea(s)], doneText: 'D is a board for a graph. Press Next.' },
+        traceStep(2, s => cycles(s) === 1 && !vertices(s).length, 'One loop. Press Next.'),
+        traceStep(3, s => cycles(s) > 0 && vertices(s).length >= 2, 'Two vertices on the loop. Press Next.'),
+        traceStep(4, ready, s => `Now there are ${cycles(s)} independent loops. Press Next.`),
+        generateG,
+        {
+          done: s => s.assets.get(s.keys.G)?.data.metric, doneSpotlight: lengthRows,
+          clearOnPhone: true, protect: s => [metric(s), ...edits(s)], workArea: edits,
+          unmasked: s => [...graph.result(s), lengthRows(s)],
+          target: s => modifyGraph(s,metric(s)?.closest('label') || metric(s),'Tick Metric graph.'),
+          doneText: 'Every edge has a length now: a metric graph, also called a tropical curve. Press Next.',
+          waitingHint: 'Tick Metric graph.', perform: s => metric(s).click()
+        },
+        lengthStep, jacobianStep, dragPoint
+      ],
+      result(s) {
+        const add = (kind, data) => s.api.assetKey(s.api.create(kind, '', data));
+        s.keys.G = add('dual-graph', { genera: [0,0], legs: [[1,3,5],[2,4,6]], edges: [[1,2],[3,4],[5,6]],
+          dual:false, metric:true, points:[{edge:1,at:.5,coefficient:1}] });
+        s.keys.J = add('lattice', { basisMode: 'graph-cycles', graph: s.keys.G });
+      },
+      showResult(s) {
+        const left = graph.open(s), right = j.open(s);
+        s.api.focusPanels([left, right]);
+        if (fit(s)) s.api.showSplit(left, right);
+        else s.api.revealPanel(left);
+      },
+      readResult: s => ({ output: graphPicture(s), above: true }),
+      prepareWalkthrough(s) {
+        if (!graphPicture(s) || !j.view(s) || !points(s).length || fit(s) && !pair.done(s)) return 'Reset to bring back the example.';
+      }
+    };
+    return [knots, pd, jacobian];
   }
 
+  function meromorphicLessons() {
+    const kind = 'meromorphic', viewType = kind + '-view', inputType = kind + '-input';
+    const zeta = 'ζ(s)', logarithmic = 'ζ′/ζ', legend = '○ marks a zero and × marks a pole.';
+    const record = s => s.assets.get(s.keys.fn);
+    const panel = (s, type) => s.panels.find(p => !p.closed && p.definition.id === type &&
+      (p.computation?.refs.asset || p.assetKey) === s.keys.fn);
+    const view = s => panel(s, viewType), input = s => panel(s, inputType);
+    const field = s => $('[data-function-input="formula"]', input(s)?.controls || null);
+    const block = s => field(s)?.closest('.workspace-character-terms');
+    const areas = s => view(s) ? [view(s).renderArea] : [];
+    const plots = s => areas(s).flatMap(area => [area.firstElementChild, area.lastElementChild]);
+    const picture = { protect: plots, unmasked: s => [...areas(s), assetsView()], clearOnPhone: true };
+    const create = s => { s.keys.fn = s.api.assetKey(s.api.create(kind)); };
+    const open = s => s.api.moveToMain(s.api.openPanel(viewType, s.keys.fn, 'hidden'));
+    const modify = s => s.api.openPanel(inputType, s.keys.fn, 'side');
+    const make = {
+      ...picture, done: s => !!record(s), doneText: 'It starts as ζ(s).', detour: createDetour,
+      avoid: () => [assetsView()],
+      unmasked: s => [assetsView(), block(s)].filter(Boolean),
+      target(s) {
+        const label = 'Meromorphic function', created = !!record(s);
+        const next = createObjectCue(kind, label, label, 'a ' + label, true, created);
+        if (next.placementAnchor && innerWidth <= 620) next.outline = [created ? assetTile(s.keys.fn) : next.element];
+        return next;
+      },
+      waitingHint: 'Choose Meromorphic function first.',
+      perform(s) {
+        create(s);
+        modify(s);
+        $('#workspace-create-dialog[open]')?.close();
+      }
+    };
+    const show = {
+      ...picture, doneText: legend, avoid: () => [assetsView()],
+      done: s => shown(view(s)?.node), waitingHint: s => openDiagramCue(s, s.keys.fn, zeta).text,
+      target: s => view(s) ? { element: view(s).renderArea, outline: [], allow: [] } : openDiagramCue(s, s.keys.fn, zeta),
+      doneSpotlight: s => view(s).renderArea.firstElementChild, perform: open
+    };
+    function expansion(s, text) {
+      const p = view(s), area = p.renderArea;
+      return p.selectedPoint && area.lastElementChild.getBoundingClientRect().top >= Math.min(innerHeight, area.getBoundingClientRect().bottom)
+        ? (coarse() ? 'Swipe up' : 'Scroll down') + ' to see the expansion.' : text;
+    }
+    function inspect(id, doneText, where = '') {
+      const point = id === 'rho1' ? 'ρ₁' : 's = ' + id;
+      const mark = s => $('[data-point="' + id + '"]', view(s).renderArea);
+      return {
+        ...picture, waitingHint: 'Find ' + point + ' first.',
+        protect: s => [...plots(s), view(s).renderArea],
+        doneText: s => expansion(s, doneText),
+        enter(s) { s.pointStart = view(s).pointRevision; },
+        done(s) { const p = view(s); return p.pointRevision !== s.pointStart && p.selectedPoint === id; },
+        target(s) {
+          const p = view(s), plot = p.renderArea.firstElementChild, target = mark(s);
+          if (!shown(plot)) return panelCue(p, plot, '', record(s).plainName + ' · Zeros and poles');
+          const text = target ? activate() + ' ' + point + where + '.' : 'Drag the picture to find ' + point + '.';
+          return { ...cue(target || plot, text, undefined, [plot]),
+            outline: [target ? $('circle', target) : plot], hint: id,
+            clickHint(event, path) {
+              const label = path.find(el => el.dataset?.point || el.dataset?.pointLabel)?.dataset;
+              if (label && (label.point || label.pointLabel) !== id) return 'Find ' + point + '.';
+            } };
+        },
+        doneSpotlight: mark, avoid: areas,
+        perform(s) { const p = view(s); s.api.revealPanel(p); p.selectPoint(id); }
+      };
+    }
+    function editorCue(s) {
+      const p = input(s), name = record(s).plainName;
+      if (p) return panelCue(p, field(s), '', name + ' · Modify');
+      const tile = assetTile(s.keys.fn);
+      if (!shown(tile)) return assetsCue(name);
+      const action = s.api.selected().join() === s.keys.fn && menuItem('Modify', 'asset-item');
+      if (action) return menuCue(action, 'Choose Modify.');
+      const text = (coarse() ? 'Long-press ' : 'Right-click ') + name + ' and choose Modify.';
+      return { ...cue(tile, text, undefined, []), context: path => path.includes(tile), areaHint: text };
+    }
+    // Compare parsed factors so prime variants, explicit arguments and grouping all work.
+    function factors(text) {
+      const terms = [];
+      function visit(t, sign) {
+        if (t.op === '*' || t.op === '/') { visit(t.a, sign); visit(t.b, t.op === '/' ? -sign : sign); }
+        else if (t.op === 'neg') { terms.push('-'); visit(t.a, sign); }
+        else terms.push(sign + JSON.stringify(t));
+      }
+      visit(window.MeromorphicFunctions.parse(text).tree, 1);
+      return terms.sort().join('|');
+    }
+    function matches(s, text) {
+      try { return factors(record(s).definition) === factors(text); }
+      catch { return false; }
+    }
+    const editing = s => [...areas(s), block(s), input(s)?.message].filter(Boolean);
+    const walkthroughSteps = [
+      inspect('1', 'ζ(s) has one pole. Its residue is 1.'),
+      inspect('rho1', 'All nontrivial zeros lie in this strip. The Riemann hypothesis puts them on the dashed line.', ' in the shaded critical strip, 0 < Re s < 1'),
+      {
+        ...picture, backTo: 'done', keepFocus: true, escapeTarget: field,
+        avoid: s => [input(s)?.node],
+        workArea: s => shown(field(s)) ? [block(s)] : [],
+        unmasked: editing, protect: editing,
+        done: s => shown(field(s)) && field(s).value.trim() === record(s).definition && matches(s, logarithmic),
+        target(s) {
+          if (!shown(field(s))) return editorCue(s);
+          const button = $('[data-insert="f′/f"]', block(s));
+          const target = shown(button) ? button : field(s);
+          const text = activate() + (target === button ? ' f′/f.' : ' the formula.');
+          const hint = target === button ? text : activate() + ' the Formula field in Modify.';
+          return { ...cue(target, text), outline: [target], hint,
+            areaHint: path => path.includes(view(s).renderArea) && !this.done(s) && hint,
+            place: this.done(s) ? 'see the picture' : 'continue' };
+        },
+        doneSpotlight: s => view(s).renderArea.firstElementChild,
+        doneText: s => expansion(s, 'At ρ₁, the order m₁ became the residue.'),
+        waitingHint: () => activate() + ' f′/f first.',
+        perform(s) {
+          const el = $('input[data-function-input]', modify(s).controls);
+          el.value = logarithmic;
+          for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true }));
+        }
+      },
+      inspect('1', 'The simple pole of ζ(s) gives residue −1.')
+    ];
+    return [{
+      id: 'zeros-and-poles', title: 'Zeros and poles of ζ(s)', createKind: kind, resources: [],
+      blurb: 'See how the orders of ζ(s) become residues of ζ′(s)/ζ(s).',
+      resultTitle: 'Zeros and poles of ζ(s)', resultInstruction: legend,
+      steps: [make, show, ...walkthroughSteps], walkthroughSteps,
+      refresh(s) {
+        for (const [key, a] of s.assets) if (a.kind === kind) s.keys.fn ||= key;
+      },
+      readResult: s => ({ output: view(s).renderArea.firstElementChild }),
+      result: create,
+      showResult(s) { modify(s); open(s); },
+      prepareWalkthrough(s) {
+        if (!view(s) || !matches(s, zeta)) return 'This lesson needs ζ(s) and its picture.';
+      }
+    }];
+  }
+
+  const [knots, pd, jacobian] = knotLessons();
   const tutorials = [{
     id: 'young-lr',
     title: 'Littlewood–Richardson product of Young diagrams',
@@ -2583,7 +2962,8 @@
       const output = lrOutput(state);
       return { output, equation: outputEquation(output) };
     }
-  }, ciTutorial, cubeTutorial, tropicalTutorial, toric, dualCones, affineCharts, gluingCharts, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl, ...knotLessons()];
+  }, ciTutorial, cubeTutorial, tropicalTutorial, jacobian, toric, dualCones, affineCharts, gluingCharts, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl,
+    ...meromorphicLessons(), knots, pd];
 
   const findTutorial = id => tutorials.find(entry => entry.id === id);
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
@@ -2595,18 +2975,22 @@
   function splitTutorialMath(text) {
     const partition = String.raw`\(-?\d+(?:, *-?\d+)*\)`;
     const toricMath = String.raw`ℂ\[σ∨ ∩ N\*\]|σ∨ = \{ u ∈ ℝ² \||v ∈ σ \}|σ[₀-₉]*∨?|⟨u, v[₁₂]?⟩ ≥ 0|v[₁₂]|N\*(?: = ℤe₁\* ⊕ ℤe₂\*)?|\(ℂ\*\)[²ᵏ]|ℂ × ℂ\*|ℂ\*|ℂ\[x₁, x₂\]|5 \+ 2x₁ − x₁³x₂²|(?:1/|−?\d*)[exz][₀-₉][exz₀-₉⁰¹²³⁴-⁹*/]*(?: [·=+−≠] \(?(?:\d*[exz][₀-₉][exz₀-₉⁰¹²³⁴-⁹*/]*\)?|0))*|P¹|P²|ℂ²|P\(1,1,2\)|[ΣP][₀-₉]+|Σ|\bk\b`;
-    const formulas = new RegExp(String.raw`${toricMath}|□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[evwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
+    const analytic = String.raw`ζ′/ζ|(?:ζ′\(s\)/)?ζ\(s\)|f′/f|[mρ]₁|s = 1\b`;
+    const formulas = new RegExp(String.raw`p ↦ p − p₀|−?\d*p[₀-₉]+(?: [+−] \d*p[₀-₉]+)*|\b[EGJ]\b|${analytic}|${toricMath}|□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[efgrvwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
     const segments = [];
     let start = 0;
     for (const match of text.matchAll(formulas)) {
       if (match.index > start) segments.push({ text: text.slice(start, match.index) });
       const plain = match[0].replace('□', '');
-      const tex = plain.replace(/([sσΣPuvexz])([₀-₉]+)/g, (_, letter, digits) =>
+      const tex = plain.replace(/([sσΣPuvexzp])([₀-₉]+)/g, (_, letter, digits) =>
         letter + '_' + (digits.length > 1 ? '{' + digits.normalize('NFKC') + '}' : digits.normalize('NFKC')))
+        .replace('↦', '\\mapsto')
+        .replaceAll('ζ','\\zeta').replace('ψ','\\psi').replaceAll('ρ₁','\\rho_1')
+        .replace('m₁','m_1').replace('ln 2π','\\ln(2\\pi)').replace('xˢ','x^s').replace('′',"'")
         .replace(/v([²³⁴⁵])/g, (_, i) => 'v^' + '⁰¹²³⁴⁵'.indexOf(i))
         .replace('= {', '= \\{').replace('σ }', 'σ \\}').replace('∈', '\\in').replace('ℝ² |', '\\mathbb{R}^{2} \\mid')
         .replace('ℂ*', '\\mathbb{C}^{*}').replace('ℂ ×', '\\mathbb{C} \\times').replace(')²', ')^{2}').replace(')ᵏ', ')^{k}')
-        .replaceAll('ℤ','\\mathbb{Z}').replaceAll('⊕','\\oplus').replaceAll('·','\\cdot').replaceAll('≠','\\ne')
+        .replaceAll('ℤ','\\mathbb{Z}').replaceAll('⊕','\\oplus').replaceAll('·','\\cdot ').replaceAll('≠','\\ne')
         .replace(/([Ne](?:_\d)?)\*/g,'$1^{*}').replace(/([xz]_\d)([⁰¹²³⁴-⁹]+)/g,(_,v,p)=>v+'^{'+p.normalize('NFKC')+'}')
         .replaceAll('σ', '\\sigma').replaceAll('∨', '^\\vee')
         .replaceAll('⟨','\\langle ').replaceAll('⟩','\\rangle').replaceAll('ℂ[','\\mathbb{C}[').replaceAll('∩','\\cap')

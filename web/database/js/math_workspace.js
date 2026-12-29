@@ -19,6 +19,8 @@
   const DEFAULT_CANVAS_HEIGHT = 680, MIN_CANVAS_HEIGHT = 240, MAX_CANVAS_HEIGHT = 1600;
   const ASSET_LAYOUTS = ['icons', 'list', 'details', 'tiles', 'content'];
   const OBJECT_INPUT_KINDS = ['number', 'young', 'lie', 'field', 'place', 'matrix', 'category', 'functor', 'dynkin', 'strands', ...(slicing?.kinds || []), ...(window.MathWorkspaceMosaic?.kinds||[]), ...(window.MathWorkspaceTopology?.kinds||[]), 'complex','filtration','field-extension'];
+  const meromorphic = window.MathWorkspaceMeromorphic;
+  OBJECT_INPUT_KINDS.push(...meromorphic.kinds);
   const ASSET_KINDS = ['variety', 'sheaf', 'map', ...OBJECT_INPUT_KINDS];
   const INPUT_AUTOSAVE_DEBOUNCE_MS = 450, INPUT_AUTOSAVE_MAX_WAIT_MS = 1500;
   const assetState = {
@@ -360,6 +362,9 @@
         math.setAttribute('aria-hidden', 'true');
         text.hidden = true;
         content.append(math);
+        // CHTML adds character rules on demand, so refresh them after each formula.
+        const sheet = window.MathJax.chtmlStylesheet();
+        if (!sheet.isConnected) document.head.append(sheet);
       }
     } catch (_) { /* The plain name stays visible. */ }
     return content;
@@ -1000,10 +1005,11 @@
   }
 
   const ASSET_SUBTYPES = {
+    ...meromorphic.subtypes,
     filtration:[['filtration','Filtration']], complex:[['complex','Complex']],
     field: [['field', 'Ring']], 'field-extension':[['field-extension','Field extension']], place:slicing.subtypes.place,
     'mosaic-space':[['mosaic-space','Mosaic Space']], 'mosaic-diagram':[['mosaic-diagram','Mosaic Diagram']],
-    knot:[['knot','Knot / Link']], 'dual-graph':[['dual-graph','Dual Graph']],
+    knot:[['knot','Knot / Link']], 'dual-graph':[['dual-graph','Graph']],
     ...(slicing?.subtypes || {}),
     dynkin: [['dynkin', 'Marked Dynkin diagram']],
     strands: [['strands', 'Strands']],
@@ -1051,7 +1057,7 @@
       }
       const digits = marker === '_' ? SUBSCRIPT_NAME_DIGITS : SUPERSCRIPT_NAME_DIGITS;
       const glyphs = Array.from(group, char => /[0-9]/.test(char) ? digits[Number(char)]
-        : marker === '_' ? SUBSCRIPT_NAME_CHARACTERS[char] : undefined);
+        : marker === '_' ? SUBSCRIPT_NAME_CHARACTERS[char] : ({s:'ˢ','-':'⁻'})[char]);
       result += text.slice(start, match.index);
       result += glyphs.length && glyphs.every(Boolean) ? glyphs.join('') : text.slice(match.index, scripts.lastIndex);
       start = scripts.lastIndex;
@@ -1115,6 +1121,7 @@
   // Definitions name the assets they reference (e.g. "Knot / link on S"); refresh them after a referenced asset is renamed.
   // Definitions are not part of fingerprints, so this never invalidates computed properties.
   const NAMED_REFERENCE_DEFINITION_KINDS=new Set(['mosaic-diagram','knot','dual-graph','field-extension','number','matrix','place']);
+  NAMED_REFERENCE_DEFINITION_KINDS.add('meromorphic');
   function synchronizeReferenceDefinitions(){
     let changed=false;
     for(const asset of assetState.snapshot.assets){
@@ -1126,6 +1133,7 @@
   }
   function synchronizeTopologyAssets(){
     const changed=window.MathWorkspaceTopology?.synchronize(assetState.snapshot.assets)||[];
+    for(const graph of changed)if(graph.kind==='dual-graph')updateSlicingDimensions(graph,graph);
     if(changed.length){for(const asset of changed){asset.dependencies=assetDependencies(asset.kind,asset.type,asset.data);asset.definition=assetDefinitionFor(asset.kind,asset.type,asset.data);asset.properties={};asset.fingerprint=JSON.stringify({name:asset.name,type:asset.type,data:asset.data,dependencies:asset.dependencies});}assetState.snapshot.revision++;}
   }
   const localAssetSnapshot = () => {synchronizeTopologyAssets();synchronizeVarietyAssets();return { revision: assetState.snapshot.revision, diagnostics: assetDiagnostics(), assets: assetState.snapshot.assets.map((asset) => ({ ...asset, ...(asset.kind === 'matrix' && asset.data.field ? {definition:assetDefinitionFor(asset.kind,asset.type,asset.data)} : {}), ...(asset.sliceViewBaseline?{sliceViewBaseline:cloneAssetProperties(asset.sliceViewBaseline)}:{}), dependencies: (asset.dependencies || []).map((ref) => ({ ...ref })), data: cloneAssetProperties(asset.data), properties: cloneAssetProperties(asset.properties) })), capabilities: { variety: true, young: true, lie: true, sheaf: true, map: true } };};
@@ -1311,6 +1319,15 @@
       record.fingerprint=JSON.stringify({name:record.name,type:record.type,data,dependencies:record.dependencies});
       const instance=assetInputInstanceForRef(record);if(instance&&!instance.dirty)instance.draft=inputDraftFromRecord(record);changed=true;
     }
+    for (const a of assetState.snapshot.assets) {
+      if (a.kind !== 'meromorphic') continue;
+      const name = uniqueDefaultAssetName(a.kind, a.type, assetKey(a), a.data);
+      if (a.name === name) { a.autoName = name; continue; }
+      if (a.autoName !== a.name) continue;
+      Object.assign(a, { name, autoName: name, plainName: plainAssetName(name),
+        fingerprint: JSON.stringify({ name, type: a.type, data: a.data, dependencies: a.dependencies }) });
+      changed = true;
+    }
     if (changed) assetState.snapshot.revision += 1;
   }
   function normalizedAssetData(kind, type, source = {}) {
@@ -1347,6 +1364,7 @@
   const ASSET_DRAG_TYPE = 'application/x-math-workspace-asset';
   const escapeHtml = (value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   function referenceFieldSpecs(kind, type, data = {}) {
+    if(kind==='meromorphic')return meromorphic.specs(data);
     if(kind==='complex'||kind==='filtration')return [];
     if(kind==='field')return [{field:'constantField',label:'Constant field',expectedKind:'field',optional:true,requiresField:true}];
     if(kind==='field-extension')return [{field:'base',label:'Base field',expectedKind:'field',requiresField:true},{field:'target',label:'Target field',expectedKind:'field',optional:true,requiresField:true}];
@@ -1377,12 +1395,14 @@
     return [{ field: 'domain', label: type === 'composition' ? 'First map' : 'Domain', expectedKind }, { field: 'codomain', label: type === 'composition' ? 'Second map' : 'Codomain', expectedKind }];
   }
   function referenceKeys(kind, type, data) {
+    if(kind==='meromorphic')return [...new Set(data.refs)];
     if(['complex','filtration','field-extension'].includes(kind))return window.MathWorkspaceStructures.references(kind,data);
     if (slicing?.isAsset({kind,type}) || kind === 'matrix') return slicing.refKeys({kind,type,data});
     return [...new Set([...referenceFieldSpecs(kind, type, data).map((spec) => assetReferenceKey(data, spec)).filter(Boolean),...window.MathWorkspaceSheafModel.references({kind,id:'draft',type,data})])];
   }
   function assetReferenceKey(data, spec) { return Number.isInteger(spec.tensorIndex) ? window.MathWorkspaceSheafModel.tensorParents(data)[spec.tensorIndex] || '' : window.MathWorkspaceNumbers.referenceKey(data, spec); }
   function dataWithReference(data, spec, key) {
+    if(spec.refIndex!=null)return meromorphic.replace(data,spec.refIndex,key);
     if (Number.isInteger(spec.tensorIndex)) {
       const next = { ...data, parents: window.MathWorkspaceSheafModel.tensorParents(data) };
       next.parents[spec.tensorIndex] = key; syncTensorAliases('sheaf', 'tensor', next); return next;
@@ -1615,6 +1635,7 @@
     return data;
   }
   function validateAssetData(kind, type, data, currentKey) {
+    if(kind==='meromorphic')return meromorphic.analyze({kind,id:assetRefFromKey(currentKey).id,data},assetState.snapshot.assets);
     if(window.MathWorkspaceTopology?.kinds.includes(kind)){
       const original=assetByKey(currentKey);
       if(data.source&&data.source!==original?.data.source)window.MathWorkspaceTopology.resolve({kind,data},assetState.snapshot.assets);
@@ -1754,10 +1775,10 @@
   }
   function updateSlicingDimensions(record, next) {
     const key = assetKey(record), affected = new Set([key]);
-    if (!['lie','matrix','roots','weyl','character','lattice','voronoi','cone','fan','polytope','field','place'].includes(next.kind)) return affected;
+    if (!['lie','matrix','roots','weyl','character','lattice','voronoi','cone','fan','polytope','field','place','dual-graph'].includes(next.kind)) return affected;
     const oldData=record.data, data=next.data;
     const dimensions=next.kind==='field' ? ['dataType','numberFieldSymbol','numberFieldPolynomial'] : ['rank','rows','cols','ambientDimension'];
-    if (!['place','lattice'].includes(next.kind)&&dimensions.every(field=>oldData[field]===data[field])
+    if (!['place','lattice','dual-graph'].includes(next.kind)&&dimensions.every(field=>oldData[field]===data[field])
       && JSON.stringify(slicing.refKeys(record))===JSON.stringify(slicing.refKeys(next))) return affected;
 
     const before = assetState.snapshot.assets;
@@ -1779,7 +1800,8 @@
       const derived = slicing.derivedDimension(asset, projected);
       if (derived?.n == null || derived.n === asset.data.ambientDimension) return;
       const previous = slicing.derivedDimension(before[i], before);
-      if (derived.source!=='s-units'&&derived.n === previous?.n && derived.sourceKey === previous.sourceKey) return;
+      if (derived.source==='graph-cycles'&&(derived.n<2||derived.n>8))return;
+      if (!['graph-cycles','s-units'].includes(derived.source)&&derived.n === previous?.n && derived.sourceKey === previous.sourceKey) return;
       try { projected[i] = { ...asset, data: slicing.resize(asset, derived.n) }; }
       catch (_) { /* Keep the reference and coordinates. Slicing issues report the mismatch. */ }
     }
@@ -2062,6 +2084,7 @@
     control.addEventListener('drop', (event) => { const { spec, key, result } = dragResult(event); if (!result.allowed) { markReferenceDrop(control, 'invalid'); return; } event.preventDefault(); markReferenceDrop(control, ''); chooseAssetReference(control, spec, key, instance); });
   }
   function assetDefinitionFor(kind, type, data, { scripts = false } = {}) {
+    if(meromorphic.kinds.includes(kind))return meromorphic.definition(kind,data,assetState.snapshot.assets);
     const referenceName = key => {
       const asset = assetByKey(key);
       return asset && (scripts ? asset.plainName : plainAssetName(asset.name, { scripts: false }));
@@ -2071,7 +2094,7 @@
     if(kind==='field-extension')return (referenceName(data.target)||data.generator)+' / '+(referenceName(data.base)||'Choose base field')+' · '+data.polynomial;
     if(kind==='mosaic-space')return data.rows+' × '+data.cols+' · '+data.lattice+' · '+data.boundary;
     // Show referenced assets by their display names, never by internal keys such as "mosaic-space:M8".
-    if(kind==='mosaic-diagram')return (data.diagramType==='dual'?'Dual graph':'Knot / link')+' on '+(referenceName(data.space)||'Choose mosaic space');
+    if(kind==='mosaic-diagram')return (data.diagramType==='dual'?'Graph':'Knot / link')+' on '+(referenceName(data.space)||'Choose mosaic space');
     if(kind==='knot')return data.pd.length+' crossings · '+data.circles+' crossing-free circles'+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):' · independent');
     if(kind==='dual-graph')return data.genera.length+' vertices · '+data.edges.length+' edges'+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):' · independent');
     if (kind === 'number') return (data.hasValue?data.value:'Symbolic number')+' · '+(referenceName(data.field)||'Ring');
@@ -2112,6 +2135,7 @@
     if (action === 'plan-delete') {
       const selectedKeys = new Set((payload.refs || []).map(assetKey)), deleting = new Set(selectedKeys); let changed = true;
       while (changed) { changed = false; assetState.snapshot.assets.forEach((asset) => { if (!deleting.has(assetKey(asset)) && (asset.dependencies || []).some((ref) => deleting.has(assetKey(ref)))) { deleting.add(assetKey(asset)); changed = true; } }); }
+      for(const a of assetState.snapshot.assets)if(a.kind==='meromorphic'&&!selectedKeys.has(assetKey(a)))deleting.delete(assetKey(a));
       const selected = assetState.snapshot.assets.filter((asset) => selectedKeys.has(assetKey(asset))), dependents = assetState.snapshot.assets.filter((asset) => deleting.has(assetKey(asset)) && !selectedKeys.has(assetKey(asset)));
       return { revision: assetState.snapshot.revision, selected, dependents, all: [...selected, ...dependents] };
     }
@@ -2692,8 +2716,14 @@
   const reservedAssetNames = new Set();
   function uniqueDefaultAssetName(kind, type = '', currentKey = '', data = {}) {
     const isTaken = (candidate) => reservedAssetNames.has(canonicalAssetName(candidate)) || assetState.snapshot.assets.some((asset) => assetKey(asset) !== currentKey && canonicalAssetName(asset.name) === canonicalAssetName(candidate));
+    if(data.preferredName)return sequenceName([data.preferredName]);
+    if(kind==='meromorphic')return sequenceName([meromorphic.title(data,assetState.snapshot.assets)]);
+    if(kind==='dirichlet')return sequenceName(['χ']);
     if (kind === 'young') {
       const bases = ['\\lambda', '\\mu', '\\nu'];
+      return sequenceName(bases);
+    }
+    function sequenceName(bases) {
       const displayNames = new Set(assetState.snapshot.assets.filter(asset => assetKey(asset) !== currentKey)
         .map(asset => plainAssetName(asset.name)));
       for (let index = 1; ; index++) {
@@ -2705,7 +2735,7 @@
     }
     const source = kind === 'cone' && data.constructionMode === 'dual' && assetByKey(data.cone)?.name;
     const cone = source ? (source.includes('^') ? '{'+source+'}' : source)+'^\\vee' : '\\sigma';
-    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:data.dual?'F*':'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone,fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
+    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:data.dual?'F*':'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.basisMode==='graph-cycles'?'J':data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone,fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
     // Index the whole expression for subscripted and compound variety names.
     const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type);
     const numberedBase = grouped ? `(${base})` : base;
@@ -2728,6 +2758,10 @@
     const supplied = options.defaults === false ? source : window.MathWorkspaceDefaults.assetData(kind, type, source, ensureDefaultDependency);
     if(type==='fan-polytope'&&supplied.fan) supplied.ambientDimension=assetByKey(supplied.fan)?.data.ambientDimension??supplied.ambientDimension;
     if(kind==='cone'&&supplied.constructionMode==='dual') supplied.ambientDimension=assetByKey(supplied.cone)?.data.ambientDimension??supplied.ambientDimension;
+    if(kind==='lattice'&&supplied.basisMode==='graph-cycles'){
+      const rank=window.MathWorkspaceTropical.source({kind,data:supplied},assetState.snapshot.assets).rank;
+      if(rank>=2&&rank<=8)supplied.ambientDimension=rank;
+    }
     if(kind==='character'&&supplied.lattice) supplied.ambientDimension=assetByKey(supplied.lattice)?.data.ambientDimension??supplied.ambientDimension;
     let data = normalizedAssetData(kind, type, supplied);
     if(kind==='lattice'&&data.basisMode==='s-units') {
@@ -2737,7 +2771,7 @@
     if (options.defaults !== false) validateAssetData(kind, type, data, '');
     const prefix = { field: 'R', dynkin: 'D', strands: 'W', matrix: 'A', category: 'C', functor: 'F', young: 'Y', lie: 'L', variety: 'X', sheaf: 'E', map: 'M' }[kind] || kind.charAt(0).toUpperCase();
     const name = options.name || uniqueDefaultAssetName(kind, type, '', data);
-    const record = { id: `${prefix}${++assetState.nextObjectId}`, kind, name, ...(kind === 'variety' ? { autoName: options.name ? '' : name } : {}), type, data, ...(options.isDefault ? { isDefault: true } : {}) };
+    const record = { id: `${prefix}${++assetState.nextObjectId}`, kind, name, ...(kind === 'variety' || kind === 'meromorphic' ? { autoName: options.name ? '' : name } : {}), type, data, ...(options.isDefault ? { isDefault: true } : {}) };
     const view=options.view||presentation.split(kind,supplied).view;if(Object.keys(view).length)viewDefaults.set(assetKey(record),JSON.parse(JSON.stringify(view)));
     record.plainName = plainAssetName(record.name);
     record.typeLabel = ASSET_SUBTYPES[kind].find(([value]) => value === type)?.[1] || kind;
@@ -2759,6 +2793,8 @@
     const type = options.type || ASSET_SUBTYPES[kind][0][0];
     const source = window.MathWorkspaceDefaults.assetData(kind, type, options.data || {}, ensureDefaultDependency);
     const data = normalizedAssetData(kind, type, source);
+    if(options.name)return createDefaultAsset(kind,{type,data,defaults:false,isDefault:true,select:false,
+      name:uniqueDefaultAssetName(kind,type,'',{preferredName:options.name})});
     const existing = assetState.snapshot.assets.find(asset => asset.kind === kind && asset.type === type &&
       (!(options.defaultOnly||data.dynkinLatticeKind==='weight')||asset.isDefault) && JSON.stringify(normalizedAssetData(kind, type, asset.data)) === JSON.stringify(data));
     return existing || createDefaultAsset(kind, { type, data, defaults: false, isDefault: true, select: false });
@@ -2803,6 +2839,7 @@
     const diagram = kind === 'mosaic-diagram';
     const panel = objectWorkspace?.open(modify, assetKey(record), 'side', { created: !diagram });
     if (diagram) objectWorkspace?.open(open, assetKey(record), 'main');
+    if (kind === 'meromorphic') return () => panel?.controls.querySelector('input')?.focus({ preventScroll: document.body.hasAttribute('data-tutorial-guide') });
     return () => panel?.name?.focus();
   }
   function updateObjectAsset(ref, patch = {}) {
@@ -2891,6 +2928,9 @@
   }
   function importSlicing(value, ref) {
     const graph=slicing.prepareImport(value,window.MathWorkspaceObjects.normalize),destination=ref&&assetByKey(assetKey(ref));
+    return importObjectGraph(graph,destination,ref);
+  }
+  function importObjectGraph(graph,destination,ref) {
     const primary=graph.records.find(a=>assetKey(a)===graph.primary);
     if(ref&&(!destination||graph.legacy||destination.kind!==primary?.kind)) throw new Error('Choose an asset of the same kind, or import a whole slicing experiment.');
     let nextId=assetState.nextObjectId;
@@ -2898,6 +2938,7 @@
     const usedNames=new Set(assetState.snapshot.assets.map(a=>canonicalAssetName(a.name)));
     const staged=graph.records.map(a=>{
       const key=remap.get(assetKey(a)),data=slicing.clone(a.data);
+      if(graph.meromorphic)window.MathWorkspaceIO.remapFunctionReferences(a.kind,data,remap);
       for(const spec of slicing.references(a)) {
         const parts=spec.field.split('.'),field=parts.pop(),parent=parts.reduce((d,k)=>d[k],data),value=parent[field];
         parent[field]=spec.many?(value||[]).map(k=>remap.get(k)||k):(remap.get(value)||value||'');
@@ -2908,8 +2949,10 @@
       const type=a.type,kind=a.kind,id=key.slice(key.indexOf(':')+1),normalized=kind==='place'?slicing.normalize(kind,type,data):normalizedAssetData(kind,type,data),dependencies=assetDependencies(kind,type,normalized);
       return {kind,id,type,name,plainName:plainAssetName(name),data:normalized,dependencies,typeLabel:ASSET_SUBTYPES[kind]?.find(entry=>entry[0]===type)?.[1]||type,definition:assetDefinitionFor(kind,type,normalized),fingerprint:JSON.stringify({name,type,data:normalized,dependencies})};
     });
+    if(graph.meromorphic && destination.autoName===destination.name)staged.at(-1).autoName=destination.name;
     const all=[...assetState.snapshot.assets.filter(a=>!destination||assetKey(a)!==assetKey(destination)),...staged];
     for(const a of staged) {
+      if(graph.meromorphic){if(a.kind==='meromorphic')meromorphic.analyze(a,all);continue;}
       const errors=slicing.issues(a,all,false); if(errors.length) throw new Error(errors.join(' '));
       if(a.kind==='place') {
         a.data=slicing.placeSource(a,all).data;
@@ -3021,6 +3064,7 @@
   function initialiseObjectPanels() {
     if (!window.MathWorkspaceObjects) return;
     objectWorkspace = window.MathWorkspaceObjects.mount({
+      inlineAssetMath, importMeromorphic:(value,ref)=>importObjectGraph(meromorphic.importGraph(value),assetByKey(assetKey(ref)),ref),
       snapshot: localAssetSnapshot, displayDefinition: assetDisplayDefinition, viewDefaults: viewDefaultsFor, create: createObjectAsset, update: updateObjectAsset, commitSheafGraph, ensureDefault: ensureDefaultDependency, publishDefaults: () => applyAssetSnapshot(localAssetSnapshot()), importCategoryGraph, importRootObject, importSlicing, importNumberAsset, captureWorkspace, restoreWorkspace, importAsset: (ref, value) => {
         if (!ASSET_SUBTYPES[ref.kind]?.some(([type]) => type === value.type)) throw new Error('Unsupported object subtype.');
         return updateObjectAsset(ref, { type: value.type, data: value.data });
@@ -3324,6 +3368,7 @@
       normalize: (kind, type, data) => OBJECT_INPUT_KINDS.includes(kind) || slicing.isAsset({kind,type}) ? window.MathWorkspaceObjects.normalize(kind,type,data) : window.MathWorkspaceNumbers.normalizeInputs(kind,type,io.clone(data)),
       references: asset => ['complex','filtration','field-extension'].includes(asset.kind)
         ? window.MathWorkspaceStructures.references(asset.kind,asset.data).map(key=>({key,kind:key.split(':')[0]}))
+        : asset.kind==='meromorphic' ? meromorphic.specs(asset.data).map(s=>({key:asset.data.refs[s.refIndex],kind:s.expectedKind,allowMissing:true}))
         : slicing.isAsset(asset) || asset.kind === 'matrix'
         ? slicing.references(asset).flatMap(spec => (spec.many ? slicing.readRef(asset.data,spec.field) || [] : [slicing.readRef(asset.data,spec.field)]).map(key => ({key,kind:spec.kind})))
         : referenceFieldSpecs(asset.kind,asset.type,asset.data).map(spec => ({key:assetReferenceKey(asset.data,spec),kind:spec.expectedKind,...(window.MathWorkspaceTopology.kinds.includes(asset.kind)&&spec.field==='source'?{allowMissing:true}:{})}))
@@ -3370,6 +3415,7 @@
     viewDefaults.clear();for(const [key,view]of saved.workspace.viewDefaults||[])viewDefaults.set(key,io.clone(view));
     assetState.snapshot = { revision, assets, capabilities: {} }; assetState.snapshot = localAssetSnapshot();
     assetState.nextObjectId = Math.max(0, ...assets.map(a => Number(a.id.match(/\d+$/)?.[0]) || 0));
+    for(const a of assets)if(a.kind==='meromorphic')for(const ref of a.data.refs)assetState.nextObjectId=Math.max(assetState.nextObjectId,Number(ref.match(/\d+$/)?.[0])||0);
     const settings = saved.workspace.assets;
     assetState.layout = ASSET_LAYOUTS.includes(settings.layout) ? settings.layout : 'icons';
     assetState.showDefaults = settings.showDefaults === true;

@@ -6,6 +6,7 @@
   const slicing = root.MathWorkspaceSlicing || (typeof require === 'function' ? require('./math_workspace_slicing.js') : null);
   const places = root.MathWorkspacePlaces || (typeof require === 'function' ? require('./math_workspace_places.js') : null);
   const mosaic = root.MathWorkspaceMosaic || (typeof require === 'function' ? require('./math_workspace_mosaic.js') : null);
+  const meromorphic = root.MathWorkspaceMeromorphic || (typeof require === 'function' ? require('./math_workspace_meromorphic.js') : null);
   const topology = root.MathWorkspaceTopology || (typeof require === 'function' ? require('./math_workspace_topology.js') : null);
   const structures = root.MathWorkspaceStructures || (typeof require === 'function' ? require('./math_workspace_structures.js') : null);
   const keyOf = ref => ref ? `${ref.kind}:${ref.id}` : '';
@@ -13,6 +14,8 @@
   const numbers = root.MathWorkspaceNumbers || (typeof require === 'function' ? require('./math_workspace_numbers.js') : null);
   const inputKinds = ['number', 'young', 'lie', 'field', 'place', 'matrix', 'category', 'functor', 'dynkin', 'strands', ...slicing.kinds, ...mosaic.kinds, ...topology.kinds, ...structures.kinds];
   const kindLabels = { ...topology.labels, ...structures.labels, ...slicing.labels, variety: 'Variety', sheaf:'Sheaf', map:'Map', number:'Number', young: 'Young diagram', lie: 'Lie type', field: 'Ring', place:'Place', matrix: 'Matrix', category: 'Category', functor: 'Functor', dynkin: 'Marked Dynkin diagram', strands: 'Strands' };
+  inputKinds.push(...meromorphic.kinds);
+  Object.assign(kindLabels,meromorphic.labels);
   const coefficientTypes = [['complex','Complex numbers ℂ'],['real','Real numbers ℝ'],['rational','Rational numbers ℚ'],['integer','Integer ring ℤ'],['finite-field','Prime field'],['finite-extension','Finite field F_(p^n)'],['rational-function','Rational function field over ℚ'],['function-field','Function field over a constant field'],['number-field','Number field']];
   function fieldLabel(data) {
     if (data.dataType === 'finite-field') return 'GF(' + data.finiteFieldPrime + ')';
@@ -33,6 +36,7 @@
     ['gl-o-gl', 'GL(2n) → O(2n) → GL(n)'], ['gl-sp-gl', 'GL(2n) → Sp(2n) → GL(n)']
   ];
   function normalize(kind, type, source = {}) {
+    if(meromorphic.kinds.includes(kind))return meromorphic.normalize(kind,source);
     if(topology.kinds.includes(kind))return topology.normalize(kind,source);
     if(structures.kinds.includes(kind))return structures.normalize(kind,source);
     if(mosaic.kinds.includes(kind))return mosaic.normalize(kind,source);
@@ -230,11 +234,13 @@
     {id:'mosaic-view',label:'Mosaic Canvas',engine:'mosaic',assetView:true,viewRole:'asset',light:true,slots:[slot('asset','Mosaic object',null,{kinds:mosaic.kinds})]},
     ...mosaic.propertyPanels.map(({id,label,marker,owner,canvas})=>({id,label,marker,mosaicOwner:owner,mosaicCanvas:!!canvas,...(id==='mosaic-seifert'?{assetView:true,readOnly:true}:{}),engine:'mosaic',viewRole:'asset',light:true,slots:[slot('asset',owner==='mosaic-space'?'Mosaic space':'Mosaic diagram',owner)]})),
     ...topology.kinds.map(kind=>({id:kind+'-input',label:topology.labels[kind]+' Input',input:kind})),
+    ...meromorphic.kinds.map(kind=>({id:kind+'-input',label:kindLabels[kind]+' Input',input:kind})),
+    {id:'meromorphic-view',label:'Zeros and poles',assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset',kindLabels.meromorphic,'meromorphic')]},
     {id:'knot-view',label:'Knot / Link Diagram',topologyView:true,assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset','Knot / Link','knot')]},
     {id:'knot-info',label:'Knot / Link Information',topologyView:true,viewRole:'asset',light:true,slots:[slot('asset','Knot / Link','knot')]},
-    {id:'dual-graph-view',label:'Dual Graph Display',engine:'mosaic',topology:true,marker:'dual-graph-card',assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset','Dual Graph','dual-graph')]},
-    {id:'dual-graph-info',label:'Dual Graph Invariants',topologyView:true,viewRole:'asset',light:true,slots:[slot('asset','Dual Graph','dual-graph')]},
-    {id:'dual-graph-divisors',label:'Boundary Divisors',engine:'mosaic',topology:true,marker:'dual-graph-degenerations-card',viewRole:'asset',light:true,slots:[slot('asset','Dual Graph','dual-graph')]},
+    {id:'dual-graph-view',label:'Graph Display',engine:'mosaic',topology:true,marker:'dual-graph-card',assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset','Graph','dual-graph')]},
+    {id:'dual-graph-info',label:'Graph Invariants',topologyView:true,viewRole:'asset',light:true,slots:[slot('asset','Graph','dual-graph')]},
+    {id:'dual-graph-divisors',label:'Boundary Divisors',engine:'mosaic',topology:true,marker:'dual-graph-degenerations-card',viewRole:'asset',light:true,slots:[slot('asset','Graph','dual-graph')]},
     ...slicing.definitions,
     { id: 'young-input', label: 'Young diagram Input', input: 'young' },
     { id: 'young-view', label: 'Young diagram', engine:'young', assetView:true, viewRole:'lambda', light:true, slots:[slot('lambda','Young diagram','young')] },
@@ -292,6 +298,8 @@
     directEdit:['young','dynkin','strands','matrix'].includes(kind),
     properties:definitions.filter(d=>!d.input&&!d.assetView&&!d.objectView&&!d.display&&!d.scene&&!d.slicingScene&&d.id!=='matrix-view'&&(d.slots||[]).some(s=>(s.kinds||[s.kind]).includes(kind))).map(d=>d.id)
   }]));
+  capabilities.meromorphic.open='meromorphic-view';
+  capabilities.dirichlet.open='dirichlet-input';
   capabilities.place.open='place-view';
   function capabilityFor(asset){return asset?.kind==='variety'&&asset.type==='toric'?{...capabilities.variety,modify:'toric-variety-input'}:capabilities[asset?.kind];}
   for(const kind of mosaic.kinds){kindLabels[kind]=kind==='mosaic-space'?'Mosaic Space':'Mosaic Diagram';capabilities[kind].open='mosaic-view';}
@@ -322,6 +330,7 @@
   }
   function compatible(asset, spec, definition) {
     return !!asset && (spec.kinds || [spec.kind]).includes(asset.kind) && (!spec.subtype || asset.type === spec.subtype)
+      && (!spec.accept || spec.accept(asset))
       && (!spec.requiresField || rings.isField(asset))
       && (!(spec.id==='numberField'||spec.numberFieldOnly) || slicing.isNumberField(asset))
       && !(definition.geometryView&&asset.kind==='variety'&&asset.type!=='toric')
@@ -340,7 +349,11 @@
       computation = { ...computation, settings: { ...computation.settings, fixedRank: true } };
     }
     const invalidMessages=[...new Set(inputRefs(definition, computation).filter(key=>typeof key==='string').flatMap(key=>diagnostics.messages(validation[key],assets)))];
-    if (definition.slicing) {const context=slicing.context(computation,assets,definition);return {...context,missing:[...context.missing,...invalidMessages],invalid:!!invalidMessages.length};}
+    if (definition.slicing) {
+      const context=slicing.context(computation,assets,definition);
+      const missing=context.missing.filter(issue=>!invalidMessages.some(message=>message.endsWith(': '+issue)));
+      return {...context,missing:[...missing,...invalidMessages],invalid:!!invalidMessages.length};
+    }
     if (definition.scene) {
       const keys = new Set(computation.refs.nodes || []);
       for (const key of keys) {
@@ -368,6 +381,7 @@
       }
       else if (!spec.optional || computation.refs[spec.id]) missing.push(spec.label);
     }
+    if (objects.asset?.kind==='meromorphic') meromorphic.dependencies(objects,assets);
     if (objects.asset?.kind === 'number') {
       const parent=assets.find(a=>keyOf(a)===objects.asset.data.field&&a.kind==='field');
       if(parent)objects.field=parent;else missing.push('Coefficient ring');
@@ -588,10 +602,15 @@
     }
     function nativeChange(panel, renderer, change) {
       if (renderer.applying || panel.refreshing || !renderer.editor) return;
+      if(change?.interaction==='graph-points'){
+        const graph=get(panel.computation.refs.asset);
+        if(graph?.data.metric)api.update(refOf(graph),{data:{...graph.data,points:change.points}});
+        return;
+      }
       if (change?.interaction === 'mosaic-generate') {
         const {kind,data}=change,source=panel.computation.refs.asset;
         const asset=snapshot.assets.find(a=>a.kind===kind&&a.data.source===source)
-          ||api.create(kind,{data:{...data,source,hasSnapshot:true}});
+          ||api.create(kind,{data:{...data,dual:false,source,hasSnapshot:true}});
         if(kind==='knot')open('knot-info',keyOf(asset),'side',{beside:true});
         else {open(kind+'-input',keyOf(asset),'side');open(kind+'-view',keyOf(asset),'main');}
         return;
@@ -698,6 +717,7 @@
       renderer.inspectorHost.hidden = !visible || !inspector || renderer.hideInputInspector;
     }
     function updateDensity(panel) {
+      panel.resizePlane?.();
       if (root.MathWorkspaceLoader?.needs(resourcesForPanel(panel))) return;
       if (panel.definition.slicing && panel.definition.input) { const asset = get(panel.assetKey); panel.inputIssues = asset ? slicing.inputIssues(asset,snapshot.assets) : []; }
       if(panel.definition.input==='matrix') { const asset=get(panel.assetKey); panel.inputIssues=[]; if(asset) { try {slicing.materialize(asset,snapshot.assets);}catch(error){panel.inputIssues=[error.message];} } }
@@ -853,6 +873,7 @@
       }
       panel.references.append(row);
       if (definition.objectView || definition.assetView || definition.id === 'matrix-view') return;
+      if (!actions.editOnly)
       row.append(button('+', create, `Create ${spec.label}`));
       if (!definition.input || spec.id !== 'asset') {
         const editButton = button('edit', edit, `Edit ${spec.label}`);
@@ -874,16 +895,55 @@
       }
     }
     function inputFields(panel) {
-      const definition = panel.definition, name = element('input', 'workspace-control workspace-code-control'); name.type = 'text'; name.setAttribute('aria-label', 'Asset name');
-      if (definition.slicing||definition.input==='place') name.classList.remove('workspace-code-control');
-      panel.name = name; panel.controls.append(field('Name', name));
-      listen(name, () => {
-        const asset = get(panel.assetKey); if (!asset) return;
-        try { api.update(refOf(asset), { name: name.value }); feedback(panel); } catch (error) { feedback(panel, error.message, true); }
-      });
+      const definition = panel.definition;
+      if (definition.input !== 'meromorphic') {
+        const name = element('input', 'workspace-control workspace-code-control'); name.type = 'text'; name.setAttribute('aria-label', 'Asset name');
+        if (definition.slicing||definition.input==='place') name.classList.remove('workspace-code-control');
+        panel.name = name; panel.controls.append(field('Name', name));
+        listen(name, () => {
+          const asset = get(panel.assetKey); if (!asset) return;
+          try { api.update(refOf(asset), { name: name.value }); feedback(panel); } catch (error) { feedback(panel, error.message, true); }
+        });
+      }
+      if(meromorphic.kinds.includes(definition.input)){
+        panel.refreshFunction=meromorphic.mountInput(panel,{api,get,assets:()=>snapshot.assets,element,button,field,feedback,referenceControl,refreshReferenceSelectors});return;
+      }
       if(structures.kinds.includes(definition.input)){structureInputFields(panel);return;}
       if(topology.kinds.includes(definition.input)){
-        panel.topologyInput=root.MathWorkspaceTopologyUI.mountInput(panel.controls,{read:()=>get(panel.assetKey),assets:()=>snapshot.assets,update:data=>{const a=get(panel.assetKey);if(a)api.update(refOf(a),{data});},feedback:(text,error)=>feedback(panel,text,error),open,generatePreset});return;
+        if(definition.input==='dual-graph'){
+          const data=()=>get(panel.assetKey).data,commit=patch=>api.update(refOf(get(panel.assetKey)),{data:{...data(),...patch}});
+          const check=(key,label)=>{
+            const box=element('input');box.type='checkbox';box.setAttribute('aria-label',label);
+            box.onchange=()=>commit({[key]:box.checked});panel.controls.append(field(label,box));return box;
+          };
+          const dual=check('dual','Dual graph'),metric=check('metric','Metric graph'),base=element('select','workspace-control');
+          base.setAttribute('aria-label','Base point');base.onchange=()=>commit({base:base.selectedIndex});
+          const lengths=element('div','workspace-graph-lengths'),row=element('div','workspace-field workspace-field-inline');
+          row.append(element('span','input-label','Edge lengths'),lengths);
+          const controls=element('div','workspace-form-fields'),label=(v,i)=>v+root.MathWorkspacePlaces.subscript(i+1);
+          controls.append(field('Base point',base),row,button('Create Jacobian',()=>api.create('lattice',{data:{basisMode:'graph-cycles',graph:panel.assetKey}})));
+          panel.controls.append(controls);
+          const focus=i=>{for(const p of panels.values())if(p.definition.id==='dual-graph-view'&&p.computation.refs.asset===panel.assetKey)p.propertyRenderer?.editor.objectIO('edge-focus',i);};
+          panel.refreshGraph=({data:d})=>{
+            dual.checked=d.dual;metric.checked=d.metric;controls.hidden=!d.metric;row.hidden=!d.edges.length;
+            if(base.length!==d.genera.length)base.replaceChildren(...d.genera.map((_,i)=>new Option(label('v',i),i)));
+            base.selectedIndex=d.base;
+            if(lengths.childElementCount!==d.lengths.length)lengths.replaceChildren(...d.lengths.map((_,i)=>{
+              const box=element('input','workspace-control'),name=label('e',i);
+              box.type='number';box.step='any';box.min='0';box.setAttribute('aria-label','Length of '+name);
+              box.onfocus=()=>focus(i);box.onblur=()=>focus(null);
+              listen(box,event=>{
+                const x=box.valueAsNumber,values=data().lengths;
+                if(x>0&&x!==values[i])commit({lengths:values.with(i,x)});
+                else if(event.type==='change')sync(box,values[i]);
+              });
+              return field(name,box);
+            }));
+            d.lengths.forEach((value,i)=>sync(lengths.children[i].lastChild,value));
+          };
+        }
+        panel.topologyInput=root.MathWorkspaceTopologyUI.mountInput(panel.controls,{read:()=>get(panel.assetKey),assets:()=>snapshot.assets,update:data=>{const a=get(panel.assetKey);if(a)api.update(refOf(a),{data});},feedback:(text,error)=>feedback(panel,text,error),open,generatePreset});
+        return;
       }
       if (definition.slicing) { slicingInputFields(panel); return; }
       if (definition.input==='place') { placeInputFields(panel); return; }
@@ -892,7 +952,7 @@
         const type=element('select','workspace-control'),preset=element('select','workspace-control');
         const presets=topology.presets.knot.filter(p=>p.tiles);
         type.dataset.mosaicDiagramType='';preset.dataset.mosaicPreset='';
-        type.append(new Option('Knot / link','link'),new Option('Dual graph','dual'));
+        type.append(new Option('Knot / link','link'),new Option('Graph','dual'));
         preset.append(new Option('Choose a preset…',''),...presets.map(p=>new Option(p.label,p.id)));
         panel.controls.append(field('Diagram',type),field('Preset',preset));
         panel.refreshMosaic=asset=>{
@@ -1358,10 +1418,16 @@
         });
       }
       if(kind==='lattice') {
-        const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['root','Root lattice'],['weight','Weight lattice'],['lmfdb-field',slicing.numberFieldLabel],['s-units',slicing.sUnitLabel]].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
-        mode.addEventListener('change',()=>commit(['root','weight'].includes(mode.value)?{basisMode:'dynkin',dynkinLatticeKind:mode.value}:{basisMode:mode.value})); panel.controls.append(field('Construction',mode));
+        const mode=element('select','workspace-control'); mode.append(...[['matrix-input','Stored basis'],['matrix-object','Matrix asset'],['root','Root lattice'],['weight','Weight lattice'],['lmfdb-field',slicing.numberFieldLabel],['s-units',slicing.sUnitLabel],['graph-cycles','Graph']].map(([v,t])=>new Option(t,v))); panel.latticeMode=mode;
+        mode.addEventListener('change',()=>{
+          const asset=get(panel.assetKey),basisMode=mode.value;
+          if(basisMode==='matrix-input'&&asset.data.basisMode==='graph-cycles'&&!panel.inputIssues.length)
+            commit({basisMode,basisRows:slicing.materialize(asset,snapshot.assets).data.basisRows});
+          else commit(['root','weight'].includes(basisMode)?{basisMode:'dynkin',dynkinLatticeKind:basisMode}:{basisMode});
+        }); panel.controls.append(field('Construction',mode));
       }
       const specs=kind==='variety'?[slot('fan','Fan','fan',{optional:true}),slot('cone','Affine cone','cone',{optional:true})]:['roots','weyl','lattice'].includes(kind)?[lie(),...(kind==='lattice'?[slot('matrix','Basis matrix','matrix')]:[])]:kind==='voronoi'?[slot('lattice','Lattice','lattice'),slot('point','Cell center','point')]:['fan','cone'].includes(kind)?[slot('characterLattice','Character lattice','lattice',{optional:true,emptyLabel:'None'})]:[];
+      if(kind==='lattice') specs.push(slot('graph','Graph','dual-graph'));
       if(kind==='cone') specs.push(slot('cone','Dual of','cone'));
       specs.forEach(spec=>referenceControl(panel,spec,definition,()=>get(panel.assetKey)?.data[spec.id]||'',value=>commit({[spec.id]:value,...(kind==='variety'?{[spec.id==='fan'?'cone':'fan']:''}:{}),...(kind==='lattice'&&spec.id==='matrix'?{basisMode:'matrix-object'}:{})}),kind==='lattice'&&spec.id==='matrix'?{
         edit:()=>editMatrixAsset(latticeBasisMatrix(panel)),
@@ -1510,6 +1576,7 @@
         if(asset.kind==='cone'&&spec.id!=='asset') row.hidden=(spec.id==='cone')!==(asset.data.constructionMode==='dual');
         if(asset.kind==='lattice'&&spec.id!=='asset') {
           if(spec.id==='numberField') row.hidden=!['lmfdb-field','s-units'].includes(asset.data.basisMode);
+          else if(spec.id==='graph') row.hidden=asset.data.basisMode!=='graph-cycles';
           else if(spec.id==='lie') row.hidden=asset.data.basisMode!=='dynkin';
           else row.hidden=!['matrix-input','matrix-object'].includes(asset.data.basisMode);
           if(spec.id==='matrix')select.options[0].textContent=asset.data.basisMode==='matrix-input'?'Stored basis':`Choose ${spec.label}…`;
@@ -1712,6 +1779,7 @@
       if (asset.kind === 'number') return api.importNumberAsset(refOf(asset),value);
       if (['dynkin','strands'].includes(asset.kind)) return api.importRootObject(refOf(asset), value);
       if (value.kind !== asset.kind) throw new Error('Imported data has a different object type.');
+      if (asset.kind==='meromorphic' && value.dependencies) return api.importMeromorphic(value,refOf(asset));
       if (!inputKinds.includes(asset.kind)) return api.importAsset(refOf(asset), value);
       const type = value.type || asset.type;
       if (!(asset.kind === 'young' ? ['partition', 'generalized'] : asset.kind === 'lie' ? ['simple'] : [asset.kind]).includes(type)) throw new Error('Imported data has an unsupported object subtype.');
@@ -1963,9 +2031,10 @@
           const asset = get(panel.assetKey);
           panel.controls.querySelectorAll('input,select,button').forEach(node => { node.disabled = !asset; });
           if (asset) {
-            sync(panel.name, asset.name);
+            if(panel.name)sync(panel.name, asset.name);
             if(panel.refreshMosaic)panel.refreshMosaic(asset);
-            else if(panel.topologyInput)panel.topologyInput.refresh();
+            else if(panel.refreshFunction)panel.refreshFunction(asset);
+            else if(panel.topologyInput){panel.refreshGraph?.(asset);panel.topologyInput.refresh();}
             else if (panel.definition.slicing) refreshSlicingInput(panel,asset);
             else if (asset.kind==='place') refreshPlaceInput(panel,asset);
             else if (asset.kind === 'number') {
@@ -2002,6 +2071,8 @@
           updateDensity(panel); projectInput(panel);
           panel.renderArea.hidden = !asset || asset.data.constructionMode==='dual' || !!panel.inputIssues?.length || !panel.definition.engine;
           if (!asset) feedback(panel, panel.assetKey ? 'The referenced asset was deleted. Choose another asset.' : 'Choose or create an asset to edit.');
+        } else if(panel.definition.id==='meromorphic-view'){
+          meromorphic.render(panel,contextFor(panel.computation,snapshot.assets,snapshot.diagnostics),feedback,api.inlineAssetMath);
         } else if(panel.definition.topologyView){
           const context=contextFor(panel.computation,snapshot.assets,snapshot.diagnostics),asset=context.objects.asset;
           panel.computation.status=context.missing.length?'invalid':'current';panel.renderArea.hidden=!!context.missing.length;
@@ -2161,6 +2232,7 @@
       nextId = Math.max(nextId, Number(id.match(/\d+$/)[0]));
       const node = element('section', 'card workspace-object-panel workspace-assets-inspector-card'), head = element('div', 'card-head'), title = element('span', 'card-head-label', definition.label);
       node.dataset.objectPanel = id; node.dataset.panelType = type;
+      if(meromorphic.kinds.includes(definition.input))node.dataset.formGrammar='slicing';
       if (definition.input && (definition.slicing||definition.input==='place')) node.dataset.formGrammar = 'slicing';
       head.setAttribute('role', 'button'); head.tabIndex = 0; head.setAttribute('aria-expanded', 'true');
       const body = element('div', 'card-body workspace-card-form'), references = element('div', 'workspace-object-references'), controls = element('div', 'workspace-form-fields'), message = element('p', 'workspace-status'), renderArea = element('div', 'workspace-object-render-area'); message.setAttribute('role', 'status');
@@ -2226,7 +2298,7 @@
         if (panel.referenceAdditions) (panel.referenceOperands || panel.references).append(panel.referenceAdditions);
       }
       move(panel, location, { restoring: !!options.id }); if (!options.keepPickerOpen) api.closePicker();
-      panel.observer = new ResizeObserver(() => updateDensity(panel)); panel.observer.observe(node);
+      panel.observer = new ResizeObserver(() => {updateDensity(panel);}); panel.observer.observe(node);
       return panel;
     }
     function find(type,assetKey='',refs={},rule){
@@ -2485,6 +2557,7 @@
     function capturePanels() {
       return [...panels.values()].map(panel => ({
         id: panel.id, type: panel.definition.id, assetKey: panel.assetKey, location: panel.location, lastLocation: panel.lastLocation,
+        ...(panel.selectedPoint && {selectedPoint:panel.selectedPoint}),
         comparison:!!panel.comparison,comparisonIndex:panel.comparisonIndex,
         canvasHeight:panel.canvasHeight, canvasHeightMode:panel.canvasHeightMode,
         presentation: { collapsed: panel.node.classList.contains('collapsed'), pinned: panel.node.classList.contains('is-pinned'), displayMode: panel.node.dataset.cardWideState || 'normal' },
@@ -2530,6 +2603,7 @@
       panels.forEach(refreshPanel);
       for (const item of saved) {
         const panel = panels.get(item.id); panel.lastLocation = item.lastLocation;
+        if(item.selectedPoint)panel.selectPoint?.(item.selectedPoint);
         panel.canvasHeight=item.canvasHeight; panel.canvasHeightMode=item.canvasHeightMode==='manual'?'manual':'auto';
         const savedFamily = item.type === 'lr' && savedControl(item, 'lie-type')?.value;
         // Older stable-mode results could use a bound classical family other than A.

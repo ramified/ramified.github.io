@@ -40,7 +40,7 @@ async function run(){
       return Array.from(doc(diagram).querySelectorAll('[data-mosaic-generate]'),b=>[b.dataset.mosaicGenerate,b.textContent]);
     },type);
     await read(()=>{change(diagram,'draw-action','randomize');change(diagram,'edit-mode','reorder');});
-    assert.deepEqual(await switchDiagram('dual'),[['dual-graph','Generate Dual Graph']]);
+    assert.deepEqual(await switchDiagram('dual'),[['dual-graph','Generate Graph']]);
     assert.deepEqual(await menu('draw-action'),[['edge','Draw edge'],['vertex','Add junctions'],...actions]);
     assert.deepEqual(await modes(),['edge','rotate']);
 

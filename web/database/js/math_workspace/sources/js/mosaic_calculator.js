@@ -214,6 +214,8 @@
   const MOSAIC_THEME = {
     pipe: '#2f3437'
   };
+  const GRAPH_COLOR = '#2f7d70';
+  const GRAPH_FONT = '"Cambria Math","STIX Two Math","Times New Roman",serif';
   const COMPONENT_COLOR_PALETTE = ['#b23a48', '#1f7a8c', '#6a4c93', '#c47f17'];
   const GLUED_BOUNDARY_COLORS = ['#1f7a8c', '#b23a48', '#6a4c93', '#c47f17', '#2f855a', '#8a4f7d'];
   const GLUE_FLAP_DEPTH_RATIO = 0.22;
@@ -1152,7 +1154,6 @@
     dualGraphDegenerationInitialLayout: 'shell',
     dualGraphDegenerationForceEnabled: true,
     emphasizeDegenerations: false,
-    dualGraphDegenerationEmphasisStyle: 'orange',
     decorationHoverHit: null,
     algebraicCurveModel: null,
     algebraicCurveDragging: null,
@@ -1531,7 +1532,6 @@
     refs.dualGraphDegenerationInitialLayout = document.getElementById('dual-graph-degeneration-initial-layout');
     refs.dualGraphDegenerationForce = document.getElementById('dual-graph-degeneration-force');
     refs.emphasizeDegenerations = document.getElementById('emphasize-degenerations');
-    refs.dualGraphDegenerationEmphasisStyle = document.getElementById('dual-graph-degeneration-emphasis-style');
     refs.dualGraphDegenerationsStatus = document.getElementById('dual-graph-degenerations-status');
     refs.dualGraphDegenerationsGrid = document.getElementById('dual-graph-degenerations-grid');
     refs.exportDualGraph = document.getElementById('export-dual-graph');
@@ -2282,18 +2282,6 @@
         refreshExport();
       });
     }
-    if (refs.dualGraphDegenerationEmphasisStyle) {
-      refs.dualGraphDegenerationEmphasisStyle.addEventListener('change', () => {
-        if (!state.emphasizeDegenerations) {
-          syncDualGraphDegenerationEmphasisControls();
-          return;
-        }
-        state.dualGraphDegenerationEmphasisStyle = normalizeDualGraphDegenerationEmphasisStyle(refs.dualGraphDegenerationEmphasisStyle.value);
-        refs.dualGraphDegenerationEmphasisStyle.value = state.dualGraphDegenerationEmphasisStyle;
-        repaintDualGraphDegenerationCanvases();
-        refreshExport();
-      });
-    }
     if (refs.optimizeAlgebraicCurve) {
       refs.optimizeAlgebraicCurve.addEventListener('click', () => {
         if (!state.dualGraphData || !state.showAlgebraicCurveCanvas) return;
@@ -2442,12 +2430,6 @@
       refs.dualGraphCanvas.addEventListener('pointermove', handleDualGraphPointerMove);
       refs.dualGraphCanvas.addEventListener('pointerup', handleDualGraphPointerUp);
       refs.dualGraphCanvas.addEventListener('pointercancel', handleDualGraphPointerUp);
-      bindTouchFallback(refs.dualGraphCanvas, {
-        touchstart: handleDualGraphPointerDown,
-        touchmove: handleDualGraphPointerMove,
-        touchend: handleDualGraphPointerUp,
-        touchcancel: handleDualGraphPointerUp
-      });
     }
     window.addEventListener('resize', debounce(() => {
       const oldGeometry = geometry;
@@ -3576,7 +3558,7 @@
     const standardGraph = standardDualGraphInputFromText(text);
     if (standardGraph.isValid) {
       applyImportedStandardDualGraph(standardGraph.graph);
-      refs.statusLine.textContent = 'dual graph generated';
+      refs.statusLine.textContent = 'graph generated';
       refs.statusLine.classList.remove('mosaic-status-bad');
       return;
     }
@@ -3594,7 +3576,7 @@
       const graphPayload = standardDualGraphInputFromPayload(prepared.payload);
       if (graphPayload.isValid) {
         applyImportedStandardDualGraph(graphPayload.graph);
-        refs.statusLine.textContent = 'dual graph generated';
+        refs.statusLine.textContent = 'graph generated';
         refs.statusLine.classList.remove('mosaic-status-bad');
         return;
       }
@@ -4664,7 +4646,7 @@
 
   function applyImportedStandardDualGraph(graph) {
     const normalized = normalizeStandardDualGraphInput(graph);
-    if (!normalized.isValid) throw new Error(normalized.reason || 'dual graph import failed');
+    if (!normalized.isValid) throw new Error(normalized.reason || 'graph import failed');
     state.diagramType = 'dual';
     state.wrapped = state.boundaryMode === 'wrapped';
     state.inputMode = 'import';
@@ -4731,7 +4713,7 @@
         }
       };
     } catch (error) {
-      return { isValid: false, reason: error.message || 'could not parse dual graph' };
+      return { isValid: false, reason: error.message || 'could not parse graph' };
     }
   }
 
@@ -12747,7 +12729,7 @@
     refs.statusLine.classList.toggle('mosaic-status-good', report.label === 'closed');
     refs.statusLine.classList.toggle('mosaic-status-bad', report.openEnds > 0);
 
-    refs.infoLine.textContent = `${getLattice().label}, ${isDualGraph() ? 'dual graph' : 'knot/link'}, ${boundaryModeLabel()} / ${report.active} filled`;
+    refs.infoLine.textContent = `${getLattice().label}, ${isDualGraph() ? 'graph' : 'knot/link'}, ${boundaryModeLabel()} / ${report.active} filled`;
     syncBackgroundModeControls();
     if (isGluedBoundaryMode() && state.inputMode === 'background') {
       const background = report.background || analyzeBackgroundSpace();
@@ -13203,12 +13185,18 @@
     return state.dualGraphLayout;
   }
 
+  function curveGraphLayout(graphData) {
+    const layout=ensureDualGraphLayout(graphData);
+    if (!state.graphOptions?.metric || layout.method!=='force') return layout;
+    return layout.unweighted??=calculateGraphLayout(graphData,layout.width,layout.height,'force',false,null);
+  }
+
   function dualGraphLayoutSize() {
     const canvas = refs.dualGraphCanvas;
     if (!canvas) return { width: 300, height: 300 };
     const rect = canvas.getBoundingClientRect();
-    const width = Math.round(rect.width) || canvas.width || 300;
-    const height = Math.round(rect.height) || canvas.height || 300;
+    const width = Math.round(rect.width) || state.dualGraphLayout?.width || 300;
+    const height = Math.round(rect.height) || state.dualGraphLayout?.height || 300;
     return { width, height };
   }
 
@@ -13523,14 +13511,14 @@
       ? input.graph
       : input;
     if (!graph || typeof graph !== 'object') {
-      return { isValid: false, reason: 'dual graph standard input required' };
+      return { isValid: false, reason: 'graph standard input required' };
     }
 
     const generaInput = Array.isArray(graph.genera) ? graph.genera : graph.vertices;
     const legsInput = Array.isArray(graph.legs) ? graph.legs : graph.halfEdges;
     const edgesInput = Array.isArray(graph.edges) ? graph.edges : [];
     if (!Array.isArray(generaInput) || !Array.isArray(legsInput)) {
-      return { isValid: false, reason: 'dual graph requires genera and legs lists' };
+      return { isValid: false, reason: 'graph requires genera and legs lists' };
     }
     if (generaInput.length !== legsInput.length) {
       return { isValid: false, reason: 'genera and legs lists must have the same length' };
@@ -13767,14 +13755,6 @@
       refs.emphasizeDegenerations.checked = !!state.emphasizeDegenerations;
       refs.emphasizeDegenerations.disabled = !state.dualGraphDegenerations.length;
     }
-    if (!refs.dualGraphDegenerationEmphasisStyle) return;
-    refs.dualGraphDegenerationEmphasisStyle.disabled = !state.dualGraphDegenerations.length || !state.emphasizeDegenerations;
-    refs.dualGraphDegenerationEmphasisStyle.value = state.emphasizeDegenerations
-      ? normalizeDualGraphDegenerationEmphasisStyle(state.dualGraphDegenerationEmphasisStyle)
-      : 'none';
-    if (refs.dualGraphDegenerationEmphasisStyle.options && refs.dualGraphDegenerationEmphasisStyle.options.none) {
-      refs.dualGraphDegenerationEmphasisStyle.options.none.disabled = state.emphasizeDegenerations;
-    }
   }
 
   function exportDualGraphDegenerations() {
@@ -13808,7 +13788,7 @@
       : collectDualGraphData(report);
     if (!graphData.isValid) {
       return {
-        reason: graphData.reason || 'dual graph unavailable',
+        reason: graphData.reason || 'graph unavailable',
         divisors: []
       };
     }
@@ -14208,7 +14188,7 @@
 
   function calculateMiniInitialDegenerationLayout(graphData, canvas, degeneration, method) {
     const layoutMethod = normalizeDualGraphDegenerationInitialLayout(method);
-    const layout = calculateGraphLayout(graphData, canvas.width, canvas.height, layoutMethod);
+    const layout = calculateGraphLayout(graphData, canvas.width, canvas.height, layoutMethod, true);
     if (layoutMethod === 'shell') stretchMiniDegenerationShellLayout(layout, graphData);
     if (layoutMethod === 'spectral' || layoutMethod === 'kamada-kawai') {
       compactGraphLayout(layout, MINI_SPECTRAL_LAYOUT_SCALE);
@@ -14472,13 +14452,17 @@
       : 1 - Math.pow(-2 * value + 2, 3) / 2;
   }
 
-  function stepGraphLayout(layout, damping = 0.85, margin = 16) {
+  function stepGraphLayout(layout, damping = 0.85, margin = 16, stopAtBoundary = false) {
     layout.nodes.forEach((node) => {
       if (node.fixed) return;
       node.x += node.vx;
       node.y += node.vy;
       node.vx *= damping;
       node.vy *= damping;
+      if (stopAtBoundary) {
+        if (node.x<margin || node.x>layout.width-margin) node.vx=0;
+        if (node.y<margin || node.y>layout.height-margin) node.vy=0;
+      }
       node.x = clamp(node.x, margin, layout.width - margin);
       node.y = clamp(node.y, margin, layout.height - margin);
     });
@@ -14487,40 +14471,21 @@
   function drawMiniDualGraph(canvas, graphData, layout, degeneration = null) {
     const ctx = canvas.getContext('2d');
     const emphasis = miniDegenerationEmphasis(degeneration);
-    const emphasisStyle = emphasis.style;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#fffdf8';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     ctx.save();
+    ctx.strokeStyle = GRAPH_COLOR;
     graphData.edges.forEach((edge, edgeIndex) => {
-      const highlighted = emphasis.edges.has(edgeIndex);
-      ctx.strokeStyle = highlighted
-        ? dualGraphEmphasisStrokeColor(emphasisStyle)
-        : '#2563eb';
-      ctx.lineWidth = 2.1;
+      ctx.lineWidth = emphasis.edges.has(edgeIndex) ? 4.5 : 2.1;
       drawLayoutEdgePath(ctx, layout, edge, edgeIndex);
     });
-    graphData.legs.forEach((leg, legIndex) => {
-      const legNode = layout.nodeMap.get(`l${legIndex}`);
-      const vertexNode = layout.nodeMap.get(`v${leg.vertex}`);
-      if (!legNode || !vertexNode) return;
-      ctx.strokeStyle = '#dc2626';
-      ctx.lineWidth = 1.9;
-      ctx.beginPath();
-      ctx.moveTo(vertexNode.x, vertexNode.y);
-      ctx.lineTo(legNode.x, legNode.y);
-      ctx.stroke();
-      ctx.fillStyle = '#fca5a5';
-      circle(ctx, legNode.x, legNode.y, 4.4);
-      const label = leg.label || '';
-      if (label) drawPlainTextLabel(ctx, legNode.x + 7, legNode.y - 7, label, '#991b1b', 11, 'left');
-      ctx.fillStyle = '#fca5a5';
-    });
+    graphData.legs.forEach((leg, i) => drawDualGraphLeg(ctx, layout, leg, i, true));
     graphData.vertices.forEach((vertex) => {
       const node = layout.nodeMap.get(`v${vertex.index}`);
       if (!node) return;
-      drawMiniDualGraphVertex(ctx, node.x, node.y, vertex.genus || 0, emphasis.vertices.has(vertex.index), emphasisStyle);
+      drawDualGraphVertex(ctx, node.x, node.y, vertex.genus || 0, 12, emphasis.vertices.has(vertex.index));
     });
     ctx.restore();
   }
@@ -14535,62 +14500,78 @@
     const active = !!(state.emphasizeDegenerations && degeneration && degeneration.emphasis);
     return {
       vertices: new Set(active ? degeneration.emphasis.vertices || [] : []),
-      edges: new Set(active ? degeneration.emphasis.edges || [] : []),
-      legs: new Set(),
-      style: active ? normalizeDualGraphDegenerationEmphasisStyle(state.dualGraphDegenerationEmphasisStyle) : 'none'
+      edges: new Set(active ? degeneration.emphasis.edges || [] : [])
     };
   }
 
-  function drawLayoutEdgePath(ctx, layout, edge, edgeIndex) {
-    const fromNode = layout.nodeMap.get(`v${edge.from}`);
-    const toNode = layout.nodeMap.get(`v${edge.to}`);
-    if (!fromNode || !toNode) return;
+  function drawLayoutEdgePath(ctx, layout, edge, i, sample=false) {
+    const a=layout.nodeMap.get('v'+edge.from), b=layout.nodeMap.get('v'+edge.to), key='e'+i;
+    const path=[{x:a.x,y:a.y,s:0}];
+    function arc(control,end) {
+      ctx.quadraticCurveTo(control.x,control.y,end.x,end.y);
+      if (!sample) return;
+      const start=path.at(-1);
+      for (let j=1;j<=48;j++) {
+        const p=quadraticPoint(start,control,end,j/48), prev=path.at(-1);
+        path.push({...p,s:prev.s+Math.hypot(p.x-prev.x,p.y-prev.y)});
+      }
+    }
     ctx.beginPath();
-    ctx.moveTo(fromNode.x, fromNode.y);
-    if (edge.from === edge.to) {
-      const node0 = layout.nodeMap.get(`e${edgeIndex}_0`);
-      const node1 = layout.nodeMap.get(`e${edgeIndex}_1`);
-      const node2 = layout.nodeMap.get(`e${edgeIndex}_2`);
-      if (!node0 || !node1 || !node2) return;
-      ctx.quadraticCurveTo(node0.x, node0.y, (node0.x + node1.x) / 2, (node0.y + node1.y) / 2);
-      ctx.quadraticCurveTo(node1.x, node1.y, (node1.x + node2.x) / 2, (node1.y + node2.y) / 2);
-      ctx.quadraticCurveTo(node2.x, node2.y, fromNode.x, fromNode.y);
-    } else {
-      const edgeNode = layout.nodeMap.get(`e${edgeIndex}`);
-      if (edgeNode) ctx.quadraticCurveTo(edgeNode.x, edgeNode.y, toNode.x, toNode.y);
-      else ctx.lineTo(toNode.x, toNode.y);
-    }
+    ctx.moveTo(a.x,a.y);
+    if (a===b) {
+      const [u,v,w]=[0,1,2].map(n=>layout.nodeMap.get(key+'_'+n));
+      arc(u,lerpPoint(u,v,.5));arc(v,lerpPoint(v,w,.5));arc(w,a);
+    } else arc(layout.nodeMap.get(key)||lerpPoint(a,b,.5),b);
     ctx.stroke();
+    return path;
   }
 
-  function drawMiniDualGraphVertex(ctx, x, y, genus, highlighted = false, emphasisStyle = 'orange') {
-    const colors = highlighted
-      ? dualGraphEmphasisVertexColors(emphasisStyle)
-      : { fill: '#1e40af', stroke: '#1e3a8a', text: '#ffffff' };
-    ctx.save();
-    ctx.fillStyle = colors.fill;
-    ctx.strokeStyle = colors.stroke;
-    ctx.lineWidth = 1.8;
-    circle(ctx, x, y, 8);
-    ctx.stroke();
-    if (genus > 0) {
-      ctx.fillStyle = colors.text;
-      ctx.font = '700 12px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(genus), x, y + 0.2);
+  function graphPosition(path,at) {
+    const s=at*path.at(-1).s, i=Math.max(1,path.findIndex(p=>p.s>=s)), a=path[i-1], b=path[i];
+    return {...lerpPoint(a,b,(s-a.s)/(b.s-a.s||1)), angle:Math.atan2(b.y-a.y,b.x-a.x)};
+  }
+
+  function nearestGraphEdge(paths,point) {
+    let best={distance:Infinity};
+    paths.forEach((path,edge)=>{
+      for (let i=1;i<path.length;i++) {
+        const a=path[i-1],b=path[i],{distance,t}=projectPointToSegment(point,a,b);
+        if (distance<best.distance) best={distance,edge,at:(a.s+t*(b.s-a.s))/(path.at(-1).s||1)};
+      }
+    });
+    return best;
+  }
+
+  function drawGraphLabels(ctx,layout,options,legLabels) {
+    const blue='#4f73c6', occupied=[...layout.paths.flat(),...layout.vertices,...layout.points,...legLabels];
+    const legs=state.dualGraphData.legs.map((l,i)=>[layout.vertices[l.vertex],layout.nodeMap.get('l'+i)]);
+    function label(anchor,text,color,angle) {
+      const length=angle!=null;
+      ctx.font=(length?'16px ':'italic 18px ')+GRAPH_FONT;
+      const r=ctx.measureText(text).width/2;
+      // A length goes on the outer side of its edge when there is room.
+      if (length && Math.cos(angle)*(anchor.y-layout.height/2)<Math.sin(angle)*(anchor.x-layout.width/2)) angle+=Math.PI;
+      let best=-Infinity, pos;
+      for (let i=0;i<(length?2:8);i++) {
+        const a=length?angle+Math.PI*(.5+i):Math.PI*(i-1)/4;
+        const x=anchor.x+Math.cos(a)*(r+14),y=anchor.y+Math.sin(a)*22;
+        let gap=Math.min(x-r,layout.width-x-r,y-8,layout.height-y-8);
+        for (const p of occupied) gap=Math.min(gap,Math.hypot(x-p.x,y-p.y)-(p.r||0));
+        for (const [u,v] of legs) gap=Math.min(gap,projectPointToSegment({x,y},u,v).distance);
+        if (gap>best) { best=gap;pos={x,y,r:Math.max(r,8)}; }
+        if (gap>=12) break;
+      }
+      occupied.push(pos);
+      ctx.strokeStyle='#fffdf8';ctx.lineWidth=4;ctx.fillStyle=color;
+      ctx.strokeText(text,pos.x,pos.y);ctx.fillText(text,pos.x,pos.y);
     }
-    ctx.restore();
-  }
-
-  function dualGraphEmphasisStrokeColor(style) {
-    return normalizeDualGraphDegenerationEmphasisStyle(style) === 'black' ? '#111827' : '#b45309';
-  }
-
-  function dualGraphEmphasisVertexColors(style) {
-    return normalizeDualGraphDegenerationEmphasisStyle(style) === 'black'
-      ? { fill: '#111827', stroke: '#030712', text: '#ffffff' }
-      : { fill: '#f59e0b', stroke: '#92400e', text: '#3b2503' };
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    layout.paths.forEach((path,i)=>{const p=graphPosition(path,.5);label(p,String(options.lengths[i]),GRAPH_COLOR,p.angle);});
+    label(layout.vertices[options.base],'p₀',GRAPH_COLOR);
+    layout.points.forEach((p,i)=>{
+      ctx.fillStyle=blue;circle(ctx,p.x,p.y,5.5);
+      label(p,'p'+window.MathWorkspacePlaces.subscript(i+1),blue);
+    });
   }
 
   function enumerateDualGraphDivisorDegenerations(graphData) {
@@ -14925,7 +14906,7 @@
     const graphData = collectDualGraphData(report);
     if (!graphData.isValid) {
       return {
-        reason: graphData.reason || 'dual graph unavailable',
+        reason: graphData.reason || 'graph unavailable',
         graph: '',
         decorations: {}
       };
@@ -15083,138 +15064,63 @@
     const canvas = refs.dualGraphCanvas;
     if (!canvas) return;
 
-    // Ensure canvas matches display size
-    const rect = canvas.getBoundingClientRect();
-    const displayWidth = Math.round(rect.width);
-    const displayHeight = Math.round(rect.height);
-    if (canvas.width !== displayWidth || canvas.height !== displayHeight) {
-      canvas.width = displayWidth;
-      canvas.height = displayHeight;
-      // If layout exists but was for a different size, scale it
-      if (state.dualGraphLayout) {
-        const sx = displayWidth / state.dualGraphLayout.width;
-        const sy = displayHeight / state.dualGraphLayout.height;
-        state.dualGraphLayout.nodes.forEach((node) => {
-          node.x *= sx;
-          node.y *= sy;
-        });
-        state.dualGraphLayout.width = displayWidth;
-        state.dualGraphLayout.height = displayHeight;
-      }
-    }
-
+    const { width: displayWidth, height: displayHeight } = dualGraphLayoutSize();
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.round(displayWidth * ratio), height = Math.round(displayHeight * ratio);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     const ctx = canvas.getContext('2d');
-    const width = canvas.width;
-    const height = canvas.height;
+    ctx.setTransform(width / displayWidth, 0, 0, height / displayHeight, 0, 0);
+    ctx.clearRect(0, 0, displayWidth, displayHeight);
 
-    ctx.clearRect(0, 0, width, height);
-
-    // Get or create layout
-    ensureDualGraphLayout(graphData);
-
-    const layout = state.dualGraphLayout;
-
-    // Draw edges using virtual nodes
-    ctx.strokeStyle = '#2563eb';
-    ctx.lineWidth = 2;
-
-    graphData.edges.forEach((edge, i) => {
-      const fromNode = layout.nodeMap.get(`v${edge.from}`);
-      const toNode = layout.nodeMap.get(`v${edge.to}`);
-
-      if (!fromNode || !toNode) return;
-
-      if (edge.from === edge.to) {
-        // Loop: draw through 3 virtual nodes
-        const node0 = layout.nodeMap.get(`e${i}_0`);
-        const node1 = layout.nodeMap.get(`e${i}_1`);
-        const node2 = layout.nodeMap.get(`e${i}_2`);
-
-        if (node0 && node1 && node2) {
-          // Draw smooth curve through all 3 virtual nodes
-          ctx.beginPath();
-          ctx.moveTo(fromNode.x, fromNode.y);
-          ctx.quadraticCurveTo(node0.x, node0.y, (node0.x + node1.x) / 2, (node0.y + node1.y) / 2);
-          ctx.quadraticCurveTo(node1.x, node1.y, (node1.x + node2.x) / 2, (node1.y + node2.y) / 2);
-          ctx.quadraticCurveTo(node2.x, node2.y, fromNode.x, fromNode.y);
-          ctx.stroke();
-        }
-      } else {
-        // Regular edge: single virtual node
-        const edgeNode = layout.nodeMap.get(`e${i}`);
-        if (edgeNode) {
-          // Draw as quadratic curve through virtual node
-          ctx.beginPath();
-          ctx.moveTo(fromNode.x, fromNode.y);
-          ctx.quadraticCurveTo(edgeNode.x, edgeNode.y, toNode.x, toNode.y);
-          ctx.stroke();
-        }
-      }
+    const layout = ensureDualGraphLayout(graphData), options=state.graphOptions;
+    if (layout.width!==displayWidth || layout.height!==displayHeight) fitGraph(layout,displayWidth,displayHeight);
+    if (layout.method==='force' && layout.lengths!==JSON.stringify(options?.metric ? options.lengths : null)) settleGraph(layout,graphData);
+    ctx.strokeStyle = GRAPH_COLOR;
+    layout.paths=graphData.edges.map((edge,i)=>{
+      ctx.lineWidth=state.focusedEdge===i ? 5 : 2.8;
+      return drawLayoutEdgePath(ctx,layout,edge,i,true);
     });
-
-    // Draw legs using virtual nodes
-    ctx.strokeStyle = '#dc2626';
-    ctx.lineWidth = 2;
-
-    graphData.legs.forEach((leg, i) => {
-      const legNode = layout.nodeMap.get(`l${i}`);
-      const vertexNode = layout.nodeMap.get(`v${leg.vertex}`);
-
-      if (!legNode || !vertexNode) return;
-
-      ctx.beginPath();
-      ctx.moveTo(vertexNode.x, vertexNode.y);
-      ctx.lineTo(legNode.x, legNode.y);
-      ctx.stroke();
-
-      // Draw virtual node
-      ctx.fillStyle = '#fca5a5';
-      ctx.beginPath();
-      ctx.arc(legNode.x, legNode.y, 5, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.strokeStyle = '#dc2626';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      const label = leg.label || halfEdgeDecorationValue(halfEdgeDecorationKey(leg));
-      if (label) drawPlainTextLabel(ctx, legNode.x, legNode.y - 14, label, '#991b1b', 10);
-    });
-
-    // Draw vertices on top
-    graphData.vertices.forEach((vertex) => {
-      const node = layout.nodeMap.get(`v${vertex.index}`);
-      if (node) {
-        drawDualGraphVertex(ctx, node.x, node.y, Number.isInteger(Number(vertex.genus)) ? Number(vertex.genus) : 0);
-      }
-    });
+    const legLabels=graphData.legs.map((leg,i)=>drawDualGraphLeg(ctx,layout,leg,i)).filter(Boolean);
+    layout.vertices=graphData.vertices.map(v=>layout.nodeMap.get('v'+v.index));
+    layout.vertices.forEach(({x,y},i)=>drawDualGraphVertex(ctx,x,y,options?.dual===false ? 0 : graphData.vertices[i].genus,14,false,options?.metric && options.base===i));
+    layout.points=options?.metric ? options.points.map(p=>graphPosition(layout.paths[p.edge],p.at)) : [];
+    if (options?.metric) drawGraphLabels(ctx,layout,options,legLabels);
   }
 
-  function drawDualGraphVertex(ctx, x, y, decoration) {
-    const text = decoration ? String(decoration) : '';
-    const fontSize = 11;
-    let radius = 8;
-    if (text) {
-      ctx.save();
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-      const metrics = ctx.measureText(text);
-      radius = Math.max(radius, metrics.width / 2 + 4, fontSize * 0.68);
-      ctx.restore();
-    }
-
-    ctx.save();
-    ctx.fillStyle = '#1e40af';
-    ctx.strokeStyle = '#1e3a8a';
-    ctx.lineWidth = 2;
+  function drawDualGraphLeg(ctx, layout, leg, i, mini = false) {
+    const end = layout.nodeMap.get(`l${i}`);
+    const start = layout.nodeMap.get(`v${leg.vertex}`);
+    if (!start || !end) return;
+    ctx.lineWidth = mini ? 1.2 : 1.4;
     ctx.beginPath();
-    ctx.arc(x, y, radius, 0, 2 * Math.PI);
-    ctx.fill();
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    const label = leg.label || (!mini && halfEdgeDecorationValue(halfEdgeDecorationKey(leg)));
+    if (!label) return;
+    const dir = normalizeVector(end.x - start.x, end.y - start.y, 0, -1);
+    const offset = mini ? 9 : 13;
+    const x=end.x+dir.x*offset, y=end.y+dir.y*offset;
+    drawPlainTextLabel(ctx, x, y, label, GRAPH_COLOR, mini ? 11 : 17, 'center', GRAPH_FONT);
+    if (!mini) return {x,y,r:Math.max(8,String(label).length*4.5)};
+  }
+
+  function drawDualGraphVertex(ctx, x, y, decoration, fontSize = 14, highlighted = false, base = false) {
+    const text = decoration ? String(decoration) : '';
+    ctx.save();
+    ctx.font = `${fontSize}px ${GRAPH_FONT}`;
+    const radius = text ? Math.max(7, ctx.measureText(text).width / 2 + 4, fontSize * 0.68) : 7;
+    ctx.fillStyle = base ? '#fffdf8' : '#b5d3cb';
+    ctx.strokeStyle = GRAPH_COLOR;
+    ctx.lineWidth = highlighted ? 3 : 1.6;
+    circle(ctx, x, y, radius);
     ctx.stroke();
 
     if (text) {
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = '#1d5249';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
       ctx.fillText(text, x, y + fontSize * 0.03);
     }
     ctx.restore();
@@ -15258,7 +15164,7 @@
   }
 
   function calculateAlgebraicCurveModel(graphData, width, height) {
-    const layout = state.dualGraphLayout || ensureDualGraphLayout(graphData);
+    const layout = curveGraphLayout(graphData);
     const layoutMap = layout && layout.nodeMap ? layout.nodeMap : new Map();
     const sourcePoints = [];
     const vertexSources = new Map();
@@ -16091,7 +15997,7 @@
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = outline ? 'rgba(255, 253, 248, 0.94)' : curve.color;
-    ctx.lineWidth = outline ? 7 : 3;
+    ctx.lineWidth = outline ? 7 : 2.8;
     if (!outline) ctx.globalAlpha = 0.92;
     drawAlgebraicClosedSpline(ctx, curve.pathPoints);
     ctx.restore();
@@ -16156,7 +16062,7 @@
           y: hit.y,
           underTangent: normalizeVector((over === a ? b : a).end.x - (over === a ? b : a).start.x, (over === a ? b : a).end.y - (over === a ? b : a).start.y, 1, 0),
           overTangent: normalizeVector(over.end.x - over.start.x, over.end.y - over.start.y, 1, 0),
-          overColor: model.curves[over.curveIndex] ? model.curves[over.curveIndex].color : '#2563eb'
+          overColor: model.curves[over.curveIndex] ? model.curves[over.curveIndex].color : GRAPH_COLOR
         });
       }
     }
@@ -16253,12 +16159,12 @@
     ctx.restore();
 
     ctx.save();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.8;
     ctx.lineCap = 'round';
     model.unexpectedCrossings.forEach((crossing) => {
       const tangent = crossing.overTangent || { x: 1, y: 0 };
       const length = 10;
-      ctx.strokeStyle = crossing.overColor || '#2563eb';
+      ctx.strokeStyle = crossing.overColor || GRAPH_COLOR;
       ctx.beginPath();
       ctx.moveTo(crossing.x - tangent.x * length, crossing.y - tangent.y * length);
       ctx.lineTo(crossing.x + tangent.x * length, crossing.y + tangent.y * length);
@@ -16271,7 +16177,7 @@
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 11px "JetBrains Mono", monospace';
+    ctx.font = `17px ${GRAPH_FONT}`;
     model.curves.forEach((curve) => {
       const text = String(Math.max(0, curve.decoration || 0));
       const position = algebraicCurveLabelPosition(curve);
@@ -16366,28 +16272,13 @@
 
   function drawAlgebraicIntersections(ctx, model) {
     ctx.save();
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
+    ctx.fillStyle = '#fffdf8';
+    ctx.strokeStyle = '#55606b';
     model.intersections.forEach((mark) => {
       const radius = mark.kind === 'self' ? 5.4 : 4.6;
-      ctx.fillStyle = '#fffdf8';
-      ctx.strokeStyle = '#2563eb';
-      ctx.beginPath();
-      ctx.arc(mark.x, mark.y, radius, 0, Math.PI * 2);
-      ctx.fill();
+      circle(ctx, mark.x, mark.y, radius);
       ctx.stroke();
-      if (mark.kind === 'self') {
-        ctx.beginPath();
-        ctx.moveTo(mark.x - radius * 0.58, mark.y - radius * 0.58);
-        ctx.lineTo(mark.x + radius * 0.58, mark.y + radius * 0.58);
-        ctx.moveTo(mark.x - radius * 0.58, mark.y + radius * 0.58);
-        ctx.lineTo(mark.x + radius * 0.58, mark.y - radius * 0.58);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = '#2563eb';
-        ctx.beginPath();
-        ctx.arc(mark.x, mark.y, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
     });
     ctx.restore();
   }
@@ -16396,37 +16287,25 @@
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 11px "JetBrains Mono", monospace';
     model.markedPoints.forEach((mark) => {
       const curve = model.curves.find((item) => item.vertexIndex === mark.vertexIndex);
       const center = curve ? curve.center : { x: width / 2, y: height / 2 };
       const direction = normalizeVector(mark.x - center.x, mark.y - center.y, 1, 0);
       const labelX = clamp(mark.x + direction.x * 14, 12, width - 12);
       const labelY = clamp(mark.y + direction.y * 14, 12, height - 12);
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.arc(mark.x, mark.y, 4.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = curve ? curve.color : GRAPH_COLOR;
+      circle(ctx, mark.x, mark.y, 4.2);
+      ctx.font = `${/^\d+$/.test(mark.label) ? '' : 'italic '}17px ${GRAPH_FONT}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#fffdf8';
       ctx.strokeText(mark.label, labelX, labelY);
-      ctx.fillStyle = '#991b1b';
       ctx.fillText(mark.label, labelX, labelY);
     });
     ctx.restore();
   }
 
   function algebraicCurveColor(index) {
-    const colors = [
-      '#2563eb',
-      '#b23a48',
-      '#1f7a8c',
-      '#6a4c93',
-      '#c47f17',
-      '#047857',
-      '#be185d',
-      '#4b5563'
-    ];
+    const colors = [GRAPH_COLOR, '#a0673b', '#7b5cb8', '#c95f93', '#6f7f3d', '#4f73c6', '#b8862b', '#5f6b76'];
     return colors[index % colors.length];
   }
 
@@ -16470,9 +16349,7 @@
   }
 
   function calculateRiemannSurfaceModel(graphData, width, height) {
-    const layoutMap = state.dualGraphLayout && state.dualGraphLayout.nodeMap
-      ? state.dualGraphLayout.nodeMap
-      : null;
+    const layoutMap = curveGraphLayout(graphData).nodeMap;
     const sources = graphData.vertices.map((vertex) => {
       const node = layoutMap ? layoutMap.get(`v${vertex.index}`) : null;
       return {
@@ -16515,7 +16392,6 @@
         vertexIndex: source.index,
         x: point.x,
         y: point.y,
-        color: riemannSurfaceColor(surfaces.size),
         genus: Number.isInteger(Number(source.genus)) ? Number(source.genus) : 0,
         arms: [],
         marks: []
@@ -16634,10 +16510,10 @@
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.fillStyle = '#111111';
+      ctx.fillStyle = GRAPH_COLOR;
       surface.arms.forEach((arm) => drawSurfaceArm(ctx, arm, 0));
       drawSurfaceBody(ctx, surface, surfaceCoreRadius(surface));
-      ctx.fillStyle = surface.color;
+      ctx.fillStyle = '#d3e5df';
       surface.arms.forEach((arm) => drawSurfaceArm(ctx, arm, -boundaryWidth));
       drawSurfaceBody(ctx, surface, Math.max(0.1, surfaceCoreRadius(surface) - boundaryWidth));
       ctx.restore();
@@ -16654,8 +16530,6 @@
 
   function drawRiemannSurfaceGenusForSurface(ctx, surface) {
     ctx.save();
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 2;
     const coreRadius = surfaceCoreRadius(surface);
     const handles = Math.min(surface.genus, 3);
     for (let index = 0; index < handles; index += 1) {
@@ -16665,10 +16539,10 @@
       drawRiemannSurfaceHole(ctx, point.x, point.y, coreRadius);
     }
     if (surface.genus > 3) {
-      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.font = `14px ${GRAPH_FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#111111';
+      ctx.fillStyle = GRAPH_COLOR;
       ctx.fillText(`g=${surface.genus}`, surface.x, surface.y + coreRadius * 0.58);
     }
     ctx.restore();
@@ -16696,7 +16570,7 @@
     ctx.closePath();
     ctx.fillStyle = '#fffdf8';
     ctx.fill();
-    ctx.strokeStyle = '#111111';
+    ctx.strokeStyle = GRAPH_COLOR;
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
@@ -16799,9 +16673,9 @@
 
   function drawRiemannSurfaceNodes(ctx, model) {
     ctx.save();
-    ctx.strokeStyle = '#2563eb';
-    ctx.fillStyle = '#2563eb';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = GRAPH_COLOR;
+    ctx.fillStyle = '#fffdf8';
+    ctx.lineWidth = 1.8;
     model.nodeMarks.forEach((mark) => {
       if (mark.type === 'self') {
         const left = mark.points[0];
@@ -16810,30 +16684,24 @@
         ctx.moveTo(left.x, left.y);
         ctx.quadraticCurveTo((left.x + right.x) / 2, Math.min(left.y, right.y) - model.radius * 0.7, right.x, right.y);
         ctx.stroke();
-        drawSurfacePoint(ctx, left.x, left.y, 3.8);
-        drawSurfacePoint(ctx, right.x, right.y, 3.8);
+        circle(ctx, left.x, left.y, 4.4);
+        ctx.stroke();
+        circle(ctx, right.x, right.y, 4.4);
+        ctx.stroke();
       } else {
-        drawSurfacePoint(ctx, mark.x, mark.y, 4.2);
+        circle(ctx, mark.x, mark.y, 5);
+        ctx.stroke();
       }
-    });
-    ctx.restore();
-  }
-
-  function drawRiemannSurfaceMarkedPoints(ctx, model) {
-    ctx.save();
-    ctx.fillStyle = '#dc2626';
-    orderedRiemannSurfaces(model).forEach((surface) => {
-      drawRiemannSurfaceMarkedPointsForSurface(ctx, surface);
     });
     ctx.restore();
   }
 
   function drawRiemannSurfaceMarkedPointsForSurface(ctx, surface) {
     ctx.save();
-    ctx.fillStyle = '#dc2626';
+    ctx.fillStyle = GRAPH_COLOR;
     surface.marks.forEach((mark) => {
       drawSurfacePoint(ctx, mark.x, mark.y, 4.2);
-      if (mark.label) drawPlainTextLabel(ctx, mark.x + 8, mark.y - 8, mark.label, '#991b1b', 10, 'left');
+      if (mark.label) drawPlainTextLabel(ctx, mark.x + 8, mark.y - 8, mark.label, GRAPH_COLOR, 17, 'left', GRAPH_FONT);
     });
     ctx.restore();
   }
@@ -17534,20 +17402,6 @@
     return Number.isFinite(best) ? best : 0;
   }
 
-  function riemannSurfaceColor(index) {
-    const colors = [
-      '#cfe8ff',
-      '#ffd7d7',
-      '#dff3d6',
-      '#eadcff',
-      '#ffe6bd',
-      '#d9f0ef',
-      '#f5d4eb',
-      '#e8e1c8'
-    ];
-    return colors[index % colors.length];
-  }
-
   function edgePairKey(edge) {
     return edge.from === edge.to
       ? `loop:${edge.from}`
@@ -17566,12 +17420,12 @@
     ctx.fill();
   }
 
-  function calculateGraphLayout(graphData, width, height, method = 'force') {
+  function calculateGraphLayout(graphData, width, height, method = 'force', mini = false, options = state.graphOptions) {
     // Initialize layout with virtual nodes for edges and loops
     const padding = 40;
     const centerX = width / 2;
     const centerY = height / 2;
-    const radius = Math.min(width, height) / 2 - padding;
+    const radius = !mini && method==='force' ? Math.max(40,80*graphData.vertices.length/(2*Math.PI)) : Math.min(width,height)/2-padding;
 
     const nodes = [];
     const nodeMap = new Map();
@@ -17600,18 +17454,16 @@
     });
 
     // Add virtual nodes for edges with offset for multiple edges
-    const edgeCountMap = new Map();
+    const parallel = new Map();
     graphData.edges.forEach((edge, i) => {
       const fromNode = nodeMap.get(`v${edge.from}`);
       const toNode = nodeMap.get(`v${edge.to}`);
       if (!fromNode || !toNode) return;
 
       // Track multiple edges between same vertices
-      const key = edge.from === edge.to
-        ? `loop:${edge.from}`
-        : (edge.from < edge.to ? `${edge.from}-${edge.to}` : `${edge.to}-${edge.from}`);
-      const count = edgeCountMap.get(key) || 0;
-      edgeCountMap.set(key, count + 1);
+      const key = stableEdgeMultiplicityKey(edge);
+      if (!parallel.has(key)) parallel.set(key, []);
+      const count = parallel.get(key).push(i) - 1;
 
       if (edge.from === edge.to) {
         // Loop: vertex + 3 handles start as a 60-degree parallelogram.
@@ -17643,7 +17495,7 @@
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
         const perpX = -dy / dist;
         const perpY = dx / dist;
-        const offset = (count - 0.5) * 25;
+        const offset = (count - 0.5) * 25 * (!mini && edge.from>edge.to ? -1 : 1);
 
         const node = {
           id: `e${i}`,
@@ -17688,7 +17540,8 @@
       nodeMap.set(node.id, node);
     });
 
-    const layout = { nodes, nodeMap, width, height, method: layoutMethod };
+    const layout = { nodes, nodeMap, width, height, scale: 1, parallel:[...parallel.values()].filter(g=>g.length>1 && graphData.edges[g[0]].from!==graphData.edges[g[0]].to), method: layoutMethod };
+    if (!mini && layoutMethod === 'force') settleGraph(layout, graphData, options);
     if (layoutMethod === 'spectral' || layoutMethod === 'kamada-kawai') {
       compactGraphLayout(layout, COMPACT_DUAL_GRAPH_LAYOUT_SCALE);
     }
@@ -17726,7 +17579,7 @@
 
     const samples = graphData.vertices
       .map((vertex) => {
-        const sourceIndex = Number.isInteger(Number(vertex.sourceIndex)) ? Number(vertex.sourceIndex) : vertex.index;
+        const sourceIndex = vertex.sourceIndex;
         const cell = geometry.cells[sourceIndex];
         return cell ? { index: vertex.index, x: cell.x, y: cell.y } : null;
       })
@@ -18070,8 +17923,33 @@
     return layout;
   }
 
-  function runForceSimulation(layout, graphData, iterations = 100) {
-    // Deprecated - use animateDualGraphLayout instead
+  function fitGraph(layout, width, height) {
+    const {minX:left,minY:top,maxX,maxY}=pointBounds(layout.nodes), w=maxX-left, h=maxY-top;
+    const k=Math.min(2.5/layout.scale, Math.max(1,width-88)/(w||1), Math.max(1,height-88)/(h||1));
+    for (const n of layout.nodes) {
+      n.x=width/2+(n.x-left-w/2)*k;
+      n.y=height/2+(n.y-top-h/2)*k;
+      n.vx=n.vy=0;
+    }
+    Object.assign(layout,{width,height,scale:layout.scale*k});
+  }
+
+  function settleGraph(layout, graphData, options=state.graphOptions) {
+    const lengths=options?.metric ? options.lengths : null;
+    layout.lengths=JSON.stringify(lengths);
+    const mean=lengths?.length ? lengths.reduce((sum,x)=>sum+x,0)/lengths.length : 1;
+    layout.factors=lengths?.map(x=>clamp(Math.sqrt(x/mean),.6,1.8));
+    // A straight middle edge cannot bow out by stretching its two collinear springs.
+    // Assign wider bends to longer parallel edges without moving either endpoint.
+    if(lengths) for(const group of layout.parallel){
+      const handles=group.map(i=>layout.nodeMap.get('e'+i));
+      const {from,to}=handles[0], a=layout.nodeMap.get('v'+from), b=layout.nodeMap.get('v'+to);
+      handles.sort((u,v)=>projectPointToSegment(u,a,b).distance-projectPointToSegment(v,a,b).distance);
+      const bends=handles.map(({x,y})=>({x,y}));
+      handles.sort((u,v)=>lengths[u.edgeIndex]-lengths[v.edgeIndex]).forEach((n,i)=>Object.assign(n,bends[i]));
+    }
+    for (let i=0;i<300;i++) {applyForces(layout,graphData,1);stepGraphLayout(layout,.85,-Infinity);}
+    fitGraph(layout,layout.width,layout.height);
   }
 
   function animateDualGraphLayout() {
@@ -18090,22 +17968,8 @@
     const layout = state.dualGraphLayout;
     const graphData = state.dualGraphData;
 
-    applyForces(layout, graphData, 1.0);
-
-    layout.nodes.forEach((node) => {
-      if (node.fixed) return;
-      node.x += node.vx;
-      node.y += node.vy;
-      node.vx *= 0.85;
-      node.vy *= 0.85;
-
-      const margin = 20;
-      if (node.x < margin) { node.x = margin; node.vx = 0; }
-      if (node.x > layout.width - margin) { node.x = layout.width - margin; node.vx = 0; }
-      if (node.y < margin) { node.y = margin; node.vy = 0; }
-      if (node.y > layout.height - margin) { node.y = layout.height - margin; node.vy = 0; }
-    });
-
+    applyForces(layout,graphData,1);
+    stepGraphLayout(layout,.85,20,true);
     renderVisibleDualGraphVisualizations(graphData);
 
     if (state.dualGraphAnimating) {
@@ -18122,7 +17986,7 @@
     const forceAlpha = Number.isFinite(alpha) ? Math.max(0, alpha) : 1;
 
     // Strong repulsion between all nodes
-    const repulsionStrength = 2000 * forceAlpha;
+    const repulsionStrength = 2000 * forceAlpha * layout.scale**3;
     for (let i = 0; i < nodes.length; i += 1) {
       for (let j = i + 1; j < nodes.length; j += 1) {
         const dx = nodes[j].x - nodes[i].x;
@@ -18146,8 +18010,8 @@
 
     // Attraction along edges - stronger springs
     const edgeStrength = 0.1 * forceAlpha;
-    const edgeLength = 80;
     graphData.edges.forEach((edge, i) => {
+      const edgeLength = 80 * layout.scale * (layout.factors?.[i] ?? 1);
       const fromNode = layout.nodeMap.get(`v${edge.from}`);
       const toNode = layout.nodeMap.get(`v${edge.to}`);
 
@@ -18178,7 +18042,7 @@
 
     // Attraction for legs
     const legStrength = 0.08 * forceAlpha;
-    const legLength = 60;
+    const legLength = 60 * layout.scale;
     graphData.legs.forEach((leg, i) => {
       const legNode = layout.nodeMap.get(`l${i}`);
       const vertexNode = layout.nodeMap.get(`v${leg.vertex}`);
@@ -18216,86 +18080,61 @@
     }
   }
 
+  function graphHit(event) {
+    const layout=state.dualGraphLayout, r=refs.dualGraphCanvas.getBoundingClientRect();
+    const x=(event.clientX-r.left)*layout.width/r.width, y=(event.clientY-r.top)*layout.height/r.height;
+    const distance=p=>Math.hypot(p.x-x,p.y-y);
+    if (state.pointDrag!=null) return {nearest:nearestGraphEdge(layout.paths,{x,y})};
+    const point=layout.points.findIndex(p=>distance(p)<=17);
+    const node=layout.nodes.find(n=>n.type!=='edge' && distance(n)<pointerHitRadius(event,15,30));
+    const nearest=state.graphOptions?.metric && nearestGraphEdge(layout.paths,{x,y});
+    return {x,y,node,point,nearest};
+  }
+
   function handleDualGraphPointerDown(event) {
-    if (!state.showDualGraphCanvas || !state.dualGraphLayout) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (!state.showDualGraphCanvas || !state.dualGraphLayout?.paths || state.pointDrag!=null || state.dualGraphDragging) return;
+    if (event.pointerType==='mouse' && event.button!==0) return;
+    const {node,point,nearest}=graphHit(event), canvas=refs.dualGraphCanvas;
+    if (point>=0) state.pointDrag=point;
+    else if (node) {state.dualGraphDragging=node;node.fixed=true;}
+    else if (nearest?.distance<=16) {
+      const points=state.graphOptions.points;
+      state.pointDrag=points.length;
+      state.setGraphPoints([...points,{edge:nearest.edge,at:nearest.at,coefficient:1}]);
+    } else return;
+    try {canvas.setPointerCapture(event.pointerId);} catch (_) {}
+    canvas.style.cursor='grabbing';
+    event.preventDefault();
+  }
 
-    const canvas = refs.dualGraphCanvas;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const x = (event.clientX - rect.left) * scaleX;
-    const y = (event.clientY - rect.top) * scaleY;
-
-    // Find node under cursor
-    const hitRadius = pointerHitRadius(event, 15, 30);
-    for (const node of state.dualGraphLayout.nodes) {
-      if (!isVisibleDualGraphNode(node)) continue;
-      const dx = node.x - x;
-      const dy = node.y - y;
-      if (dx * dx + dy * dy < hitRadius * hitRadius) {
-        state.dualGraphDragging = node;
-        node.fixed = true;
-        try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
-        canvas.style.cursor = 'grabbing';
-        event.preventDefault();
-        break;
-      }
-    }
+  function flushGraphPoint() {
+    state.pointFrame=null;
+    const i=state.pointDrag, points=state.graphOptions?.points;
+    if (i!=null && points?.[i]) state.setGraphPoints(points.with(i,{...points[i],...state.pointMove}));
   }
 
   function handleDualGraphPointerMove(event) {
-    if (!state.showDualGraphCanvas || !state.dualGraphLayout) return;
-
-    const canvas = refs.dualGraphCanvas;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const x = (event.clientX - rect.left) * scaleX;
-    const y = (event.clientY - rect.top) * scaleY;
-
-    if (state.dualGraphDragging) {
-      state.dualGraphDragging.x = x;
-      state.dualGraphDragging.y = y;
-      state.dualGraphDragging.vx = 0;
-      state.dualGraphDragging.vy = 0;
-
-      // Re-render if not animating (animation loop handles it otherwise)
-      if (!state.dualGraphAnimating && state.dualGraphData) {
-        renderVisibleDualGraphVisualizations(state.dualGraphData);
-      }
-      event.preventDefault();
+    if (!state.showDualGraphCanvas || !state.dualGraphLayout?.paths) return;
+    const {node,x,y,point,nearest}=graphHit(event);
+    if (state.pointDrag!=null) {
+      state.pointMove={edge:nearest.edge,at:nearest.at};
+      state.pointFrame??=requestAnimationFrame(flushGraphPoint);
+    } else if (state.dualGraphDragging) {
+      Object.assign(state.dualGraphDragging,{x,y,vx:0,vy:0});
+      if (!state.dualGraphAnimating) renderVisibleDualGraphVisualizations(state.dualGraphData);
     } else {
-      const hitRadius = pointerHitRadius(event, 15, 30);
-      let hovering = false;
-      for (const node of state.dualGraphLayout.nodes) {
-        if (!isVisibleDualGraphNode(node)) continue;
-        const dx = node.x - x;
-        const dy = node.y - y;
-        if (dx * dx + dy * dy < hitRadius * hitRadius) {
-          hovering = true;
-          break;
-        }
-      }
-      canvas.style.cursor = hovering ? 'grab' : 'default';
+      refs.dualGraphCanvas.style.cursor=point>=0||node?'grab':nearest?.distance<=16?'pointer':'default';
+      return;
     }
+    event.preventDefault();
   }
 
   function handleDualGraphPointerUp(event) {
-    if (state.dualGraphDragging) {
-      state.dualGraphDragging.fixed = false;
-      state.dualGraphDragging = null;
-      if (event && event.pointerId != null && refs.dualGraphCanvas) {
-        try { refs.dualGraphCanvas.releasePointerCapture(event.pointerId); } catch (_) {}
-      }
-      if (refs.dualGraphCanvas) {
-        refs.dualGraphCanvas.style.cursor = 'default';
-      }
-    }
-  }
-
-  function isVisibleDualGraphNode(node) {
-    return !!node && node.type !== 'edge';
+    if (state.pointFrame!=null) {cancelAnimationFrame(state.pointFrame);flushGraphPoint();}
+    if (state.dualGraphDragging) state.dualGraphDragging.fixed=false;
+    state.pointDrag=state.dualGraphDragging=null;
+    try {refs.dualGraphCanvas.releasePointerCapture(event.pointerId);} catch (_) {}
+    refs.dualGraphCanvas.style.cursor='default';
   }
 
   function normalizeKnotCandidates(result, kind = '') {
@@ -26999,7 +26838,7 @@
     const radius = geometry.radius;
     const lineWidth = hoverEdgeLineWidth(radius);
     ctx.save();
-    ctx.strokeStyle = '#111111';
+    ctx.strokeStyle = '#7c8a88';
     ctx.lineWidth = lineWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -27568,11 +27407,11 @@
     ctx.restore();
   }
 
-  function drawPlainTextLabel(ctx, x, y, value, color, fontSize, align = 'center') {
+  function drawPlainTextLabel(ctx, x, y, value, color, fontSize, align = 'center', font = null) {
     const text = String(value || '');
     if (!text) return;
     ctx.save();
-    ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+    ctx.font = font ? `${/^\d+$/.test(text) ? '' : 'italic '}${fontSize}px ${font}` : `700 ${fontSize}px "JetBrains Mono", monospace`;
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
     ctx.lineWidth = Math.max(2.5, fontSize * 0.32);
@@ -27947,12 +27786,7 @@
   }
 
   function drawShadeColor(hit, report, palette) {
-    if (isDualGraph()) {
-      const connection = connectedArcAtEdgeHit(hit, report);
-      if (!connection) return palette.accent;
-      const theme = getMosaicTheme(palette);
-      return componentPipeColor(connection.component, theme);
-    }
+    if (isDualGraph()) return GRAPH_COLOR;
     const tile = normalizeTile(state.tiles[hit.index]);
     const pairIndex = tile.findIndex((pair) => pair[0] === hit.dir || pair[1] === hit.dir);
     if (pairIndex < 0) return palette.accent;
@@ -29122,7 +28956,7 @@
         ctx.lineWidth = currentGapWidth;
         drawArcPath(ctx, cell, pair, radius);
       }
-      const pipeColor = componentPipeColor(componentIndex, theme);
+      const pipeColor = isDualGraph() ? GRAPH_COLOR : componentPipeColor(componentIndex, theme);
       ctx.strokeStyle = pipeColor;
       ctx.fillStyle = pipeColor;
       ctx.lineWidth = currentPipeWidth;
@@ -29146,11 +28980,10 @@
       const componentIndex = spokeComponents ? spokeComponents[index] : null;
       const strokeScale = componentStrokeScale(componentIndex);
       const pipeAlpha = componentPipeAlpha(componentIndex, drawMeta, index);
-      const pipeColor = componentPipeColor(componentIndex, theme);
       const end = edgePoint(cell.x, cell.y, dir, edgeConnectionDistance(radius));
       ctx.save();
       ctx.globalAlpha *= pipeAlpha;
-      ctx.strokeStyle = pipeColor;
+      ctx.strokeStyle = GRAPH_COLOR;
       ctx.lineWidth = pipeWidth * strokeScale;
       ctx.beginPath();
       ctx.moveTo(cell.x, cell.y);
@@ -31337,8 +31170,8 @@
     }
     if (refs.statusLine) {
       refs.statusLine.textContent = graphData.isValid
-        ? 'dual graph export ready'
-        : (graphData.reason || 'dual graph export unavailable');
+        ? 'graph export ready'
+        : (graphData.reason || 'graph export unavailable');
     }
   }
 
@@ -33034,10 +32867,6 @@
     return value === 'force' ? 'shell' : value;
   }
 
-  function normalizeDualGraphDegenerationEmphasisStyle(style) {
-    return String(style || '').toLowerCase() === 'black' ? 'black' : 'orange';
-  }
-
   function normalizeHomologyKnotArrowScale(value) {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? clamp(parsed, 0.5, 3) : 0.5;
@@ -33691,6 +33520,8 @@
     classifySelectedBackgroundKnot,
     loadCatalogPreset: loadSelectedImportPreset,
     __test: {
+      calculateGraphLayout, fitGraph, settleGraph, drawLayoutEdgePath, graphPosition, nearestGraphEdge, dualGraphDataFromStandardGraph,
+      renderDualGraphVisualization, handleDualGraphPointerDown, handleDualGraphPointerMove, handleDualGraphPointerUp,
       reconnectTile,
       state,
       refs,

@@ -325,11 +325,12 @@ const dependencies=extract(objectSource,'function dependencyRecords(','function 
 })(sample);
 assert.deepEqual(Array.from(dependencies,a=>a.kind),['lie','lattice','young']);
 const assetState={nextObjectId:12,snapshot:{assets:[],revision:0}};
-const importSlicing=extract(store,'function importSlicing(','function importNumberAsset(',{
+const importObjectGraph=extract(store,'function importObjectGraph(','function importNumberAsset(',{
   assetState,slicing,window:{MathWorkspaceObjects:objects},assetKey:keyOf,canonicalAssetName:String,plainAssetName:String,
   balancedLatex:()=>true,normalizedAssetData:objects.normalize,assetDependencies:()=>[],ASSET_SUBTYPES:{},
   assetDefinitionFor:()=>'',localAssetSnapshot:()=>assetState.snapshot,applyAssetSnapshot:()=>{}
 });
+const importSlicing=extract(store,'function importSlicing(','function importObjectGraph(',{slicing,window:{MathWorkspaceObjects:objects},importObjectGraph});
 importSlicing(JSON.parse(JSON.stringify({...sample,dependencies})));
 const imported=assetState.snapshot.assets, copy=imported.find(a=>a.kind==='character');
 assert.notEqual(copy.data.lattice,sample.data.lattice);

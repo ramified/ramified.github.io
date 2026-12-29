@@ -401,7 +401,7 @@
   function drawEndpointLabels(ctx, paths, trackCount, layerMax, width, height) {
     if (state.thumbnail || trackCount > 28 || !endpointLabelsHaveRoom(paths, trackCount, width, height)) return;
     ctx.save();
-    ctx.font = '12px JetBrains Mono, Consolas, monospace';
+    ctx.font = '17px "Cambria Math","STIX Two Math","Times New Roman",serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     paths.forEach((points, label) => {

@@ -452,17 +452,53 @@ function colLengths() {
 // ─────────────────────────────────────────────
 //  Draw
 // ─────────────────────────────────────────────
-const PALETTE = [
-  null,
-  '#7fb3d3','#76c893','#a8d8a8','#f6d860','#f4a261',
-  '#e76f51','#c77dff','#e63946','#4cc9f0','#06d6a0',
-  '#ffd166','#ef476f','#118ab2'
-];
+const YOUNG_COLOR = '#2f7d70';
+const YOUNG_FONT = '"Cambria Math","STIX Two Math","Times New Roman",serif';
 
-function hslHook(hk) {
-  // map hook → hue similar to original (HSB 160+hk*6, s=50, b=80)
-  const hue = (160 + hk * 6) % 360;
-  return `hsla(${hue},45%,62%,0.72)`;
+function hookFill(h, longest) {
+  const opacity = 0.12 + 0.33 * (h - 1) / Math.max(1, longest - 1);
+  return `rgba(47,125,112,${Number(opacity.toFixed(3))})`;
+}
+
+// Signed lengths extend left or right from the axis. Keep the outline inside the canvas.
+function drawYoungLines(rows, axis, top, size, color) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  rows.forEach((length, r) => {
+    const y = top + r * size;
+    for (let c = 1; c < Math.abs(length); c++) {
+      const x = axis + Math.sign(length) * c * size;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + size);
+    }
+    const shared = Math.min(Math.abs(length), Math.abs(rows[r - 1] || 0));
+    if (shared) {
+      ctx.moveTo(axis, y);
+      ctx.lineTo(axis + Math.sign(length) * shared * size, y);
+    }
+  });
+  ctx.stroke();
+  ctx.lineWidth = 2.8;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const left = Math.max(1.4, axis);
+  rows.forEach((length, r) => {
+    if (!length) return;
+    const x = Math.min(W - 1.4, axis + length * size);
+    const y = Math.max(1.4, top + r * size);
+    const bottom = Math.min(H - 1.4, top + (r + 1) * size);
+    if (!rows[r - 1]) ctx.moveTo(left, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, bottom);
+    if (!rows[r + 1]) {
+      ctx.lineTo(left, bottom);
+      ctx.closePath();
+    }
+  });
+  ctx.stroke();
+  ctx.restore();
 }
 
 const showHooks   = () => {
@@ -487,10 +523,6 @@ function drawGeneralizedCanvas() {
   ctx.fillRect(0, 0, W, H);
 
   const rowCount = generalizedBoardRows();
-  const positiveColor = 'hsla(210,40%,68%,0.62)';
-  const positiveStroke = 'rgba(30,24,18,0.82)';
-  const negativeColor = 'hsla(8,55%,62%,0.66)';
-  const negativeStroke = 'rgba(139,58,42,0.9)';
   const shiftColor = 'rgba(122,111,101,0.20)';
   const shiftStroke = 'rgba(122,111,101,0.72)';
 
@@ -508,8 +540,8 @@ function drawGeneralizedCanvas() {
   const axisX = left + leftCols * cell;
   generalizedCanvasMetrics = { left, top, cell, rowCount, totalCols, leftCols, rightCols };
 
-  ctx.strokeStyle = mobileCanvas ? 'rgba(125,112,100,0.5)' : 'rgba(180,170,158,0.32)';
-  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = '#e6dfd0';
+  ctx.lineWidth = 1;
   for (let c = 0; c <= totalCols; c++) {
     const x = left + c * cell;
     ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top + diagramH); ctx.stroke();
@@ -519,52 +551,48 @@ function drawGeneralizedCanvas() {
     ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + diagramW, y); ctx.stroke();
   }
 
-  function drawCell(col, row, fill, stroke) {
-    const x = left + col * cell;
-    const y = top + row * cell;
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.rect(x + 0.6, y + 0.6, cell - 1.2, cell - 1.2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
+  const positive = rows.map(v => Math.max(0, v));
+  const shade = shadeHooks();
+  const hook = (r, c) => positive[r] - c + positive.slice(r + 1).filter(length => length > c).length;
+  const longest = shade && Math.max(...positive.map((length, r) => length ? hook(r, 0) : 0));
   rows.forEach((value, r) => {
+    const y = top + r * cell;
     if (generalizedCanvasMode === 'shifted') {
-      const shifted = shiftedRows[r];
-      const cappedShifted = Math.max(0, Math.min(totalCols, shifted));
-      for (let c = 0; c < cappedShifted; c++) {
-        const isShift = c < shift;
-        const col = isShift ? leftCols - shift + c : leftCols + c - shift;
-        if (col >= 0 && col < totalCols) {
-          drawCell(col, r, isShift ? shiftColor : positiveColor, isShift ? shiftStroke : positiveStroke);
-        }
+      ctx.fillStyle = shiftColor;
+      ctx.strokeStyle = shiftStroke;
+      ctx.lineWidth = 1.2;
+      for (let c = 0; c < Math.min(shift, shiftedRows[r]); c++) {
+        const x = axisX + (c - shift) * cell;
+        ctx.beginPath();
+        ctx.rect(x + 0.6, y + 0.6, cell - 1.2, cell - 1.2);
+        ctx.fill();
+        ctx.stroke();
       }
-    } else if (value > 0) {
-      for (let c = 0; c < value; c++) drawCell(leftCols + c, r, positiveColor, positiveStroke);
-    } else if (value < 0) {
-      for (let c = 0; c < -value; c++) drawCell(leftCols - c - 1, r, negativeColor, negativeStroke);
+    }
+    for (let c = 0; c < value; c++) {
+      ctx.fillStyle = shade ? hookFill(hook(r, c), longest) : '#d3e5df';
+      ctx.fillRect(axisX + c * cell, y, cell, cell);
+    }
+    if (value < 0 && generalizedCanvasMode !== 'shifted') {
+      ctx.fillStyle = '#eadfd2';
+      ctx.fillRect(axisX, y, value * cell, cell);
     }
 
     if (value === 0 || (generalizedCanvasMode === 'shifted' && shiftedRows[r] === 0)) {
-      const y = top + r * cell + cell / 2;
       ctx.strokeStyle = 'rgba(122,111,101,0.62)';
       ctx.lineWidth = 1.1;
-      ctx.beginPath(); ctx.moveTo(axisX - Math.min(8, cell * 0.35), y); ctx.lineTo(axisX + Math.min(8, cell * 0.35), y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(axisX - Math.min(8, cell * 0.35), y + cell / 2); ctx.lineTo(axisX + Math.min(8, cell * 0.35), y + cell / 2); ctx.stroke();
     }
   });
 
-  ctx.strokeStyle = 'rgba(30,24,18,0.78)';
+  drawYoungLines(positive, axisX, top, cell, YOUNG_COLOR);
+  if (generalizedCanvasMode !== 'shifted') drawYoungLines(rows.map(v => Math.min(0, v)), axisX, top, cell, '#7f5b3b');
+  ctx.strokeStyle = '#7c8a88';
   ctx.lineWidth = mobileCanvas ? 2 : 1.6;
   ctx.setLineDash([4, 4]);
   ctx.beginPath(); ctx.moveTo(axisX, top); ctx.lineTo(axisX, top + diagramH); ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.strokeStyle = mobileCanvas ? 'rgba(30,24,18,0.82)' : 'rgba(30,24,18,0.7)';
-  ctx.lineWidth = mobileCanvas ? 2 : 1.8;
-  ctx.strokeRect(0.9, 0.9, W - 1.8, H - 1.8);
   updateShapeBadge();
   updateGeneralizedCanvasControls();
 }
@@ -577,12 +605,12 @@ function redraw() {
   }
   updateGeneralizedCanvasControls();
   computeHooks();
-  ctx.clearRect(0, 0, W, H);
-  const mobileCanvas = typeof window.matchMedia === 'function' && window.matchMedia(SMALL_SCREEN_QUERY).matches;
+  ctx.fillStyle = '#fffdf8';
+  ctx.fillRect(0, 0, W, H);
 
   // grid
-  ctx.strokeStyle = mobileCanvas ? 'rgba(125,112,100,0.68)' : 'rgba(180,170,158,0.45)';
-  ctx.lineWidth = mobileCanvas ? 1 : 0.8;
+  ctx.strokeStyle = '#e6dfd0';
+  ctx.lineWidth = 1;
   for (let i = 0; i <= gridCols; i++) {
     ctx.beginPath(); ctx.moveTo(i*bsize, 0); ctx.lineTo(i*bsize, H); ctx.stroke();
   }
@@ -591,24 +619,17 @@ function redraw() {
   }
 
   // cells
+  const shade = shadeHooks();
   for (let r = 0; r < gridRows; r++) {
-    for (let c = 0; c < gridCols; c++) {
-      if (!blocks[r][c]) continue;
-      const h = hookLen(r, c);
-
-      // fill
-      ctx.fillStyle = shadeHooks() ? hslHook(h) : 'hsla(210,40%,68%,0.62)';
-      ctx.strokeStyle = 'rgba(30,24,18,0.85)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.rect(c*bsize+0.6, r*bsize+0.6, bsize-1.2, bsize-1.2);
-      ctx.fill();
-      ctx.stroke();
+    for (let c = 0; c < hooks[r].length; c++) {
+      const h = hooks[r][c];
+      ctx.fillStyle = shade ? hookFill(h, hooks[0][0]) : '#d3e5df';
+      ctx.fillRect(c*bsize, r*bsize, bsize, bsize);
 
       // hook number
       if (showHooks()) {
-        ctx.fillStyle = 'rgba(20,16,10,0.9)';
-        ctx.font = `${Math.round(bsize*0.38)}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = YOUNG_COLOR;
+        ctx.font = `${bsize * 0.52}px ${YOUNG_FONT}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(h, c*bsize + bsize/2, r*bsize + bsize/2);
@@ -617,7 +638,7 @@ function redraw() {
       // coords
       if (showCoords()) {
         ctx.fillStyle = 'rgba(80,60,40,0.6)';
-        ctx.font = `${Math.round(bsize*0.21)}px "JetBrains Mono", monospace`;
+        ctx.font = `${bsize * 0.21}px ${YOUNG_FONT}`;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'bottom';
         ctx.fillText(`${r},${c}`, c*bsize + bsize - 2, r*bsize + bsize - 1);
@@ -625,11 +646,7 @@ function redraw() {
     }
   }
 
-  // outer border
-  ctx.strokeStyle = mobileCanvas ? 'rgba(30,24,18,0.82)' : 'rgba(30,24,18,0.7)';
-  ctx.lineWidth = mobileCanvas ? 2 : 1.8;
-  ctx.strokeRect(0.9, 0.9, W-1.8, H-1.8);
-
+  drawYoungLines(hooks.map(row => row.length), 0, 0, bsize, YOUNG_COLOR);
   updateShapeBadge();
 }
 
@@ -1122,11 +1139,10 @@ function exportSVG() {
   for (let r = 0; r < rows.length; r++) {
     for (let c = 0; c < rows[r]; c++) {
       const h = hookLen(r, c);
-      const hue = (160 + h * 6) % 360;
-      const fill = shadeHooks() ? `hsl(${hue},45%,62%)` : `hsl(210,40%,68%)`;
-      svg += `  <rect x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}" fill="${fill}" stroke="#2a1e12" stroke-width="0.8"/>\n`;
+      const fill = shadeHooks() ? hookFill(h, rows[0] + rows.length - 1) : '#d3e5df';
+      svg += `  <rect x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}" fill="${fill}" stroke="${YOUNG_COLOR}" stroke-width="0.7"/>\n`;
       if (showHooks()) {
-        svg += `  <text x="${c*bs+bs/2}" y="${r*bs+bs/2+5}" text-anchor="middle" font-family="monospace" font-size="13" fill="#1a1612">${h}</text>\n`;
+        svg += `  <text x="${c*bs+bs/2}" y="${r*bs+bs/2+5}" text-anchor="middle" font-family='${YOUNG_FONT}' font-size="18" fill="${YOUNG_COLOR}">${h}</text>\n`;
       }
     }
   }
@@ -1335,7 +1351,7 @@ function partitionsOfSize(size, maxRows, maxPart) {
   return result;
 }
 // --- Draw a small Young diagram as inline SVG ---
-function miniDiagram(mu, hue) {
+function miniDiagram(mu) {
   if (!mu.length) {
     return '<span style="font-family:var(--ws-font-ui,\'JetBrains Mono\',monospace);font-size:var(--ws-text-sm,0.78rem);color:var(--muted);">∅ (trivial)</span>';
   }
@@ -1345,31 +1361,14 @@ function miniDiagram(mu, hue) {
   let svg = `<svg class="orbit-diagram-svg" xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" style="display:inline-block;vertical-align:middle;">`;
   for (let r = 0; r < mu.length; r++) {
     for (let c = 0; c < mu[r]; c++) {
-      svg += `<rect class="orbit-box-positive" x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}" fill="hsl(${hue},40%,70%)" stroke="hsl(${hue},30%,35%)" stroke-width="0.7"/>`;
+      svg += `<rect class="orbit-box-positive" x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}"/>`;
     }
   }
   svg += '</svg>';
   return svg;
 }
 
-function miniDiagramPlain(mu) {
-  if (!mu.length) {
-    return `<span style="font-family:var(--ws-font-ui,'JetBrains Mono',monospace);font-size:var(--ws-text-sm,0.72rem);color:var(--muted);">∅</span>`;
-  }
-  const bs = 12;
-  const W = mu[0] * bs;
-  const H = mu.length * bs;
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" style="display:inline-block;vertical-align:middle;">`;
-  for (let r = 0; r < mu.length; r++) {
-    for (let c = 0; c < mu[r]; c++) {
-      svg += `<rect x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}" style="fill:var(--surface);stroke:var(--text);stroke-width:0.7"/>`;
-    }
-  }
-  svg += '</svg>';
-  return svg;
-}
-
-function miniDiagramDecomp(mu, hue = 200) {
+function miniDiagramDecomp(mu) {
   if (!mu.length) {
     return `<span style="font-family:var(--ws-font-ui,'JetBrains Mono',monospace);font-size:var(--ws-text-sm,0.72rem);color:var(--muted);">∅</span>`;
   }
@@ -1380,7 +1379,7 @@ function miniDiagramDecomp(mu, hue = 200) {
   let svg = `<svg class="orbit-diagram-svg" xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:inline-block;vertical-align:middle;">`;
   for (let r = 0; r < mu.length; r++) {
     for (let c = 0; c < mu[r]; c++) {
-      svg += `<rect class="orbit-box-positive" x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}" fill="hsl(${hue},40%,70%)" stroke="hsl(${hue},30%,35%)" stroke-width="0.7"/>`;
+      svg += `<rect class="orbit-box-positive" x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}"/>`;
     }
   }
   svg += '</svg>';
@@ -2947,7 +2946,6 @@ function computeBranching() {
   setCardStaleById('br-output', false);
   // Render formula line + small diagrams
   const subLabel = rule === 'gl-sp' ? 'Sp' : 'O';
-  const hue = rule === 'gl-sp' ? 200 : 30;
   // Formula string
   let formula = 'V<sup>λ</sup><sub>GL</sub> = ';
   formula += entries.map(({mu, mult}) => {
@@ -2971,7 +2969,7 @@ function computeBranching() {
     multSpan.style.cssText = 'font-family:var(--ws-font-ui,"JetBrains Mono",monospace);font-size:var(--ws-text-sm,0.78rem);color:var(--accent);min-width:24px;text-align:right;flex-shrink:0;';
     multSpan.textContent = mult > 1 ? `×${mult}` : '×1';
     const diag = document.createElement('span');
-    diag.innerHTML = miniDiagram(mu, hue);
+    diag.innerHTML = miniDiagram(mu);
     const label = document.createElement('span');
     label.style.cssText = 'font-family:var(--ws-font-ui,"JetBrains Mono",monospace);font-size:var(--ws-text-sm,0.72rem);color:var(--muted);';
     label.textContent = mu.length ? '(' + mu.join(', ') + ')' : '( )';
@@ -4558,9 +4556,9 @@ function branchingFactorDiagramHTML(factor, result = null, factorIndex = 0) {
       return generalizedOrbitDiagramSVG(rows, _branchingViewMode);
     }
     if (rows.some(x => x < 0)) return generalizedOrbitDiagramSVG(rows, _branchingViewMode);
-    return miniDiagramDecomp(trimPart(rows.filter(x => x > 0)), 150);
+    return miniDiagramDecomp(trimPart(rows.filter(x => x > 0)));
   }
-  return miniDiagramDecomp(factor.part, factor.kind === 'Sp' ? 200 : 30);
+  return miniDiagramDecomp(factor.part);
 }
 
 function renderBranchingResult(result) {
@@ -5403,7 +5401,7 @@ function setDominantRepresentativePreview(rows, options = {}) {
   box.hidden = !isGeneralizedCanvasActive() || !canShow;
   if (diagram) {
     diagram.innerHTML = canShow
-      ? (ordinary ? miniDiagramDecomp(part, 200) : generalizedOrbitDiagramSVG(signedRows, 'paper'))
+      ? (ordinary ? miniDiagramDecomp(part) : generalizedOrbitDiagramSVG(signedRows, 'paper'))
       : '';
   }
   if (text) text.textContent = canShow ? vectorText(signedRows) : '( )';
@@ -6140,7 +6138,7 @@ function renderBorelWeilBottResult(result) {
   const diagram = document.createElement('span');
   diagram.className = 'decomp-diagram';
   const part = dominantRowsToPartition(result.muRows || []);
-  diagram.innerHTML = part.length ? miniDiagramDecomp(part, 200) : generalizedOrbitDiagramSVG(result.muRows || [], 'paper');
+  diagram.innerHTML = part.length ? miniDiagramDecomp(part) : generalizedOrbitDiagramSVG(result.muRows || [], 'paper');
   const label = document.createElement('span');
   label.className = 'decomp-label';
   label.innerHTML = `\\(${bwbDimensionLatex(result.degree, result.dimension)}\\)<br><span class="decomp-dyn">highest weight ${escapeHtml(rowsText)}; Dynkin ${escapeHtml(labelsText)}</span>`;
@@ -6602,7 +6600,7 @@ function renderWeightSpaceDecomposition(result) {
 
     const diag = document.createElement('span');
     diag.className = 'decomp-diagram';
-    diag.innerHTML = miniDiagramDecomp(entry.rows, 200);
+    diag.innerHTML = miniDiagramDecomp(entry.rows);
 
     const label = document.createElement('span');
     label.className = 'decomp-label';
@@ -7007,9 +7005,9 @@ window.SiteImportExportPageAdapter = {
     if (prepared.kind === 'state') {
       if (data.lie?.type && document.getElementById('lie-type')) document.getElementById('lie-type').value = data.lie.type;
       if (data.lie?.rank && document.getElementById('lie-rank')) document.getElementById('lie-rank').value = String(data.lie.rank);
+      if (document.getElementById('shadehooks')) document.getElementById('shadehooks').checked = data.display?.shadeHooks === true;
       if (data.display) {
         if (document.getElementById('showhooks')) document.getElementById('showhooks').checked = data.display.showHooks !== false;
-        if (document.getElementById('shadehooks')) document.getElementById('shadehooks').checked = data.display.shadeHooks !== false;
         if (document.getElementById('showcoords')) document.getElementById('showcoords').checked = !!data.display.showCoordinates;
       }
       onTypeChange();

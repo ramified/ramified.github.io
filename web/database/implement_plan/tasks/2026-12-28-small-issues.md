@@ -49,6 +49,8 @@ toric 第二轮（`2026-12-28-toric-notation-and-gluing.md`）由 Astra 并行�
        Guide me 九步：1 新建 Mosaic Diagram，Type 选 Graph；2 画一个圈；3 Add junctions 点两格；4 连线；5 Generate Graph 得 G；
        6 Create tropical curve 得 Γ；7 打开 Γ，把一条边长改成 2；8 Create Jacobian 得 J，并排打开；9 在 Γ 上点一个点并拖动。
      → 小项（待用户同意）：第一次点 Γ 时自动建 divisor；divisor 默认名字 E；正负系数和多个点不进教程，留给结果页自由试。
+     → **已同意开始做**（用户 2026-12-28："照九步写规格"，随后"我打算出门了，问清楚重要部分就可以开始做了""直接在上面接着做"）：三个小决定照上次写的；不提交，在 toric 改动上接着做。
+       规格：`2026-12-28-tropical-jacobian.md`。
 
 3. **亚纯函数的零点、极点、留数和展开的教程**（用户 2026-12-28，要求单独开窗口）
    - 在另一个会话里讨论，记录写在 `2026-12-28-meromorphic-functions.md`。

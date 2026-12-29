@@ -5,12 +5,14 @@
   const keyOf=asset=>asset.kind+':'+asset.id;
   const sheaf=getModule('MathWorkspaceSheafModel','./math_workspace_sheaf_model.js');
   const topology=getModule('MathWorkspaceTopology','./math_workspace_topology.js'),mosaic=getModule('MathWorkspaceMosaic','./math_workspace_mosaic.js');
+  const meromorphic=getModule('MathWorkspaceMeromorphic','./math_workspace_meromorphic.js');
   function dependencies(asset){
     const refs=(asset.dependencies||[]).map(keyOf),data=asset.data;
     if(topology.kinds.includes(asset.kind))refs.push(data.source);
     if(asset.kind==='mosaic-diagram')refs.push(data.space);
     if(asset.kind==='number'||asset.kind==='matrix')refs.push(data.field);
     if(asset.kind==='field'&&data.dataType==='function-field')refs.push(data.constantField);
+    if(asset.kind==='meromorphic')refs.push(...data.refs);
     if(asset.kind==='field-extension')refs.push(data.base,data.target);
     if(asset.kind==='matrix'&&data.construction)refs.push(data.construction.lie);
     for(const spec of numbers.references(asset.kind,asset.type))if(spec.scalar)refs.push(numbers.referenceKey(data,spec));
@@ -19,6 +21,7 @@
   }
   function localIssues(asset,assets){
     try{
+      if(asset.kind==='meromorphic')meromorphic.analyze(asset,assets);
       if(topology.kinds.includes(asset.kind))return topology.issues(asset,assets);
       if(asset.kind==='mosaic-diagram')return mosaic.issues(asset,assets);
       const issues=rings.issues(asset,assets);

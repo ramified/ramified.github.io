@@ -11,7 +11,8 @@ const document = {
 const window = {
   addEventListener() {},
   MathWorkspaceNumbers: require('./math_workspace_numbers.js'),
-  MathWorkspaceSlicing: require('./math_workspace_slicing.js')
+  MathWorkspaceSlicing: require('./math_workspace_slicing.js'),
+  MathWorkspaceMeromorphic: require('./math_workspace_meromorphic.js')
 };
 
 vm.runInNewContext(source, {

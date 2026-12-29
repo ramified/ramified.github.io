@@ -227,7 +227,7 @@ async function run(){
           if(op==='clearRect') ink.length=0;
           if(op==='beginPath') arc=tip=null;
           if(op==='moveTo') tip=args;
-          if(op==='fill'&&tip&&this.fillStyle==='#b05835') ink.push({tip});
+          if(op==='fill'&&tip&&this.fillStyle==='#7f5b3b') ink.push({tip});
           if(op==='arc') arc=args;
           if(op==='fill'&&arc&&['#1f5f9c','#a64f6f','#b03a2e'].includes(this.fillStyle)) ink.push({fill:this.fillStyle,radius:arc[2]});
           if(op==='fill'&&arc&&this.fillStyle==='#4f7a55') ink.push({dot:arc[2]});

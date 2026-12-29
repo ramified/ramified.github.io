@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict'), creation=require('./math_workspace_creation.js'), model=require('./math_workspace_objects.js');
 const kinds=['variety','sheaf','map',...model.inputKinds];
 const catalog=creation.catalog(Object.fromEntries(kinds.map(kind=>[kind,[[kind,model.kindLabels[kind]||kind]]])),model.kindLabels,model.capabilities);
+for(const term of ['dual graph','tropical curve','metric graph','Jacobian','divisor'])assert.deepEqual(creation.filter(catalog,term).map(e=>e.label),['Graph']);
 assert.equal(catalog.length,kinds.length);assert.equal(new Set(catalog.map(x=>x.kind)).size,kinds.length);
 assert(catalog.every(x=>x.subjects.length&&x.description));
 const representation=creation.filter(catalog,'','representation'), linear=creation.filter(catalog,'','linear');
@@ -24,6 +25,7 @@ assert(creation.filter(catalog,'verma irreducible representation weight multipli
 assert.deepEqual(creation.filter(catalog,'weyl chambers','representation','geometry').map(x=>x.kind),['weyl']);
 const assignments=creation.subjectAssignments(catalog),defaults=assignments.settings();let updates=0;
 assert.deepEqual(defaults,{version:1,subjectsByKind:{
+  meromorphic:['number-theory'],dirichlet:['number-theory'],
   filtration:['algebraic'],complex:['algebraic'],'field-extension':['linear'],
   'mosaic-space':['topology'],'mosaic-diagram':['topology'],knot:['topology'],'dual-graph':['topology'],frame:['linear','geometry'],
   polytope:['geometry'],sphere:['geometry'],point:['linear','geometry'],vector:['linear','geometry'],

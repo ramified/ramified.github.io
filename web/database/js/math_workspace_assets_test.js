@@ -33,6 +33,9 @@ const document = {
 const window = {
   MathWorkspacePresentation: require('./math_workspace_presentation.js'),
   MathWorkspaceSlicing: require('./math_workspace_slicing.js'),
+  MathWorkspaceMeromorphic: require('./math_workspace_meromorphic.js'),
+  MathWorkspaceTopology: require('./math_workspace_topology.js'),
+  MathWorkspaceObjects: require('./math_workspace_objects.js'),
   MathWorkspaceMosaic: require('./math_workspace_mosaic.js'),
   MathWorkspaceNumbers: require('./math_workspace_numbers.js'),
   MathWorkspaceSheafModel: require('./math_workspace_sheaf_model.js'),
@@ -506,6 +509,9 @@ assert.strictEqual(api.normalizedAssetData('variety', 'curve', { dimension: '9',
 assert.strictEqual(api.normalizedAssetData('variety', 'point', { dimension: '9' }).dimension, '0', 'point subtype changes must force dimension zero');
 assert.strictEqual(api.normalizedAssetData('variety', 'grassmannian', { r: '2', n: '5' }).dimension, '6', 'Grassmannian dimension must derive from r and n');
 assert.strictEqual(api.normalizedAssetData('variety', 'symmetric-product-curve', { power: '4' }).dimension, '4', 'symmetric-product dimension must derive from its power');
+assert.deepStrictEqual(Array.from(api.referenceFieldSpecs('dual-graph','dual-graph'),s=>[s.field,s.expectedKind]),[['source','mosaic-diagram']]);
+assert.equal(api.normalizedAssetData('dual-graph','dual-graph',{genera:[2],legs:[[]]}).dual,true);
+assert.deepStrictEqual(Array.from(window.MathWorkspaceSlicing.references({kind:'lattice',data:{basisMode:'graph-cycles'}}),s=>[s.field,s.kind]),[['graph','dual-graph']]);
 assert.deepStrictEqual(Array.from(api.referenceFieldSpecs('variety', 'product'), (spec) => spec.expectedKind), ['variety', 'variety'], 'product factors must accept only varieties');
 assert.deepStrictEqual(Array.from(api.referenceFieldSpecs('map', 'composition'), (spec) => spec.expectedKind), ['map', 'map'], 'map composition must accept only maps');
 assert.strictEqual(api.isDirectSheafType('abstract'), true, 'direct sheaves retain an editable base variety');
@@ -555,7 +561,7 @@ assert(source.includes('captureAssetProperties'), 'property-card edits must rema
 assert(source.includes('if (!session || session.applyingAssets) return false;'), 'native projection and Card opening must not be mistaken for a mathematical Card command');
 assert(source.includes('boundInstanceKey') && source.includes('bindingToken'), 'a Property Card callback must be tied to its stable Slot/Instance binding');
 assert(source.includes("This property card could not be displayed."), 'opening a property Card must fail visibly instead of silently doing nothing');
-assert(source.includes("objectWorkspace?.open(type, assetKey(record), 'side', { created: true })"), 'New opens a side Input panel unless another one is open');
+assert(source.includes("const diagram = kind === 'mosaic-diagram'") && source.includes("objectWorkspace?.open(modify, assetKey(record), 'side', { created: !diagram })"), 'New preserves the current side input except when opening a Mosaic Diagram');
 assert(source.includes('objectWorkspace.find(modifyType, assetKey(asset))'), 'Modify reuses the Input panel bound to the object');
 assert(!api.assetsCardState.slots.has('input'), 'the targetless Input slot has been retired');
 assert(source.includes('function createDefaultAsset'), 'New Assets commands must create a visible default object immediately');

@@ -223,4 +223,127 @@ async function run() {
     await new Promise(resolve=>server.close(resolve));
   }
 }
-run().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
+
+async function jacobians(viewports){
+  const {sceneBrowser}=require('./math_workspace_tutorial_scene_ui.js');
+  const {delay}=require('./math_workspace_drag_regression_test.js');
+  await sceneBrowser('dual-graph',null,async({navigate,viewport,read,click,press,drag,key})=>{
+    for(const size of viewports){
+      const [width,height]=size.split('x').map(Number),touch=width<=620;
+      await viewport(width,height,touch);await navigate();
+      await read(()=>{
+        window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;
+        window.asset=kind=>api.localAssetSnapshot().assets.find(a=>a.kind===kind);
+        window.id=kind=>MathWorkspaceTutorialAPI.assetKey(asset(kind));
+        window.show=p=>api.selectCanvasTab(p.id);
+        window.openKind=(kind,type=kind+'-input')=>{const p=panels.open(type,id(kind),'main');show(p);return p;};
+        api.createObjectAsset('dual-graph',{data:{genera:[0,0],legs:[[1,3,5],[2,4,6]],edges:[[1,2],[3,4],[5,6]]}});
+        window.modify=openKind('dual-graph');
+      });
+      await click('[aria-label="Metric graph"]',true);
+      assert.equal(await read(()=>asset('dual-graph').data.metric),true);
+      await click('[aria-label="Create Jacobian"]',true);
+      assert.deepEqual(await read(()=>[asset('lattice').name,asset('lattice').data.basisMode,asset('lattice').data.ambientDimension]),['J','graph-cycles',2]);
+      await read(()=>MathWorkspaceLoader.ensure(['slice','mosaic']).then(()=>true));
+      await read(touch=>{
+        window.curve=openKind('dual-graph','dual-graph-view');
+        window.graphEditor=()=>curve.propertyRenderer.editor;
+        window.geometry=()=>graphEditor().objectIO('graph-geometry');
+        const find=sceneProbe.find.bind(sceneProbe), image=MathWorkspaceTropical.image;
+        sceneProbe.find=s=>find(s)||graphEditor()?.shadow.querySelector(s);
+        MathWorkspaceTropical.image=(j,d)=>{window.drawn=j;return image(j,d);};
+        window.jView=openKind('lattice','geometry-view');
+        window.jEditor=()=>sceneProbe.view().propertyRenderer.editor;
+        window.hint=()=>jEditor().environment.document.getElementById('tropical-projection-note').textContent;
+        window.lattice=()=>jEditor().objectIO('geometry').picks.filter(p=>p.objectId===id('lattice')).map(p=>p.ambient);
+        window.points=()=>asset('dual-graph')?.data.points;
+        if(touch)show(curve);else MathWorkspaceTutorialAPI.showSplit(curve,jView);
+      },touch);
+      const edgePoint=async(edge,at)=>{
+        await waitFor(()=>read(()=>geometry()?.edges.length),5000,'graph drawing');
+        return read((edge,t)=>{
+          const canvas=graphEditor().shadow.getElementById('dual-graph-canvas'),r=canvas.getBoundingClientRect();
+          const path=geometry().edges[edge].map(([x,y])=>({x:r.left+x*r.width,y:r.top+y*r.height}));
+          let sum=0;
+          path.forEach((v,i)=>{if(i)sum+=Math.hypot(v.x-path[i-1].x,v.y-path[i-1].y);v.s=sum;});
+          const {x,y}=path.reduce((p,q)=>Math.abs(q.s-sum*t)<Math.abs(p.s-sum*t)?q:p);
+          if(sceneProbe.hit(x,y)!==canvas)throw Error('Graph position is covered.');
+          return {x,y};
+        },edge,at);
+      };
+      const switchTo=async name=>{await read(name=>{show(window[name]);},name);await delay(250);};
+      const checkDegree=async text=>{
+        if(touch)await switchTo('jView');
+        await waitFor(()=>read(t=>hint()===t,text),5000,'Jacobian caption '+text);
+        if(touch)await switchTo('curve');
+      };
+      await press(await edgePoint(0,.35));
+      assert.equal(await read(()=>points()[0].edge),0);
+      await checkDegree('E has degree 1: drawn as E − p₀.');
+      await read(()=>{window.savedJ=drawn;window.savedGraph=geometry();window.savedView=JSON.stringify(jEditor().objectIO('view').viewport);});
+      await drag(await edgePoint(0,.35),await edgePoint(0,0));
+      await drag(await edgePoint(0,0),await edgePoint(2,.55));
+      assert(await read(()=>points().length===1&&points()[0].edge===2&&Math.abs(points()[0].at-.55)<.03));
+      await press(await edgePoint(2,.55));
+      assert.equal(await read(()=>points()[0].coefficient),1,'clicking a point preserves its coefficient');
+      assert(await read(()=>JSON.stringify(geometry().edges)===JSON.stringify(savedGraph.edges)),'point drag preserves the layout');
+      await checkDegree('E has degree 1: drawn as E − p₀.');
+      assert(await read(()=>drawn===savedJ&&JSON.stringify(jEditor().objectIO('view').viewport)===savedView),'same Jacobian scene and viewport');
+      const coefficient='[aria-label="Coefficient of p₁"]';
+      await click(coefficient,true);
+      await key('a','KeyA',65,2);await key('0','Digit0',48,0,'0');
+      assert.equal(await read(()=>points().length),1,'zero is a draft');
+      await key('Backspace','Backspace',8);await key('Tab','Tab',9);
+      assert.equal(await read(()=>points()[0].coefficient),1,'blank restores the last coefficient');
+      await click(coefficient,true);await key('a','KeyA',65,2);await key('0','Digit0',48,0,'0');await key('Tab','Tab',9);
+      assert.deepEqual(await read(()=>points()),[]);
+      await checkDegree('');
+      await press(await edgePoint(1,.32));
+      await click(coefficient,true);await key('a','KeyA',65,2);await key('-','Minus',189,0,'-');
+      assert.equal(await read(()=>points()[0].coefficient),1);
+      await key('1','Digit1',49,0,'1');await key('Tab','Tab',9);
+      await checkDegree('E has degree −1: drawn as E + p₀.');
+      await switchTo('jView');
+      const before=await waitFor(()=>read(()=>lattice().length&&lattice()),5000,'lattice points');
+      await switchTo('modify');
+      const selector='[aria-label="Length of e₁"]';
+      await click(selector,true);
+      await read(s=>{window.box=sceneProbe.find(s);},selector);
+      const draft=async(text,value)=>assert.deepEqual(await read(()=>[document.activeElement===box,box.value,asset('dual-graph').data.lengths[0]]),[true,text,value]);
+      await key('a','KeyA',65,2);await key('Backspace','Backspace',8);
+      await draft('',1);
+      await key('0','Digit0',48,0,'0');await draft('0',1);
+      await key('.','Period',190,0,'.');await draft('0',1);
+      await key('5','Digit5',53,0,'5');await draft('0.5',.5);
+      await key('Tab','Tab',9);
+      await switchTo('jView');
+      await waitFor(()=>read(before=>lattice().length&&JSON.stringify(lattice())!==JSON.stringify(before),before),5000,'updated lattice');
+      const summary='.workspace-young-display-options > summary',choice='[data-choice="copies"]';
+      await click(summary,true);
+      assert.equal(await read(s=>sceneProbe.find(s+'[aria-pressed="true"]').value,choice),'all');
+      for(const mode of ['cell','all']){
+        await click(choice+'[value="'+mode+'"]',true);
+        assert.equal(await read(s=>sceneProbe.find(s+'[aria-pressed="true"]').value,choice),mode);
+      }
+      await click(summary,true);
+      const refs=()=>read(()=>[asset('lattice').data.graph===id('dual-graph'),asset('lattice').data.basisRows===undefined,points()[0].coefficient]);
+      await read(()=>api.updateObjectAsset(asset('dual-graph'),{name:'H'}));
+      assert.deepEqual(await refs(),[true,true,-1]);
+      await read(async()=>{await panels.importText('workspace',panels.exportText('workspace'));});
+      assert.deepEqual(await refs(),[true,true,-1]);
+      const basis=await read(()=>{
+        const J=asset('lattice'),expected=MathWorkspaceSlicing.materialize(J,api.localAssetSnapshot().assets).data.basisRows;
+        const mode=openKind('lattice').latticeMode;
+        mode.value='matrix-input';mode.dispatchEvent(new Event('change',{bubbles:true}));
+        return [expected,asset('lattice').data];
+      });
+      assert.deepEqual(basis[1],{ambientDimension:2,basisMode:'matrix-input',basisRows:basis[0]});
+      console.log('PASS tropical Jacobian and divisor '+size);
+    }
+  });
+}
+const viewports=process.argv.slice(2).filter(a=>a.startsWith('--viewport=')).flatMap(a=>a.slice(11).split(','));
+(async()=>{
+  if(!viewports.length)await run();
+  await jacobians(viewports.length?viewports:['1280x720','390x740']);
+})().catch(error=>{console.error(error.stack||error);process.exitCode=1;});

@@ -2,6 +2,7 @@
   'use strict';
   const subjects = [
     {id:'topology',label:'Topology and Mosaic',kinds:['mosaic-space','mosaic-diagram','knot','dual-graph']},
+    {id:'number-theory',label:'Number theory',kinds:['meromorphic','dirichlet']},
     {id:'linear',label:'Linear algebra',kinds:['number','field','field-extension','place','matrix','point','vector','frame','lattice']},
     {id:'representation',label:'Representation theory',kinds:['young','lie','dynkin','strands','roots','weyl','character','fan']},
     {id:'categories',label:'Categories',kinds:['category','functor']},
@@ -12,8 +13,9 @@
   const aliases={field:'ring field coefficient integer rational real complex algebra commutative',number:'scalar rational integer genus rank parameter',dynkin:'marked pointed decorated vertex quiver',young:'partition tableau symmetric exterior',lie:'lie algebra root system',strands:'braid coxeter temperley lieb kazhdan lusztig',matrix:'linear transformation coefficients',sheaf:'bundle coherent locally free',map:'morphism arrow',cone:'toric convex',fan:'toric',point:'coordinates',formula:'formula set equation inequality constraint implicit zero locus',weyl:'reflection chamber',character:'verma irreducible representation weight multiplicity weyl character',voronoi:'dirichlet cell'};
   const displays = [
     {id:'knots',label:'Knots and links',views:['knot-view']},
-    {id:'graphs',label:'Dual graphs',views:['dual-graph-view']},
+    {id:'graphs',label:'Graphs',views:['dual-graph-view']},
     {id:'complex',label:'Complexes',views:['complex-diagrams','complex-view','filtration-view']},
+    {id:'functions',label:'Functions',views:['meromorphic-view','dirichlet-input']},
     {id:'extensions',label:'Field extensions',views:['field-extension-view']},
     {id:'geometry',label:'Geometry',views:['geometry-view']},
     {id:'mosaic',label:'Mosaic',views:['mosaic-view']},
@@ -27,12 +29,16 @@
     {id:'sheaf',label:'Variety & sheaf diagrams',views:['sheaf-view']},
     {id:'other',label:'Other displays',views:['asset-view','place-view']}
   ];
+  descriptions.meromorphic='Zeros, poles, residues and local expansions of a function of s.';
+  descriptions.dirichlet='A primitive Dirichlet character by LMFDB label.';
+  aliases.meromorphic='ζ zeta gamma L-function zero pole residue Laurent expansion';
+  aliases.dirichlet='χ chi LMFDB Conrey modulus primitive parity';
   descriptions.knot='A planar knot or link, independently editable or following a Mosaic Diagram.';
   descriptions['dual-graph']='A weighted graph with marked legs, independently editable or following a Mosaic Diagram.';
   aliases.knot='knot link planar crossing PD DT braid trefoil unknot';
   aliases.place='place prime ideal valuation finite infinite';
   descriptions.place='A finite or infinite place of a number field.';
-  aliases['dual-graph']='dual graph weighted stable genus half edge marking';
+  aliases['dual-graph']='dual graph weighted stable genus half edge marking metric graph tropical curve Jacobian divisor';
   function catalog(subtypes,labels={},capabilities=root.MathWorkspaceObjects?.capabilities||{}) {
     return Object.entries(subtypes).map(([kind,types])=>({kind,label:({variety:'Variety',sheaf:'Sheaf',map:'Map',dynkin:'Dynkin',young:'Young',point:'Point'}[kind])||labels[kind]||types[0][1],description:descriptions[kind]||'',display:displays.find(d=>d.views.includes(capabilities[kind]?.open))?.id||'other',subjects:subjects.filter(s=>s.kinds.includes(kind)).map(s=>s.id),search:[kind,labels[kind]||'',...types.map(t=>t[1]),aliases[kind]||'',descriptions[kind]||''].join(' ').toLowerCase()}));
   }

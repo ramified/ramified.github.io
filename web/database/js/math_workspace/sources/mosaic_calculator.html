@@ -751,27 +751,25 @@
       margin-top: 8px;
     }
 
-    .dual-graph-degeneration-options-row,
-    .dual-graph-degeneration-emphasis-row {
+    .dual-graph-degeneration-options-row {
       display: grid;
-      grid-template-columns: max-content minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) max-content;
       align-items: center;
       gap: 8px;
       margin-top: 8px;
     }
 
-    .dual-graph-degeneration-options-row {
-      grid-template-columns: minmax(0, 1fr) max-content;
+    .dual-graph-degeneration-emphasis-toggle {
+      margin: 8px 0 0;
+      white-space: nowrap;
     }
 
-    .dual-graph-degeneration-option-toggle,
-    .dual-graph-degeneration-emphasis-toggle {
+    .dual-graph-degeneration-option-toggle {
       margin: 0;
       white-space: nowrap;
     }
 
-    .dual-graph-degeneration-select-field,
-    .dual-graph-degeneration-style-field {
+    .dual-graph-degeneration-select-field {
       display: grid;
       grid-template-columns: max-content minmax(0, 1fr);
       align-items: center;
@@ -779,14 +777,12 @@
       min-width: 0;
     }
 
-    .dual-graph-degeneration-options-row .input-label,
-    .dual-graph-degeneration-emphasis-row .input-label {
+    .dual-graph-degeneration-options-row .input-label {
       margin: 0;
       white-space: nowrap;
     }
 
-    .dual-graph-degeneration-options-row select,
-    .dual-graph-degeneration-emphasis-row select {
+    .dual-graph-degeneration-options-row select {
       width: 100%;
       min-width: 0;
       padding: 5px 8px;
@@ -798,8 +794,7 @@
       font-size: var(--ws-text-md, 0.9rem);
     }
 
-    .dual-graph-degeneration-options-row select:focus,
-    .dual-graph-degeneration-emphasis-row select:focus {
+    .dual-graph-degeneration-options-row select:focus {
       outline: 2px solid var(--accent);
       border-color: var(--accent);
     }
@@ -1460,7 +1455,7 @@
           <span class="input-label">Diagram</span>
           <select id="diagram-type">
             <option value="link">Knot / link</option>
-            <option value="dual">Dual graph</option>
+            <option value="dual">Graph</option>
           </select>
         </div>
         <div class="mosaic-inline-row" id="input-mode-row">
@@ -1916,7 +1911,7 @@
     </div>
 
     <section class="card collapsed" id="dual-graph-card">
-      <div class="card-head"><span class="drag-handle" title="drag card">&#8942;&#8942;</span><span class="card-head-label">Dual Graph Visualization</span><em class="toggle-icon">&#9662;</em></div>
+      <div class="card-head"><span class="drag-handle" title="drag card">&#8942;&#8942;</span><span class="card-head-label">Graph Display</span><em class="toggle-icon">&#9662;</em></div>
       <div class="card-body">
         <div class="stat-row">
           <span class="stat-label">Status</span>
@@ -1936,7 +1931,7 @@
           <div class="slice-info-row">
             <span class="slice-info-label">view</span>
             <span class="slice-info-value">
-              <span class="slice-mode-row" aria-label="Dual graph visualization views">
+              <span class="slice-mode-row" aria-label="Graph visualization views">
                 <button class="slice-mode-btn" data-dual-graph-view="dual" type="button">graph</button>
                 <button class="slice-mode-btn" data-dual-graph-view="rs" type="button">RS</button>
                 <button class="slice-mode-btn" data-dual-graph-view="algebraic" type="button">alg curve</button>
@@ -1944,7 +1939,7 @@
             </span>
           </div>
           <div class="dual-graph-view-inputs">
-            <input type="checkbox" id="show-dual-graph-canvas" aria-label="Dual graph">
+            <input type="checkbox" id="show-dual-graph-canvas" aria-label="Graph">
             <input type="checkbox" id="show-riemann-surface-canvas" aria-label="RS">
             <input type="checkbox" id="show-algebraic-curve-canvas" aria-label="Algebraic curve">
           </div>
@@ -2059,17 +2054,7 @@
             </label>
             <label class="opt-row dual-graph-degeneration-option-toggle"><input type="checkbox" id="dual-graph-degeneration-force" checked> force</label>
           </div>
-          <div class="dual-graph-degeneration-emphasis-row">
-            <label class="opt-row dual-graph-degeneration-emphasis-toggle"><input type="checkbox" id="emphasize-degenerations"> emph</label>
-            <label class="dual-graph-degeneration-style-field" for="dual-graph-degeneration-emphasis-style">
-              <span class="input-label">style</span>
-              <select id="dual-graph-degeneration-emphasis-style">
-                <option value="none" disabled>none</option>
-                <option value="orange">orange</option>
-                <option value="black">black</option>
-              </select>
-            </label>
-          </div>
+          <label class="opt-row dual-graph-degeneration-emphasis-toggle"><input type="checkbox" id="emphasize-degenerations"> emph</label>
           <div class="dual-graph-degeneration-scroll">
             <div class="dual-graph-degeneration-grid" id="dual-graph-degenerations-grid"></div>
           </div>

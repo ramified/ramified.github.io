@@ -1316,6 +1316,7 @@ function vermaProgress() {
   const weyl = catalog.findTutorial('weyl-chambers'), kl = catalog.findTutorial('kl-polynomials');
   const products = catalog.findTutorial('tensor-products'), plethysm = catalog.findTutorial('plethysm');
   assert.deepEqual(Array.from(catalog.tutorials.slice(catalog.tutorials.indexOf(main), catalog.tutorials.indexOf(kl) + 1)), [main, chambers, t, products, plethysm, weyl, kl]);
+  assert.equal(catalog.findTutorial('zeros-and-poles').steps.length, 6);
   for (const lesson of catalog.tutorials.filter(t => t.id !== 'knot-pd')) {
     for (const key of ['result', 'showResult', 'readResult', 'prepareWalkthrough']) assert.equal(typeof lesson[key], 'function');
     assert(lesson.walkthroughSteps.length && lesson.steps.length);
@@ -2026,7 +2027,8 @@ async function knotProgress() {
   const catalog = control('#workspace-tutorial-catalog'), create = control('new');
   const document = { createElement: tag => Object.assign(new Element(), { tagName: tag }),
     querySelector: s => controls.get(s), querySelectorAll: () => [create] };
-  const window = Object.assign(new EventTarget(), { MathWorkspaceTopology: topology, MathWorkspaceKnotOperations: ops });
+  const window = Object.assign(new EventTarget(), { MathWorkspaceTopology: topology, MathWorkspaceKnotOperations: ops,
+    MathWorkspaceTropical: require('./math_workspace_tropical.js'), MathWorkspacePlaces: require('./math_workspace_places.js') });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'),
     { window, document, URLSearchParams, Event, CSS: { escape: s => s }, matchMedia: () => ({ matches: false }) });
   const { tutorials, writeTutorialText } = window.MathWorkspaceTutorialCatalog;
@@ -2450,6 +2452,195 @@ async function knotProgress() {
   assert(type.done(s));
   assert.equal(type.doneText,'Each X lists the four arcs at one crossing. Press Next.');
   console.log('PASS knot card, blank starts, drawing tools, curve and tile bands, recovery, names and crossing changes');
+
+  {
+    const lesson = tutorials[tutorials.findIndex(t => t.id === 'tropical') + 1];
+    assert.equal(lesson.id, 'tropical-jacobian');
+    assert.equal(lesson.title, 'Tropical Jacobian');
+    assert.equal(lesson.steps.length, 9);
+    const [begin, loop, junctions, edge, graph, curve, length, pair, drag] = lesson.steps;
+    assert.deepEqual(Array.from(lesson.walkthroughSteps), [drag]);
+    const diagram = control('[data-mosaic-diagram-type]');
+    const graphButton = control('[data-mosaic-generate="dual-graph"]');
+    const back = control('back');
+    let wide = true;
+    Object.assign(s.api, {
+      assetKey:a=>a.id, panelsFit: (a,b) => { assert.equal(a,'dual-graph-view'); assert.equal(b,'geometry-view'); return wide; },
+      snapshot: () => ({assets:[...s.assets.values()]}), selected: () => []
+    });
+    window.MathWorkspaceTutorialAPI = s.api;
+    set({});
+    assert.equal(text(begin), 'Set Diagram to Graph.');
+    assert.equal(begin.target(s).element, diagram);
+    assert(!begin.done(s));
+    set({diagramType:'dual'});
+    assert(begin.done(s));
+    mode.value = 'draw'; action.value = 'edge'; mode.hidden = true;
+    status.textContent = 'empty canvas';
+    assert.equal(text(loop),'Draw the highlighted loop in one stroke.');
+    const band = loop.target(s).outline[0].points()[0];
+    assert.deepEqual(band[0],band.at(-1));
+    assert.equal(band.length,54);
+    loop.perform(s);
+    status.textContent = '2 open ends';
+    assert(!loop.done(s));
+    assert.match(text(loop),/Press Clear|press Clear/);
+    status.textContent = '2 components, 2 cycles';
+    assert(!loop.done(s));
+    status.textContent = '1 component, 1 cycle';
+    assert(loop.done(s));
+    assert.equal(text(junctions),'Open Drawing tools.');
+    mode.hidden = false;
+    assert.equal(text(junctions),'Set Click action to Add junctions.');
+    action.value = 'vertex';
+    assert.equal(text(junctions),'Click both dashed circles.');
+    const markers = junctions.target(s).outline;
+    assert.equal(markers.length,2);
+    assert(markers.every(r => r.circle && !r.points));
+    junctions.perform(s);
+    assert(!loop.done(s) && junctions.done(s));
+    assert.equal(text(edge),'Set Click action to Draw edge.');
+    status.textContent = '2 components, 1 cycle';
+    assert.equal(text(edge),'Set Click action to Draw edge.');
+    action.value = 'edge';
+    assert.equal(edge.target(s,back).element,back);
+    status.textContent = '1 open end';
+    assert(junctions.target(s,back).retry);
+    assert.equal(edge.target(s,back).text,'1 open end. Press Back to undo.');
+    status.textContent = '1 component, 1 cycle';
+    assert.equal(text(edge),'Draw the highlighted edge between them.');
+    const segment = edge.target(s).outline[0].points()[0];
+    assert.notDeepEqual(segment[0],segment.at(-1));
+    assert(segment.every(p => Math.abs(p[1] - segment[0][1]) < 1e-8));
+    edge.perform(s);
+    const data = topology.fromMosaic('dual-graph',s.assets.get('D'),[space]);
+    assert.equal(data.edges.length,3);
+    assert.equal(topology.graphInfo(data).betti,2);
+    for (const n of [1,9,8,3,2]) {
+      status.textContent = '1 component, '+n+' cycles';
+      assert.equal(edge.done(s),n>=2 && n<=8);
+      assert.equal(edge.doneText(s),'Now there are '+n+' independent loops. Press Next.');
+    }
+    assert.equal(graph.target(s).element,graphButton);
+    const put = (id,kind,data) => { s.assets.set(id,{id,kind,data}); lesson.refresh(s); };
+    put('wrong','dual-graph',{source:'other'});
+    assert(!graph.done(s));
+    put('G','dual-graph',{...data,source:'D'});
+    assert(graph.done(s));
+    const input=panel('dual-graph-input','G'), picture=panel('dual-graph-view','G');
+    picture.propertyRenderer={editor};input.controls.querySelectorAll=()=>[];
+    const drawing=control('dual-graph-canvas'), coefficients=control('graph-points');
+    control('[aria-label="Metric graph"]');
+    assert.equal(text(curve),'Tick Metric graph.');
+    assert(!curve.done(s));
+    const setGraph=patch=>put('G','dual-graph',{...s.assets.get('G').data,...patch});
+    setGraph({metric:true});
+    assert(curve.done(s));
+    assert(curve.workArea(s).includes(drawing));
+    control('[data-asset-key="G"]');
+    input.closed=true;
+    assert.equal(text(length),'Right-click G and choose Modify.');
+    input.closed=false;
+    const boxes = [1,2,3].map(i=>control('box'+i));
+    input.controls.querySelectorAll = () => boxes;
+    assert.equal(text(length),'Set a length to 2, or try your own.');
+    for (const box of boxes) box.value = '1';
+    assert(!length.done(s));
+    s.assets.get('G').data.lengths[2] = .25;
+    boxes[2].value = '0.25';
+    assert(length.done(s));
+    for (const draft of ['', '0', '-1', '2e']) {
+      boxes[0].value = draft;
+      assert(!length.done(s),'an unfinished or invalid draft blocks Next');
+    }
+    boxes[0].value = '1';
+    drawing.hidden = true;
+    const left = control('[data-canvas-tab="dual-graph-view"]');
+    assert(!length.done(s));
+    assert.equal(length.target(s).element,left);
+    drawing.hidden = false;
+    assert(length.done(s));
+    control('[aria-label="Create Jacobian"]');
+    assert.equal(text(pair),'Press Create Jacobian.');
+    put('other','lattice',{basisMode:'graph-cycles',graph:'bad'});
+    assert(!pair.done(s));
+    put('J','lattice',{basisMode:'graph-cycles',graph:'G',ambientDimension:3});
+    control('[data-asset-key="J"]');
+    assert.equal(text(pair),'Double-click J to open it.');
+    assert.match(pair.doneText(s),/3-dimensional space/);
+    const scene = panel('geometry-view','J'), plane = control('slice-viewport');
+    scene.computation.refs.nodes = ['J'];
+    scene.propertyRenderer = {editor:{shadow:{getElementById:()=>plane}}};
+    const right = control('[data-canvas-tab="geometry-view"]');
+    left.dataset.shownIn = 'secondary'; right.dataset.shownIn = 'primary';
+    assert(pair.done(s));
+    assert.equal(lesson.resultInstruction,'Drag p₁ along G.');
+    const at = (edge,at) => setGraph({points:[{edge,at,coefficient:1}]});
+    let leave = drag.enter(s);
+    assert.equal(text(drag),'Click an edge of G to add a point.');
+    assert.equal(drag.target(s).element,drawing);
+    at(0,.3);
+    assert.equal(text(drag),'Drag a point to another edge. Watch J.');
+    const gesture = (edge,x) => {
+      drawing.dispatchEvent(new Event('pointerdown'));
+      at(edge,x);
+      drawing.dispatchEvent(new Event('pointerup'));
+    };
+    setGraph({points:[{edge:1,at:.2,coefficient:1},{edge:0,at:.3,coefficient:1}]});
+    gesture(0,.3);
+    assert(!drag.done(s),'removing the first point only shifts the other point in the list');
+    gesture(0,.7);
+    assert(!drag.done(s));
+    assert.equal(text(drag),'Drag it past a vertex, onto another edge.');
+    gesture(1,.4);
+    assert(drag.done(s));
+    assert([drawing,coefficients,...boxes].every(el=>drag.workArea(s).includes(el)));
+    const says = (...coefficients) => {
+      setGraph({points:coefficients.map(coefficient => ({edge:0,at:.5,coefficient}))});
+      return drag.doneText(s);
+    };
+    const message = says(1);
+    assert.equal(message, 'E follows p₁ along G in J: this is the Abel–Jacobi map p ↦ p − p₀. ✨');
+    assert.deepEqual(Array.from(window.MathWorkspaceTutorialCatalog.splitTutorialMath(message), part => part.tex).filter(Boolean),
+      ['E', 'p_1', 'G', 'J', 'p \\mapsto p - p_0']);
+    for (const [coefficients,sum] of [[[2],'2p₁ − 2p₀'],[[-1],'−p₁ + p₀'],[[1,-1],'p₁ − p₂'],[[1,1,2,1],'p₁ + p₂ + 2p₃ + p₄ − 5p₀']]) {
+      const said = says(...coefficients);
+      assert.equal(said,'Points of J are divisor classes of degree 0. E marks ' + sum + '.');
+      assert(Array.from(window.MathWorkspaceTutorialCatalog.splitTutorialMath(said)).some(part => part.tex && part.text === sum),'one formula: ' + sum);
+    }
+    at(1,.4);
+    leave();
+    wide = false;
+    assert.equal(lesson.resultInstruction,'Drag p₁ along G, then open J.');
+    plane.hidden = true;
+    leave = drag.enter(s);
+    assert(!pair.done(s));
+    assert.equal(text(drag),'Drag a point to another edge. Watch J.');
+    gesture(0,.4);
+    assert.equal(text(drag),'Open J to see it.');
+    assert(!drag.done(s));
+    plane.hidden = false;
+    assert(drag.done(s));
+    leave();
+    const result = { keys:{}, assets:new Map(), panels:s.panels, api:{ ...s.api, assetKey:a=>a.id,
+      create(kind,name,data) {
+        const id = {'dual-graph':'G',lattice:'J'}[kind];
+        result.assets.set(id,{id,kind,data}); return result.assets.get(id);
+      }
+    }};
+    lesson.result(result);
+    assert.equal(result.assets.size,2);
+    assert(result.assets.get('G').data.metric&&!result.assets.get('G').data.dual);
+    assert.deepEqual({...result.assets.get('G').data.points[0]},{edge:1,at:.5,coefficient:1});
+    assert.equal(result.assets.get('J').data.graph,'G');
+    wide = true;
+    assert(!lesson.prepareWalkthrough(result));
+    leave = drag.enter(result);
+    assert.equal(drag.target(result).text,'Drag a point to another edge. Watch J.');
+    assert(!drag.done(result),'Show me how needs a new gesture');
+    leave();
+    console.log('PASS Tropical Jacobian guide, trace geometry, references, length drafts, crossed edges and narrow walkthrough');
+  }
 }
 
 async function knotChoices(root, panels, space, blank, tiles, titles, topology) {
@@ -2586,7 +2777,7 @@ function toricProgress() {
   });
   const { tutorials, findTutorial, splitTutorialMath } = window.MathWorkspaceTutorialCatalog;
   const t = findTutorial('toric'), [create, dimension, open, make, pair, explore, closure, chart, weighted] = t.steps;
-  assert.equal(tutorials[tutorials.indexOf(findTutorial('tropical')) + 1], t);
+  assert.equal(tutorials[tutorials.indexOf(findTutorial('tropical-jacobian')) + 1], t);
   assert.equal(t.title, 'Toric varieties');
   assert.equal(t.blurb, 'Click the cones of a fan and see the orbits and charts of the projective plane.');
   assert.equal(t.resultTitle, 'P² has 7 orbits, one for each cone. ✨');
@@ -2769,7 +2960,7 @@ function toricProgress() {
   assert(!weighted.done(state));
   console.log('PASS nine-step toric guide, paired views, distinct cones, touch, mode changes, Back and singularity');
   const dual=findTutorial('dual-cones'), affine=findTutorial('affine-charts'), glue=findTutorial('gluing-charts');
-  assert.equal(tutorials.length,17);
+  assert.equal(tutorials.length,19);
   assert.deepEqual(Array.from(tutorials.slice(tutorials.indexOf(t)+1,tutorials.indexOf(t)+4)),[dual,affine,glue]);
   assert.equal(dual.startBlank,true);
   assert.equal(dual.createKind,'cone');

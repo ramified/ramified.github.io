@@ -425,6 +425,7 @@
 
   function layoutNodes(type, rank, width, height) { return window.DynkinDiagramGeometry.layoutNodes(type, rank, width, height); }
 
+  const DYNKIN_COLOR = '#2f7d70';
   function drawDynkin({ background = true, showRank = true, pixelRatio = window.devicePixelRatio || 1 } = {}) {
     const canvas = $('dynkin-canvas');
     const ctx = canvas.getContext('2d');
@@ -473,14 +474,14 @@
       const selected = selectedLookup.has(index);
       const longRoot = Math.abs(sym[index] - maxD) < 1e-8;
       ctx.beginPath();
-      ctx.arc(node.x, node.y, selected ? 20 : 17, 0, Math.PI * 2);
-      ctx.fillStyle = selected ? '#3d6b4f' : longRoot ? '#fbfaf7' : '#f1e5d5';
+      ctx.arc(node.x, node.y, 17, 0, Math.PI * 2);
+      ctx.fillStyle = selected ? DYNKIN_COLOR : longRoot ? '#fffdf8' : '#d3e5df';
       ctx.fill();
-      ctx.lineWidth = selected ? 3 : 1.5;
-      ctx.strokeStyle = selected ? '#263f31' : '#1a1612';
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = DYNKIN_COLOR;
       ctx.stroke();
-      ctx.fillStyle = selected ? '#fffdf8' : '#1a1612';
-      ctx.font = '700 14px JetBrains Mono, monospace';
+      ctx.fillStyle = selected ? '#fffdf8' : DYNKIN_COLOR;
+      ctx.font = '19px "Cambria Math","STIX Two Math","Times New Roman",serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(index + 1), node.x, node.y + 0.5);
@@ -507,7 +508,7 @@
     const start = { x: a.x + ux * radius, y: a.y + uy * radius };
     const end = { x: b.x - ux * radius, y: b.y - uy * radius };
     const offsets = multiplicity === 1 ? [0] : multiplicity === 2 ? [-4, 4] : [-6, 0, 6];
-    ctx.strokeStyle = '#1a1612';
+    ctx.strokeStyle = DYNKIN_COLOR;
     ctx.lineWidth = 2;
     offsets.forEach((offset) => {
       ctx.beginPath();
@@ -536,7 +537,7 @@
     ctx.lineTo(baseX - ux * back - uy * wing, baseY - uy * back + ux * wing);
     ctx.moveTo(baseX, baseY);
     ctx.lineTo(baseX - ux * back + uy * wing, baseY - uy * back - ux * wing);
-    ctx.strokeStyle = '#1a1612';
+    ctx.strokeStyle = DYNKIN_COLOR;
     ctx.lineWidth = 2;
     ctx.stroke();
   }

@@ -278,7 +278,7 @@ applyDirectFrameRows = function(rows,nextP,message) {
   syncDirectInputFields({force:true}); renderAll();
 };
 function __sliceNative(asset,all) {
-  const model=__sliceModel(),key=__key(asset),d=model.materialize(asset,all).data,n=d.ambientDimension??d.rows??state.ambientDim;
+  const model=__sliceModel(),key=__key(asset),{data:d,jacobian}=model.materialize(asset,all),n=d.ambientDimension??d.rows??state.ambientDim;
   const get=key=>all.find(a=>__key(a)===key);
   let data;
   if(asset.kind==='frame') {
@@ -300,6 +300,7 @@ function __sliceNative(asset,all) {
     if(asset.kind==='tropical') Object.assign(data,compileTropicalPolynomial(d.tropicalInput,d.tropicalConvention,n));
     if(d.lie) { const lie=get(d.lie); if(!lie) throw new Error('Missing Lie type.'); Object.assign(data,{dynkinSourceId:d.lie,dynkinType:lie.data.family.charAt(0),dynkinRank:lie.data.rank}); }
     if(asset.kind==='lattice') {
+      if(jacobian)Object.assign(data,{basisMode:'matrix-input'},n===2&&{latticeBoundRadius:8}); // In the plane, the copies fill the view.
       if(d.basisMode==='matrix-object') data.matrixSourceId=d.matrix;
       if(d.basisMode==='dynkin') {
         data.basisRows=latticeBasisRowsFromDynkin(data,data.dynkinRank);
@@ -332,7 +333,7 @@ function __sliceNative(asset,all) {
   // Enumeration extent and label rendering belong to this view.
   if(layer.data) Object.assign(data,layer.data);
   const labels=layer.labels??(type==='toric-cone'||type==='toric-fan'||type==='fan-polytope'||hasDynkinBasis(data));
-  return {id:key,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection,visibleSlice:layer.visibleSlice,labels,style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
+  return {id:key,jacobian,graph:d.graph,name:asset.name,plainName:asset.plainName,kind:data.kind||'geometry',data:{...data,name:asset.name},visibleProjection:layer.visibleProjection,visibleSlice:layer.visibleSlice,labels,style:{color:defaults.color,opacity:.85,pointSize:defaults.pointSize,lineWidth:defaults.lineWidth,...layer.style}};
 }
 function __rememberSliceViews() {
   for(const object of state.objects) {
@@ -349,7 +350,7 @@ function __collectSlice() {
   if(!__sliceTarget||!__sliceModel().isAsset(__sliceTarget)||__sliceTarget.kind==='variety') return null;
   const object=state.objects.find(o=>o.id===__key(__sliceTarget)); if(!object) return null;
   const d={...object.data};
-  if(__sliceTarget.data.basisMode==='s-units') return {type:__sliceTarget.type,data:__sliceTarget.data};
+  if(['s-units','graph-cycles'].includes(__sliceTarget.data.basisMode)) return {type:__sliceTarget.type,data:__sliceTarget.data};
   if(d.dynkinSourceId) d.lie=d.dynkinSourceId;
   if(__sliceTarget.kind==='lattice') {
     d.matrix=d.matrixSourceId;
@@ -394,7 +395,7 @@ function __rowSettings(o,row) {
     cone:[labels,o.data.dual?.chart&&['functions','Lattice points',o.data]],
     polytope:[objectLabelsEnabled(o)&&labels,o.data.polytope&&['coordinates','Coordinates',o.data]],
     character:[['weightMode','',o.style,{numbers:'Numbers',dots:'Dots'}],o.data.tree&&['count','Count',o.style]],
-    lattice:[variant,hasDynkinBasis(o.data)&&['labels',o.data.dynkinLatticeKind==='root'?'α':'ω',o],['pointSize','Size',o.style,'range']],
+    lattice:[o.jacobian&&['copies','',o.style,{all:'All copies',cell:'One cell'}],variant,hasDynkinBasis(o.data)&&['labels',o.data.dynkinLatticeKind==='root'?'α':'ω',o],['pointSize','Size',o.style,'range']],
     roots:[variant],
     weyl:[['wallsThrough','through',o.style,{'0':'0','−ρ':'−ρ'}],
       ['weylLabelMode','Labels',o.data,[['word','word'],['permutation','permutation'],['length','length'],['kl','KL'],['kl-v1','KL(v=1)']]],
@@ -520,7 +521,7 @@ renderAll = function() {
       __sliceSceneUI.collect.disabled=!__sliceFrame;
       __syncSceneDepth();
       const canvas=$('slice-viewport'),note=$('tropical-projection-note');
-      const separate=shown.some(o=>o.data.polytope&&o.data.coordinates || o.data.dual?.chart&&o.data.functions);
+      const separate=shown.some(o=>o.jacobian&&o.visibleProjection&&note.textContent || o.data.polytope&&o.data.coordinates || o.data.dual?.chart&&o.data.functions);
       if(separate!==(canvas.parentElement.nextElementSibling===note)) {
         if(separate) canvas.parentElement.after(note); else __sliceSceneUI.equation.before(note);
       }
@@ -572,7 +573,8 @@ function __sliceApply(snapshot,ref,binding={}) {
   const sameTarget=__key(target)===__key(__sliceTarget);
   const incoming=target?JSON.stringify(target.data):'';
   const unchangedTarget=sameTarget&&incoming===JSON.stringify(current?.data);
-  const sourceSignature=JSON.stringify([refs,all.map(a=>[__key(a),a.name,a.type,a.data])]);
+  const sourceSignature=JSON.stringify([refs,all.map(a=>[__key(a),a.name,a.type,
+    a.kind==='dual-graph'?{...a.data,points:undefined,dual:undefined,metric:undefined}:a.data])]);
   __rememberSliceViews(); __sliceSnapshot=snapshot; __sliceRef=ref; __sliceBinding=binding; __sliceTarget=target||null; __sliceFrame=frame||null;
   __sliceApplying=true;
   try {
@@ -589,7 +591,7 @@ function __sliceApply(snapshot,ref,binding={}) {
       state.objects=all.filter(a=>{if(!(model.isAsset(a)||['matrix','lie'].includes(a.kind)))return false;try{const d=model.materialize(a,all).data;return (d.ambientDimension??d.rows??d.rank??Number(d.dimension))===n;}catch(_){return false;}}).flatMap(a=>{
         if(model.inputIssues(a,all).length) return [];
         let object;
-        if(__panelConfig.mode!=='scene'&&unchangedTarget&&!['frame','voronoi'].includes(a.kind)&&__key(a)===__key(target)&&old.has(__key(a))) object=old.get(__key(a)); else object=__sliceNative(a,all);
+        if(__panelConfig.mode!=='scene'&&unchangedTarget&&a.data.basisMode!=='graph-cycles'&&!['frame','voronoi'].includes(a.kind)&&__key(a)===__key(target)&&old.has(__key(a))) object=old.get(__key(a)); else object=__sliceNative(a,all);
         if(!object) return [];
         if(a.kind==='character') object.weightCache=old.get(object.id)?.weightCache;
         object.__dependency=!selected.has(object.id); if(object.__dependency){object.visibleProjection=false;object.visibleSlice=false;}
@@ -609,7 +611,7 @@ function __sliceApply(snapshot,ref,binding={}) {
         const object=state.objects.find(o=>o.id===__key(frame)), objects=__sceneObjects();
         if(object) {
           const saved=__sliceLayers.get(object.id), cone=objects.some(o=>objectTypeKey(o)==='toric-cone');
-          object.visibleProjection=saved?.visibleProjection??(cone||!objects.length||objects.some(o=>!['character','weyl-chambers','toric-fan','fan-polytope'].includes(objectTypeKey(o))&&!hasDynkinBasis(o.data)));
+          object.visibleProjection=saved?.visibleProjection??(cone||!objects.length||objects.some(o=>!['character','weyl-chambers','toric-fan','fan-polytope'].includes(objectTypeKey(o))&&!hasDynkinBasis(o.data)&&!o.jacobian));
           if(objects.some(o=>model.toricSide(all.find(a=>__key(a)===o.id),all)!=null)) {
             object.labels=saved?.labels??cone;
             object.data.latticeBasis=true;
@@ -622,6 +624,7 @@ function __sliceApply(snapshot,ref,binding={}) {
       }
       __sliceSourceSignature=sourceSignature;
     }
+    for(const o of state.objects)if(o.jacobian)o.graphData=all.find(a=>__key(a)===o.graph)?.data;
     const nativeTarget=primary&&state.objects.find(o=>o.id===__key(primary));
     if(nativeTarget) state.activeObjectId=nativeTarget.id;
     else if(!state.objects.some(o=>o.id===state.activeObjectId)) state.activeObjectId=state.objects[0]?.id||null;

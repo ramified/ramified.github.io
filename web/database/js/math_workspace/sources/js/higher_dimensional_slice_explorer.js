@@ -33,7 +33,7 @@
     { key: "regular-polytope", label: "regular polytope", color: "#2f7d70", pointSize: 4, lineWidth: 2 },
     { key: "simplex", label: "simplex", color: "#5577aa", pointSize: 4, lineWidth: 2 },
     { key: "sphere", label: "sphere S^{n-1}", color: "#8a4f9f", pointSize: 3, lineWidth: 2 },
-    { key: "cartesian-frame", label: "Cartesian frame", color: "#b05835", pointSize: 4, lineWidth: 3 },
+    { key: "cartesian-frame", label: "Cartesian frame", color: "#7f5b3b", pointSize: 4, lineWidth: 3 },
     { key: "point", label: "point", color: "#c58a20", pointSize: 7, lineWidth: 2 },
     { key: "vector", label: "vector", color: "#1f8f91", pointSize: 5, lineWidth: 2 },
     { key: "matrix", label: "matrix", color: "#6e7f2f", pointSize: 4, lineWidth: 2 },
@@ -11873,7 +11873,53 @@
     });
 
     ctx.restore();
-    return data.projectionHint;
+    return object.jacobian && !options.slice ? drawJacobian(ctx,view,object,data.lattice.copies) : data.projectionHint;
+  }
+
+  function drawJacobian(ctx,view,object,translates) {
+    const model=window.MathWorkspaceTropical, j=object.jacobian, cell=object.style.copies==="cell";
+    const zero=Array(j.rank).fill(0), notes=[], r=view.ratio;
+    const vectors=cell && voronoiRelevantVectorsForBasis(j.basisRows).vectors.map(v=>v.ambient);
+    const segment=(a,b)=>{
+      const p=projectAmbient(a,view), q=projectAmbient(b,view);
+      line(ctx,p.x,p.y,q.x,q.y);
+    };
+    ctx.save();
+    applyViewportCanvasClip(ctx,view);
+    if(cell) {
+      const outline=voronoiOutline(object,j.basisRows,zero);
+      ctx.strokeStyle="#667085";ctx.lineWidth=1.5*r;
+      for(const [a,b] of outline.edges) segment(outline.points[a],outline.points[b]);
+    }
+    const copies=cell?[zero]:[...translates.filter(p=>p.some(Boolean)),zero];
+    ctx.lineCap="round";
+    for(const shift of copies) {
+      ctx.globalAlpha=shift===zero?1:.32;
+      ctx.lineWidth=(shift===zero?2.8:1.4)*r;
+      j.edges.forEach(([u],e)=>{
+        const start=add(shift,j.pos[u]);
+        ctx.strokeStyle="#2f7d70";
+        if(cell)for(const [a,b] of model.clipSegment(start,j.step[e],vectors))segment(a,b);
+        else segment(start,add(start,j.step[e]));
+      });
+    }
+    ctx.fillStyle="#4f73c6";ctx.font='italic '+18*r+'px "Cambria Math","STIX Two Math","Times New Roman",serif';ctx.strokeStyle="#fffdf8";ctx.lineWidth=3*r;
+    if(object.graphData?.metric && object.graphData.points.length) {
+      const image=model.image(j,object.graphData), degree=model.degree(object.graphData), name="E";
+      if(degree)notes.push(name+" has degree "+String(degree).replace("-","−")+": drawn as "+name+(degree>0?" − ":" + ")+(Math.abs(degree)===1?"":Math.abs(degree))+"p₀.");
+      for(const shift of cell?model.representatives(image,vectors):copies) {
+        const p=projectAmbient(cell?shift:add(image,shift),view);
+        const main=cell||shift===zero;
+        ctx.globalAlpha=main?1:.32;
+        drawPoint(ctx,p.x,p.y,(main?6:4)*r);
+        if(!main) continue;
+        ctx.strokeText(name,p.x+7*r,p.y-6*r);
+        ctx.fillText(name,p.x+7*r,p.y-6*r);
+      }
+    }
+    ctx.restore();
+    for(const e of j.bridges)notes.push("e"+window.MathWorkspacePlaces.subscript(e+1)+" is a bridge: in "+(object.plainName||object.name)+" it is one point.");
+    return notes.join("\n");
   }
 
   function toricProjectionEntries(object, analysis) {
@@ -14168,6 +14214,7 @@
     const root=rootLatticeMembershipTesterForWeightLattice(object);
     const projected=dynkin?search.vectors:search.vectors.filter(v=>viewportPointInside(frameCoordsForAmbient(v.ambient)));
     const visible=root?projected.filter(v=>!root.contains(v.ambient)):projected;
+    if (object.jacobian) result.copies=search.vectors.slice(0,LATTICE_PROJECTION_POINT_CAP).map(v=>v.ambient);
     const drawn=result.showPoints?visible.slice(0,LATTICE_PROJECTION_POINT_CAP):[];
     result.points=drawn.map(v=>v.ambient);
     result.pointMetadata=dynkin?drawn:drawn.map(v=>({...v,lattice:true}));
@@ -14523,14 +14570,16 @@
       };
     }
 
+    return voronoiOutline(object,resolved.basisRows,finiteVector(object.data.latticePoint,state.ambientDim));
+  }
+
+  function voronoiOutline(object,basisRows,center) {
     const start = nowMs();
-    const data = object.data || {};
-    const center = finiteVector(data.latticePoint, state.ambientDim);
-    const cacheKey = voronoiProjectionCacheKey(object, resolved.basisRows, center);
+    const cacheKey = voronoiProjectionCacheKey(object, basisRows, center);
     const cached = voronoiProjectionCache.get(cacheKey);
     if (cached) return cached;
 
-    const halfspaceResult = voronoiProjectionHalfspaces(resolved.basisRows, center);
+    const halfspaceResult = voronoiProjectionHalfspaces(basisRows, center);
     const vertexResult = halfspaceResult.vertexResult || enumerateVoronoiProjectionVertices(halfspaceResult.halfspaces, state.ambientDim);
     const edgeResult = enumerateVoronoiProjectionEdges(vertexResult.vertices, halfspaceResult.halfspaces, state.ambientDim);
     const capped = halfspaceResult.capped || vertexResult.capped || edgeResult.capped;

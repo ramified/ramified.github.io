@@ -21,6 +21,20 @@ assert.throws(()=>model.normalize('dual-graph',{genera:[-1],legs:[[]]}),/nonnega
 assert.throws(()=>model.normalize('dual-graph',{genera:[0],legs:[[1,1]]}),/unique/);
 const graphDiagram={...diagram,id:'G',data:mosaic.fromPayload('mosaic-diagram',{...space.data,diagramType:'dual',tiles:[{row:2,col:2,tile:{type:'vertex',edges:[0,2,3]},decoration:1},{row:2,col:3,tile:[[0,2]]},{row:2,col:4,tile:{type:'vertex',edges:[2]}}],halfEdgeDecorations:{'6:2':'a','6:3':'b'}},key(space))};
 const extracted=model.fromMosaic('dual-graph',graphDiagram,[space,graphDiagram]);assert.deepEqual(extracted.genera,[1,0]);assert.deepEqual(extracted.legs,[[1,3,4],[2]]);assert.deepEqual(extracted.edges,[[1,2]]);assert.deepEqual(extracted.decorations,{3:'a',4:'b'});
+{
+  const {dual,metric,lengths,base,points}=model.normalize('dual-graph',model.definition('dual-graph',extracted));
+  assert.deepEqual({dual,metric,lengths,base,points},{dual:true,metric:false,lengths:[1],base:0,points:[]});
+  const p={edge:0,at:.25,coefficient:-2}, kept={dual:false,metric:true,lengths:[2],base:1,points:[p]};
+  const linked={kind:'dual-graph',id:'linked',name:'G',data:{...extracted,...kept,source:key(graphDiagram),hasSnapshot:true,
+    legs:[[1,3,4,5],[2,6]],edges:[[1,2],[5,6]],lengths:[2,3],points:[p,{...p,edge:1}]}};
+  const all=[space,graphDiagram,linked];
+  assert.deepEqual(model.synchronize(all),[linked]);
+  assert.deepEqual(linked.data,{...extracted,...kept,source:key(graphDiagram),hasSnapshot:true});
+  linked.name='H';
+  assert.deepEqual(model.detach(linked,all),{...extracted,...kept});
+  assert.deepEqual(model.definition('dual-graph',linked.data),model.definition('dual-graph',extracted));
+  assert.deepEqual(model.synchronize(all),[]);
+}
 const selfLoop={...graphDiagram,data:{...graphDiagram.data,tiles:[{row:1,col:1,tile:{type:'vertex',edges:[0]}},{row:1,col:5,tile:{type:'vertex',edges:[2]}}]}},wrapped={...space,data:{...space.data,boundary:'wrapped'}};
 // Left/right boundary spokes connect across the periodic background.
 selfLoop.data.tiles=[{row:1,col:1,tile:{type:'vertex',edges:[2]}},{row:1,col:5,tile:{type:'vertex',edges:[0]}}];assert.equal(model.fromMosaic('dual-graph',selfLoop,[wrapped,selfLoop]).edges.length,1);
@@ -79,6 +93,19 @@ for(const kind of model.kinds){const d=model.normalize(kind,{rows:99,tiles:[1],b
 assert(!objects.capabilities['mosaic-diagram'].properties.includes('mosaic-knot'));assert(!objects.capabilities.knot.properties.includes('mosaic-seifert'));assert(objects.definitions.find(d=>d.id==='mosaic-seifert').assetView);
 assert.equal(diagnostics.analyze([space,diagram,knot])[key(knot)].valid,true);assert.equal(diagnostics.analyze([diagram,knot])[key(knot)].valid,false);
 const backup={assets:JSON.parse(JSON.stringify(assets)),panels:[{type:'mosaic-knot',computation:{refs:{asset:key(diagram)}},renderers:[]},{type:'mosaic-dual',computation:{refs:{asset:key(diagram)}},renderers:[]},{type:'mosaic-seifert',computation:{refs:{asset:key(diagram)}},renderers:[]}]};model.migrateWorkspace(backup);const count=backup.assets.length;model.migrateWorkspace(backup);assert.equal(backup.assets.length,count);assert.deepEqual(backup.panels.map(p=>p.type),['knot-info','dual-graph-view','mosaic-seifert']);assert.equal(backup.panels[2].computation.refs.asset,key(diagram));
+{
+  const io=require('./math_workspace_io.js'), slicing=require('./math_workspace_slicing.js');
+  const saved={assets:[{kind:'tropical-curve'},{kind:'divisor'},{kind:'dual-graph',id:'g',name:'G',type:'dual-graph',data:model.definition('dual-graph',extracted)},
+      {kind:'lattice',id:'j',name:'J',type:'lattice',data:{ambientDimension:2,basisMode:'graph-cycles',curve:'tropical-curve:c'}}],
+    panels:[{id:'p',type:'tropical-curve-view'},{id:'q',type:'divisor-input'}],calculators:[],assetCards:{slots:[],instances:[]},
+    workspace:{tabs:['assets','p'],panes:{primary:'p',secondary:'assets'},inspectorOrder:['q'],split:true,focusedPane:'secondary',assets:{}}};
+  model.migrateWorkspace(saved);
+  const reopened=io.validate(saved,{definitions:objects.definitions,subtypes:{'dual-graph':[['dual-graph']],lattice:[['lattice']]},
+    normalize:objects.normalize,nameKey:n=>n,validName:Boolean,references:a=>slicing.references(a).map(s=>({key:a.data[s.field],kind:s.kind}))});
+  assert.equal(reopened.assets.length,2);assert.equal(reopened.assets[0].data.dual,true);
+  assert.equal(reopened.assets[1].data.graph,'');assert.match(slicing.issues(reopened.assets[1],reopened.assets).join(),/choose Graph/i);
+  assert.deepEqual(reopened.panels,[]);assert.deepEqual(reopened.workspace.tabs,['assets']);assert(!reopened.workspace.split);
+}
 const surfaceOnly={assets:JSON.parse(JSON.stringify([space,diagram])),panels:[{type:'mosaic-seifert',computation:{refs:{asset:key(diagram)}}}]};model.migrateWorkspace(surfaceOnly);assert.equal(surfaceOnly.assets.length,2,'surface display does not create topology assets');
 console.log('PASS independent topology: planar PD, links, weighted graphs, source snapshots/detach/repair, property ownership and idempotent migration');
 module.exports={loop};

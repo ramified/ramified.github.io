@@ -1630,21 +1630,6 @@
     ctx.save();
     ctx.fillStyle = '#fffdf8';
     ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = 'rgba(216, 208, 196, 0.38)';
-    ctx.lineWidth = 1;
-    const spacing = 28;
-    for (let x = 0; x <= width; x += spacing) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= height; y += spacing) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-    }
     ctx.restore();
   }
 

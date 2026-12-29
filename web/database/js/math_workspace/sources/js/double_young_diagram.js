@@ -1453,7 +1453,7 @@
       for (const t of terms.slice(0, 100)) {
         const row = document.createElement('div'); row.className = 'decomp-row';
         const mult = document.createElement('span'); mult.className = 'decomp-mult'; mult.textContent = t.coefficient > 1 ? `×${t.coefficient}` : '×1';
-        const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu, 25);
+        const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu);
         const label = document.createElement('span'); label.className = 'decomp-label';
         label.textContent = `${partitionToString(t.nu)}  Dynkin=[${t.labels.join(', ')}]  dim=${t.dimension}`;
         row.appendChild(mult); row.appendChild(diagram); row.appendChild(label); out.appendChild(row);
@@ -1515,11 +1515,10 @@
       formula.className = 'decomp-formula';
       formula.innerHTML = leftHTML + ' = ' + terms.map(t => `${t.coefficient > 1 ? t.coefficient + '·' : ''}s<sub>${partitionToString(t.nu)}</sub>`).join(' ⊕ ');
       out.appendChild(formula);
-      const hue = options.hue || 250;
       for (const t of terms.slice(0, 100)) {
         const row = document.createElement('div'); row.className = 'decomp-row';
         const mult = document.createElement('span'); mult.className = 'decomp-mult'; mult.textContent = t.coefficient > 1 ? `×${t.coefficient}` : '×1';
-        const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu, hue);
+        const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu);
         const label = document.createElement('span'); label.className = 'decomp-label';
         label.textContent = `${partitionToString(t.nu)}${t.dimension != null ? '  dim=' + t.dimension : ''}`;
         row.appendChild(mult); row.appendChild(diagram); row.appendChild(label); out.appendChild(row);
@@ -1563,7 +1562,6 @@
         const terms = decomposeKronecker(lambda, mu);
         state.lastKronecker = { lambda, mu, terms, kind: 'kronecker' };
         renderCoefficientDecomposition('kronecker-out', `s<sub>${partitionToString(lambda)}</sub> * s<sub>${partitionToString(mu)}</sub>`, terms, {
-          hue: 280,
           note: 'Kronecker coefficients are computed from symmetric-group characters using the Murnaghan–Nakayama rule.'
         });
         clearDoubleCardStale('kronecker-out');
@@ -1593,7 +1591,6 @@
         const terms = decomposePlethysm(lambda, mu);
         state.lastPlethysm = { lambda, mu, terms, kind: 'plethysm' };
         renderCoefficientDecomposition('plethysm-out', `s<sub>${partitionToString(lambda)}</sub> ∘ s<sub>${partitionToString(mu)}</sub>`, terms, {
-          hue: 315,
           note: `Power-sum expansion used ${terms.powerTermCount || 0} intermediate term${terms.powerTermCount === 1 ? '' : 's'}. Dimension-completeness guard can be added later.`
         });
         clearDoubleCardStale('plethysm-out');
@@ -1818,12 +1815,12 @@
       for (let i=0;i<Math.max(la.length,lb.length);i++) { const d=(lb[i]||0)-(la[i]||0); if(d) return d; }
       return 0;
     }
-    function miniDiagram(partition, hue = 145) {
+    function miniDiagram(partition) {
       const p = trimPartition(partition);
       if (!p.length) return '<span class="decomp-label">∅</span>';
       const bs = 14, width = (p[0] || 0) * bs, height = p.length * bs;
       let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="display:inline-block;vertical-align:middle;">`;
-      for (let r=0;r<p.length;r++) for (let c=0;c<p[r];c++) svg += `<rect x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}" fill="hsl(${hue},40%,70%)" stroke="hsl(${hue},30%,35%)" stroke-width="0.7"/>`;
+      for (let r=0;r<p.length;r++) for (let c=0;c<p[r];c++) svg += `<rect x="${c*bs}" y="${r*bs}" width="${bs}" height="${bs}" class="orbit-box-positive"/>`;
       return svg + '</svg>';
     }
     function renderDecomposition(terms, lambda, mu, type, rank, fixed) {
@@ -1834,11 +1831,10 @@
       const left = fixed ? `V<sup>${partitionToString(lambda)}</sup><sub>${algebraLabel}</sub> ⊗ V<sup>${partitionToString(mu)}</sup><sub>${algebraLabel}</sub>` : (type === 'A' ? `S<sup>${partitionToString(lambda)}</sup>(V) ⊗ S<sup>${partitionToString(mu)}</sup>(V)` : `stable ${type}-classical tensor ${partitionToString(lambda)} ⊗ ${partitionToString(mu)}`);
       formula.innerHTML = left + ' = ' + terms.map(t => `${t.coefficient > 1 ? t.coefficient + '·' : ''}V<sup>${partitionToString(t.nu)}</sup><sub>${fixed ? algebraLabel : (type === 'A' ? 'GL' : type)}</sub>`).join(' ⊕ ');
       out.appendChild(formula);
-      const hue = fixed ? 175 : (type === 'A' ? 145 : 205);
       for (const t of terms.slice(0, 100)) {
         const row = document.createElement('div'); row.className = 'decomp-row';
         const mult = document.createElement('span'); mult.className = 'decomp-mult'; mult.textContent = t.coefficient > 1 ? `×${t.coefficient}` : '×1';
-        const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu, hue);
+        const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu);
         const label = document.createElement('span'); label.className = 'decomp-label';
         const dynkin = fixed && t.labels ? `  Dynkin=[${t.labels.join(', ')}]` : '';
         const dim = fixed && t.dimension ? `  dim=${t.dimension}` : '';
@@ -1949,7 +1945,7 @@
       const width = d.displayWidth || canvas.clientWidth || canvas.width;
       const height = d.displayHeight || canvas.clientHeight || canvas.height;
       ctx.clearRect(0,0,width,height);
-      ctx.fillStyle = '#fbfaf7'; ctx.fillRect(0,0,width,height);
+      ctx.fillStyle = '#fffdf8'; ctx.fillRect(0,0,width,height);
       const gridDensity = Math.min(1, Math.max(0, (Math.max(d.maxRows, d.maxCols) - 5) / 13));
       const relaxedPad = Math.max(8, Math.min(20, Math.floor(width * 0.055)));
       const compactPad = 4;
@@ -1961,8 +1957,8 @@
       for (let r=0;r<d.maxRows;r++) for (let c=0;c<d.maxCols;c++) {
         const x = x0 + c*cell, y = y0 + r*cell;
         const filled = c < (d.rows[r] || 0);
-        ctx.fillStyle = filled ? (which === 'lambda' ? '#e5eee7' : '#efe5e0') : '#fffdf9';
-        ctx.strokeStyle = filled ? 'rgba(142,132,119,0.34)' : 'rgba(216,208,196,0.56)';
+        ctx.fillStyle = filled ? (which === 'lambda' ? '#d3e5df' : '#eadfd2') : '#fffdf8';
+        ctx.strokeStyle = filled ? (which === 'lambda' ? '#2f7d70' : '#7f5b3b') : '#e6dfd0';
         ctx.fillRect(x,y,cell,cell);
         ctx.strokeRect(x+0.5,y+0.5,Math.max(0,cell-1),Math.max(0,cell-1));
       }
@@ -2348,7 +2344,7 @@
         for (const t of terms.slice(0, 100)) {
           const row = document.createElement('div'); row.className = 'decomp-row';
           const mult = document.createElement('span'); mult.className = 'decomp-mult'; mult.textContent = t.coefficient > 1 ? `×${t.coefficient}` : '×1';
-          const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu, 95);
+          const diagram = document.createElement('span'); diagram.className = 'decomp-diagram'; diagram.innerHTML = miniDiagram(t.nu);
           const label = document.createElement('span'); label.className = 'decomp-label'; label.textContent = partitionToString(t.nu);
           row.appendChild(mult); row.appendChild(diagram); row.appendChild(label); out.appendChild(row);
         }
@@ -5190,6 +5186,7 @@
     }
 
     function drawSliceCanvas(data) {
+      const mathFont = '"Cambria Math","STIX Two Math","Times New Roman",serif';
       if (!data) return;
       const canvas = sliceState.sliceCanvas;
       const ctx = sliceState.sliceCtx;
@@ -5198,7 +5195,7 @@
       const W = sliceState.displayWidth || canvas.clientWidth || canvas.width;
       const H = sliceState.displayHeight || canvas.clientHeight || canvas.height;
       ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = '#fbfaf7';
+      ctx.fillStyle = '#fffdf8';
       ctx.fillRect(0, 0, W, H);
 
       const { proj, weights, latticeInfo, angleDeg, lenRatio } = data;
@@ -5456,13 +5453,13 @@
       ctx.save();
       ctx.lineWidth = 1.2;
       // λ axis (horizontal)
-      ctx.strokeStyle = 'rgba(61,107,79,0.5)';
+      ctx.strokeStyle = 'rgba(47,125,112,0.5)';
       ctx.beginPath();
       ctx.moveTo(...canvasXY_lm_scaled(uMin - 0.5, 0));
       ctx.lineTo(...canvasXY_lm_scaled(uMax + 0.5, 0));
       ctx.stroke();
       // μ axis
-      ctx.strokeStyle = 'rgba(163,64,32,0.5)';
+      ctx.strokeStyle = 'rgba(127,91,59,0.5)';
       ctx.beginPath();
       ctx.moveTo(...canvasXY_lm_scaled(0, vMin - 0.5));
       ctx.lineTo(...canvasXY_lm_scaled(0, vMax + 0.5));
@@ -5554,7 +5551,7 @@
             box.y + box.h > other.y
           );
         }
-        function drawLayerLabel(text, x, y, color, font = '12px JetBrains Mono, monospace') {
+        function drawLayerLabel(text, x, y, color, font = 'italic 12px ' + mathFont) {
           if (!text) return;
           ctx.save();
           ctx.font = font;
@@ -5579,7 +5576,7 @@
           }
           const box = { x: x + chosen[0] - 2, y: y + chosen[1] - h + 2, w: w + 4, h };
           labelBoxes.push(box);
-          ctx.fillStyle = 'rgba(251,250,247,0.82)';
+          ctx.fillStyle = 'rgba(255,253,248,0.82)';
           ctx.fillRect(box.x, box.y, box.w, box.h);
           ctx.fillStyle = color;
           ctx.fillText(text, x + chosen[0], y + chosen[1]);
@@ -5593,7 +5590,7 @@
           const projection = p.mode === 'projection';
           ctx.save();
           ctx.strokeStyle = style.stroke;
-          ctx.fillStyle = projection ? 'rgba(251,250,247,0.82)' : style.fill;
+          ctx.fillStyle = projection ? 'rgba(255,253,248,0.82)' : style.fill;
           ctx.lineWidth = projection ? 1.4 : 1.1;
           if (projection && (p.kind === 'fundamental' || p.kind === 'simpleRoots')) {
             ctx.setLineDash([3, 4]);
@@ -5610,8 +5607,6 @@
             ctx.arc(x, y, 5.2, 0, 2 * Math.PI);
             ctx.fill();
             ctx.stroke();
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillStyle = style.stroke;
             drawLayerLabel('\u03c9' + (p.index + 1), x, y, style.stroke);
           } else if (p.kind === 'simpleRoots') {
             const r = 4.8;
@@ -5619,8 +5614,6 @@
             ctx.rect(x - r, y - r, 2 * r, 2 * r);
             ctx.fill();
             ctx.stroke();
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillStyle = style.stroke;
             drawLayerLabel(p.label || ('\u03b1' + (p.index + 1)), x, y, style.stroke);
           } else if (p.kind === 'positiveRoots') {
             const r = 4.8;
@@ -5643,7 +5636,7 @@
             ctx.stroke();
           }
           if (p.mode === 'projection' && (p.kind === 'roots' || p.kind === 'positiveRoots') && p.multiplicity > 1) {
-            drawLayerLabel(`×${p.multiplicity}`, x, y, style.stroke, '10px JetBrains Mono, monospace');
+            drawLayerLabel(`×${p.multiplicity}`, x, y, style.stroke, '10px ' + mathFont);
           }
           ctx.restore();
         }
@@ -5682,7 +5675,7 @@
           ));
           if (sliceState.characterMode === 'numbers') {
             ctx.save();
-            ctx.font = '11px JetBrains Mono, monospace';
+            ctx.font = '11px ' + mathFont;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             const text = String(e.value);
@@ -5727,12 +5720,12 @@
           ctx.lineTo(tx - as*(ux + 0.4*uy), ty - as*(uy - 0.4*ux));
           ctx.closePath(); ctx.fill();
         }
-        ctx.font = 'italic 14px serif';
+        ctx.font = 'italic 14px ' + mathFont;
         ctx.fillText(lbl, tx + 7, ty - 5);
         ctx.restore();
       }
-      drawArrow(1, 0, '#3d6b4f', 'λ');
-      drawArrow(0, 1, '#a34020', 'μ');
+      drawArrow(1, 0, '#2f7d70', 'λ');
+      drawArrow(0, 1, '#7f5b3b', 'μ');
 
       function drawBasisArrow(basisVector, color, lbl) {
         const u = basisVector.coords[0] / basisVector.denom;
@@ -5754,7 +5747,7 @@
         ctx.lineTo(tx - as*(ux - 0.4*uy), ty - as*(uy + 0.4*ux));
         ctx.lineTo(tx - as*(ux + 0.4*uy), ty - as*(uy - 0.4*ux));
         ctx.closePath(); ctx.fill();
-        ctx.font = '12px JetBrains Mono, monospace';
+        ctx.font = 'italic 12px ' + mathFont;
         ctx.fillText(lbl, tx + 7, ty + 12);
         ctx.restore();
       }
@@ -5790,7 +5783,7 @@
         ctx.moveTo(x, y - 5);
         ctx.lineTo(x, y + 5);
         ctx.stroke();
-        ctx.font = 'italic 14px serif';
+        ctx.font = 'italic 14px ' + mathFont;
         ctx.fillStyle = '#7b2e5d';
         ctx.fillText('\u03b3', x + 9, y - 7);
         ctx.restore();
@@ -5822,7 +5815,7 @@
           ctx.arc(viewOx, viewOy, arcR, angleL, angleM, sinT > 0);
           ctx.stroke();
           const midA = (angleL + angleM) / 2;
-          ctx.font = '11px serif';
+          ctx.font = '11px ' + mathFont;
           ctx.fillStyle = '#888';
           ctx.fillText(`${angleDeg}°`, viewOx + (arcR + 8)*Math.cos(midA), viewOy + (arcR + 8)*Math.sin(midA));
         }
@@ -5835,8 +5828,8 @@
         legend.innerHTML = '';
         /*
         legend.innerHTML = [
-          `<span><span class="slice-legend-dot" style="background:#3d6b4f;"></span> weights of V<sup>λ</sup> (${lCount})</span>`,
-          `<span><span class="slice-legend-dot" style="background:#a34020;"></span> weights of V<sup>μ</sup> (${mCount})</span>`,
+          `<span><span class="slice-legend-dot" style="background:#2f7d70;"></span> weights of V<sup>λ</sup> (${lCount})</span>`,
+          `<span><span class="slice-legend-dot" style="background:#7f5b3b;"></span> weights of V<sup>μ</sup> (${mCount})</span>`,
           `<span><span class="slice-legend-dot" style="background:#8b5e3c;"></span> in both (${bCount})</span>`,
           `<span style="color:var(--muted);">angle(λ,μ) = ${angleDeg}°&nbsp;&nbsp;‖μ‖/‖λ‖ = ${lenRatio}</span>`,
           `<span style="color:var(--muted);">numbers = multiplicity in V<sup>λ</sup> | V<sup>μ</sup></span>`

@@ -10,6 +10,7 @@ const document = { addEventListener() {}, querySelector() { return null; } };
 const window = {
   addEventListener() {},
   MathWorkspaceSlicing: require('./math_workspace_slicing.js'),
+  MathWorkspaceMeromorphic: require('./math_workspace_meromorphic.js'),
   MathWorkspaceMosaic: require('./math_workspace_mosaic.js'),
   MathWorkspaceNumbers: require('./math_workspace_numbers.js'),
   MathWorkspacePresentation: require('./math_workspace_presentation.js'),

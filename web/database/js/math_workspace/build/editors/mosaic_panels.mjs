@@ -12,23 +12,39 @@ const __mosaicValues=()=>Object.fromEntries(__mosaicControls.map(name=>[name,sta
 // The standalone dual importer expects vertex directions. Workspace edges also use pairs, just like drawPipe.
 const __mosaicImportedTile=importedTileValue;
 importedTileValue=entry=>isDualGraph()&&Array.isArray(entry?.tile?.[0])?cloneTile(entry.tile):__mosaicImportedTile(entry);
-function __mosaicGraphViewport(){
-  if(__mosaicConfig.operation!=='dual-graph-view')return;
-  const size=__editor.getViewport();if(size.width<1||size.height<1)return;
-  const count=[state.showDualGraphCanvas,state.showRiemannSurfaceCanvas,state.showAlgebraicCurveCanvas].filter(Boolean).length||1;
-  const height=Math.max(90,(size.height-170)/count),width=Math.max(100,size.width-20);
-  for(const canvas of [refs.dualGraphCanvas,refs.riemannSurfaceCanvas,refs.algebraicCurveCanvas])if(canvas){canvas.style.setProperty('width',width+'px','important');canvas.style.setProperty('height',height+'px','important');canvas.style.setProperty('min-height','0','important');}
+function __graphCoefficients(graph){
+  const row=refs.graphPoints, settings=window.CalculatorInputSettings;
+  if(row.childElementCount!==graph.points.length||!row.firstChild){
+    row.replaceChildren('E = '+(graph.points.length?'':'0'));
+    graph.points.forEach((_,i)=>{
+      const label=document.createElement('label'), box=document.createElement('input'), name='p'+window.MathWorkspacePlaces.subscript(i+1);
+      box.type='number';box.step='1';box.setAttribute('aria-label','Coefficient of '+name);
+      // Remember an empty draft before the shared number handler restores its last valid value (possibly 0).
+      let empty;
+      box.addEventListener('change',()=>{empty=!box.value;},true);
+      settings.listenEditable(box,'input',event=>{
+        const points=state.graphOptions.points, coefficient=box.valueAsNumber, commit=event.type==='change';
+        if(!points[i])return;
+        if(commit&&!empty&&coefficient===0)state.setGraphPoints(points.toSpliced(i,1));
+        else if((!commit||!empty)&&Number.isSafeInteger(coefficient)&&coefficient&&coefficient!==points[i].coefficient)
+          state.setGraphPoints(points.with(i,{...points[i],coefficient}));
+        else if(commit)settings.syncEditableValue(box,points[i].coefficient);
+      });
+      label.append(i?' + ':'',box,' '+name);row.append(label);
+    });
+  }
+  graph.points.forEach((p,i)=>settings.syncEditableValue(row.children[i].querySelector('input'),p.coefficient));
 }
 const __mosaicGraphRender=renderDualGraphVisualization;
 renderDualGraphVisualization=function(data){
   if(__mosaicConfig.operation?.startsWith('dual-graph-')){
-    __mosaicGraphViewport();const rect=refs.dualGraphCanvas.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
+    const rect=refs.dualGraphCanvas.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
     if(state.dualGraphLayout&&(!state.dualGraphLayout.width||!state.dualGraphLayout.height||state.dualGraphLayout.nodes.some(n=>!Number.isFinite(n.x)||!Number.isFinite(n.y))))state.dualGraphLayout=null;
   }
   return __mosaicGraphRender(data);
 };
 for(const entry of [['rs',renderRiemannSurfaceVisualization],['curve',renderAlgebraicCurveVisualization]]){
-  const wrapped=function(data){if(__mosaicConfig.operation?.startsWith('dual-graph-')){__mosaicGraphViewport();const canvas=entry[0]==='rs'?refs.riemannSurfaceCanvas:refs.algebraicCurveCanvas,rect=canvas.getBoundingClientRect();if(rect.width<1||rect.height<1)return;}return entry[1](data);};
+  const wrapped=function(data){if(__mosaicConfig.operation?.startsWith('dual-graph-')){const canvas=entry[0]==='rs'?refs.riemannSurfaceCanvas:refs.algebraicCurveCanvas,rect=canvas.getBoundingClientRect();if(rect.width<1||rect.height<1)return;}return entry[1](data);};
   if(entry[0]==='rs')renderRiemannSurfaceVisualization=wrapped;else renderAlgebraicCurveVisualization=wrapped;
 }
 // Reuse native handlers, but constrain their modes to the bound object's owner.
@@ -153,11 +169,18 @@ __editor.setAssetAdapter({
       __mosaicCard.hidden=false;__mosaicCard.classList.remove('collapsed','workspace-card-hidden','calculator-card-user-hidden');
       const body=__mosaicCard.querySelector('.card-body');
       if(config.operation==='dual-graph-view'){
-        refs.dualGraphInvariantsRow?.remove();
-        body.classList.add('workspace-dual-graph-display');
-        style.textContent+='.workspace-native-content>.workspace-dual-graph-display{height:100%;min-height:0;overflow:auto;box-sizing:border-box}';
-        __editor.mountObjectSurfaces({content:[body]});
-        __editor.setViewportElement(body);
+        const wrap=refs.dualGraphCanvasWrap, {shell}=__editor.mountObjectSurfaces({content:[wrap]});
+        __mountDisplayOptions(shell,[refs.dualGraphLayoutControls]);
+        refs.graphPoints=document.createElement('div');refs.graphPoints.id='graph-points';
+        refs.dualGraphViewWrap.after(refs.graphPoints);
+        state.setGraphPoints=points=>__editor.notifyChange({interaction:'graph-points',points});
+        const sync=syncDualGraphCanvasVisibility;
+        syncDualGraphCanvasVisibility=()=>{sync();refs.graphPoints.hidden=!state.showDualGraphCanvas||!state.graphOptions?.metric;};
+        style.textContent+='#dual-graph-canvas-wrap{display:flex!important;flex-direction:column;height:100%;margin:0!important;gap:4px}'+
+          '#dual-graph-canvas-wrap>[id$="-view-wrap"]{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}'+
+          '#dual-graph-canvas-wrap canvas{display:block;flex:1 1 0px;height:0!important;min-height:90px!important;width:100%!important;box-sizing:border-box;margin:0!important}'+
+          '#graph-points{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;min-height:30px;max-height:40%;overflow-y:auto;font:italic 18px '+GRAPH_FONT+';color:#4f73c6}'+
+          '#graph-points label{white-space:nowrap}#graph-points input{width:3.6em;min-width:0;box-sizing:border-box;height:28px;padding:2px 3px;text-align:center;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:3px;font:16px '+GRAPH_FONT+'}';
       }else{
         document.getElementById('toggle-degenerations-wide')?.remove();
         __editor.mountObjectSurfaces({modify:[body]});
@@ -201,7 +224,14 @@ __editor.setAssetAdapter({
     const key=__mosaicKey(ref||binding?.refs?.asset);__mosaicAssets=snapshot.assets;
     __mosaicAsset=snapshot.assets.find(a=>__mosaicKey(a)===key);if(!__mosaicAsset)return false;
     if(__mosaicAsset.kind==='dual-graph'){
-      const graph=__mosaicAsset.data,signature=JSON.stringify(graph);
+      const graph=__mosaicAsset.data,{genera,legs,edges,decorations}=graph;
+      const signature=JSON.stringify([genera,legs,edges,decorations]);
+      if(refs.graphPoints){
+        state.graphOptions=graph;
+        refs.dualGraphCanvasWrap.querySelector('.slice-info-row').hidden=!graph.dual;
+        if(!graph.dual){state.showDualGraphCanvas=true;state.showRiemannSurfaceCanvas=state.showAlgebraicCurveCanvas=false;}
+        __graphCoefficients(graph);
+      }
       if(signature!==__mosaicProjected){applyImportedStandardDualGraph(graph);__mosaicProjected=signature;}
       if(__mosaicConfig.operation==='dual-graph-view'){
         if(!state.showDualGraphCanvas&&!state.showRiemannSurfaceCanvas&&!state.showAlgebraicCurveCanvas)state.showDualGraphCanvas=true;
@@ -260,7 +290,12 @@ __editor.setAssetAdapter({
   },
   capture:()=>({}),
   result:()=>({text:__mosaicCard?.textContent||refs.statusLine?.textContent||'',hasResult:true}),
-  io(action){
+  io(action,value){
+    if(action==='edge-focus'){state.focusedEdge=value;if(state.dualGraphData)renderDualGraphVisualization(state.dualGraphData);return;}
+    if(action==='graph-geometry'&&state.dualGraphLayout?.paths){
+      const {paths,points,vertices,width,height}=state.dualGraphLayout, ratio=p=>[p.x/width,p.y/height];
+      return {edges:paths.map(path=>path.map(ratio)),points:points.map(ratio),vertices:vertices.map(ratio)};
+    }
     if(action==='mosaic-geometry'&&geometry){
       const {width,height,radius,cells}=geometry;
       return {cols:state.cols,radius:radius/width,cells:cells.map(({x,y})=>[x/width,y/height])};

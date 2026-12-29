@@ -2,7 +2,8 @@
   'use strict';
   const mosaic=root.MathWorkspaceMosaic||(typeof require==='function'?require('./math_workspace_mosaic.js'):null);
   if(typeof require==='function'&&!root.MosaicKnotEngine)require('./math_workspace/sources/js/mosaic_knot_engine.js');
-  const kinds=['knot','dual-graph'],labels={knot:'Knot / Link','dual-graph':'Dual Graph'};
+  const tropical=root.MathWorkspaceTropical||(typeof require==='function'?require('./math_workspace_tropical.js'):null);
+  const kinds=['knot','dual-graph'],labels={knot:'Knot / Link','dual-graph':'Graph'};
   const clone=value=>JSON.parse(JSON.stringify(value)),keyOf=a=>a?a.kind+':'+a.id:'';
   const fail=message=>{throw new Error(message);};
   const integer=(n,min=0)=>Number.isSafeInteger(n)&&n>=min;
@@ -50,7 +51,8 @@
       return {source:ref,pd,circles,...(ref?{hasSnapshot}: {})};
     }
     if(kind!=='dual-graph')fail('Unsupported topology asset.');
-    return {source:ref,...graph(source),...(ref?{hasSnapshot}: {})};
+    const def=graph(source);
+    return {source:ref,...def,dual:source.dual!==false,metric:source.metric===true,...tropical.normalize({...source,...def}),...(ref?{hasSnapshot}: {})};
   }
   function definition(kind,data){
     return kind==='knot'?{pd:clone(data.pd),circles:data.circles}:graph(data);
@@ -130,7 +132,7 @@
       if(!encoded.componentCount)fail('The Mosaic Diagram has no closed knot or link.');
       result={pd:encoded.pdEntries,circles:encoded.components.filter(c=>!c.occurrences.length).length};
     }else{
-      if(payload.diagramType!=='dual')fail('Choose a dual-type Mosaic Diagram for Dual Graph.');
+      if(payload.diagramType!=='dual')fail('Set Diagram to Graph in the Mosaic Diagram.');
       result=extractGraph(payload);
     }
     result=normalize(kind,result);if(cache.size>64)cache.clear();cache.set(signature,result);return clone(result);
@@ -138,12 +140,13 @@
   function resolve(asset,assets){
     const data=normalize(asset.kind,asset.data);
     if(!data.source)return data;
-    return {...fromMosaic(asset.kind,assets.find(a=>keyOf(a)===data.source),assets),source:data.source,hasSnapshot:true};
+    const next=fromMosaic(asset.kind,assets.find(a=>keyOf(a)===data.source),assets);
+    return normalize(asset.kind,{...asset.data,...definition(asset.kind,next),hasSnapshot:true});
   }
   function issues(asset,assets){try{resolve(asset,assets);return [];}catch(error){return [error.message];}}
   function detach(asset,assets){
     let data;try{data=resolve(asset,assets);}catch(error){if(!asset.data.hasSnapshot)throw error;data=asset.data;}
-    return normalize(asset.kind,definition(asset.kind,data));
+    return normalize(asset.kind,{...data,source:''});
   }
   function synchronize(assets){
     const changed=[];
@@ -171,6 +174,14 @@
     return normalize('dual-graph',{genera:[genus],legs:[halfEdges],edges:[],decorations:{}});
   }
   function migrateWorkspace(value){
+    const removed=new Set(['tropical-curve','divisor']);
+    value.assets=value.assets.filter(a=>!removed.has(a.kind));
+    if(value.assetCards?.instances)value.assetCards.instances=value.assetCards.instances.filter(card=>!removed.has(card.targetRef?.kind));
+    const retired=new Set((value.panels||[]).filter(p=>/^(tropical-curve|divisor)-/.test(p.type)).map(p=>p.id));
+    if(retired.size){
+      value.panels=value.panels.filter(p=>!retired.has(p.id));
+      if(value.workspace)(root.MathWorkspaceIO||require('./math_workspace_io.js')).retirePanels(value,retired);
+    }
     const mapping={'mosaic-knot':['knot','knot-info'],'mosaic-dual':['dual-graph','dual-graph-view']};
     for(const panel of value.panels||[]){const entry=mapping[panel.type];if(!entry)continue;
       const [kind,type]=entry,source=panel.computation?.refs?.asset;

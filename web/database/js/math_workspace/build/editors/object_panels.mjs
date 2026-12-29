@@ -392,7 +392,7 @@ __editor.setAssetAdapter({afterRestore: () => {
     renderDecomposition(value.terms,value.lambda,value.mu,value.type,value.rank,value.fixed);__objectStale=false;
   } else if(__objectPanel?.operation==='plethysm' && state.lastPlethysm) {
     const value=state.lastPlethysm;
-    renderCoefficientDecomposition('plethysm-out','s<sub>'+partitionToString(value.lambda)+'</sub> ∘ s<sub>'+partitionToString(value.mu)+'</sub>',value.terms,{hue:315});__objectStale=false;
+    renderCoefficientDecomposition('plethysm-out','s<sub>'+partitionToString(value.lambda)+'</sub> ∘ s<sub>'+partitionToString(value.mu)+'</sub>',value.terms);__objectStale=false;
   }
 }});
 function __objectRows() { return { rows: state.lambda.rows.slice(), type: 'partition' }; }
