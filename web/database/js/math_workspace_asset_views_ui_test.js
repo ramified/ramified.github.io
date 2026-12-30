@@ -10,14 +10,15 @@ async function run(){
   const keyEvent=async(key,code,modifiers=0)=>{for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key,code,modifiers,windowsVirtualKeyCode:key==='a'?65:key==='Backspace'?8:key==='q'?81:0});};
   const errors=[];await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const msg=JSON.parse(String(event.data));if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.exception?.description||msg.params.exceptionDetails.text);});
   await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+  await read(()=>MathWorkspaceLoader.ensure(['young','category','dynkin','complex','slice','matrix','ramification','strand','double-young']));
   await read(()=>document.getElementById('workspace-settings').click());
   assert(await read(()=>document.querySelector('.workspace-settings-dialog').open),'Settings opens with no asset selected');
   assert(await read(()=>document.querySelector('.workspace-settings-dialog>select').hidden),'no unused calculator catalog in an empty workspace');
   await read(()=>{document.querySelector('.workspace-settings-dialog').close();const asset=MathWorkspaceAssetsTest.createObjectAsset('young',{data:{partition:'2'}});window.settingsView=MathWorkspaceObjectPanels.open('young-view','young:'+asset.id,'main');MathWorkspaceSettings.open();});
-  const settingsRect=await read(()=>{const d=document.querySelector('.workspace-settings-dialog'),r=d.getBoundingClientRect(),s=getComputedStyle(d);return {x:r.x,y:r.y,width:r.width,height:r.height,viewport:[document.documentElement.clientWidth,innerHeight],margin:s.margin,inset:s.inset,transform:s.transform};});
+  const settingsRect=await read(()=>{const d=document.querySelector('.workspace-settings-dialog'),r=d.getBoundingClientRect(),s=getComputedStyle(d);return {x:r.x,y:r.y,width:r.width,height:r.height,viewport:[document.documentElement.getBoundingClientRect().width,innerHeight],margin:s.margin,inset:s.inset,transform:s.transform};});
   assert(Math.abs(settingsRect.x+settingsRect.width/2-settingsRect.viewport[0]/2)<2&&Math.abs(settingsRect.y+settingsRect.height/2-settingsRect.viewport[1]/2)<2,'Settings is centered on desktop: '+JSON.stringify(settingsRect));
   await client.send('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:false});
-  assert(await read(()=>{const r=document.querySelector('.workspace-settings-dialog').getBoundingClientRect();return r.left>=10&&r.right<=document.documentElement.clientWidth-10&&Math.abs(r.left+r.width/2-document.documentElement.clientWidth/2)<2&&Math.abs(r.top+r.height/2-innerHeight/2)<2;}),'Settings stays centered within a narrow screen');
+  assert(await read(()=>{const r=document.querySelector('.workspace-settings-dialog').getBoundingClientRect();return r.left>=10&&r.right<=document.documentElement.clientWidth-10&&Math.abs(r.left+r.width/2-document.documentElement.getBoundingClientRect().width/2)<2&&Math.abs(r.top+r.height/2-innerHeight/2)<2;}),'Settings stays centered within a narrow screen');
   const mobileSettingsShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-settings-mobile.png'),Buffer.from(mobileSettingsShot.data,'base64'));
   await client.send('Emulation.clearDeviceMetricsOverride');
   assert(await read(()=>[...MathWorkspaceSettings.sessions.values()].some(record=>record.settingsOnly&&record.session.content.querySelector('[data-action-id]'))),'global Settings exposes the existing action definitions');
@@ -94,7 +95,7 @@ async function run(){
   assert.deepEqual(await read(()=>api.localAssetSnapshot().assets.find(a=>a.id===point.id).data.position),[1,2,3]);
   await read(()=>{panels.move(generalizedView,'main');api.selectCanvasTab(generalizedView.id);generalizedView.node.scrollIntoView({block:'start'});});
   const screenshot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-asset-views.png'),Buffer.from(screenshot.data,'base64'));
-  await read(()=>{modify.rows.scrollIntoView({block:'center'});modify.rows.focus();});
+  await read(()=>{panels.move(modify,'side');modify.rows.scrollIntoView({block:'center'});modify.rows.focus();});
   await keyEvent('a','KeyA',2);await keyEvent('Backspace','Backspace');for(const text of ['4',','])await client.send('Input.insertText',{text});
   assert.equal(await read(()=>modify.rows.value),'4,');
   await read(()=>{

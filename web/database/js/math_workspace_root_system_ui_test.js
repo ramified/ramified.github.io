@@ -11,6 +11,7 @@ async function run() {
     await client.send('Runtime.enable'); await client.send('Page.enable');
     client.socket.addEventListener('message', event => { const msg = JSON.parse(String(event.data)); if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text); });
     await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
+    await read(()=>MathWorkspaceLoader.ensure(['young','double-young','category','dynkin','complex','slice','matrix','ramification','strand']));
     await read(() => {
       window.api = MathWorkspaceAssetsTest; window.panels = MathWorkspaceObjectPanels;
       window.lie = api.createObjectAsset('lie', { data: { family: 'A', rank: 4 } });

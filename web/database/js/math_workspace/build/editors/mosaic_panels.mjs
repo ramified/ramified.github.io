@@ -15,7 +15,7 @@ importedTileValue=entry=>isDualGraph()&&Array.isArray(entry?.tile?.[0])?cloneTil
 function __graphCoefficients(graph){
   const row=refs.graphPoints, settings=window.CalculatorInputSettings;
   if(row.childElementCount!==graph.points.length||!row.firstChild){
-    row.replaceChildren('E = '+(graph.points.length?'':'0'));
+    row.replaceChildren('D = '+(graph.points.length?'':'0'));
     graph.points.forEach((_,i)=>{
       const label=document.createElement('label'), box=document.createElement('input'), name='p'+window.MathWorkspacePlaces.subscript(i+1);
       box.type='number';box.step='1';box.setAttribute('aria-label','Coefficient of '+name);

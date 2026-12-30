@@ -21,7 +21,6 @@ async function run(){
     for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key:'D',code:'KeyD',modifiers:type==='keyDown'?11:0});
     await waitFor(()=>read(()=>!!document.querySelector('#workspace-design-lab')),10000);
     assert.equal(await read(()=>document.querySelectorAll('[data-design-experiment="icon-geometry"],[data-design-experiment="cartan-matrix"],[data-icon-geometry-setting],[data-cartan-setting]').length),0,'completed experiments are removed');
-    assert(await read(()=>!!document.querySelector('[data-design-experiment="principal-assets"]')),'the remaining experiment is retained');
     const backup=await read(()=>panels.exportText('workspace'));assert(!backup.includes('fanNegativeLength')&&!backup.includes('coneNegativeLength'));
     assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets)),await read(()=>before));
     await read(()=>document.querySelector('[data-design-exit]').click());

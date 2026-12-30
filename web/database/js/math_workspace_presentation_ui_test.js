@@ -7,6 +7,7 @@ try{
   await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
   const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
   await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+  await read(()=>MathWorkspaceLoader.ensure(['slice','complex','category']));
   const controls=await read(()=>{
     window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.get=a=>api.localAssetSnapshot().assets.find(x=>key(x)===key(a));
     window.lie=api.createObjectAsset('lie',{data:{family:'A',rank:3}});window.point=api.createObjectAsset('point',{data:{ambientDimension:3}});window.lattice=api.createObjectAsset('lattice',{data:{ambientDimension:3,basisMode:'dynkin',lie:key(lie)}});

@@ -9,6 +9,7 @@ async function run(){
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const message=JSON.parse(String(event.data));if(message.method==='Runtime.exceptionThrown')errors.push(message.params.exceptionDetails.exception?.description||message.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['young','double-young','category','dynkin','complex','slice','matrix','ramification','strand']));
     await read(()=>{window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.native=p=>p.propertyRenderer.editor.inspectorShadow;window.one=api.createObjectAsset('young',{data:{rows:[1]}});window.two=api.createObjectAsset('young',{data:{rows:[2]}});window.g=api.createObjectAsset('lie',{data:{family:'A',rank:3}});window.lr=panels.open('lr','','side',{refs:{lambda:key(one),mu:key(one),nu:key(two),lie:key(g)}});const fixed=native(lr).getElementById('fixed-rank-mode');fixed.checked=false;fixed.dispatchEvent(new Event('change',{bubbles:true}));native(lr).getElementById('compute-schur').click();});
     let exported=await read(()=>JSON.parse(panels.exportText('property:'+lr.computation.id)));
     assert.match(exported.result.text,/Coefficient = 1/);assert.match(exported.result.text,/stable A/);assert(exported.refs.nu);

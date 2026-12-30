@@ -45,6 +45,7 @@
     'homology-sheaf': Object.freeze({ cardType: 'homology-sheaf', label: 'Sheaf Class Relations', nativeCardKey: 'homology-card', supportedKinds: Object.freeze(['sheaf']) }),
     'homology-map': Object.freeze({ cardType: 'homology-map', label: 'Map Pullback / Pushforward', nativeCardKey: 'homology-card', supportedKinds: Object.freeze(['map']) }),
     'characteristic-classes': Object.freeze({ cardType: 'characteristic-classes', label: 'Characteristic Classes', nativeCardKey: 'class-card', supportedKinds: Object.freeze(['sheaf']) }),
+    'characteristic-steps': Object.freeze({ cardType: 'characteristic-steps', label: 'Step by Step', nativeCardKey: 'class-step-card', supportedKinds: Object.freeze(['sheaf']) }),
     'sheaf-cohomology': Object.freeze({ cardType: 'sheaf-cohomology', label: 'Sheaf Cohomology', nativeCardKey: 'cohomology-card', supportedKinds: Object.freeze(['sheaf']) })
   });
   const NATIVE_ASSET_CARD_TYPES = Object.freeze(Object.keys(ASSET_CARD_REGISTRY).filter((cardType) => ASSET_CARD_REGISTRY[cardType].nativeCardKey));
@@ -100,6 +101,7 @@
     const editor = window.MathWorkspaceNativeEditors.factories.complex.mount(host, {
       id: 'workspace-' + id, inspectorHost, createAssetPropertyCommand,
       validateAssetCardBinding: cardSupportsAsset,
+      onCardAction: ({ action }) => { if (action === 'move-area') moveSideCardToMain(inspectorHost); },
       onChange: change => {
         try { handleAssetPropertySessionChange(session, change); }
         catch (error) { status(error.message, 'error'); }
@@ -260,7 +262,7 @@
       const session=record.node.dataset.assetCardSlot&&assetsCardState.slots.get(record.node.dataset.assetCardSlot)?.rendererSession;
       const label=record.node.querySelector('.card-head-label')?.textContent||session?.editor.listCards().find(card=>card.visible)?.label||'Panel';
       const editor=session?{setCanvasActive:active=>session.editor.setInspectorActive(active)}:null;
-      record.entry={kind:'docked-panel',definition:{id:spec.id,label,kind:'docked-panel'},node:record.node,editor};byId.set(spec.id,record.entry.definition);
+      record.entry={kind:'docked-panel',definition:{id:spec.id,label,kind:'docked-panel',...session?.cardTitle},node:record.node,editor};byId.set(spec.id,record.entry.definition);
     }
     record.node.dataset.dockedPanel=record.id;dockedPanels.set(record.id,record);return record;
   }
@@ -284,6 +286,13 @@
   function moveDockedToMain(record) {
     focusPaneForMove(record.id);
     placeDockedPanel(record, 'main');
+  }
+  // Property cards hold long formulas. Give them a whole tab instead of half of a split view.
+  const dockedCard = node => node && dockedPanels.get('dock:' + inspectorNodeKey(node));
+  function moveSideCardToMain(node) {
+    const key = inspectorNodeKey(node);
+    placeDockedPanel(createDockedPanel({ id: 'dock:' + key, source: 'sidebar', key }), 'main');
+    if (splitView) setSplitView(false);
   }
   function reorderCanvasTabs(id,before){
     const entry=canvases.get(id);if(!entry)return;
@@ -379,7 +388,7 @@
       const button = Object.assign(document.createElement('button'), { type: 'button', className: `workspace-canvas-tab${id === activeCanvasId ? ' active' : ''}`, textContent: entry.definition.label });
       button.setAttribute('aria-label', entry.definition.label);
       const panel = objectWorkspace?.panels.get(id);
-      const asset = [panel?.assetKey, ...Object.values(panel?.computation?.refs || {})]
+      const asset = [panel?.assetKey, entry.definition.assetKey, ...Object.values(panel?.computation?.refs || {})]
         .map(key => typeof key === 'string' && assetByKey(key))
         .find(record => record && entry.definition.label.startsWith((record.plainName || record.name) + ' · '));
       const plain = asset?.plainName || asset?.name;
@@ -653,7 +662,7 @@
 
   function openCardPicker() {
     const picker = $('#workspace-card-picker'), button = $('#workspace-add-card'), rect = button.getBoundingClientRect();
-    picker.hidden = false; renderCardPicker();picker.style.left = `${Math.max(8, Math.min(rect.right - 310, window.innerWidth - 318))}px`; picker.style.top = `${Math.min(rect.bottom + 7, window.innerHeight - 120)}px`;
+    picker.hidden = false; renderCardPicker();picker.style.left = `${Math.max(8, Math.min(rect.right - 310, window.innerWidth - 318))}px`; picker.style.top = `${Math.max(8, Math.min(rect.bottom + 7, window.innerHeight - picker.offsetHeight - 8))}px`;
     button.setAttribute('aria-expanded', 'true');
     $('#workspace-card-options input')?.focus({ preventScroll: document.body.hasAttribute('data-tutorial-guide') });
   }
@@ -951,7 +960,7 @@
     panel.controls.append(form);
     panel.name = name;
     panel.assetInput = instance;
-    Object.assign(instance, { form, autosave });
+    Object.assign(instance, { form, autosave, panel });
     instance.rendererEpoch += 1;
 
     const capture = options => captureAssetInputDraftFromForm(instance, options);
@@ -984,7 +993,7 @@
         renderAssetInputStatus(instance);
       } else if (event.target.matches('select[data-assets-field],input[type="checkbox"][data-assets-field],input[type="radio"][data-assets-field]')) {
         capture({ immediate: true });
-        if (['operation','differentialWedge'].includes(event.target.dataset.assetsField)) renderAssetInputFields(instance);
+        if (['operation','differentialWedge','role'].includes(event.target.dataset.assetsField)) renderAssetInputFields(instance);
       }
     });
     form.addEventListener('focusout', event => {
@@ -1020,7 +1029,7 @@
     young: [['partition', 'Young diagram'], ['generalized', 'Generalized Young diagram']],
     lie: [['simple', 'Lie type']],
     variety: [['abstract', 'Abstract variety'], ['curve', 'Curve'], ['symmetric-product-curve', 'Symmetric product of a curve'], ['abelian', 'Abelian variety'], ['ppav-moduli', 'Moduli of ppav'], ['point', 'Point'], ['projective', 'Projective space'], ['grassmannian', 'Grassmannian'], ['complete-intersection', 'Complete intersection'], ['product', 'Product of varieties'], ['toric', 'Toric variety']],
-    sheaf: [['abstract', 'Abstract sheaf'], ['locally-free', 'Locally free sheaf'], ['structure', 'Structure sheaf'], ['tangent', 'Tangent sheaf'], ['cotangent', 'Cotangent sheaf'], ['canonical', 'Canonical sheaf'], ['twist', 'Twist'], ['divisor-line', 'Divisor line bundle'], ['universal-bundle', 'Universal bundle'], ['direct-sum', 'Direct sum'], ['self-direct-sum', 'Self direct sum'], ['self-tensor-product', 'Self tensor product'], ['dual', 'Dual sheaf'], ['internal-hom', 'Internal Hom'], ['ideal-sheaf', 'Ideal sheaf'], ['normal-bundle', 'Normal bundle'], ['conormal-bundle', 'Conormal bundle'], ['relative-tangent', 'Relative tangent'], ['relative-cotangent', 'Relative cotangent'], ['tensor', 'Tensor product'], ['schur', 'Schur functor'], ['map-operation', 'Pullback / pushforward']],
+    sheaf: [['abstract', 'Abstract sheaf'], ['locally-free', 'Locally free sheaf'], ['structure', 'Structure sheaf'], ['tangent', 'Tangent sheaf'], ['cotangent', 'Cotangent sheaf'], ['canonical', 'Canonical sheaf'], ['twist', 'Twist'], ['divisor-line', 'Divisor line bundle'], ['universal-bundle', 'Universal bundle'], ['direct-sum', 'Direct sum'], ['self-direct-sum', 'Self direct sum'], ['self-tensor-product', 'Self tensor product'], ['dual', 'Dual sheaf'], ['internal-hom', 'Internal Hom'], ['ideal-sheaf', 'Ideal sheaf'], ['normal-bundle', 'Normal bundle'], ['conormal-bundle', 'Conormal bundle'], ['relative-tangent', 'Relative tangent'], ['relative-cotangent', 'Relative cotangent'], ['tensor', 'Tensor product'], ['schur', 'Schur functor'], ['map-operation', 'Pullback / pushforward'], ['ses-term', 'Short exact sequence']],
     map: [['ordinary', 'Map of varieties'], ['sheaf', 'Map of sheaves'], ['abel-jacobi', 'Abel–Jacobi map'], ['composition', 'Composition of maps']]
   };
   const texPlainName = (value) => String(value || '').replace(/\\(?:mathcal|mathfrak|mathbf|mathrm|operatorname)\s*\{([^}]*)\}/g, '$1').replace(/[{}$\\]/g, '').replace(/[_^]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1052,21 +1061,23 @@
           else if (text[end] === '}') depth -= 1;
         }
         if (depth) break;
-        group = text.slice(contentStart, end - 1);
+        group = displayAssetNameScripts(text.slice(contentStart, end - 1));
         scripts.lastIndex = end;
       }
       const digits = marker === '_' ? SUBSCRIPT_NAME_DIGITS : SUPERSCRIPT_NAME_DIGITS;
       const glyphs = Array.from(group, char => /[0-9]/.test(char) ? digits[Number(char)]
-        : marker === '_' ? SUBSCRIPT_NAME_CHARACTERS[char] : ({s:'ˢ','-':'⁻'})[char]);
+        : marker === '_' ? (char === ',' ? ',' : SUBSCRIPT_NAME_CHARACTERS[char]) : ({s:'ˢ','-':'⁻'})[char]);
       result += text.slice(start, match.index);
-      result += glyphs.length && glyphs.every(Boolean) ? glyphs.join('') : text.slice(match.index, scripts.lastIndex);
+      result += glyphs.length && glyphs.every(Boolean) ? glyphs.join('') : marker + group;
       start = scripts.lastIndex;
     }
     return result + text.slice(start);
   }
 
   function plainAssetName(value, { fraktur = true, scripts = fraktur } = {}) {
-    let text = String(value || '').replace(/\^\\vee\b/g, '∨').replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, command) => TEX_GREEK[command] || match);
+    let text = String(value || '').replace(/\^\\vee\b/g, '∨')
+      .replace(/\s*\\(otimes|oplus|circ|bigwedge)\b\s*/g, (_, op) => ({otimes:'⊗',oplus:'⊕',circ:'∘',bigwedge:'⋀'})[op])
+      .replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (match, command) => TEX_GREEK[command] || match);
     text = text.replace(/\\mathbb\s*\{([^{}]*)\}/g, (_, letters) => letters.replace(/[A-Z]/g, letter =>
       DOUBLE_STRUCK_EXCEPTIONS[letter] || String.fromCodePoint(0x1d538 + letter.charCodeAt(0) - 65)));
     if (fraktur) {
@@ -1075,8 +1086,9 @@
         return FRAKTUR_EXCEPTIONS[letter] || String.fromCodePoint(code < 97 ? 0x1d504 + code - 65 : 0x1d51e + code - 97);
       }));
     }
-    if (scripts) text = displayAssetNameScripts(text);
-    return texPlainName(text);
+    if (!scripts) return texPlainName(text);
+    text = text.replace(/\\(?:mathcal|mathfrak|mathbf|mathrm|operatorname)\s*\{([^}]*)\}/g, '$1');
+    return displayAssetNameScripts(text).replace(/[{}$\\]/g, '').replace(/\s+/g, ' ').trim();
   }
   // Uniqueness keeps comparing the TeX spelling, so existing names do not start colliding or splitting.
   const canonicalAssetName = (value) => texPlainName(value).toLocaleLowerCase().replace(/\s+/g, '');
@@ -1290,35 +1302,84 @@
     if (type === 'product') return `${assetByKey(data.first, 'variety')?.name || 'X'}\\times ${assetByKey(data.second, 'variety')?.name || 'Y'}`;
     return 'X';
   }
+  function nameOperand(name, script = '') {
+    const trailing = script && name.slice(name.lastIndexOf(script)).match(/^[_^](?:\{.*\}|\\\w+|\w)$/);
+    return /\\(?:oplus|otimes|circ)|\//.test(name) || trailing ? '(' + name + ')' : name;
+  }
+  function defaultSheafName(type, data) {
+    const fallback = '\\mathcal{E}', model = window.MathWorkspaceSheafModel;
+    const base = assetByKey(data.base, 'variety'), X = base?.name;
+    if (!X || type === 'abstract' || type === 'ses-term') return fallback;
+    const O = '\\mathcal{O}_{' + X + '}', k = data.differentialWedge ? data.wedgeDegree ?? 1 : 1;
+    if (type === 'structure') return O;
+    if (type === 'tangent') return (data.differentialWedge ? '\\bigwedge^{' + k + '}' : '') + '\\mathcal{T}_{' + X + '}';
+    if (type === 'cotangent') return '\\Omega^{' + k + '}_{' + X + '}';
+    if (type === 'canonical') return 'K_{' + X + '}';
+    if (type === 'twist') return O + '(' + (data.twist?.value ?? data.twist ?? 1) + ')';
+    if (type === 'divisor-line') return O + '(D)';
+    if (type === 'universal-bundle') return base.type === 'grassmannian' ? 'S' : O + '(-1)';
+    if (type === 'locally-free') return String(data.rank?.value ?? data.rank) === '1' ? '\\mathcal{L}' : fallback;
+    const sheaf = key => assetByKey(key, 'sheaf')?.name;
+    const A = sheaf(data.parent), derived = data.exact !== true;
+    if (type === 'tensor') {
+      const factors = model.tensorParents(data).map(sheaf);
+      if (!factors.every(Boolean)) return fallback;
+      return factors.map((f,i) => {
+        const n = String(data.exponents?.[i] ?? 1);
+        return n === '1' ? nameOperand(f) : nameOperand(f,'^') + '^{\\otimes ' + n + '}';
+      }).join('\\otimes ') || O;
+    }
+    if (type === 'direct-sum' || type === 'internal-hom') {
+      const a = sheaf(data.first), b = sheaf(data.second);
+      if (!a || !b) return fallback;
+      if (type === 'direct-sum') return nameOperand(a) + '\\oplus ' + nameOperand(b);
+      return (derived ? '\\mathbf{R}' : '') + '\\mathcal{H}om(' + a + ',' + b + ')';
+    }
+    if (A && type === 'dual') return nameOperand(A,'^') + '^\\vee';
+    if (A && type === 'schur') return '\\mathbb{S}_{(' + String(data.partition ?? '2,1').match(/\d+/g)?.join(',') + ')}' + nameOperand(A);
+    if (A && type.startsWith('self-')) return nameOperand(A,'^') + (type === 'self-direct-sum' ? '^{\\oplus ' : '^{\\otimes ') + (data.multiplicity ?? 2) + '}';
+    const map = assetByKey(data.map,'map');
+    if (!map) return fallback;
+    let ends;
+    try { ends = model.endpoints(map, assetState.snapshot.assets); } catch { return fallback; }
+    const C = assetByKey(ends.domain,'variety')?.name, target = assetByKey(ends.codomain,'variety')?.name;
+    if (!C || !target) return fallback;
+    if (type === 'map-operation' && A) {
+      const push = data.operation === 'pushforward', op = push ? (data.proper === false ? '_{!}' : '_{*}') : '^{*}';
+      return (derived ? (push ? '\\mathbf{R}' : '\\mathbf{L}') : '') + nameOperand(map.name,op[0]) + op + nameOperand(A);
+    }
+    const ideal = 'I_{' + C + '}', relative = '_{' + C + '/' + target + '}';
+    return ({'ideal-sheaf':ideal, 'conormal-bundle':ideal + '/' + ideal + '^{2}', 'normal-bundle':'\\mathcal{N}' + relative,
+      'relative-tangent':'\\mathcal{T}' + relative, 'relative-cotangent':'\\Omega^{1}' + relative})[type] || fallback;
+  }
   function synchronizeVarietyAssets() {
     const visited = new Set(), visiting = new Set(); let changed = false;
     const visit = record => {
-      if (!record || record.kind !== 'variety' || visited.has(assetKey(record)) || visiting.has(assetKey(record))) return;
+      if (!record || !['variety','sheaf','map'].includes(record.kind) || visited.has(assetKey(record)) || visiting.has(assetKey(record))) return;
       visiting.add(assetKey(record));
-      if (record.type === 'product') { visit(assetByKey(record.data?.first)); visit(assetByKey(record.data?.second)); }
+      for (const ref of record.dependencies || []) visit(assetByKey(assetKey(ref)));
       visiting.delete(assetKey(record)); visited.add(assetKey(record));
       const data = { ...record.data };
-      if (DERIVED_VARIETY_DIMENSIONS.has(record.type)) data.dimension = String(varietyDimension(record) ?? '');
+      if (record.kind === 'variety' && DERIVED_VARIETY_DIMENSIONS.has(record.type)) data.dimension = String(varietyDimension(record) ?? '');
+      if (record.kind === 'sheaf' && !isDirectSheafType(record.type)) {
+        try { data.base = inferredSheafBase(record.type,data); } catch { data.base = ''; }
+      }
       const automatic = record.autoName && record.autoName === record.name;
-      const name = automatic ? uniqueDefaultAssetName('variety', record.type, assetKey(record), data) : record.name;
-      if (name === record.name && data.dimension === record.data?.dimension) return;
+      const name = automatic ? uniqueDefaultAssetName(record.kind, record.type, assetKey(record), data) : record.name;
+      if (name === record.name && data.dimension === record.data?.dimension && data.base === record.data?.base) return;
+      if (data.base !== record.data?.base) record.dependencies = assetDependencies(record.kind,record.type,data);
       const next = { ...record, name, data };
       Object.assign(record, { name, ...(automatic ? { autoName: name } : {}), plainName: plainAssetName(name), data,
         definition: assetDefinitionFor(record.kind, record.type, data), properties: invalidateDerivedAssetProperties(record, next) });
       record.fingerprint = JSON.stringify({ name, type: record.type, data, dependencies: record.dependencies });
       const instance = assetInputInstanceForRef(record);
-      if (instance && !instance.dirty) instance.draft = inputDraftFromRecord(record);
+      if (instance && !instance.dirty) {
+        instance.draft = inputDraftFromRecord(record);
+        if (instance.form) syncAssetInputDerivedFields(instance);
+      }
       changed = true;
     };
     assetState.snapshot.assets.forEach(visit);
-    for(const record of assetState.snapshot.assets.filter(a=>a.kind==='sheaf'&&!isDirectSheafType(a.type))){
-      let base='';try{base=inferredSheafBase(record.type,record.data);}catch(_){}
-      if(record.data.base===base)continue;
-      const data={...record.data,base};record.properties=invalidateDerivedAssetProperties(record,{...record,data});record.data=data;
-      record.dependencies=assetDependencies(record.kind,record.type,data);record.definition=assetDefinitionFor(record.kind,record.type,data);
-      record.fingerprint=JSON.stringify({name:record.name,type:record.type,data,dependencies:record.dependencies});
-      const instance=assetInputInstanceForRef(record);if(instance&&!instance.dirty)instance.draft=inputDraftFromRecord(record);changed=true;
-    }
     for (const a of assetState.snapshot.assets) {
       if (a.kind !== 'meromorphic') continue;
       const name = uniqueDefaultAssetName(a.kind, a.type, assetKey(a), a.data);
@@ -1349,6 +1410,7 @@
     } else if (kind === 'sheaf') {
       const cached=data.workspaceSheafComplex?.payload?.construction;
       if (['tensor','internal-hom','map-operation'].includes(type) && !Object.hasOwn(data,'exact') && cached && (Object.hasOwn(cached,'exact')||Object.hasOwn(cached,'derived'))) data.exact=cached.exact===true||cached.derived===false;
+      if (type==='ses-term') data.role ??= 'middle';
       if (type==='map-operation' && !Object.hasOwn(data,'proper') && cached?.type==='pushforward') data.proper=cached.proper===true;
       if (['tangent','cotangent'].includes(type) && data.differentialWedge === true) data.wedgeDegree = String(data.wedgeDegree ?? 1);
       if (type === 'tensor') {
@@ -1356,13 +1418,14 @@
         data.exponents = window.MathWorkspaceSheafModel.tensorExponents(data);
       }
       syncTensorAliases(kind, type, data);
-      if (type === 'twist') data.twist = String(data.twist??1);
+      if (type === 'twist') data.twist = String(data.twist?.value ?? data.twist ?? 1);
       if (!isDirectSheafType(type)) data.base = inferredSheafBase(type, data);
     }
     return data;
   }
   const ASSET_DRAG_TYPE = 'application/x-math-workspace-asset';
   const escapeHtml = (value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const sesLabels = { sub: 'Subsheaf', middle: 'Middle term', quotient: 'Quotient' };
   function referenceFieldSpecs(kind, type, data = {}) {
     if(kind==='meromorphic')return meromorphic.specs(data);
     if(kind==='complex'||kind==='filtration')return [];
@@ -1384,6 +1447,10 @@
         const parents = window.MathWorkspaceSheafModel.tensorParents(data);
         if (!parents.length) specs.push({ field: 'base', label: 'Base variety', expectedKind: 'variety' });
         parents.forEach((_,index)=>specs.push({ field: index === 0 ? 'first' : index === 1 ? 'second' : 'tensorFactor'+index, label: 'Factor '+(index+1), expectedKind: 'sheaf', tensorIndex: index }));
+      }
+      if (type === 'ses-term') {
+        const others = window.MathWorkspaceSheafModel.sesRoles.filter(role => role !== (data.role ?? 'middle'));
+        others.forEach((role,i) => specs.push({ field: i ? 'second' : 'first', label: sesLabels[role], expectedKind: 'sheaf' }));
       }
       if (['direct-sum', 'internal-hom'].includes(type)) specs.push(...['first', 'second'].map((field, index) => ({ field, label: index ? 'Second sheaf' : 'First sheaf', expectedKind: 'sheaf' })));
       if (['dual', 'self-direct-sum', 'self-tensor-product', 'schur'].includes(type)) specs.push({ field: 'parent', label: 'Parent sheaf', expectedKind: 'sheaf' });
@@ -1436,19 +1503,31 @@
     if (referenceWouldCreateCycle(context.currentKey, candidateKey, context.kind, context.type, projected)) return { allowed: false, reason: 'cycle' };
     return { allowed: true, asset: candidate };
   }
+  // A map fixes the base of its source sheaf. The other term of an exact sequence suggests one.
+  function sourceSheafBase(spec, context) {
+    const { type, data } = context, assets = assetState.snapshot.assets, model = window.MathWorkspaceSheafModel;
+    if (context.kind !== 'sheaf' || spec.expectedKind !== 'sheaf') return '';
+    if (type === 'ses-term') return model.base(assetByKey(data[spec.field === 'first' ? 'second' : 'first']), assets);
+    if (type !== 'map-operation') return '';
+    try { const ends = model.endpoints(assetByKey(data.map), assets); return data.operation === 'pushforward' ? ends.domain : ends.codomain; }
+    catch (_) { return ''; }
+  }
   function eligibleReferenceAssets(spec, context) {
-    return assetState.snapshot.assets.filter((asset) => referenceEligibility(spec, assetKey(asset), context).allowed);
+    const assets = assetState.snapshot.assets, base = context.type === 'map-operation' && sourceSheafBase(spec, context);
+    return assets.filter((asset) => referenceEligibility(spec, assetKey(asset), context).allowed
+      && (!base || window.MathWorkspaceSheafModel.base(asset, assets) === base));
   }
   function referenceContext(instance) {
     const { kind, type, data } = instance.draft;
     return { kind, type, currentKey: assetKey(instance.targetRef), data: { ...data, ...assetEditorData(instance) } };
   }
+  const canCreateReference = (spec,context) => ['variety','sheaf','map'].includes(context.kind) && ['variety','sheaf','map'].includes(spec.expectedKind);
   function referenceFieldHtml(spec, context, controlOnly = false) {
     const selected = assetByKey(assetReferenceKey(context.data, spec),spec.expectedKind);
     const eligible = eligibleReferenceAssets(spec, context);
     const text = selected ? `\\(${escapeHtml(selected.name)}\\)` : `Choose ${spec.expectedKind}…`;
     const label = selected ? `${spec.label}: ${selected.plainName || selected.name}` : `${spec.label}: choose a ${spec.expectedKind}`;
-    const control = `<button class="workspace-control workspace-reference-control" type="button" data-assets-reference="${spec.field}"${Number.isInteger(spec.tensorIndex) ? ` data-assets-tensor-index="${spec.tensorIndex}"` : ''} data-assets-reference-value="${selected ? assetKey(selected) : ''}" data-assets-expected-kind="${spec.expectedKind}" data-assets-reference-label="${escapeHtml(spec.label)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${escapeHtml(label)}"${eligible.length || spec.scalar ? '' : ' disabled'}><span class="workspace-reference-value${selected ? ' workspace-reference-math' : ''}">${text}</span><span class="workspace-reference-arrow" aria-hidden="true">⌄</span></button>`;
+    const control = `<button class="workspace-control workspace-reference-control" type="button" data-assets-reference="${spec.field}"${Number.isInteger(spec.tensorIndex) ? ` data-assets-tensor-index="${spec.tensorIndex}"` : ''} data-assets-reference-value="${selected ? assetKey(selected) : ''}" data-assets-expected-kind="${spec.expectedKind}" data-assets-reference-label="${escapeHtml(spec.label)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${escapeHtml(label)}"${eligible.length || spec.scalar || canCreateReference(spec,context) ? '' : ' disabled'}><span class="workspace-reference-value${selected ? ' workspace-reference-math' : ''}">${text}</span><span class="workspace-reference-arrow" aria-hidden="true">⌄</span></button>`;
     return controlOnly ? control : `<label class="workspace-field workspace-field-inline"><span class="input-label">${spec.label}</span>${control}</label>`;
   }
   function scalarFieldHtml(spec, context) {
@@ -1478,14 +1557,28 @@
     }
     group.querySelector('[data-scalar-edit]')?.addEventListener('click', () => objectWorkspace.open('number-input', numbers.referenceKey(instance.draft.data, spec), 'side'));
   }
-  function inferredBaseFieldHtml(type, data) {
-    const base = assetByKey(data.base, 'variety');
-    const text = base ? `\\(${escapeHtml(base.name)}\\)` : 'Complete the construction to determine its base.';
+  function inferredBase(draft) {
+    try { return window.MathWorkspaceSheafModel.base(draft, assetState.snapshot.assets) || ''; } catch { return ''; }
+  }
+  function inferredBaseFieldHtml(draft) {
+    const key = inferredBase(draft), base = assetByKey(key, 'variety');
+    const text = base ? `\\(${escapeHtml(base.name)}\\)` : 'Not determined yet';
     const label = base ? `Base variety inferred from this construction: ${base.plainName || base.name}` : 'Base variety is inferred from this construction';
-    return `<label class="workspace-field workspace-field-inline"><span class="input-label">Base variety</span><span class="workspace-control workspace-reference-control workspace-reference-derived" role="status" aria-label="${escapeHtml(label)}"><span class="workspace-reference-value${base ? ' workspace-reference-math' : ''}">${text}</span></span></label>`;
+    return `<label class="workspace-field workspace-field-inline"><span class="input-label">Base variety</span><span class="workspace-control workspace-reference-control workspace-reference-derived" data-derived-base="${escapeHtml(key)}" role="status" aria-label="${escapeHtml(label)}"><span class="workspace-reference-value${base ? ' workspace-reference-math' : ''}">${text}</span></span></label>`;
   }
   function assetInputPanelTitle(record) {
     return { rendered: `\\(${record.name}\\) · Input`, plain: `${record.plainName || plainAssetName(record.name) || record.name} · Input` };
+  }
+  function syncSesPreview(instance) {
+    const preview = instance.form.querySelector('[data-ses-preview]');
+    if (!preview) return;
+    const terms = window.MathWorkspaceSheafModel.sesTerms(instance.draft.data,assetKey(instance.targetRef));
+    const formula = ['0',...terms.map(key=>assetByKey(key)?.name || '{?}'),'0'].join(' \\to ');
+    if (preview.dataset.sesPreview === formula) return;
+    window.MathJax?.typesetClear?.([preview]);
+    preview.dataset.sesPreview = formula;
+    preview.textContent = '\\(' + formula + '\\)';
+    window.MathJax?.typesetPromise?.([preview]).catch(() => {});
   }
   function refreshAssetInput(panel, record) {
     if (!record) return;
@@ -1498,6 +1591,7 @@
       panel.head.setAttribute('aria-label', title.plain);
       window.MathJax?.typesetPromise?.([panel.title]).catch(() => {});
     }
+    if (instance.draft.type==='ses-term') syncSesPreview(instance);
     const fields = instance.form.querySelector('[data-assets-fields]');
     if (instance.projectedDraft !== instance.draft && !fields.contains(document.activeElement)) {
       renderAssetInput(instance);
@@ -1511,7 +1605,7 @@
     if (!instance) return;
     if (instance.form.contains(assetState.referencePicker?.control)) closeReferencePicker();
     instance.rendererEpoch += 1;
-    instance.form = instance.autosave = instance.projectedDraft = null;
+    instance.form = instance.autosave = instance.projectedDraft = instance.panel = null;
   }
   function renderAssetInput(instance) {
     const { form, draft } = instance;
@@ -1545,7 +1639,7 @@
       if (type === 'complete-intersection') html += `<label class="workspace-field workspace-field-inline"><span class="input-label">Equations</span><span class="workspace-ci-slider"><input class="workspace-control" type="range" min="0" max="8" step="1" value="0" data-assets-ci-count aria-label="Equations"><output data-assets-ci-count-value>0</output></span></label>`
         + fieldHtml('Degrees', 'degrees', data.degrees ?? '')
         + `<div class="workspace-form-fields" data-assets-ci-degrees></div><p class="workspace-card-context">Leave Degrees empty for projective space. For degrees above 12, use the Degrees list (maximum 99).</p>`;
-      if(type==='point')html+=`<div class="workspace-form-actions">${['\\{*\\}','pt','p','\\{p\\}'].map(name=>`<button type="button" class="btn btn-ghost" data-point-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`).join('')}</div>`;
+      if(type==='point')html+=`<div class="workspace-form-actions">${['\\{*\\}','pt','p','\\{p\\}'].map(name=>`<button type="button" class="btn btn-ghost" data-point-name="${escapeHtml(name)}">\\(${escapeHtml(name)}\\)</button>`).join('')}</div>`;
       referenceFieldSpecs(kind, type).forEach((spec) => { html += spec.scalar ? scalarFieldHtml(spec, context) : referenceFieldHtml(spec, context); });
     } else if (kind === 'sheaf') {
       const specs = referenceFieldSpecs(kind, type, data);
@@ -1570,8 +1664,13 @@
       if (['tensor','internal-hom','map-operation'].includes(type)) html += `<label class="workspace-field workspace-field-inline"><span class="input-label">Mode</span><select class="workspace-control" data-assets-field="exact"><option value="false"${data.exact===true?'':' selected'}>Derived</option><option value="true"${data.exact===true?' selected':''}>Ordinary (assume exactness)</option></select></label>`;
       if (type === 'twist') html += fieldHtml('Twist r', 'twist', data.twist ?? 1, 'number');
       if(['self-direct-sum','self-tensor-product'].includes(type))html+=fieldHtml('Multiplicity','multiplicity',data.multiplicity??'2');
+      if (type === 'ses-term') {
+        const choices = window.MathWorkspaceSheafModel.sesRoles.map(role =>
+          `<option value="${role}"${data.role===role?' selected':''}>the ${sesLabels[role][0].toLowerCase()+sesLabels[role].slice(1)}</option>`);
+        html += `<label class="workspace-field workspace-field-inline"><span class="input-label">This sheaf is</span><select class="workspace-control" data-assets-field="role">${choices.join('')}</select></label>`;
+      }
       if (type === 'map-operation') html += `<label class="workspace-field workspace-field-inline"><span class="input-label">Operation</span><select class="workspace-control" data-assets-field="operation"><option value="pullback"${data.operation === 'pushforward' ? '' : ' selected'}>Pullback</option><option value="pushforward"${data.operation === 'pushforward' ? ' selected' : ''}>Pushforward</option></select></label>`;
-      if (type==='map-operation'&&data.operation==='pushforward') html += `<label class="workspace-check"><input type="checkbox" data-assets-field="proper"${data.proper!==false?' checked':''}><span>Proper map (use f_*; otherwise f_!)</span></label>`;
+      if (type==='map-operation'&&data.operation==='pushforward') html += `<label class="workspace-check"><input type="checkbox" data-assets-field="proper"${data.proper!==false?' checked':''}><span>Proper map (use \\(f_*\\); otherwise \\(f_!\\))</span></label>`;
       specs.filter((spec) => spec.field !== 'base').forEach((spec) => {
         if (type === 'tensor') {
           const index = spec.tensorIndex;
@@ -1579,16 +1678,18 @@
         } else html += spec.scalar ? scalarFieldHtml(spec, context) : referenceFieldHtml(spec, context);
       });
       if (type === 'tensor') html += `<div class="workspace-form-actions"><button class="btn btn-ghost" type="button" data-assets-tensor-add${window.MathWorkspaceSheafModel.tensorParents(data).length >= window.MathWorkspaceSheafModel.tensorLimit ? ' disabled' : ''}>Add factor</button><span class="workspace-card-context">${window.MathWorkspaceSheafModel.tensorParents(data).length} / ${window.MathWorkspaceSheafModel.tensorLimit} factors</span></div><p class="workspace-card-context">Exponents accept expressions such as 2 or n + 1. An empty product is the structure sheaf on the selected base.</p>`;
-      if (!isDirectSheafType(type) && !(type === 'tensor' && !window.MathWorkspaceSheafModel.tensorParents(data).length)) html += inferredBaseFieldHtml(type, data);
+      if (!isDirectSheafType(type) && !(type === 'tensor' && !window.MathWorkspaceSheafModel.tensorParents(data).length)) html += inferredBaseFieldHtml({ kind, type, data });
       if (GEOMETRIC_HYPOTHESES[type]) {
         const confirmed = data.confirmed === true || data.confirmed == null && !!data.workspaceSheafComplex?.payload?.construction;
         html += `<label class="workspace-check"><input type="checkbox" data-assets-field="confirmed"${confirmed ? ' checked' : ''}><span>${GEOMETRIC_HYPOTHESES[type]}</span></label>`;
       }
+      if (type === 'ses-term') html += '<div class="workspace-reference-math" data-ses-preview></div>';
       if (type === 'schur') html += fieldHtml('Partition', 'partition', data.partition ?? '2,1');
     } else {
       referenceFieldSpecs(kind, type).forEach((spec) => { html += referenceFieldHtml(spec, context); });
     }
     fields.dataset.rebuilding='true';fields.innerHTML = html;delete fields.dataset.rebuilding;
+    if (type==='ses-term') syncSesPreview(instance);
     fields.querySelectorAll('[data-point-name]').forEach(button=>button.addEventListener('click',()=>{const name=form.querySelector('[data-assets-name]');window.CalculatorInputSettings.syncEditableValue(name,button.dataset.pointName,{force:true});captureAssetInputDraftFromForm(instance,{immediate:true});}));
     fields.querySelectorAll('input[data-assets-field]:not([readonly]),input[data-assets-tensor-exponent],input[data-assets-divisor-class]').forEach(field => {
       window.CalculatorInputSettings.listenEditable(field, 'input', () => captureAssetInputDraftFromForm(instance, { immediate: false }), { commitHandled: true });
@@ -1895,7 +1996,11 @@
     if (message) message.textContent = instance.validation?.message || (diagnosticMessages.length?'⚠ Needs repair: '+diagnosticMessages.join(' '):'');
     form.querySelector('[data-assets-conflict-actions]').hidden=!instance.conflictState;
     form.dataset.autosaveState = instance.autosaveStatus.toLowerCase().replace(/[^a-z]+/g, '-');
-    form.querySelectorAll('[data-assets-name],[data-assets-field],[data-scalar-value],[data-assets-reference]').forEach((field) => field.setAttribute('aria-invalid', String(!instance.validation?.valid && (!instance.validation.field || instance.validation.field === (field.dataset.assetsField || field.dataset.scalarValue || field.dataset.assetsReference || 'name')))));
+    const invalid = instance.validation?.field || form.querySelector('[data-assets-reference][data-assets-reference-value=""]')?.dataset.assetsReference;
+    form.querySelectorAll('[data-assets-name],[data-assets-field],[data-scalar-value],[data-assets-reference]').forEach(field => {
+      const key = field.dataset.assetsField || field.dataset.scalarValue || field.dataset.assetsReference || 'name';
+      field.setAttribute('aria-invalid', String(!instance.validation?.valid && (invalid ? invalid === key : key !== 'name' && !field.dataset.assetsReferenceValue && !field.checked)));
+    });
   }
   function drainAssetInputQueue(coordinator = assetsCardState) {
     if (coordinator.inputTaskRunning) return;
@@ -1938,10 +2043,10 @@
     instance.draft = cloneInputDraft({ ...instance.draft, ...patch, data });
     instance.projectedDraft = instance.draft;
     if (instance.draft.name !== instance.draft.autoName) instance.draft.autoName = '';
-    if (instance.draft.kind === 'variety' && instance.draft.autoName) {
+    if (instance.draft.autoName && ['variety','sheaf','map'].includes(instance.draft.kind)) {
       const validation = validateAssetInputDraft(instance);
       if (validation.valid) {
-        instance.draft.name = uniqueDefaultAssetName('variety', instance.draft.type, assetKey(instance.targetRef), validation.normalized.data);
+        instance.draft.name = uniqueDefaultAssetName(instance.draft.kind, instance.draft.type, assetKey(instance.targetRef), validation.normalized.data);
         instance.draft.autoName = instance.draft.name;
       }
     }
@@ -1952,15 +2057,20 @@
   }
   function syncAssetInputDerivedFields(instance) {
     const { form } = instance;
-    if (instance.draft.kind !== 'variety') return;
+    const derived = form.querySelector('[data-derived-base]');
+    if (derived && derived.dataset.derivedBase !== inferredBase(instance.draft)) {
+      const row = derived.closest('label'), parent = row.parentElement;
+      window.MathJax?.typesetClear?.([row]);
+      row.outerHTML = inferredBaseFieldHtml(instance.draft);
+      window.MathJax?.typesetPromise?.([parent.querySelector('[data-derived-base]')]).catch(() => {});
+    }
     const { type, data, name, autoName } = instance.draft;
+    if (autoName && name === autoName) window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-name]'), name);
+    if (instance.draft.kind !== 'variety') return;
     if(type==='complete-intersection')syncCompleteIntersectionInput(instance, data);
     if (DERIVED_VARIETY_DIMENSIONS.has(type)) {
       const field = form.querySelector('[data-assets-field="dimension"]');
       if (field?.readOnly) window.CalculatorInputSettings.syncEditableValue(field, derivedVarietyDimension(type, data) ?? '');
-    }
-    if (autoName && name === autoName) {
-      window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-name]'), name);
     }
   }
   function flushAssetInputInstance(instance, options = {}) {
@@ -2044,7 +2154,7 @@
     if (!spec) return;
     const entries = eligibleReferenceAssets(spec, context), picker = document.createElement('div');
     picker.className = 'workspace-reference-picker'; picker.setAttribute('role', 'listbox'); picker.setAttribute('aria-label', `${spec.label} choices`);
-    if (!entries.length) picker.appendChild(Object.assign(document.createElement('p'), { className: 'workspace-reference-picker-empty', textContent: `No compatible ${spec.expectedKind} is available.` }));
+    if (!entries.length && !canCreateReference(spec,context)) picker.appendChild(Object.assign(document.createElement('p'), { className: 'workspace-reference-picker-empty', textContent: `No compatible ${spec.expectedKind} is available.` }));
     entries.forEach((asset) => {
       const option = document.createElement('button'); option.type = 'button'; option.className = 'workspace-reference-option'; option.setAttribute('role', 'option'); option.dataset.assetKey = assetKey(asset); option.setAttribute('aria-selected', String(assetKey(asset) === control.dataset.assetsReferenceValue));
       option.setAttribute('aria-label', `${asset.plainName || asset.name}, ${asset.typeLabel}`);
@@ -2052,6 +2162,19 @@
       option.addEventListener('click', () => chooseAssetReference(control, spec, assetKey(asset), instance));
       picker.appendChild(option);
     });
+    if (canCreateReference(spec,context)) {
+      const add = document.createElement('button');
+      add.type = 'button'; add.className = 'workspace-reference-option'; add.setAttribute('role','option');
+      add.textContent = '+ New ' + spec.expectedKind;
+      add.addEventListener('click', () => {
+        const base = sourceSheafBase(spec, context);
+        const asset = createObjectAsset(spec.expectedKind, base ? { data: { base } } : {});
+        chooseAssetReference(control, spec, assetKey(asset), instance);
+        const type = window.MathWorkspaceObjects.capabilityFor(asset).modify;
+        objectWorkspace.open(type, assetKey(asset), 'side', {owner:instance.panel})?.name?.focus();
+      });
+      picker.appendChild(add);
+    }
     picker.addEventListener('keydown', (event) => {
       const options = Array.from(picker.querySelectorAll('.workspace-reference-option'));
       const index = options.indexOf(document.activeElement);
@@ -2131,7 +2254,7 @@
   }
   async function assetRequest(action, payload = {}) {
     if (action === 'snapshot') return localAssetSnapshot();
-    if (action === 'rename') { const record = assetState.snapshot.assets.find((asset) => assetKey(asset) === assetKey(payload.ref)); const name = String(payload.name || '').trim(); if (!record) throw new Error('The selected asset no longer exists.'); if (!name) throw new Error('An asset name cannot be empty.'); if (assetState.snapshot.assets.some((asset) => asset !== record && canonicalAssetName(asset.name) === canonicalAssetName(name))) throw new Error('Another asset already has that name.'); record.name = name; record.plainName = plainAssetName(name); record.fingerprint = JSON.stringify({ name, type: record.type, data: record.data, dependencies: record.dependencies }); assetState.snapshot.revision += 1; const instance = assetInputInstanceForRef(assetRef(record)); if (instance && !instance.dirty) { instance.draft = { ...instance.draft, name }; instance.baseRevision = assetState.snapshot.revision; instance.autosaveStatus = 'Saved'; } rebaseCleanAssetInputInstances(assetState.snapshot.revision); return localAssetSnapshot(); }
+    if (action === 'rename') { const record = assetState.snapshot.assets.find((asset) => assetKey(asset) === assetKey(payload.ref)); const name = String(payload.name || '').trim(); if (!record) throw new Error('The selected asset no longer exists.'); if (!name) throw new Error('An asset name cannot be empty.'); if (assetState.snapshot.assets.some((asset) => asset !== record && canonicalAssetName(asset.name) === canonicalAssetName(name))) throw new Error('Another asset already has that name.'); record.autoName = ''; record.name = name; record.plainName = plainAssetName(name); record.fingerprint = JSON.stringify({ name, type: record.type, data: record.data, dependencies: record.dependencies }); assetState.snapshot.revision += 1; const instance = assetInputInstanceForRef(assetRef(record)); if (instance && !instance.dirty) { instance.draft = { ...instance.draft, name, autoName: '' }; instance.baseRevision = assetState.snapshot.revision; instance.autosaveStatus = 'Saved'; } rebaseCleanAssetInputInstances(assetState.snapshot.revision); return localAssetSnapshot(); }
     if (action === 'plan-delete') {
       const selectedKeys = new Set((payload.refs || []).map(assetKey)), deleting = new Set(selectedKeys); let changed = true;
       while (changed) { changed = false; assetState.snapshot.assets.forEach((asset) => { if (!deleting.has(assetKey(asset)) && (asset.dependencies || []).some((ref) => deleting.has(assetKey(ref)))) { deleting.add(assetKey(asset)); changed = true; } }); }
@@ -2222,6 +2345,10 @@
     const mathTitle = `\\(${target.name}\\) · ${label}`;
     const plainTitle = `${target.plainName || target.name} · ${label}`;
     session.editor?.setCardLabel?.(card.nativeCardKey, mathTitle, plainTitle);
+    session.cardTitle = { label: plainTitle, assetKey: assetKey(target) };
+    const docked = dockedCard(session.inspectorHost);
+    if (docked) Object.assign(docked.entry.definition, session.cardTitle);
+    if (docked && canvases.has(docked.id)) { renderCanvasTabs(); updateCanvasPaneTitles(); }
   }
 
   function applyAssetPropertyBindingProjection(session, slot, instance, snapshot, bindingToken) {
@@ -2340,6 +2467,10 @@
       session.editor?.prioritizeCard?.(plan.card.nativeCardKey);
       promoteInspectorCard(session.inspectorHost);
     }
+    // A card in the main area comes to the front. One whose tab was closed returns to the side.
+    const docked = options.render !== false && dockedCard(session.inspectorHost);
+    if (docked?.location === 'main') selectCanvasTab(docked.id);
+    else if (docked?.location === 'hidden') placeDockedPanel(docked, 'side');
     updateAssetPropertySlotOrder();
     if (options.render !== false) {
       assetsCardState.outerRefreshCount += 1;
@@ -2735,11 +2866,14 @@
     }
     const source = kind === 'cone' && data.constructionMode === 'dual' && assetByKey(data.cone)?.name;
     const cone = source ? (source.includes('^') ? '{'+source+'}' : source)+'^\\vee' : '\\sigma';
-    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'D',number:'a',field:'R',frame:data.dual?'F*':'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.basisMode==='graph-cycles'?'J':data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone,fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? '\\mathcal{E}' : 'f');
-    // Index the whole expression for subscripted and compound variety names.
-    const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type);
-    const numberedBase = grouped ? `(${base})` : base;
-    const numbered = (number) => kind === 'sheaf' ? `\\mathcal{E}_{${number}}` : `${numberedBase}_{${number}}`;
+    const first = kind === 'map' && type === 'composition' && assetByKey(data.domain,'map');
+    const second = first && assetByKey(data.codomain,'map');
+    const defaultMapName = second ? second.name + '\\circ ' + first.name : 'f';
+    const base = ({knot:'K','dual-graph':'G',filtration:'F',complex:'C', 'field-extension':'L/K','mosaic-space':'S','mosaic-diagram':'M',number:'a',field:'R',frame:data.dual?'F*':'F',polytope:'P',sphere:'S',point:'p',vector:'v',roots:'R',lattice:data.basisMode==='graph-cycles'?'J':data.dynkinLatticeKind==='weight'?'Λ':'L',voronoi:'V',formula:'Z',tropical:'T',weyl:'W',character:'χ',place:'\\mathfrak{p}',cone,fan:'\\Sigma'})[kind] || (kind === 'dynkin' ? '\\Delta' : kind === 'strands' ? 'w' : kind === 'matrix' ? 'A' : kind === 'category' ? '\\mathcal{C}' : kind === 'functor' ? 'F' : kind === 'lie' ? '\\mathfrak{g}' : kind === 'variety' ? defaultVarietyName(type, data) : kind === 'sheaf' ? defaultSheafName(type, data) : defaultMapName);
+    const grouped = kind === 'variety' && GROUPED_VARIETY_COPY_NAMES.has(type)
+      || ['sheaf','map'].includes(kind) && !['\\mathcal{E}','\\mathcal{L}','f'].includes(base);
+    const numberedBase = grouped ? '(' + base + ')' : base;
+    const numbered = number => numberedBase + '_{' + number + '}';
     const current = currentKey && assetByKey(currentKey);
     if (current && current.autoName === current.name && (current.name === base || current.name.startsWith(numberedBase + '_{') && /^_\{[1-9]\d*\}$/.test(current.name.slice(numberedBase.length)))) return current.name;
     if (grouped && current && current.autoName === current.name && current.name.startsWith(base + '_{')) {
@@ -2771,7 +2905,7 @@
     if (options.defaults !== false) validateAssetData(kind, type, data, '');
     const prefix = { field: 'R', dynkin: 'D', strands: 'W', matrix: 'A', category: 'C', functor: 'F', young: 'Y', lie: 'L', variety: 'X', sheaf: 'E', map: 'M' }[kind] || kind.charAt(0).toUpperCase();
     const name = options.name || uniqueDefaultAssetName(kind, type, '', data);
-    const record = { id: `${prefix}${++assetState.nextObjectId}`, kind, name, ...(kind === 'variety' || kind === 'meromorphic' ? { autoName: options.name ? '' : name } : {}), type, data, ...(options.isDefault ? { isDefault: true } : {}) };
+    const record = { id: `${prefix}${++assetState.nextObjectId}`, kind, name, ...(['variety','sheaf','map','meromorphic'].includes(kind) ? { autoName: options.name ? '' : name } : {}), type, data, ...(options.isDefault ? { isDefault: true } : {}) };
     const view=options.view||presentation.split(kind,supplied).view;if(Object.keys(view).length)viewDefaults.set(assetKey(record),JSON.parse(JSON.stringify(view)));
     record.plainName = plainAssetName(record.name);
     record.typeLabel = ASSET_SUBTYPES[kind].find(([value]) => value === type)?.[1] || kind;
@@ -2851,7 +2985,7 @@
     const data = window.MathWorkspaceSheafModel.editedData(record,type,normalizedAssetData(record.kind, type, patch.data || record.data));
     if(patch.data||patch.type)validateAssetData(record.kind, type, data, assetKey(record));
     const view=patch.view||presentation.split(record.kind,patch.data||{}).view;if(Object.keys(view).length)viewDefaults.set(assetKey(record),JSON.parse(JSON.stringify(view)));
-    const next = { ...record, name, type, data, dependencies: assetDependencies(record.kind, type, data) };
+    const next = { ...record, name, ...(name !== record.name && record.autoName ? {autoName:''} : {}), type, data, dependencies: assetDependencies(record.kind, type, data) };
     if (inputSemanticValue(next) === inputSemanticValue(record)) return record;
     if(record.kind==='frame'&&JSON.stringify(record.data)!==JSON.stringify(data)){
       // View gestures share one reset point per frame. Mathematical edits
@@ -3035,6 +3169,10 @@
         if(p.divisorCoefficients)data.divisorCoefficients=copyInput(p.divisorCoefficients);
         if(p.workspaceDifferentialWedge)Object.assign(data,{differentialWedge:true,wedgeDegree:String(p.workspaceDifferentialWedge.degree)});
         if(['direct-sum','tensor','internal-hom'].includes(entry.type))Object.assign(data,{first:ids.get(c.internalHom?c.sourceSheafId:c.sheafIds?.[0]),second:ids.get(c.internalHom?c.targetSheafId:c.sheafIds?.[1]),exact:c.exact===true});
+        if(entry.type==='ses-term'){
+          Object.assign(data,{role:previous.data.role,first:previous.data.first,second:previous.data.second});
+          delete data.workspaceSheafComplex;
+        }
         if(entry.type==='tensor'){data.parents=(c.sheafIds||[]).map(id=>ids.get(id));data.exponents=c.exponents;}
         if(['dual','self-direct-sum','self-tensor-product','schur'].includes(entry.type))data.parent=ids.get(c.sheafId);
         if(c.multiplicity!=null)data.multiplicity=String(c.multiplicity);if(c.partition)data.partition=c.partition.join(',');
@@ -3042,7 +3180,9 @@
         if(mapId){data.map=ids.get(mapId);data.confirmed=true;}
         if(entry.type==='map-operation')Object.assign(data,{parent:ids.get(c.sheafId),operation:c.type,exact:c.exact===true,proper:c.proper===true});
       }else Object.assign(data,entry.type==='composition'?{domain:ids.get(c.mapIds?.[0]),codomain:ids.get(c.mapIds?.[1])}:{domain:ids.get(p.domainId),codomain:ids.get(p.codomainId)});
-      record(entry.kind,entry.nativeId,entry.name,entry.type,data,props);
+      // Internal Hom adds its own dual of the source; the user may already have one of that name.
+      let name=entry.name;if(c.internalHomDual&&!previous)for(let i=2;used.has(canonicalAssetName(name));i++)name=entry.name+'_{'+i+'}';
+      record(entry.kind,entry.nativeId,name,entry.type,data,props);
     }
     for(const sequence of graph.sequences||[]){
       const terms=(sequence.sheafIds||[]).map(id=>({symbol:graph.entries.find(e=>e.nativeId===id)?.name||'?',ref:ids.get(id)||''}));
@@ -3490,6 +3630,25 @@
     if (Array.from(select.options).some((item) => item.value === previous)) select.value = previous; select.disabled = entries.length === 0;
   }
   let exportPreviewVersion=0,importing=false;
+  function previewExport() {
+    const version = ++exportPreviewVersion, key = $('#workspace-io-exporter').value, format = $('#workspace-io-format').value || 'json';
+    const output = $('#workspace-io-output'), link = $('#workspace-io-sagecell');
+    const publish = (text, valid = true) => {
+      if (version !== exportPreviewVersion) return;
+      output.value = text;
+      link.hidden = !valid || !['sage', 'macaulay2', 'python'].includes(format) || !output.value.trim();
+      if (link.hidden) link.removeAttribute('href');
+      else link.href = window.MathWorkspaceIO.sageCellUrl(format, output.value);
+      if (valid) return text;
+    };
+    const fail = error => publish(error.message, false);
+    try {
+      const preview = key ? objectWorkspace.exportText(key, format) : '';
+      if (!preview?.then) return publish(preview);
+      publish('Preparing export…', false);
+      return preview.then(publish, fail);
+    } catch (error) { return fail(error); }
+  }
   function updateImportExport() {
     if (restoringWorkspace) return;
     const entries = objectWorkspace?.ioEntries() || [], exporter = $('#workspace-io-exporter'), importer = $('#workspace-io-importer');
@@ -3498,13 +3657,7 @@
     chooseOptions($('#workspace-io-format'), formats, 'Default format'); $('#workspace-io-format-row').hidden = formats.length < 2;
     chooseOptions(importer, entries.filter(entry => entry.canImport), 'Choose the destination asset…');
     $('#workspace-io-target').textContent = importer.value === 'workspace' ? 'Importing a complete workspace backup replaces this workspace, including its objects and panels.' : 'Choose a complete workspace backup, an asset, or a property. Object imports update the selected asset.';
-    const version=++exportPreviewVersion,output=$('#workspace-io-output');
-    const publish=value=>{if(version===exportPreviewVersion)output.value=value;};
-    try {
-      const preview=exporter.value ? objectWorkspace.exportText(exporter.value, $('#workspace-io-format').value || 'json') : '';
-      if(preview?.then){publish('Preparing export…');preview.then(publish,error=>publish(error.message));}
-      else publish(preview);
-    } catch (error) { publish(error.message); }
+    previewExport();
     ['export', 'copy', 'download'].forEach(action => { $('#workspace-io-' + action).disabled = !exporter.value; });
     $('#workspace-io-input').disabled = !importer.value;
     $('#workspace-io-import').disabled = importing || !importer.value;
@@ -3518,19 +3671,20 @@
   }
   function initialiseImportExport() {
     const run = action => async () => { try { await action(); } catch (error) { status(error.message, 'error'); } };
-    const currentExport = () => objectWorkspace.exportText($('#workspace-io-exporter').value, $('#workspace-io-format').value || 'json');
     $('#workspace-io-format').addEventListener('change', updateImportExport);
     $('#workspace-io-exporter').addEventListener('change', updateImportExport);
     $('#workspace-io-importer').addEventListener('change', updateImportExport);
-    $('#workspace-io-export').addEventListener('click', run(async () => { $('#workspace-io-output').value = await currentExport(); }));
+    $('#workspace-io-export').addEventListener('click', previewExport);
     $('#workspace-io-copy').addEventListener('click', run(async () => {
-      const text = await currentExport(); await navigator.clipboard.writeText(text);
-      $('#workspace-io-output').value = text; status('Copied export data.', 'success');
+      const text = await previewExport();
+      if (text) { await navigator.clipboard.writeText(text); status('Copied export data.', 'success'); }
     }));
     $('#workspace-io-download').addEventListener('click', run(async () => {
       const entry = objectWorkspace.ioEntries().find(entry => entry.id === $('#workspace-io-exporter').value);
       const format = $('#workspace-io-format').value || 'json', extension = format === 'json' || format === 'preset' ? 'json' : format === 'latex' ? 'tex' : format === 'sage' ? 'sage' : format === 'macaulay2' ? 'm2' : 'txt';
-      const url = URL.createObjectURL(new Blob([await currentExport()], { type: extension === 'json' ? 'application/json' : 'text/plain' })), link = document.createElement('a');
+      const text = await previewExport();
+      if (!text) return;
+      const url = URL.createObjectURL(new Blob([text], { type: extension === 'json' ? 'application/json' : 'text/plain' })), link = document.createElement('a');
       link.href = url; link.download = entry.filename.replace(/\.json$/, '.' + extension); link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }));
     $('#workspace-io-import').addEventListener('click', run(async () => {

@@ -53,6 +53,7 @@ async function run() {
       if (result.savedType.startsWith('relative-')) assert.equal(result.relativeType, result.savedType.slice('relative-'.length));
     };
     await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
+    await read(()=>MathWorkspaceLoader.ensure(['complex']));
     await read(() => {
       window.api = MathWorkspaceAssetsTest; window.panels = MathWorkspaceObjectPanels; window.k = api.assetKey;
       window.get = ref => api.localAssetSnapshot().assets.find(a => k(a) === k(ref));
@@ -170,7 +171,7 @@ async function run() {
     const expected = await read(() => [tensor, ...geos, legacy].map(ref => ({ id: ref.id, type: get(ref).type, data: get(ref).data })));
     await client.send('Page.reload');
     await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
-    await read(text => { MathWorkspaceObjectPanels.importText('workspace', text); }, backup);
+    await read(text => MathWorkspaceObjectPanels.importText('workspace', text), backup);
     await read(refs => { Object.assign(window, refs); }, refs);
     await read(installHarness);
     assert.deepEqual(await read(() => [tensor, ...geos, legacy].map(ref => ({ id: ref.id, type: get(ref).type, data: get(ref).data }))), expected, 'workspace backup preserves the edited factors and confirmations');

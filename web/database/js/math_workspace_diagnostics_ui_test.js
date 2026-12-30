@@ -9,6 +9,7 @@ async function run(){
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const msg=JSON.parse(String(event.data));if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.exception?.description||msg.params.exceptionDetails.text);});
     const press=async(key,code,modifiers=0)=>{for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key,code,modifiers,windowsVirtualKeyCode:key==='a'?65:0});};
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['complex','matrix','slice']));
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.get=a=>api.localAssetSnapshot().assets.find(item=>key(item)===key(a));window.valid=a=>api.localAssetSnapshot().diagnostics[key(a)].valid;
       window.ring=api.createObjectAsset('field',{name:'R',data:{dataType:'rational'}});

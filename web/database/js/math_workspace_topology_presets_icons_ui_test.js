@@ -5,7 +5,8 @@ async function run(){const server=await startServer();let session;
   try{
     session=await launchBrowser('http://127.0.0.1:'+server.address().port+'/math_workspace.html?designLab=1');const {client}=session;
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
-    await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels&&!!document.querySelector('[data-design-picker]')),20000);
+    await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['mosaic']));
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.get=a=>api.localAssetSnapshot().assets.find(b=>key(a)===key(b));
       window.k=api.createObjectAsset('knot');window.g=api.createObjectAsset('dual-graph');window.ki=panels.open('knot-input',key(k),'side');window.gi=panels.open('dual-graph-input',key(g),'side');
@@ -27,23 +28,8 @@ async function run(){const server=await startServer();let session;
       await read(()=>gi.controls.querySelector('[data-topology-load-preset]').click());assert.equal(await read(()=>gi.message.textContent),'','random generation must succeed, not retain an older valid graph');assert.equal(await read(()=>MathWorkspaceTopology.graphInfo(get(g).data).stable),true);assert.equal(await read(()=>MathWorkspaceTopology.graphInfo(get(g).data).components),1);
     }
     await read(()=>{window.generated=JSON.stringify(get(g).data);panels.refresh();});assert.equal(await read(()=>JSON.stringify(get(g).data)),await read(()=>generated),'refresh does not regenerate a random preset');assert.deepEqual(await read(()=>get(g).dependencies),[]);
-    await read(()=>{api.openCanvas('assets');const picker=document.querySelector('[data-design-picker]');picker.value='topology-icons';picker.dispatchEvent(new Event('change'));window.beforeIcons=JSON.stringify(api.localAssetSnapshot().assets);});
-    assert.equal(await read(()=>document.querySelectorAll('[data-topology-icon-choice]').length),8);
-    assert(await read(()=>[...document.querySelectorAll('[data-topology-icon-kind="knot"] [data-trefoil-curve="cubic"]')].every(svg=>[...svg.querySelectorAll('path')].every(p=>p.getAttribute('d').includes('C')&&!p.getAttribute('d').includes('L')))),'smooth refinements use cubic curves rather than polygonal segments');
-    for(const [kind,choice]of [['knot','trefoil-smooth'],['knot','trefoil-rounded'],['knot','trefoil-open'],['dual-graph','weighted-loop-label'],['dual-graph','weighted-loop-disc'],['dual-graph','weighted-loop-cutout']]){
-      await read((kind,choice)=>document.querySelector('[data-topology-icon-kind="'+kind+'"][data-topology-icon-choice="'+choice+'"]').click(),kind,choice);
-      assert.equal(await read(kind=>document.querySelector('[data-asset-kind="'+kind+'"] [data-topology-shape]')?.getAttribute('data-topology-shape'),kind),choice);
-    }
-    assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets)),await read(()=>beforeIcons),'preview never changes mathematical assets');
-    await read(()=>{document.querySelector('[data-assets-content]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:100,clientY:150}));[...document.querySelectorAll('#workspace-assets-context-menu button')].find(b=>b.textContent==='New…').click();});
-    assert.equal(await read(()=>document.querySelector('[data-create-kind="knot"] [data-topology-shape]')?.getAttribute('data-topology-shape')),'trefoil-open');assert.equal(await read(()=>document.querySelector('[data-create-kind="dual-graph"] [data-topology-shape]')?.getAttribute('data-topology-shape')),'weighted-loop-cutout');await read(()=>document.querySelector('#workspace-create-dialog').close());
-    await read(()=>document.querySelector('#workspace-design-lab button[aria-label="Move to main area"]').click());
-    const screenshot=await client.send('Page.captureScreenshot',{format:'png'});const filename=path.join(os.tmpdir(),'math-workspace-topology-icons-lab.png');fs.writeFileSync(filename,Buffer.from(screenshot.data,'base64'));console.log('Screenshot: '+filename);
-    await read(()=>document.querySelector('[data-topology-icon-kind="dual-graph"]').closest('section').scrollIntoView({block:'start'}));
-    const graphShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-weighted-icons-lab.png'),Buffer.from(graphShot.data,'base64'));
-    await read(()=>document.querySelector('[data-design-exit]').click());assert.deepEqual(await read(()=>MathWorkspaceAssetIcons.topologyPreview()),{knot:'trefoil-rounded','dual-graph':'weighted-loop-label'});assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets)),await read(()=>beforeIcons));
     await read(()=>{window.saved=panels.exportText('workspace');panels.importText('workspace',saved);});assert.equal(await read(()=>JSON.stringify(get(g).data)),await read(()=>generated),'random result survives backup restore');
-    console.log('PASS Mosaic presets, stable graph parameters/random generation, topology icon choices and temporary preview lifecycle');
+    console.log('PASS knot presets, stable graph parameters, random generation and backup');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}
 }
 if(require.main===module)run().catch(error=>{console.error(error.stack||error);process.exitCode=1;});

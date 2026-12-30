@@ -10,7 +10,7 @@ async function run(){
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.samples=[];
       for(const kind of ['number','matrix','sphere','complex','field-extension','functor']){
-        const asset=api.createObjectAsset(kind);samples.push(panels.open(kind+'-input',kind+':'+asset.id,'side'));
+        const asset=api.createObjectAsset(kind);samples.push(panels.open(kind+'-input',kind+':'+asset.id,'side'));samples.at(-1).node.classList.add('is-pinned');
       }
       samples.push(panels.open('weight','','side'),panels.open('lr','','side'),panels.open('lie-view','','side'));
     });

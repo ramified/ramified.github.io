@@ -16,7 +16,7 @@ async function run(){
     await waitFor(()=>read(()=>!!input.activeRenderer&&!!view.propertyRenderer),15000,'Matrix editor and display');
     assert.equal(await read(()=>view.computation.refs.matrix),await read(()=>key(matrix)));
     assert.equal(await read(()=>getComputedStyle(view.propertyRenderer.host).display),'none','Matrix Display uses a result surface instead of an embedded editor');
-    assert.equal(await read(()=>[...view.propertyRenderer.editor.inspectorShadow.querySelectorAll('input,select,textarea')].filter(control=>control.getClientRects().length).length),4,'Open exposes the working cell grid without setup controls');
+    assert.equal(await read(()=>[...view.propertyRenderer.editor.inspectorShadow.querySelectorAll('input,select,textarea')].filter(control=>control.getClientRects().length).length),6,'Open exposes two size fields and the four entries');
     assert.deepEqual(await read(()=>[...view.propertyRenderer.editor.inspectorShadow.querySelectorAll('#matrix-grid .matrix-cell')].map(cell=>cell.value)),['1','2','0','3'],'Matrix Display reuses the original cell-grid UI');
     assert.equal(await read(()=>input.node.querySelectorAll('[data-object-reference="field"]').length),1,'Modify has one Field row');
     assert.deepEqual(await read(()=>[...input.controls.children].filter(row=>!row.hidden).map(row=>row.querySelector('.input-label')?.textContent)),['Name','Construction','Coefficient ring'],'construction precedes its dependent Field row');
@@ -53,7 +53,7 @@ async function run(){
     assert.equal(await read(()=>api.localAssetSnapshot().assets.find(a=>a.id===fieldAsset.id).data.finiteFieldPrime),7,'an unfinished prime preserves the last valid field');
     await client.send('Input.insertText',{text:'3'});
     assert.equal(await read(()=>api.localAssetSnapshot().assets.find(a=>a.id===fieldAsset.id).data.finiteFieldPrime),13);
-    for(const variable of ['view','sharedView'])assert.match(await evaluate(client,variable+'.propertyRenderer.editor.readObjectResult().text'),/GF\(13\)/,'shared Field changes update every display');
+    for(const variable of ['view','sharedView'])assert.match(await evaluate(client,variable+'.propertyRenderer.editor.readObjectResult().text'),/𝔽₁₃/,'shared Field changes update every display');
     assert.match(await read(()=>panels.exportText(key(shared),'sage')),/GF\(13\)/,'CAS exports resolve the current Field asset');
     await read(()=>{prime.blur();window.imported=api.createObjectAsset('matrix');panels.importText(key(imported),panels.exportText(key(shared)));});
     assert.equal(await read(()=>{const asset=api.localAssetSnapshot().assets.find(a=>a.id===imported.id);return MathWorkspaceSlicing.materialize(asset,api.localAssetSnapshot().assets).data.finiteFieldPrime;}),13,'single-object export carries the linked field');

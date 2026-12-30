@@ -17,6 +17,7 @@ async function run(){
     const press=async(key,modifiers=0)=>{const codes={ArrowDown:40,ArrowUp:38,ArrowLeft:37,ArrowRight:39,Home:36,End:35,Enter:13,Escape:27,Backspace:8,a:65};for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key,code:key==='a'?'KeyA':key,modifiers,windowsVirtualKeyCode:codes[key]||0});};
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['complex']));
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;
       window.openPicker=()=>{api.openCanvas('assets');document.querySelector('[data-assets-content]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:100,clientY:150}));[...document.querySelectorAll('#workspace-assets-context-menu button')].find(button=>button.textContent==='New…').click();};
@@ -48,8 +49,8 @@ async function run(){
     assert(await read(()=>document.activeElement===resultButton&&resultButton===document.querySelector('[data-create-kind="sheaf"]')),'creation retains the result button and focus');
     await press('Enter');await waitFor(()=>read(()=>userCount('sheaf')===beforeSheaves+2));
     assert(await read(()=>document.querySelector('#workspace-create-dialog').open),'the same type can be added repeatedly');
-    await press('Escape');await waitFor(()=>read(()=>document.activeElement?.matches('[data-assets-name]')));
-    assert.equal(await read(()=>document.activeElement.value),await read(()=>api.localAssetSnapshot().assets.filter(a=>a.kind==='sheaf'&&!a.isDefault).at(-1).name),'close focuses the most recently created object');
+    await press('Escape');await waitFor(()=>read(()=>!document.querySelector('#workspace-create-dialog').open));
+    assert.deepEqual(await read(()=>[...document.querySelectorAll('[data-assets-name]')].filter(n=>n.checkVisibility()).map(n=>n.value)),await read(()=>[api.localAssetSnapshot().assets.filter(a=>a.kind==='sheaf'&&!a.isDefault).at(-2).name]),'a new object does not take away the Modify in use');
     await read(()=>openPicker());
     assert.equal(await read(()=>document.querySelector('[data-create-stay-open]').checked),false,'Stay open starts unchecked on a new visit');
     const allKinds=await read(()=>[...document.querySelectorAll('[data-create-kind]')].map(b=>b.dataset.createKind));
@@ -64,7 +65,7 @@ async function run(){
     await waitFor(()=>read(()=>userCount('fan')===beforeFan+1));assert(await read(()=>savedScroll>0));
     assert.equal(await read(()=>document.querySelector('.workspace-create-results').scrollTop),await read(()=>savedScroll),'adding retains the grid scroll position');
     await press('Escape');
-    await waitFor(()=>read(()=>[...panels.panels.values()].some(panel=>panel.definition.id==='fan-input'&&document.activeElement===panel.name)));
+    await waitFor(()=>read(()=>!document.querySelector('#workspace-create-dialog').open));
     await client.send('Emulation.clearDeviceMetricsOverride');
     await client.send('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:false});await read(()=>openPicker());
     const mobileGrid=await read(()=>{const d=document.querySelector('#workspace-create-dialog'),r=d.getBoundingClientRect(),list=d.querySelector('.workspace-create-results');return {left:r.left,right:r.right,width:document.documentElement.clientWidth,columns:getComputedStyle(list).gridTemplateColumns.split(' ').length,clientWidth:list.clientWidth,scrollWidth:list.scrollWidth};});

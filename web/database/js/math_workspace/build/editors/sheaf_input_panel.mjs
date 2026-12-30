@@ -96,6 +96,17 @@ function __workspaceMaterializeSheaves(assets,ids){
       else if(asset.type==='schur')fresh=createSchurSheafConstruction(args);
       else if(asset.type==='map-operation'){args.operation=data.operation==='pushforward'?'pushforward-sheaf':'pullback-sheaf';fresh=createMapSheafConstruction(args);}
       else if(asset.type==='ideal-sheaf')fresh=createIdealSheafConstruction(args);
+      else if(asset.type==='ses-term'){
+        const [sheafA,sheafB,sheafC]=window.MathWorkspaceSheafModel.sesTerms(data,null).map(get);
+        const sequence=buildShortExactSequence({...args,sheafA,sheafB,sheafC});
+        if(sequence){
+          sequence.workspaceTerm=true;
+          sequence.tail.hiddenOnCanvas=true;
+          fresh=state.sheaves.find(s=>s.id===sequence.sheafIds[sequence.computedIndex]);
+          fresh.nameDirty=true;
+          if(target.labelPositionDirty)Object.assign(fresh,{labelX:target.labelX,labelY:target.labelY,labelPositionDirty:true});
+        }
+      }
       else if(asset.type==='normal-bundle')fresh=createNormalBundleConstruction(args);
       else if(asset.type==='conormal-bundle')fresh=createConormalBundleConstruction(args);
       else if(['relative-tangent','relative-cotangent'].includes(asset.type)){args.type=asset.type==='relative-cotangent'?'cotangent':'tangent';fresh=createRelativeSheafConstruction(args);}
@@ -117,7 +128,9 @@ function __workspaceMaterializeSheaves(assets,ids){
 let __workspaceFullInput=false,__workspaceInputBaseline='',__workspaceInputApplying=false,__workspaceNumberBaseline=new Map(),__workspaceInputDirty=false;
 const __workspaceNumberValue=n=>JSON.stringify([n.name,n.hasValue,n.value,n.replaceWithValue,n.positive]);
 function __workspaceInputGraph(){
-  const entries=__workspaceCollectAssets();
+  // Sequence arrows are drawing aids, not independently editable Assets.
+  const helpers=new Set(state.sequences.filter(s=>s.workspaceTerm).flatMap(s=>s.mapIds));
+  const entries=__workspaceCollectAssets().filter(entry=>!helpers.has(entry.nativeId));
   for(const entry of entries){
     const item=[...state.varieties,...state.sheaves,...state.maps].find(s=>s.id===entry.nativeId),c=item.construction;
     if(entry.kind==='variety'&&c?.type==='product')entry.type='product';
@@ -125,6 +138,7 @@ function __workspaceInputGraph(){
       if(c.internalHom)entry.type='internal-hom';else if(['direct-sum','tensor','dual','self-direct-sum','self-tensor-product','schur'].includes(c.type))entry.type=c.type;
       else if(['pullback','pushforward'].includes(c.type))entry.type='map-operation';
       else if(c.idealSheafMapId)entry.type='ideal-sheaf';else if(c.normalBundleMapId)entry.type='normal-bundle';else if(c.conormalBundleMapId)entry.type='conormal-bundle';
+      else if(c.type==='ses-term' && sesSequenceForTermSheaf(item)?.workspaceTerm)entry.type='ses-term';
       else if(c.relativeSheafMapId)entry.type=c.relativeSheafType==='cotangent'?'relative-cotangent':'relative-tangent';
     }
     if(entry.kind==='sheaf'&&item.workspaceDifferentialWedge)entry.type=item.workspaceDifferentialWedge.type;
@@ -137,7 +151,7 @@ function __workspaceInputGraph(){
       return {...__workspaceClone(n),__workspaceAssetKey:__workspaceAssetKey(asset),name:n.name===window.MathWorkspaceNumbers.symbol(asset)?asset.name:n.name,
         ...(!changed?{hasValue:asset.data.hasValue,value:asset.data.value,replaceWithValue:asset.data.replaceWithValue,positive:asset.data.positive}:{})};
     }),
-    sequences:__workspaceClone(state.sequences),activeKey:[...state.sheaves,...state.maps,...state.varieties].find(s=>[state.activeSheafId,state.activeMapId,state.activeVarietyId].includes(s.id))?.__workspaceAssetKey||'',
+    sequences:__workspaceClone(state.sequences.filter(s=>!s.workspaceTerm)),activeKey:[...state.sheaves,...state.maps,...state.varieties].find(s=>[state.activeSheafId,state.activeMapId,state.activeVarietyId].includes(s.id))?.__workspaceAssetKey||'',
     activeNativeId:state.activeSheafId||state.activeMapId||state.activeVarietyId||null};
 }
 function __workspaceInputSignature(){const graph=__workspaceInputGraph();return JSON.stringify({entries:graph.entries.map(e=>({assetKey:e.assetKey,nativeId:e.nativeId,kind:e.kind,name:e.name,type:e.type,data:e.data})),numbers:graph.numbers,sequences:graph.sequences});}

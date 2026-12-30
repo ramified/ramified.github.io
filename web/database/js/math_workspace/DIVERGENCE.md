@@ -249,3 +249,24 @@ just below them. Picking still uses the centroid. In dimension 3 the picture
 shows the equation of the slice plane.
 Restored rays keep their length, so a Frame's arrows stay the same after Back
 or after reopening a workspace.
+
+### 2026-12-29 · Matrix input, computation, export and lattice points
+
+The workspace copy adds the Cyc tooltip and exports matrices with their asset
+names, explicit integer and rational rings, and ready-to-use SymPy matrices.
+The adapter handles grid paste, navigation and reading computed blocks.
+Macaulay2 matrices over a named field use `matrix(kk, {...})`; Macaulay2 rejects
+the calculator's `matrix kk {...}`.
+Matrix Computation and Action on Polynomial show a single prompt, error or
+result below Compute without reserving space. The matrix adapter also reports
+the current operation's error through `blocks`.
+Result notes write 𝔽₇, B₁ and ω where the calculator writes F_7, B_1 and omega.
+
+For a singular Matrix asset the slice explorer draws the integer span of its
+columns. It reduces the exact entries for point enumeration only, preserving
+the original arrows. Stored bases and constructions that use lattice
+coordinates still require an invertible basis. The standalone calculators
+are unchanged.
+
+- 2026-12-29. Workspace sheaf and category calculators share teal relation diagrams. The sheaf engine also identifies point images with [p] and supports previews of individual class steps.
+- 2026-12-29. Workspace steps track the substitutions and simplifications used in the displayed formula. Exact sequence arrows omit generated names.

@@ -8,9 +8,9 @@ async function run(){
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const message=JSON.parse(String(event.data));if(message.method==='Runtime.exceptionThrown')errors.push(message.params.exceptionDetails.exception?.description||message.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['dynkin','matrix']));
     assert.deepEqual(await read(()=>MathWorkspaceCartan.settings()),{fontSize:19,fontFamily:'Georgia, serif',rowSpacing:0,columnSpacing:0,linkSpacing:true,bracketStroke:2,zeroOpacity:0.2,highlightDiagonal:false,showIndices:false});
     assert.equal(await read(()=>document.querySelectorAll('[data-design-experiment="cartan-matrix"],[data-design-experiment="icon-geometry"]').length),0);
-    assert.equal(await read(()=>!!document.querySelector('[data-design-experiment="principal-assets"]')),true);
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=asset=>asset.kind+':'+asset.id;
       window.lie=api.createObjectAsset('lie',{data:{family:'B',rank:3}});window.cartan=panels.open('dynkin-cartan',key(lie),'side');

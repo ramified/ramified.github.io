@@ -81,12 +81,12 @@ async function run(){
       await read((n,s)=>{const el=panel(n,s).node;for(const k of ['width','maxWidth','flex','height'])el.style[k]='';},n,suffix);
     }
     await read(()=>{document.querySelector('[data-assets-create]').click();});
-    assert.equal(await read(()=>document.querySelector('dialog[open] [data-create-kind="meromorphic"] .workspace-asset-icon').textContent),'○×');
+    assert.equal(await read(()=>document.querySelector('dialog[open] [data-create-kind="meromorphic"] .workspace-asset-icon').dataset.iconVariant),'poles');
     await click(()=>document.querySelector('dialog[open] [data-create-kind="meromorphic"]'));
     const zeta='ζ(s)',weighted="−ζ'/ζ·xˢ/s";
     await waitFor(()=>read(n=>!!asset(n)&&input(n)===document.activeElement,zeta),5000,'creating ζ(s)');
     assert.deepEqual(await read(n=>[input(n).value,!!panel(n).controls.querySelector('[aria-label="Asset name"]'),
-      input(n).previousElementSibling.textContent,item(n).querySelector('.workspace-asset-icon').textContent],zeta),[zeta,false,'Formula','○×']);
+      input(n).previousElementSibling.textContent,item(n).querySelector('.workspace-asset-icon').dataset.iconVariant],zeta),[zeta,false,'Formula','poles']);
     await open(zeta);
     await click(()=>point('ζ(s)','rho1'));
     async function titles(n,tex=n){

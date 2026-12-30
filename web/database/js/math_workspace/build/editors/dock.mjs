@@ -40,6 +40,7 @@ export function createCardDock(body,{changed,resize,inspectorLayout=null,onCardA
   for(const card of cards){
     const head=card.querySelector('.card-head'),tools=document.createElement('span');tools.className='workspace-card-tools';
     for(const [key,text,handler,actionKey] of [
+      ...(onCardAction?[['moveCardToMain','↗',()=>onCardAction({action:'move-area',key:card.dataset.workspaceCardId}),'move-area']]:[]),
       ['moveCardUp','↑',()=>move(card,-1),'move-up'],['moveCardDown','↓',()=>move(card,1),'move-down'],
       ['hideCard','×',()=>{card.classList.add('workspace-card-hidden');onCardAction?.({action:'hide',key:card.dataset.workspaceCardId});changed({interaction:'card-chrome',action:'hide'});resize();update();},'hide'],
     ]){

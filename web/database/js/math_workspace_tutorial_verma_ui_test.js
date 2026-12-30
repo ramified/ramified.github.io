@@ -97,7 +97,9 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
         const box = selector === choice || selector === youngChoice ? await rect('.workspace-create-results') :
           labels.slice(1).some((_, i) => [tick(i + 1), coefficient(i + 1)].includes(selector)) ? await rect(list) : null;
         const inner = box && (r.top < box.top || r.bottom > box.bottom) && box.top < height - 50 && box.bottom > 50;
-        const top = inner ? Math.max(box.top, 0) : 0, bottom = inner ? Math.min(height, box.bottom) : height;
+        // On a phone the result note covers the lower half. Bring the target above it.
+        const cover = width < 500 && !selector.startsWith(note) && await rect(note);
+        const top = inner ? Math.max(box.top, 0) : 0, bottom = inner ? Math.min(height, box.bottom) : cover ? cover.top : height;
         const y = (r.top + r.bottom) / 2;
         if (!inner && (r.top >= top && r.bottom <= bottom || r.height >= bottom - top && y >= top && y < bottom)) return;
         const x = inner ? box.left + 5 : 3;
@@ -741,7 +743,7 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
       await press(await point(canvas));
       await check(step, true);
       assert.deepEqual(await active(), ['V(0, 0)']);
-      assert.equal(await read(() => sceneProbe.find('#tropical-projection-note').textContent), 'χ = V(0, 0)');
+      assert.equal(await value(formula), 'V(0, 0)', 'χ · Modify stays open beside 𝔤 · Modify');
       await shot('closed-modify-pick');
       await finish();
     }
@@ -1237,42 +1239,63 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
 }
 
 async function catalogue() {
-  const guideOnly = ['knot-pd'];
-  const ids = ['young-lr', 'hodge-ci', 'cube', 'tropical', 'tropical-jacobian', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'zeros-and-poles', 'knots', 'knot-pd'];
-  await sceneBrowser('character', review, async ({client, viewport, read, navigate, screenshot}) => {
+  const matrixPostscripts = ['matrix-operations', 'matrix-lattice', 'matrix-export'];
+  const classPostscripts = ['ideal-sheaf-classes', 'class-extra-information', 'new-sheaves'];
+  const guideOnly = ['knot-pd', ...matrixPostscripts, ...classPostscripts];
+  const ids = ['young-lr', 'matrix', ...matrixPostscripts, 'hodge-ci', 'sheaf-classes', ...classPostscripts, 'cube', 'tropical', 'tropical-jacobian', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'zeros-and-poles', 'knots', 'knot-pd'];
+  const mapOrder = ['young-lr', ...lessons, 'weyl-chambers', 'kl-polynomials', 'cube', 'tropical', 'tropical-jacobian',
+    'hodge-ci', 'sheaf-classes', ...classPostscripts, 'toric', 'dual-cones', 'affine-charts', 'gluing-charts',
+    'matrix', ...matrixPostscripts, 'zeros-and-poles', 'knots', 'knot-pd'];
+  const childIds = [...guideOnly, 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons.slice(1), 'kl-polynomials'];
+  const catalogueReview = path.join(__dirname, '../implement_plan/ui_review_screens/tutorial-map-production');
+  await sceneBrowser('character', catalogueReview, async ({client, viewport, read, navigate, click, key, screenshot}) => {
     await navigate();
     const url = await read(() => new URL('math_workspace_tutorials.html', location.href).href);
     await client.send('Page.navigate', { url });
-    await waitFor(() => read(n => document.querySelectorAll('article').length === n, ids.length), 12000, 'every lesson');
+    await waitFor(() => read(n => document.querySelectorAll('#tutorial-map [data-tutorial]').length === n, ids.length), 15000, 'every lesson');
+    // The click helper's probe is only installed on workspace pages.
+    await read(() => { window.sceneProbe = { find: s => document.querySelector(s), hit: (x, y) => document.elementFromPoint(x, y), contains: (node, hit) => node.contains(hit) }; });
+    assert.deepEqual(await read(() => MathWorkspaceTutorialCatalog.tutorials.map(tutorial => tutorial.id)), ids, 'catalogue order');
+    const copy = await read(() => Object.fromEntries(MathWorkspaceTutorialCatalog.tutorials.map(({id, title, blurb}) => [id, {title, blurb}])));
+    assert.deepEqual(ids.slice(ids.indexOf('tropical-jacobian')).map(id => copy[id].title),
+      ['Tropical Jacobian', 'Toric varieties', 'Dual cones', 'Affine charts', 'Gluing charts', 'Irreducible representations', ...postscripts,
+        'Weyl chambers', 'Kazhdan–Lusztig polynomials', 'Zeros and poles of ζ(s)', 'Knots and links', 'Enter a knot as text']);
     for (const [width, height] of [[1495,746], [390,740], [360,640]]) {
       await viewport(width, height, width < 600);
       await delay(350);
-      const rows = await read(() => [...document.querySelectorAll('article')].map(row => {
-        const h = row.querySelector('h2,h3'), links = [...row.querySelectorAll('a')], rect = n => n.getBoundingClientRect();
-        return { name: h.textContent, level: h.tagName, left: rect(h).left, bottom: rect(h).bottom, blurb: !!row.querySelector('p'),
-          x: rect(links.at(-1)).left, y: rect(links[0]).top, ghost: links.every(a => a.classList.contains('btn-ghost')),
-          links: links.map(a => [a.textContent, a.getAttribute('href')]) };
-      }));
+      const rows = await read(() => [...document.querySelectorAll('#tutorial-map [data-tutorial]')].map(button => ({
+        id: button.dataset.tutorial, title: button.querySelector('.tutorial-map-title').textContent,
+        postscript: button.classList.contains('tutorial-map-postscript'), visible: button.checkVisibility(),
+        indent: button.getBoundingClientRect().left - button.closest('.tutorial-map-root').firstElementChild.getBoundingClientRect().left
+      })));
+      assert.deepEqual(rows.map(row => row.id), mapOrder, 'map grouping and lesson order within each region');
       assert(await read(() => document.documentElement.scrollWidth <= innerWidth));
-      for (const [i, row] of rows.entries()) {
-        const child = postscripts.includes(row.name.replace(/^Postscript: /, '')) || ['dual-cones', 'affine-charts', 'gluing-charts', 'kl-polynomials', ...guideOnly].includes(ids[i]);
-        assert.equal(row.level, child ? 'H3' : 'H2');
-        assert.equal(row.blurb, !child);
-        assert.equal(row.ghost, child);
-        assert.equal(row.left > rows[0].left, child);
-        if (width > 740) assert.equal(row.x, rows[0].x);
-        else assert(row.y >= row.bottom);
-        assert.deepEqual(row.links, (guideOnly.includes(ids[i]) ? ['guide'] : ['result', 'guide']).map(mode => [mode === 'guide' ? 'Guide me' : 'Show me the result',
-          'math_workspace.html?tutorial=' + ids[i] + '&mode=' + mode]));
+      await screenshot('catalogue-' + width + 'x' + height + '-after');
+      const byId = new Map(rows.map(row => [row.id, row]));
+      for (const id of ids) {
+        const row = byId.get(id), child = childIds.includes(id);
+        assert(row.visible, id + ' is visible');
+        assert.equal(row.title, copy[id].title);
+        assert.equal(row.postscript, child);
+        if (width < 1100) assert.equal(row.indent > 0, child);
+        await click('.tutorial-map-node[data-tutorial="' + id + '"] .tutorial-map-mark', true);
+        const card = await read(() => {
+          const card = document.querySelector('#tutorial-map-card'), heading = card.querySelector('h2'), blurb = card.querySelector('p');
+          return { visible: !card.hidden, title: heading.textContent, blurb: blurb.hidden ? '' : blurb.textContent,
+            links: [...card.querySelectorAll('a.btn')].map(a => [a.textContent, a.getAttribute('href'), a.target]) };
+        });
+        assert(card.visible, id + ' opens its card');
+        assert.equal(card.title, copy[id].title);
+        assert.equal(card.blurb, copy[id].blurb || '');
+        assert.deepEqual(card.links, (guideOnly.includes(id) ? ['guide'] : ['result', 'guide']).map(mode => [
+          mode === 'guide' ? 'Guide me' : 'Show me the result', 'math_workspace.html?tutorial=' + id + '&mode=' + mode, ''
+        ]));
+        await key('Escape', 'Escape', 27);
       }
-      assert.deepEqual(rows.slice(4).map(r => r.name), ['Tropical Jacobian', 'Toric varieties', 'Postscript: Dual cones', 'Postscript: Affine charts', 'Postscript: Gluing charts', 'Irreducible representations', ...postscripts.map(name => 'Postscript: ' + name), 'Weyl chambers', 'Postscript: Kazhdan–Lusztig polynomials',
-        'Zeros and poles of ζ(s)', 'Knots and links', 'Postscript: Enter a knot as text']);
       await read(() => scrollTo(0, document.documentElement.scrollHeight));
       await screenshot('catalogue-' + width + 'x' + height + '-after-end');
-      await read(() => scrollTo(0, 0));
-      await screenshot('catalogue-' + width + 'x' + height + '-after');
     }
-    console.log('PASS catalogue order, buttons, links, indentation, layout and 360px overflow');
+    console.log('PASS catalogue order, cards, links, indentation, layout and phone overflow');
   });
 }
 
@@ -1294,5 +1317,6 @@ if (require.main === module) {
   const lesson = args.find(arg => arg.startsWith('--lesson='))?.split('=')[1];
   const seeds = args.filter(arg => arg.startsWith('--seed=')).map(arg => Number(arg.slice(7)));
   const viewports = args.filter(arg => arg !== '--viewport' && !/^--(seed|lesson)=/.test(arg)).flatMap(arg => arg.replace(/^--viewport=/, '').split(','));
-  run({ lesson, seeds, viewports: viewports.length ? viewports : undefined }).catch(error => { console.error(error.stack || error); process.exitCode = 1; });
+  const selected = args.includes('--catalogue-only') ? catalogue() : run({ lesson, seeds, viewports: viewports.length ? viewports : undefined });
+  selected.catch(error => { console.error(error.stack || error); process.exitCode = 1; });
 }

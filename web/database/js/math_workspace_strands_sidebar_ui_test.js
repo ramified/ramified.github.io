@@ -8,6 +8,7 @@ async function run(){
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['strand','dynkin']));
     await read(()=>{window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.lie=api.createObjectAsset('lie',{data:{family:'A',rank:3}});window.strands=api.createObjectAsset('strands',{data:{lie:key(lie),generators:[{family:'braid',index:1,sign:-1}]}});window.view=panels.open('strands-view',key(strands),'main');view.propertyRenderer.editor.resizeViewport(true);});
     await delay(150);
     const messages=await read(()=>({message:view.message.textContent,state:view.message.dataset.state}));console.log('Strands resize:',JSON.stringify(messages));

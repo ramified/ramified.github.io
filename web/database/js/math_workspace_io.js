@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
   const schema = 'ramified-math-workspace';
+  const rings = root.MathWorkspaceRings || (typeof require === 'function' ? require('./math_workspace_rings.js') : null);
   const clone = value => JSON.parse(JSON.stringify(value));
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   function safeData(value) {
@@ -172,13 +173,41 @@
     if (asset.kind === 'lattice' && asset.data.basisRows?.length && asset.data.basisRows.every(row => row.every(Number.isSafeInteger))) return ['sage'];
     return [];
   }
-  const casNames = { young: 'partition', lie: 'cartan_type', point: 'p', vector: 'v', lattice: 'L', cone: 'C' };
+  const casNames = { matrix: 'A', young: 'partition', lie: 'cartan_type', point: 'p', vector: 'v', lattice: 'L', cone: 'C' };
   function casName(asset, format) {
     // Names are labels, never source code. Use a safe default for LaTeX names,
     // reserved words, and names that would shadow the constructor or its ring.
     const reserved = new Set('False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield true false null new then do catch use package needsPackage end local export option QQ ZZ Matrix matrix vector Partition CartanType Cone IntegerLattice'.split(' '));
-    const identifier = format === 'macaulay2' ? /^[A-Za-z][A-Za-z0-9]*$/ : /^[A-Za-z][A-Za-z0-9_]*$/;
-    return identifier.test(asset.name) && !reserved.has(asset.name) ? asset.name : casNames[asset.kind];
+    const name = (asset.name || '').replace(/_(?:\{(\d+)\}|(\d+))$/, '$1$2');
+    const identifier = format === 'macaulay2' || format === 'mathematica' ? /^[A-Za-z][A-Za-z0-9]*$/ : /^[A-Za-z][A-Za-z0-9_]*$/;
+    return identifier.test(name) && !reserved.has(name) ? name : casNames[asset.kind];
+  }
+  const sageCellUrl = (format, code) => 'https://sagecell.sagemath.org/?lang=' + format + '&c=' + encodeURIComponent(code);
+  function sageMatrix(asset, field, constant) {
+    const expression = /^[\w\s+\-*\/^().]+$/;
+    const rows = asset.data.entries.map(row => row.map(entry => String(entry).trim() || '0'));
+    if (!rows.every(row => row.every(entry => expression.test(entry)))) return;
+    const code = [];
+    let ring = 'F';
+    if (field.dataType === 'finite-extension') {
+      code.push(`F.<a> = GF(${rings.finiteOrder(field)})`);
+    } else {
+      let k = { rational:'QQ', real:'RR', complex:'CC' }[constant?.dataType];
+      if (constant?.dataType === 'finite-field') k = `GF(${constant.finiteFieldPrime})`;
+      if (constant?.dataType === 'finite-extension') k = `GF(${rings.finiteOrder(constant)}, 'a')`;
+      if (!k) return;
+      const { rationalFunctionVariables: vars, functionFieldGenerator: u, functionFieldPolynomial: relation } = field;
+      if (vars.length === 1) code.push(`K.<${vars[0]}> = FunctionField(${k})`);
+      else code.push(`S.<${vars.join(', ')}> = ${k}[]`, 'K = S.fraction_field()');
+      ring = 'K';
+      if (relation) {
+        if (vars.length !== 1 || !expression.test(relation)) return;
+        code.push(`T.<${u}> = K[]`, `L.<${u}> = K.extension(${relation})`);
+        ring = 'L';
+      }
+    }
+    code.push(`${casName(asset, 'sage')} = matrix(${ring}, [${rows.map(row => '[' + row.join(', ') + ']').join(', ')}])`);
+    return code.join('\n');
   }
   function casExport(asset, format) {
     if (!casFormats(asset).includes(format) || asset.kind === 'matrix') throw new Error('This object has no supported native definition in the selected computer algebra system.');
@@ -216,7 +245,7 @@
     if(kind==='variety'&&data.genus?.kind==='reference')data.genus.ref=mapped(data.genus.ref);
     if(kind==='number'&&data.field)data.field=mapped(data.field);
   }
-  const api = { schema, clone, parse, validate, migrateHomologyCards, retireAssetsInputLayout, retireCalculatorLayout, retirePanels, casFormats, casExport };
+  const api = { schema, clone, parse, validate, migrateHomologyCards, retireAssetsInputLayout, retireCalculatorLayout, retirePanels, casFormats, casName, casExport, sageMatrix, sageCellUrl };
   api.remapFunctionReferences=remapFunctionReferences;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MathWorkspaceIO = api;

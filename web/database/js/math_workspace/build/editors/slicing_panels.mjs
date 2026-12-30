@@ -290,7 +290,8 @@ function __sliceNative(asset,all) {
     data=__copySlice(__sliceNative(parent,all).data);
     if(parent.kind==='cone') { data={...makeToricFanData(n),constructionMode:'cone-list',characterLatticeSourceId:parent.data.characterLattice||'',coneSourceIds:[__key(parent)],cones:[{id:__key(parent),label:parent.plainName||parent.name,sourceId:__key(parent),generators:__copySlice(data.generators)}]}; }
   } else if(asset.kind==='matrix') {
-    const value=model.materialize(asset,all); data=makeMatrixData(n); data.matrixRows=model.rows(value.data.entries,n,'Matrix');
+    data=makeMatrixData(n); data.matrixRows=model.rows(d.entries,n,'Matrix');
+    data.matrixEntries=d.entries; // Keep the exact fractions for dependent lattice columns.
   } else if(asset.kind==='lie') data=makeDynkinTypeData(d.rank,d.family.charAt(0));
   else {
     const type=asset.kind==='polytope'?asset.type:model.nativeTypes[asset.kind]; if(!type) return null;
@@ -300,7 +301,8 @@ function __sliceNative(asset,all) {
     if(asset.kind==='tropical') Object.assign(data,compileTropicalPolynomial(d.tropicalInput,d.tropicalConvention,n));
     if(d.lie) { const lie=get(d.lie); if(!lie) throw new Error('Missing Lie type.'); Object.assign(data,{dynkinSourceId:d.lie,dynkinType:lie.data.family.charAt(0),dynkinRank:lie.data.rank}); }
     if(asset.kind==='lattice') {
-      if(jacobian)Object.assign(data,{basisMode:'matrix-input'},n===2&&{latticeBoundRadius:8}); // In the plane, the copies fill the view.
+      if(jacobian) data.basisMode='matrix-input';
+      if(n===2&&d.basisMode!=='dynkin'&&d.latticeBoundRadius==null) data.latticeBoundRadius=8; // In the plane, the copies fill the view.
       if(d.basisMode==='matrix-object') data.matrixSourceId=d.matrix;
       if(d.basisMode==='dynkin') {
         data.basisRows=latticeBasisRowsFromDynkin(data,data.dynkinRank);

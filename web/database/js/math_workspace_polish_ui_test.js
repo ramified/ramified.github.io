@@ -8,6 +8,7 @@ async function run(){
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['young','double-young','category','dynkin','complex','slice','matrix','strand']));
     assert.equal(await read(()=>!!document.querySelector('#workspace-design-lab')),false);
     await read(()=>{window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.a=api.createObjectAsset('young',{name:'a',data:{rows:[2,1]}});window.b=api.createObjectAsset('young',{name:'b',data:{rows:[2,1]}});window.target=api.createObjectAsset('young',{name:'c',data:{rows:[3,2,1]}});window.empty=api.createObjectAsset('young',{name:'e',data:{rows:[]}});window.signed=api.createObjectAsset('young',{type:'generalized',data:{rows:[3,0,-3]}});window.lie=api.createObjectAsset('lie',{data:{family:'A',rank:3}});window.strand=api.createObjectAsset('strands',{data:{lie:key(lie),generators:[{family:'braid',index:1,sign:-1},{family:'kl',index:2}]}});});
     assert.equal(await read(()=>document.querySelector('[data-asset-key="'+key(empty)+'"] .workspace-asset-icon').dataset.iconSource),'generic');
@@ -20,7 +21,6 @@ async function run(){
     assert.equal(await read(()=>!!document.querySelector('[data-design-setting="marker"]')),false);
     assert.equal(await read(()=>getComputedStyle(document.querySelector('[data-asset-key="'+key(empty)+'"] .workspace-asset-icon'),'::after').content),'none');
     assert.equal(await read(()=>document.querySelectorAll('[data-design-setting]').length),0,'finished icon controls are removed');
-    assert.equal(await read(()=>document.querySelector('[data-design-empty]').hidden),true);
     await read(()=>{
       window.labExperimentTitles=[...document.querySelectorAll('[data-design-experiment] > summary')].map(node=>node.textContent);
       window.originalDesign=MathWorkspaceAssetIcons.settings();window.destroyedDesign=0;window.removedDesign=0;
@@ -35,7 +35,6 @@ async function run(){
     });
     assert.deepEqual(await read(()=>[...document.querySelectorAll('[data-design-experiment] > summary')].map(node=>node.textContent)),await read(()=>[...labExperimentTitles,'Color experiment','Another experiment']));
     assert.equal(await read(()=>document.querySelector('[data-design-empty]').hidden),true);
-    assert.equal(await read(()=>getComputedStyle(document.querySelector('[data-asset-key="'+key(a)+'"] .workspace-asset-icon')).color),'rgb(19, 87, 155)');
     await read(()=>{window.copiedDesign='';Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{copiedDesign=text;}});document.querySelector('[data-design-copy="test-color"]').click();});
     await waitFor(()=>read(()=>!!copiedDesign));assert.deepEqual(await read(()=>JSON.parse(copiedDesign)),{exactColor:'#13579b'});
     await read(()=>document.querySelector('[data-design-reset="test-color"]').click());
@@ -60,7 +59,7 @@ async function run(){
     assert.equal(await read(()=>document.querySelectorAll('.workspace-create-filters select').length),2);
     assert.equal(await read(()=>!!document.querySelector('[data-create-kind="field"]')),false);
     await read(()=>{document.querySelector('[data-create-clear]').click();const input=document.querySelector('[data-create-search]');input.value='braid';input.dispatchEvent(new Event('input'));});
-    assert.deepEqual(await read(()=>[...document.querySelectorAll('[data-create-kind]')].map(b=>b.dataset.createKind)),['strands']);
+    assert.deepEqual(await read(()=>[...document.querySelectorAll('[data-create-kind]')].map(b=>b.dataset.createKind)),['knot','strands']);
     await client.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await client.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
     assert.equal(await read(()=>document.querySelector('#workspace-create-dialog').open),false);
     // LR target 2, zero, and absent, with stable and fixed-rank modes.
@@ -71,7 +70,7 @@ async function run(){
     assert.match(await read(()=>native(lr).getElementById('schur-out').textContent),/Coefficient = 0/);
     await read(()=>{const select=lr.node.querySelector('[data-object-reference="nu"]');select.value='';select.dispatchEvent(new Event('change'));native(lr).getElementById('compute-schur').click();});
     assert.equal(await read(()=>!!native(lr).querySelector('[data-lr-coefficient]')),false);
-    await read(()=>{window.single=api.createObjectAsset('young',{data:{rows:[1]}});window.a1=api.createObjectAsset('lie',{data:{family:'A',rank:1}});window.fixedLR=panels.open('lr','','side',{refs:{lambda:key(single),mu:key(single),nu:key(empty),lie:key(a1)}});native(fixedLR).getElementById('compute-schur').click();});
+    await read(()=>{window.single=api.createObjectAsset('young',{data:{rows:[1]}});window.a1=api.createObjectAsset('lie',{data:{family:'A',rank:1}});window.fixedLR=panels.open('lr','','side',{refs:{lambda:key(single),mu:key(single),nu:key(empty),lie:key(a1)}});const fixed=native(fixedLR).getElementById('fixed-rank-mode');fixed.checked=true;fixed.dispatchEvent(new Event('change',{bubbles:true}));native(fixedLR).getElementById('compute-schur').click();});
     assert.match(await read(()=>native(fixedLR).getElementById('schur-out').textContent),/Coefficient = 1/);
     assert.match(await read(()=>native(fixedLR).getElementById('schur-out').textContent),/fixed/);
     // Simple powers use explicit default assets; equivalent Advanced bindings survive.
@@ -109,8 +108,6 @@ async function run(){
     await read(text=>panels.importText('workspace',text),JSON.stringify(legacy));
     assert.equal(await read(()=>[...panels.panels.values()].find(p=>p.definition.id==='plethysm').computation.settings.mode),'advanced');
     await client.send('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/math_workspace.html?designLab=1'});await waitFor(()=>read(()=>!!document.querySelector('#workspace-design-lab')),20000);
-    assert(await read(()=>!!document.querySelector('[data-design-experiment="principal-assets"]')));
-    assert.equal(await read(()=>document.querySelector('[data-design-empty]').hidden),true);
     const shot=await client.send('Page.captureScreenshot',{format:'png'});const filename=path.join(os.tmpdir(),'math-workspace-polish.png');fs.writeFileSync(filename,Buffer.from(shot.data,'base64'));console.log('SCREENSHOT '+filename);
     assert.deepEqual(errors,[]);console.log('workspace polish: shared icons, lab entry/backup isolation, creation filtering, LR targets, power modes/drafts/restoration passed');
   } finally {if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}

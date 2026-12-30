@@ -3,6 +3,12 @@
   const key=a=>a.kind+':'+a.id, copy=v=>v==null?v:JSON.parse(JSON.stringify(v));
   const direct=new Set(['abstract','locally-free','structure','tangent','cotangent','canonical','twist','divisor-line','universal-bundle']);
   const tensorLimit=6;
+  const sesRoles=['sub','middle','quotient'];
+  function sesTerms(data,term){
+    const terms=[data.first,data.second];
+    terms.splice(sesRoles.indexOf(data.role??'middle'),0,term);
+    return terms;
+  }
   let tensorExponentParser;
   let divisorBasisProvider;
   function divisorBasis(baseKey,assets){if(!divisorBasisProvider)throw new Error('Divisor mathematics is not ready.');return divisorBasisProvider(baseKey,assets);}
@@ -85,7 +91,7 @@
     if(!a||a.kind!=='sheaf'||seen.has(key(a)))return '';seen=new Set(seen).add(key(a));
     const d=a.data||{},get=k=>assets.find(a=>key(a)===k);
     if(direct.has(a.type))return d.base||'';
-    if(['direct-sum','tensor','internal-hom'].includes(a.type)){
+    if(['direct-sum','tensor','internal-hom','ses-term'].includes(a.type)){
       const refs=a.type==='tensor'&&d.parents?d.parents:[d.first,d.second],bases=refs.map(k=>base(get(k),assets,seen));
       if(!refs.length)return d.base||'';return bases[0]&&bases.every(b=>b===bases[0])?bases[0]:'';
     }
@@ -100,7 +106,11 @@
     else if(value&&typeof value==='object')for(const [k,v]of Object.entries(value))if(!ignoredRefs.has(k))refs(v,out);
     return [...out];
   }
-  function references(a){const d=a.data||{};return [...new Set([...refs(d.construction),...refs(d.workspaceSheafComplex?.payload?.construction),...(d.parents||[])])].filter(k=>k!==key(a));}
+  function references(a){
+    const d=a.data||{};
+    if(a.type==='ses-term')return refs([d.first,d.second]);
+    return [...new Set([...refs(d.construction),...refs(d.workspaceSheafComplex?.payload?.construction),...(d.parents||[])])].filter(k=>k!==key(a));
+  }
   function issues(a,assets){
     if(!['variety','sheaf','map'].includes(a.kind))return [];
     const d=a.data||{},get=k=>assets.find(a=>key(a)===k);
@@ -118,6 +128,10 @@
         return [];
       }
       if(a.type==='tensor')tensorExponents(d);
+      if(a.type==='ses-term'){
+        if(!sesRoles.includes(d.role??'middle'))throw new Error('Choose a term of the sequence.');
+        if(!base(a,assets))throw new Error('Choose two sheaves on the same base variety.');
+      }
       const b=base(a,assets),variety=get(b);
       if(!variety||variety.kind!=='variety')throw new Error('This construction must determine a compatible base variety.');
       if(['tangent','cotangent'].includes(a.type)&&d.differentialWedge===true)integer(d.wedgeDegree??1,0,dimension(variety,assets),'Exterior degree');
@@ -150,6 +164,7 @@
     if(a.kind==='sheaf')Object.assign(n,{type:direct.has(a.type)?a.type:payload.type||'abstract',twist:String(d.twist??1),rank:String(payload.construction?payload.rank??'':d.rank??payload.rank??''),baseVarietyId:ids.get(base(a,assets))||ids.get(d.base)||null,basis:saved.basis||payload.basis||'chern',divisorCoefficients:copy(d.divisorCoefficients||payload.divisorCoefficients||{}),construction:remap(d.construction,aliases)||payload.construction||null});
     if(a.kind==='sheaf'){
       n.workspaceDifferentialWedge=['tangent','cotangent'].includes(a.type)&&d.differentialWedge===true?{type:a.type,degree:Number(d.wedgeDegree??1)}:null;
+      if(['twist','canonical'].includes(a.type))n.rank='1';
       if(['tangent','cotangent'].includes(a.type))n.rank=String(dimension(assets.find(v=>key(v)===d.base),assets));
     }
     if(a.kind==='map'){const e=endpoints(a,assets);Object.assign(n,{domainKind:getKind(e.domain),domainId:ids.get(e.domain),codomainKind:getKind(e.codomain),codomainId:ids.get(e.codomain),construction:a.type==='composition'?{type:'composition',mapIds:[ids.get(d.domain),ids.get(d.codomain)]}:remap(d.construction,aliases)||payload.construction||null,curve:null});}
@@ -159,12 +174,12 @@
   }
   function editedData(previous,type,data){
     if(previous.kind!=='sheaf'||!data.workspaceSheafComplex?.payload?.construction)return data;
-    const fields=['base','first','second','parents','exponents','parent','map','operation','multiplicity','partition','exact','proper','confirmed','differentialWedge','wedgeDegree','divisorCoefficients'];
+    const fields=['base','first','second','role','parents','exponents','parent','map','operation','multiplicity','partition','exact','proper','confirmed','differentialWedge','wedgeDegree','divisorCoefficients'];
     if(type===previous.type&&!fields.some(k=>JSON.stringify(previous.data[k])!==JSON.stringify(data[k])))return data;
     const next=copy(data);delete next.construction;
     next.workspaceSheafComplex={payload:{id:data.workspaceSheafComplex.payload.id}};
     return next;
   }
-  const api={direct,tensorLimit,tensorParents,tensorExponents,setTensorExponentParser(parser){tensorExponentParser=parser;},divisorBasis,divisorCoefficients,setDivisorBasisProvider(provider){divisorBasisProvider=provider;},projectiveSchurCohomology,degrees,dimension,endpoints,base,references,issues,remap,project,editedData};
+  const api={direct,sesRoles,sesTerms,tensorLimit,tensorParents,tensorExponents,setTensorExponentParser(parser){tensorExponentParser=parser;},divisorBasis,divisorCoefficients,setDivisorBasisProvider(provider){divisorBasisProvider=provider;},projectiveSchurCohomology,degrees,dimension,endpoints,base,references,issues,remap,project,editedData};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MathWorkspaceSheafModel=api;
 })(typeof window!=='undefined'?window:globalThis);

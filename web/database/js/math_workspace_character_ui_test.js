@@ -326,7 +326,7 @@ async function run(){
       const undo=async()=>{await keypress('z','KeyZ',90,{modifiers:2});await settle();};
       const message=()=>read(()=>panel.message.textContent);
       const tools=()=>read(()=>[...panel.controls.querySelectorAll('.workspace-form-actions button')]
-        .filter(b=>b.checkVisibility()).map(b=>b.textContent));
+        .filter(b=>b.checkVisibility({visibilityProperty:true})).map(b=>b.textContent));
       const writeM='@button[aria-label="Write in Verma modules M"]', writeV='@button[aria-label="Write in irreducibles V"]';
       const panelShot=async name=>shot(name,await read(()=>{const {x,y,width,height}=panel.controls.getBoundingClientRect();return {x:x-10,y:y-10,width:width+20,height:height+20};}));
       const all='@input[aria-label="Terms"]', row=i=>'@.workspace-card-option:nth-child('+i+') input', coef=i=>row(i)+'.workspace-control';
@@ -1157,7 +1157,7 @@ async function run(){
       assert.notEqual((await diagrams())[0],id);
       assert.deepEqual(await sideInputs(),[chiKey]);
       await press('Edit Diagram');
-      assert.deepEqual(await sideInputs(),await diagrams());
+      assert.deepEqual(await sideInputs(),[chiKey,...await diagrams()],'Edit keeps the character above its diagram');
       await read(()=>{panels.open('character-input',key(asset),'side');});
       const previousLieKey=await read(()=>lattice().data.lie);
       await press('Create Lie type');

@@ -190,14 +190,14 @@ async function run({ viewports = ['1280x720','390x740'], seeds = [] } = {}) {
           assert.deepEqual(last.bar,first.bar,'the guide stays still on completion');
           assert.deepEqual(last.rings,first.rings);
         }
-        assert.equal(last.text,'E follows p₁ along G in J: this is the Abel–Jacobi map p ↦ p − p₀. ✨');
+        assert.equal(last.text,'D follows p₁ along G in J: this is the Abel–Jacobi map p ↦ p − p₀. ✨');
         await shot('move-'+step+'-after');
         if (example && wide) {
           // Extra points are fine: the sentence names the divisor instead.
           await press(await edge(0,.6));
           await use('[aria-label="Coefficient of p₂"]');
           await key('a','KeyA',65,2);await key('2','Digit2',50,0,'2');await key('Tab','Tab',9);
-          await textIs('Points of J are divisor classes of degree 0. E marks p₁ + 2p₂ − 3p₀.');
+          await textIs('Points of J are divisor classes of degree 0. D marks p₁ + 2p₂ − 3p₀.');
           assert.deepEqual((await frame()).bar,last.bar);
           await shot('move-'+step+'-divisor');
         }

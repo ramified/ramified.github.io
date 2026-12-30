@@ -249,8 +249,24 @@ const makePropertyCommand = (sourceRef, revision, before, after) => api.createAs
   assert.strictEqual(api.cardSupportsAsset('hodge', 'variety'), true);
   assert.strictEqual(api.cardSupportsAsset('hodge', 'sheaf'), false);
   assert.strictEqual(api.cardSupportsAsset('homology', 'map'), true);
-  assert.strictEqual(Array.from(api.NATIVE_ASSET_CARD_TYPES).length, 7, 'the three Homology interfaces each have an independent bounded slot');
+  assert.strictEqual(Array.from(api.NATIVE_ASSET_CARD_TYPES).length, 8, 'the three Homology interfaces each have an independent bounded slot');
 
+  const steps = api.ASSET_CARD_REGISTRY['characteristic-steps'];
+  assert.equal(steps.label,'Step by Step');
+  assert.equal(steps.nativeCardKey,'class-step-card');
+  assert.equal(api.NATIVE_ASSET_CARD_TYPES.indexOf(steps.cardType),api.NATIVE_ASSET_CARD_TYPES.indexOf('characteristic-classes')+1);
+  for(const kind of ['variety','map','sheaf'])assert.equal(api.cardSupportsAsset(steps.cardType,kind),kind==='sheaf');
+  const stepSession=makeFakeSession(steps.cardType);
+  bind(steps.cardType,{kind:'sheaf',id:'E2'},stepSession);
+  assert(stepSession.calls.visible.some(([key,visible])=>key===steps.nativeCardKey && visible));
+  const state={},ids=new Map();
+  const activate=vm.runInNewContext('('+nativeBuilder.match(/function __workspaceActivateAsset\([^]*?\n\}/)[0]+')',{state,__workspaceAssetKey:api.assetKey});
+  for(const kind of ['variety','sheaf','map'])for(const id of ['one','two']){
+    const ref={kind,id};
+    ids.set(api.assetKey(ref),'native-'+id);
+    activate(ref,ids);
+    assert.deepStrictEqual({...state.activeHomologyTarget},{kind,id:'native-'+id});
+  }
   const hodgeSession = makeFakeSession('hodge');
   const homologySession = makeFakeSession('homology-map'),sheafHomologySession=makeFakeSession('homology-sheaf');
   const classSession = makeFakeSession('characteristic-classes');
@@ -357,6 +373,28 @@ const makeAutosaveFixture = () => {
   const edit = (instance, patch, options = {}) => api.updateAssetInputDraft(instance, patch, { coordinator, refresh, ...options });
   return { assets, clock, coordinator, refresh, bind, edit, propertyApplies, refreshes: () => refreshes };
 };
+
+{
+  const fixture = makeAutosaveFixture(), asset = {kind:'sheaf',id:'E',type:'structure',name:'I',data:{base:'variety:X1'}};
+  fixture.assets.push(asset);
+  const instance = fixture.bind(asset);
+  const fields = [{assetsName:''},{assetsReference:'map'},{assetsField:'confirmed'}].map(dataset => ({
+    dataset, setAttribute(key,value) { if (key==='aria-invalid') this.invalid=value==='true'; }
+  }));
+  instance.autosave = {};
+  instance.form = { dataset:{}, querySelectorAll:()=>fields, querySelector:selector=>
+    selector.includes('derived-base') ? null : selector.includes('data-assets-reference-value') ? (fields[1].dataset.assetsReferenceValue ? null : fields[1]) : {} };
+  function invalidFields(map,confirmed,name='I') {
+    fields[1].dataset.assetsReferenceValue=map;
+    fields[2].checked=confirmed;
+    fixture.edit(instance,{name,type:'ideal-sheaf',data:{map,confirmed}},{immediate:true});
+    return fields.map(field=>field.invalid);
+  }
+  assert.deepStrictEqual(invalidFields('',false),[false,true,false]);
+  assert.deepStrictEqual(invalidFields('',true),[false,true,false]);
+  assert.deepStrictEqual(invalidFields('map:M3',false),[false,false,true]);
+  assert.deepStrictEqual(invalidFields('map:M3',false,''),[true,false,false]);
+}
 
 {
   const fixture = makeAutosaveFixture(), instance = fixture.bind({ kind: 'variety', id: 'X1' });
@@ -617,6 +655,76 @@ assert(fs.readFileSync(path.join(nativeBuildRoot, 'editors', 'dock.mjs'), 'utf8'
 assert(nativeBundle.includes(Buffer.from(':host{display:block;min-width:0;height:100%;overflow:hidden;isolation:isolate}')), 'native calculator hosts must fill their allocated workspace height');
 assert(nativeBundle.includes(Buffer.from('[id$="-wide-host"]:not(:has(.card)){display:none!important}')), 'empty wide-card hosts must not reserve native canvas space');
 assert(nativeBundle.includes(Buffer.from('.workspace-editor-layout .workspace-view-card{min-width:0;width:100%;height:100%')), 'nested calculator canvas panels must fill their allocated workspace height');
+{
+  const host = { ...window, MathWorkspaceDefaults: require('./math_workspace_defaults') };
+  vm.runInNewContext(source, { window:host, document:{addEventListener(){},querySelector(s){return s.startsWith('[data-asset-key')?null:{children:[],setAttribute(){}};}},
+    console, location:{protocol:'file:',origin:'null'}, URLSearchParams, setTimeout, clearTimeout });
+  const a = host.MathWorkspaceAssetsTest, key = a.assetKey, get = ref => a.state.snapshot.assets.find(item => key(item) === key(ref));
+  const X = a.createObjectAsset('variety',{type:'complete-intersection',data:{degrees:'4',ambientDimension:'3'}});
+  const C = a.createObjectAsset('variety',{type:'curve',data:{genus:'3'}});
+  const P = a.createObjectAsset('variety',{type:'projective',data:{dimension:'3'}});
+  const G = a.createObjectAsset('variety',{type:'grassmannian'});
+  const base = key(X), f = a.createObjectAsset('map',{data:{domain:key(C),codomain:base}});
+  const g = a.createObjectAsset('map',{data:{domain:base,codomain:base}});
+  const composite = a.createObjectAsset('map',{type:'composition',data:{domain:key(f),codomain:key(g)}});
+  assert.deepStrictEqual([f.name,g.name,composite.name,composite.plainName],['f','f_{2}','f_{2}\\circ f','f₂∘f']);
+  const make = (type,data={},name) => a.createObjectAsset('sheaf',{type,data:{base,...data},...(name?{name}:{})});
+  const first = key(make('abstract',{},'A')), second = key(make('abstract',{},'B')), map = key(f), parent = first;
+  const geo = {map,confirmed:true}, wedge = {differentialWedge:true,wedgeDegree:'2'};
+  const E = '\\mathcal{E}', T = '\\mathcal{T}_{X_{4}}', O = '\\mathcal{O}_{X_{4}}';
+  host.MathWorkspaceSheafModel.setDivisorBasisProvider(()=>[{id:'H'}]);
+  const fixed = a.state.snapshot.assets.slice();
+  for (const [type,data,name,plain] of [
+    ['abstract',{},E], ['ses-term',{first,second},E], ['structure',{},O,'O_X₄'], ['tangent',{},T,'T_X₄'],
+    ['cotangent',{},'\\Omega^{1}_{X_{4}}','Ω¹_X₄'], ['canonical',{},'K_{X_{4}}','K_X₄'],
+    ['tangent',wedge,'\\bigwedge^{2}'+T,'⋀²T_X₄'], ['cotangent',wedge,'\\Omega^{2}_{X_{4}}','Ω²_X₄'],
+    ['twist',{base:key(P),twist:{kind:'literal',value:'1'}},'\\mathcal{O}_{\\mathbb{P}^{3}}(1)','O_ℙ³(1)'],
+    ['divisor-line',{},O+'(D)'], ['universal-bundle',{base:key(G)},'S'], ['universal-bundle',{base:key(P)},'\\mathcal{O}_{\\mathbb{P}^{3}}(-1)'],
+    ['locally-free',{rank:{kind:'literal',value:'1'}},'\\mathcal{L}'], ['locally-free',{rank:2},E],
+    ['ideal-sheaf',geo,'I_{C}','I_C'], ['normal-bundle',geo,'\\mathcal{N}_{C/X_{4}}','N_C/X₄'],
+    ['conormal-bundle',geo,'I_{C}/I_{C}^{2}'], ['relative-tangent',geo,'\\mathcal{T}_{C/X_{4}}'], ['relative-cotangent',geo,'\\Omega^{1}_{C/X_{4}}'],
+    ['dual',{parent},'A^\\vee','A∨'], ['direct-sum',{first,second},'A\\oplus B','A⊕B'],
+    ['tensor',{parents:[first,second,first],exponents:['1','2','1']},'A\\otimes B^{\\otimes 2}\\otimes A','A⊗B^⊗2⊗A'],
+    ['self-direct-sum',{parent},'A^{\\oplus 2}','A^⊕2'], ['self-tensor-product',{parent,multiplicity:'3'},'A^{\\otimes 3}'],
+    ['internal-hom',{first,second,exact:true},'\\mathcal{H}om(A,B)'], ['internal-hom',{first,second},'\\mathbf{R}\\mathcal{H}om(A,B)'],
+    ['schur',{parent,partition:'2, 1'},'\\mathbb{S}_{(2,1)}A'], ['map-operation',{map,parent},'\\mathbf{L}f^{*}A','Lf^*A'],
+    ['map-operation',{map,parent,exact:true},'f^{*}A'], ['map-operation',{map:key(g),parent,operation:'pushforward'},'\\mathbf{R}(f_{2})_{*}A'],
+    ['map-operation',{map:key(g),parent,operation:'pushforward',proper:false,exact:true},'(f_{2})_{!}A']
+  ]) {
+    a.state.snapshot.assets = fixed.slice();
+    const record = make(type,data);
+    assert.strictEqual(record.name,name,type);
+    if (plain) assert.strictEqual(record.plainName,plain,type);
+  }
+  a.state.snapshot.assets = fixed.slice();
+  host.MathWorkspaceSheafModel.setDivisorBasisProvider(undefined);
+  const e = make('abstract'), t = make('tangent'), copy = make('tangent');
+  assert.deepStrictEqual([make('abstract').name,copy.name,copy.plainName],[E+'_{2}','('+T+')_{2}','(T_X₄)₂']);
+  make('locally-free',{rank:1});
+  assert.strictEqual(make('locally-free',{rank:1}).name,'\\mathcal{L}_{2}');
+  assert.strictEqual(make('abstract',{},'I_{p}').plainName,'Iₚ');
+  assert.strictEqual(a.createObjectAsset('variety',{type:'complete-intersection',data:{degrees:'2,3',ambientDimension:'4'}}).plainName,'X₂,₃');
+  const tangentC = make('tangent',{base:key(C)});
+  assert.strictEqual(make('map-operation',{map,parent:key(tangentC),operation:'pushforward'}).plainName,'Rf_*T_C');
+  assert.strictEqual(make('dual',{parent:key(t)}).plainName,'T_X₄∨');
+  assert.strictEqual(make('tensor',{first:key(e),second:key(t)}).plainName,'E⊗T_X₄');
+  const sum = make('direct-sum',{first,second});
+  assert.strictEqual(make('dual',{parent:key(sum)}).name,'(A\\oplus B)^\\vee');
+  const draft = a.createAssetInputInstance(e,get(e)), edit = patch => a.updateAssetInputDraft(draft,patch,{schedule:false});
+  edit({type:'canonical'}); assert.strictEqual(draft.draft.name,'K_{X_{4}}');
+  edit({type:'twist',data:{twist:'-'}}); assert.strictEqual(draft.draft.name,'K_{X_{4}}');
+  edit({name:'Mine'}); edit({type:'structure',data:{twist:'1'}}); assert.strictEqual(draft.draft.name,'Mine');
+  const ideal = make('ideal-sheaf',geo), pull = make('map-operation',{map,parent:key(ideal),exact:true});
+  const legacy = make('ideal-sheaf',geo), manual = make('ideal-sheaf',geo,'J');
+  delete get(legacy).autoName;
+  a.state.snapshot.assets.reverse();
+  a.updateObjectAsset(C,{name:'D'});
+  assert.deepStrictEqual([get(ideal).name,get(pull).name,get(legacy).name,get(manual).name],['I_{D}','f^{*}I_{D}',legacy.name,'J']);
+  const broken = make('dual',{parent});
+  get(broken).data.parent = 'sheaf:missing';
+  a.localAssetSnapshot();
+  assert.match(get(broken).name,/^\\mathcal\{E\}_\{\d+\}$/);
+}
 const bundleHash = require('node:crypto').createHash('sha256').update(nativeBundle.toString('utf8').replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
 assert.match(html, new RegExp(`math_workspace_native_editors_v8\\.js\\?v=(?:${bundleHash}|[^"&]+&build=${bundleHash})"`), 'native editor cache query must include the reproducible bundle hash');
 assert(/css\/math_workspace\.css\?v=\d{8}-[\w-]+/.test(html), 'workspace stylesheet must have a versioned cache query');

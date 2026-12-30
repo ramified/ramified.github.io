@@ -6,6 +6,7 @@ const __key = ref => ref ? ref.kind + ':' + ref.id : '';
 const __sync = (control, value) => window.CalculatorInputSettings.syncEditableValue(control, String(value ?? ''));
 function __showCard(card) {
   __panelCard = card; card.classList.add('workspace-object-content'); card.classList.remove('collapsed');
+  card.removeAttribute('data-card-advanced'); // The calculator page hides these cards by default.
   __editor.setCardVisible(card.dataset.workspaceCardId, true);
 }
 function __panelStyle(text = '') {
@@ -18,6 +19,7 @@ const __captureControls = () => __panelCard ? [...__panelCard.querySelectorAll('
 
 export const matrixObjectPanel = chrome + String.raw`
 let __matrixConstructed = false, __matrixDisplay = null, __matrixField = '';
+let __matrixAsset, __pasteUndo, __computedOperation;
 const __workspaceRenderOperation = renderOperationResult;
 renderOperationResult = function(payload) {
   const operation = refs.operation.value;
@@ -35,8 +37,49 @@ renderOperationResult = function(payload) {
       payload.note = [payload.note, note].filter(Boolean).join(' ');
     }
   }
+  __computedOperation = operation;
   return __workspaceRenderOperation(payload);
 };
+function __bindMatrixGrid() {
+  function replace(entries) {
+    // Commit the draft first: removing a focused cell would write it into the new entries.
+    refs.grid.querySelector(':focus')?.blur();
+    state.entries = entries;
+    resizeMatrix(entries.length, entries[0].length);
+    __editor.notifyChange();
+    refs.grid.firstElementChild.focus();
+  }
+  refs.grid.addEventListener('paste', event => {
+    if (__matrixConstructed || !event.clipboardData) return;
+    const text = event.clipboardData.getData('text/plain').trim();
+    const environment = /\\begin\s*\{[pbvBV]?matrix\}/.test(text);
+    if (!environment && !/[\n;]|\\\\/.test(text)) return;
+    let rows;
+    try { rows = parseImportedMatrix(text).rows; } catch { return; }
+    if ((!environment && rows.length === 1) || rows.length > MAX_SIZE || rows[0].length > MAX_SIZE) return;
+    event.preventDefault();
+    const previous = __matrixAsset.data.entries;
+    replace(rows);
+    __pasteUndo = previous;
+  });
+  // Rebuilding the grid discards the browser's per-cell undo history.
+  refs.grid.addEventListener('input', () => { __pasteUndo = null; });
+  refs.grid.addEventListener('keydown', event => {
+    const cell = event.target, key = event.key;
+    if (__matrixConstructed || event.isComposing || event.shiftKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (key === 'z' && __pasteUndo) { event.preventDefault(); replace(__pasteUndo); __pasteUndo = null; }
+      return;
+    }
+    const step = { ArrowUp: [-1,0], ArrowDown: [1,0], Enter: [1,0], ArrowLeft: [0,-1], ArrowRight: [0,1] }[key];
+    if (!step) return;
+    const [dr, dc] = step, start = cell.selectionStart, end = cell.selectionEnd, length = cell.value.length;
+    const atEdge = start === end && start === (dc < 0 ? 0 : length);
+    if (dc && !atEdge && !(start === 0 && end === length)) return;
+    const next = refs.grid.querySelector('[data-row="' + (+cell.dataset.row + dr) + '"][data-col="' + (+cell.dataset.col + dc) + '"]');
+    if (next) { event.preventDefault(); next.focus(); }
+  });
+}
 function __matrixData() {
   return { rows: state.rows, cols: state.cols, entries: state.entries.map(row => row.slice()), dataType: currentDataType(), finiteFieldPrime: state.finiteFieldPrime, rationalFunctionVariables: state.rationalFunctionVariables.slice(), numberFieldSymbol: state.numberFieldSymbol, numberFieldPolynomial: state.numberFieldPolynomial, ...(__matrixField ? {field:__matrixField} : {}) };
 }
@@ -61,19 +104,34 @@ __editor.setAssetAdapter({
     if (config.mode === 'input') {
       __showCard(refs.applyBulk.closest('.card'));
       __panelStyle('.calculator-input-settings-trigger,.matrix-toolbar-group,.matrix-editor{display:none!important}');
-      __panelStyle(':host,.editor-document,.editor-body,.editor-body>.workspace-editor-layout{height:auto!important;overflow:visible!important}.workspace-editor-layout .workspace-view-card{height:auto!important;min-height:0!important;border:0!important;box-shadow:none!important}.panel-title>.panel-title-text,.panel-title>.panel-settings-btn,#matrix-summary,.matrix-action-row:has(#apply-bulk){display:none!important}.panel-title{padding:4px 0!important;border:0!important;min-height:0!important}.matrix-editor{min-height:0!important;padding:12px 0!important;justify-content:flex-start!important;--matrix-cell-size:72px}.matrix-underbar{border:0!important;padding:4px 0!important}.matrix-toolbar-group{padding-left:0!important;border:0!important}');
-      __editor.mountObjectSurfaces({modify:[document.querySelector('.canvas-size-inline'),document.getElementById('clear-matrix'),__panelCard.querySelector('.card-body')]});
+      __panelStyle(':host,.editor-document,.editor-body,.editor-body>.workspace-editor-layout{height:auto!important;overflow:visible!important}.workspace-editor-layout .workspace-view-card{height:auto!important;min-height:0!important;border:0!important;box-shadow:none!important}.panel-title>.panel-title-text,.panel-title>.panel-settings-btn,#matrix-summary,.matrix-action-row:has(#apply-bulk){display:none!important}.panel-title{padding:4px 0!important;border:0!important;min-height:0!important}.matrix-editor{min-height:0!important;padding:12px 0!important;justify-content:flex-start!important;--matrix-cell-size:72px}.matrix-underbar{border:0!important;padding:4px 0!important}.matrix-toolbar-group{padding-left:0!important;border:0!important}.workspace-native-content>.card-body{padding:0!important}.matrix-inline-row{margin:0!important}');
+      __editor.mountObjectSurfaces({modify:[__panelCard.querySelector('.card-body')]});
     }
     if (config.operation === 'matrix-view') {
+      __bindMatrixGrid();
       const card=document.createElement('section');card.className='card workspace-object-content';
       __matrixDisplay=document.createElement('div');__matrixDisplay.className='card-body matrix-display-output';
+      const heading=document.createElement('div');heading.className='matrix-display-header';
+      const name=document.createElement('span');name.className='matrix-display-name';
+      const metadata=document.createElement('span');metadata.className='matrix-display-meta';
+      // The calculator commits on change. Protect the draft if a linked ring refreshes the header.
+      for (const size of [refs.rows,refs.cols]) window.CalculatorInputSettings.listenEditable(size,'input',()=>{},{commitHandled:true});
+      refs.cols.addEventListener('keydown',event=>{
+        if(event.key!=='Tab'||event.shiftKey)return;
+        // Leaving the field rebuilds the grid. Commit first, so that the focus lands in the new one.
+        event.preventDefault();refs.cols.blur();refs.grid.firstElementChild.focus();
+      });
+      heading.append(name,refs.rows.closest('.canvas-size-inline'),metadata);
+      __matrixDisplay.append(heading);
       const surface=document.createElement('div');surface.className='matrix-editor';surface.append(refs.grid);__matrixDisplay.append(surface);
       card.append(__matrixDisplay);__editor.inspectorShadow.querySelector('.workspace-card-inspector').append(card);__panelCard=card;
-      __panelStyle(':host,.editor-document,.editor-body,.editor-body>.layout{height:auto!important;min-height:0!important;overflow:visible!important}.workspace-editor-inspector-layout>.workspace-card-inspector{display:block!important}.matrix-display-header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px;padding:8px 4px;color:var(--muted);font:var(--ws-text-sm,0.74rem) var(--ws-font-ui,"JetBrains Mono",monospace)}.matrix-display-name{color:var(--text)}.matrix-display-name,.matrix-display-meta{min-width:0;overflow-wrap:anywhere}.matrix-display-output .matrix-editor{display:block;min-height:0;padding:16px 4px;overflow:auto;scrollbar-gutter:auto;container-type:inline-size}.matrix-display-output .matrix-grid{--matrix-gap:clamp(4px,calc((100cqi - var(--matrix-columns) * 42px) / max(1,var(--matrix-columns) - 1)),7px);width:min(100%,calc(var(--matrix-columns) * 72px + (var(--matrix-columns) - 1) * var(--matrix-gap)));min-width:calc(var(--matrix-columns) * 42px + (var(--matrix-columns) - 1) * var(--matrix-gap));max-width:none;grid-template-columns:repeat(var(--matrix-columns),minmax(0,1fr))!important;gap:var(--matrix-gap);margin-inline:auto}.matrix-display-output .matrix-cell{box-sizing:border-box!important;width:100%!important;min-width:0!important;max-width:100%;height:36px;padding:5px 4px;font-size:.72rem}');
+      __panelStyle(':host,.editor-document,.editor-body,.editor-body>.layout{height:auto!important;min-height:0!important;overflow:visible!important}.workspace-editor-inspector-layout>.workspace-card-inspector{display:block!important}.matrix-display-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px 10px;padding:8px 4px;color:var(--muted);font:var(--ws-text-sm,0.74rem) var(--ws-font-ui,"JetBrains Mono",monospace)}.matrix-display-header [hidden]{display:none!important}.matrix-display-name{color:var(--text)}.matrix-display-name,.matrix-display-meta{min-width:0;overflow-wrap:anywhere}.matrix-display-output .matrix-editor{display:block;min-height:0;padding:16px 4px;overflow:auto;scrollbar-gutter:auto;container-type:inline-size}.matrix-display-output .matrix-grid{--matrix-gap:clamp(4px,calc((100cqi - var(--matrix-columns) * 42px) / max(1,var(--matrix-columns) - 1)),7px);width:min(100%,calc(var(--matrix-columns) * 72px + (var(--matrix-columns) - 1) * var(--matrix-gap)));min-width:calc(var(--matrix-columns) * 42px + (var(--matrix-columns) - 1) * var(--matrix-gap));max-width:none;grid-template-columns:repeat(var(--matrix-columns),minmax(0,1fr))!important;gap:var(--matrix-gap);margin-inline:auto}.matrix-display-output .matrix-cell{box-sizing:border-box!important;width:100%!important;min-width:0!important;max-width:100%;height:36px;padding:5px 4px;font-size:.72rem}');
     } else if (config.mode === 'property') {
       __showCard(document.getElementById(config.marker).closest('.card'));
       __panelCard.addEventListener('click', event => {
-        if (event.target.closest('#compute-operation,#compute-polynomial-action,#charpoly-factor')) queueMicrotask(() => __editor.notifyChange({ interaction: 'object-compute' }));
+        // Publish the synchronous result or error before the surface checks for option changes.
+        if (event.target.closest('#compute-operation')) __computedOperation = refs.operation.value;
+        if (event.target.closest('#compute-operation,#compute-polynomial-action,#charpoly-factor')) __editor.notifyChange({ interaction: 'object-compute' });
       });
     }
     return true;
@@ -81,6 +139,8 @@ __editor.setAssetAdapter({
   apply(snapshot, ref, properties, binding) {
     const key = __key(binding?.refs?.matrix || ref), asset = snapshot.assets.find(a => __key(a) === key);
     if (!asset) return false;
+    __matrixAsset = asset;
+    __pasteUndo = null;
     __matrixConstructed = !!asset.data.construction;
     __matrixField = asset.data.field || '';
     const projected = window.MathWorkspaceSlicing.materialize(asset,snapshot.assets);
@@ -92,10 +152,9 @@ __editor.setAssetAdapter({
       let warning=__matrixDisplay.querySelector('.matrix-display-error');
       if(!warning){warning=document.createElement('p');warning.className='err matrix-display-error';warning.setAttribute('role','status');__matrixDisplay.append(warning);}
       warning.textContent=result.errors.length?matrixDataErrorMessage(result.errors[0]):'';warning.hidden=!result.errors.length;
-      const heading=document.createElement('div');heading.className='matrix-display-header';
-      const name=document.createElement('span');name.className='matrix-display-name';name.textContent=asset.plainName||asset.name;
-      const metadata=document.createElement('span');metadata.className='matrix-display-meta';metadata.textContent=state.rows+' × '+state.cols+' · '+window.MathWorkspaceObjects.fieldLabel(projected.data);heading.append(name,metadata);
-      const previous=__matrixDisplay.querySelector('.matrix-display-header');if(previous)previous.replaceWith(heading);else __matrixDisplay.prepend(heading);
+      __matrixDisplay.querySelector('.matrix-display-name').textContent=asset.plainName||asset.name;
+      refs.rows.closest('.canvas-size-inline').hidden=__matrixConstructed;
+      __matrixDisplay.querySelector('.matrix-display-meta').textContent=(__matrixConstructed?state.rows+' × '+state.cols+' ':'')+'· '+window.MathWorkspaceObjects.fieldLabel(projected.data);
       refs.grid.querySelectorAll('input').forEach(control=>{control.disabled=__matrixConstructed;control.setAttribute('aria-label','Entry '+(Number(control.dataset.row)+1)+', '+(Number(control.dataset.col)+1));});
     }
     if (__panelConfig.mode === 'input') __panelCard.querySelectorAll('input,select,textarea,button').forEach(control=>{control.disabled=__matrixConstructed;});
@@ -114,6 +173,24 @@ __editor.setAssetAdapter({
   capture: __captureControls,
   result: () => ({ text: (__panelCard?.querySelector('.card-body')?.innerText || '') + (__matrixDisplay ? '\n' + state.entries.map(row=>row.join(' ')).join('\n') : ''), hasResult: __panelConfig.operation === 'matrix-computation' ? !!state.lastOperationResult : __panelConfig.operation === 'matrix-polynomial' ? !!state.lastPolynomialAction : true }),
   io(action, value) {
+    if (action === 'compute-prompt') {
+      __computedOperation = null;
+      if (__panelConfig.operation === 'matrix-computation') clearOperationResult(value.prompt);
+      else if (__panelConfig.operation === 'matrix-polynomial') clearPolynomialActionResult(value.prompt);
+      else return;
+      return true;
+    }
+    if (action === 'blocks') {
+      if (__computedOperation !== refs.operation.value) return null;
+      const result = state.lastOperationResult;
+      if (!result) {
+        const error = refs.operationMessage.textContent;
+        return error ? { operation: __computedOperation, error } : null;
+      }
+      return { operation: __computedOperation, blocks: result.blocks.map(({title,matrix,exact}) => ({
+        title, entries: matrix.map(row => row.map(entry => matrixEntryText(entry, exact)))
+      })) };
+    }
     if (action === 'number') {
       const data=value.field, raw=String(value.value).trim();
       if(!raw || raw.length>1024 || /[+*/^(-]$/.test(raw) || /(?:^|[^A-Za-z])\d+(?:\.\d*)?[eE][+-]?$/.test(raw)) throw new Error('Enter a complete number.');
@@ -150,7 +227,7 @@ __editor.setAssetAdapter({
       if (__panelConfig.operation === 'matrix-computation') { if (!state.lastOperationResult) throw new Error('Compute the result first.'); return exportOperationPayload(state.lastOperationResult, value); }
       if (__panelConfig.operation === 'matrix-polynomial') { if (!state.lastPolynomialAction) throw new Error('Compute the result first.'); return exportPolynomialAction(state.lastPolynomialAction, value); }
       const result = readMatrix(false); if (result.errors.length) throw new Error(matrixDataErrorMessage(result.errors[0]));
-      return exportMatrix(result.details, value, result.fieldInfo);
+      return exportMatrix(result.details, value, result.fieldInfo, window.MathWorkspaceIO.casName(__matrixAsset, value));
     }
   }
 });

@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   const generic = { 'mosaic-space':'⬡','mosaic-diagram':'⋈', filtration:'⊏',complex:'•→•','field-extension':'L/K', number: '𝑎', young: '▦', lie: '𝔤', field: '𝑅', place: '𝔭', dynkin: '●—●', strands: '⋈', matrix: '▦', category: '𝒞', functor: '⇒', variety: 'X', sheaf: 'ℱ', map: '→', frame:'⊞', point:'•', vector:'↗', polytope:'⬡', sphere:'◯', roots:'✳', lattice:'▦', voronoi:'⬡', formula:'ƒ', tropical:'⊕', weyl:'◈', character:'χ', cone:'△', fan:'⋔' };
-  Object.assign(generic,{meromorphic:'○×',dirichlet:'χ'});
+  Object.assign(generic,{dirichlet:'χ'});
   const defaults = Object.freeze({ exactColor: '', genericColor: '#4f5a64', stroke: 0.7, strandStroke:19, hatch: true,
     matrixStroke: 2.1, matrixEntryStroke: 0.7, matrixFontSize: 20, matrixFontFamily: '"Times New Roman", serif',
     matrixRowGap: 0, matrixColumnGap: 0, matrixBracketGap: 1, matrixBracketCurve: 3, matrixPadding: 0,
@@ -13,6 +13,7 @@
     polytope:{kind:'polytope',variant:'simplex'},
     voronoi:{kind:'voronoi',variant:'cell-patch'},
     sphere:{kind:'sphere',variant:'sphere'},
+    meromorphic:{kind:'meromorphic',variant:'poles'},
     roots:{kind:'roots'},
     weyl:{kind:'weyl'},
     frame:{kind:'frame'},
@@ -269,6 +270,11 @@
     }else if(model.kind==='polytope'){
       path('M20 4 4 29 31 36 20 4 33 16 31 36');
       path('M4 29 33 16',{'stroke-dasharray':'2 3','stroke-opacity':.55});
+    }else if(model.kind==='meromorphic'){
+      // |f| over the complex plane near two poles; hidden lines are left out.
+      path('M12.5 22.1H10L1.25 35.8H30L38.75 22.1H27.5M15.8 22.1H20');
+      path('M17 27.7C20.3 25.3 21.35 17.2 22 3.75h3.5C26.25 19.2 27.5 27.7 32.1 28.3');
+      path('M7.5 31.7C11.7 31.2 12.75 24.2 13.3 11.25h1.7C15.6 24.2 16.7 31.2 20.8 31.7');
     }else if(model.kind==='sphere'){
       svg.append(svgNode('circle',{cx:20,cy:20,r:16,fill:'currentColor','fill-opacity':.06}));
       path('M20 4A16 16 0 0 1 20 36C34 30 34 10 20 4Z',{fill:'currentColor','fill-opacity':.08,stroke:'none'});

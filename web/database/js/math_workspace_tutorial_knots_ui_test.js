@@ -100,10 +100,10 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
       await use('[data-assets-create]');
       await use('[data-create-group] [data-create-kind="'+kind+'"]');
       await expect(1,true);
-      assert.equal((await asset(kind)).name,kind === 'knot' ? 'K' : 'D');
+      assert.equal((await asset(kind)).name,kind === 'knot' ? 'K' : 'M');
       if (kind === 'mosaic-diagram') {
         await reveal(canvas);
-        assert.equal((await frame()).text,'D is an empty board. Press Next.');
+        assert.equal((await frame()).text,'M is an empty board. Press Next.');
         assert(await read(s=>!!sceneProbe.panel('mosaic-diagram-input').controls.querySelector(s),preset));
         assert.equal(await read(s=>sceneProbe.find(s).parentElement.open,summary),false);
         await placement(canvas);
@@ -585,7 +585,7 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
       assert.equal(await value(drawAction),'randomize');
       assert.equal(await read(()=>sceneProbe.panel('knot-info').location),'side');
       assert(await read(()=>sceneProbe.find('#mosaic-canvas').checkVisibility() && !sceneProbe.panel('knot-view')
-        && !MathWorkspaceTutorialAPI.captureWorkspace().workspace.workspace.split),'only D in the main pane');
+        && !MathWorkspaceTutorialAPI.captureWorkspace().workspace.workspace.split),'only M in the main pane');
       await shot('result');
       if (touch) {
         // Explore the unrestricted example, then restore the required Click action in the guide.

@@ -83,14 +83,49 @@ async function run() {
     const rollback=await read(()=>{const bad=JSON.parse(saved);bad.panels.find(p=>p.renderers.length).renderers[0].snapshot.model={$kind:'invalid'};try{panels.importText('workspace',JSON.stringify(bad));return '';}catch(error){return error.message;}});
     assert.match(rollback,/previous workspace was restored/);
     assert.equal(await read(()=>api.localAssetSnapshot().assets.find(a=>a.kind==='young').data.partition),'3, 2');
+    const checkLink=async lang=>{
+      const {hidden,href,text,target,rel}=await read(()=>{
+        const link=document.querySelector('#workspace-io-sagecell');
+        return {hidden:link.hidden,href:link.getAttribute('href'),text:document.querySelector('#workspace-io-output').value,target:link.target,rel:link.rel};
+      });
+      assert.equal(hidden,!lang);
+      assert.equal(href,lang?'https://sagecell.sagemath.org/?lang='+lang+'&c='+encodeURIComponent(text):null);
+      assert.equal(target,'_blank');assert.equal(rel,'noopener');
+    };
+    await checkLink();
     await read(()=>{
       const exporter=document.querySelector('#workspace-io-exporter');exporter.value=key(y);exporter.dispatchEvent(new Event('change'));
       const format=document.querySelector('#workspace-io-format');format.value='sage';format.dispatchEvent(new Event('change'));
     });
     assert.match(await read(()=>document.querySelector('#workspace-io-output').value),/ = Partition\(\[3, 2\]\)/);
+    await checkLink('sage');
+    assert.equal(await read(async()=>{
+      const link=document.querySelector('#workspace-io-sagecell'), exporter=document.querySelector('#workspace-io-exporter');
+      const original=panels.exportText;
+      let finish;
+      panels.exportText=()=>new Promise(resolve=>{finish=resolve;});
+      try { exporter.dispatchEvent(new Event('change')); } finally { panels.exportText=original; }
+      const pending=link.hidden&&!link.hasAttribute('href');
+      exporter.value=key(m);exporter.dispatchEvent(new Event('change'));
+      finish('obsolete');await Promise.resolve();
+      return pending&&document.querySelector('#workspace-io-output').value.includes('Matrix(');
+    }),true,'pending exports have no link and late results cannot replace the new selection');
+    await checkLink('sage');
+    for (const format of ['sage','macaulay2','python','matlab','mathematica','rows','latex','json']) {
+      await read(id=>{const select=document.querySelector('#workspace-io-format');select.value=id;select.dispatchEvent(new Event('change'));},format);
+      await checkLink(['sage','macaulay2','python'].includes(format)?format:null);
+    }
+    await read(()=>{
+      const op=panels.open('matrix-computation',key(m),'side');
+      const exporter=document.querySelector('#workspace-io-exporter');exporter.value='property:'+op.computation.id;exporter.dispatchEvent(new Event('change'));
+      const format=document.querySelector('#workspace-io-format');format.value='sage';format.dispatchEvent(new Event('change'));
+    });
+    assert.match(await read(()=>document.querySelector('#workspace-io-output').value),/Update the property result/);
+    await checkLink();
     await read(()=>{const exporter=document.querySelector('#workspace-io-exporter');exporter.value=key(e);exporter.dispatchEvent(new Event('change'));});
     assert.deepEqual(await read(()=>[...document.querySelector('#workspace-io-format').options].filter(o=>['sage','macaulay2'].includes(o.value)).map(o=>o.value)),[],'the live menu removes unsupported CAS formats when the target changes');
     assert.equal(await read(()=>JSON.parse(document.querySelector('#workspace-io-output').value).kind),'sheaf','a removed format falls back to the normal JSON export');
+    await checkLink();
     await read(()=>{const importer=document.querySelector('#workspace-io-importer');importer.value='workspace';importer.dispatchEvent(new Event('change'));});
     assert.match(await read(()=>document.querySelector('#workspace-io-target').textContent),/replaces this workspace/);
     // Import into a fresh document, with none of the original renderer instances available.

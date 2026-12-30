@@ -62,6 +62,26 @@ assert.deepEqual(slicing.derivedDimension(matrixLattice,[matrix,lie]),{n:3,sourc
 assert.equal(slicing.derivedDimension(matrixLattice,[matrix]),null);
 assert.equal(slicing.derivedDimension(matrixLattice,[asset('matrix','m',{rows:2,cols:3})]),null);
 assert.equal(slicing.derivedDimension(matrixLattice,[asset('matrix','m',{rows:1,cols:1})]).n,1);
+{
+  const entries=[[4,6],[2,3]], plane={ambientDimension:2}, link={...plane,lattice:'lattice:L',point:'point:o'};
+  const A=asset('matrix','A',{entries}), L=asset('lattice','L',{...plane,basisMode:'matrix-object',matrix:'matrix:A'});
+  const F=asset('frame','F',plane), origin=asset('point','o',plane), graph=[A,L,F,origin];
+  assert.throws(()=>asset('lattice','stored',{...plane,basisRows:entries}),/invertible/);
+  assert.deepEqual(slicing.inputIssues(L,graph),[]);
+  assert(slicing.fitsFrame(L,F,graph));
+  for(const type of ['geometry-view','slicing-scene'])
+    assert.deepEqual(objects.contextFor({type,refs:{frame:'frame:F',asset:'lattice:L',nodes:['lattice:L','matrix:A']}},graph).missing,[]);
+  const linked={...plane,characterLattice:'lattice:L'}, C=asset('cone','C',linked), fan=asset('fan','S',linked);
+  const dependents=[asset('voronoi','V',link),asset('character','chi',link),C,fan,
+    asset('cone','dual',{...plane,constructionMode:'dual',cone:'cone:C'}),
+    {kind:'variety',type:'toric',id:'X',data:{fan:'fan:S'}}];
+  for(const a of dependents) assert.match(slicing.issues(a,[...graph,...dependents]).join(' '),/invertible/,a.kind);
+  const character=()=>objects.contextFor({type:'lattice-character',refs:{lattice:link.lattice,point:link.point}},graph);
+  assert.match(character().missing.join(' '),/invertible/);
+  A.data.entries=[['4','6'],['2','4']];
+  assert.deepEqual(character().missing,[]);
+  assert.deepEqual(slicing.issues(dependents[0],[...graph,...dependents]),[]);
+}
 const quadratic=asset('field','K',{dataType:'number-field',numberFieldPolynomial:'a^2+1'});
 const cubic=asset('field','L',{dataType:'number-field',numberFieldSymbol:'alpha',numberFieldPolynomial:'alpha(alpha^2 - 1) - 1'});
 const numberLattice=asset('lattice','K',{ambientDimension:2,basisMode:'lmfdb-field',numberField:'field:K'});
@@ -424,7 +444,7 @@ function polytope(n,cones,coefficients) {
     let queries=0;
     const calculate=characterMath;
     characterMath=args=>{ queries+=args.weights.length; return calculate(args); };
-    return {state,exactSliceData,drawableData,supportsExact2DSliceType,normalizeLayerVisibility,serializableObject,normalizeImportedSourceObject,
+    return {state,exactSliceData,drawableData,resolveVoronoiBasis,latticeCoefficientBounds,supportsExact2DSliceType,normalizeLayerVisibility,serializableObject,normalizeImportedSourceObject,
       drawObject,toricAnalysis,pickToricFace,toricChoice,toricCut,projectFramePoint,toricInteractionHint,orbitSum,drawToricConeProjection,drawExactSliceObject,toricConeCandidatesAt,
       drawFunctions,drawSelectedVertex,nearestPickCandidate,
       makeToricFanData,polygonArea,frameRadius,fundamentalWeightMatrixRows,characterLayer,queries:()=>queries};
@@ -434,6 +454,36 @@ function polytope(n,cones,coefficients) {
     document:{createElement:()=>({classList:{add(){}},style:{},dataset:{}}),getElementById:()=>({hasAttribute:()=>true,append(){}})}});
   const {state,exactSliceData,drawableData,characterLayer}=engine;
   const dimension=n=>Object.assign(state,{ambientDim:n,sliceDim:2,p:Array(n).fill(0),frame:slicing.identity(n),objects:[]});
+  {
+    const project=(entries,radius,shape='ball')=>{
+      dimension(entries.length);
+      const A=asset('matrix','A',{entries}), L=asset('lattice','L',{ambientDimension:entries.length,basisMode:'matrix-object',matrix:'matrix:A'});
+      const [m,l]=state.objects=[A,L].map(a=>kernel.native(a,[A,L]));
+      Object.assign(l.data,{latticeBoundRadius:radius,latticeBoundShape:shape});
+      const {points,lattice,pointMetadata}=drawableData(l);
+      assert(lattice.complete,lattice.status);
+      assert.equal(new Set(points.map(String)).size,points.length,'each lattice point occurs once');
+      assert.deepEqual(structuredClone(drawableData(m).rays.map(ray=>ray.direction)),entries[0].map((_,i)=>entries.map(row=>slicing.number(row[i]))));
+      return {points:structuredClone(points).map(String).sort(),rank:pointMetadata[0].coeffs.length,candidates:lattice.candidateCount};
+    };
+    for(const entries of [[[2,2],[1,1]],[[4,6],[2,3]],[[-6,4],[-3,2]]]) {
+      const line=project(entries,5);
+      assert.equal(line.rank,1);
+      assert.deepEqual(line.points,['-4,-2','-2,-1','0,0','2,1','4,2'].sort());
+    }
+    assert.equal(engine.resolveVoronoiBasis({data:{objectType:'voronoi-diagram',latticeSourceId:'lattice:L',cachedBasisRows:slicing.identity(2)}}).ok,false);
+    assert.deepEqual(project([[0,0],[0,0]],8),{points:['0,0'],rank:0,candidates:1});
+    assert.equal(project([['1/3','.5'],['2/3','1']],1,'box').points.length,7,'the step is (1/6,1/3)');
+    assert.equal(project([[0,0],[.4,.6]],1).points.length,11,'a zero first row leaves a step of 0.2');
+    assert(engine.latticeCoefficientBounds([[0],[1e-6]],1)[0]>=1e6,'tiny steps still span the whole bound');
+    const plane=project([[2,3,0],[0,0,1],[2,3,1]],2,'box');
+    assert.equal(plane.rank,2);
+    const expected=[];
+    for(let i=-2;i<=2;i++) for(let j=-2;j<=2;j++) if(Math.abs(i+j)<=2) expected.push(String([i,j,i+j]));
+    assert.deepEqual(plane.points,expected.sort());
+    assert.deepEqual(project([[2,0],[0,2]],2).points,['0,0','-2,0','2,0','0,-2','0,2'].sort());
+    console.log('math_workspace_slicing_test: matrix lattice spans, unique points, arrows and full-rank dependencies passed');
+  }
   const vector=v=>exactSliceData({data:{objectType:'vector',vector:v},visibleProjection:true});
   dimension(3);
   state.p[2]=1;

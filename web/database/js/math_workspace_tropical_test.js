@@ -367,7 +367,7 @@ const lines=[],widths=[],dots=[];
 const ctx={save(){},restore(){},clip(){},beginPath(){},rect(){},moveTo(){},lineTo(){},arc(){},fill(){},
   stroke(){lines.push(this.strokeStyle);widths.push(this.lineWidth);},strokeText(){},fillText(name,x,y){dots.push([name,x,y]);}};
 const jac={id:'J',name:'J',jacobian:j,graphData:{metric:true,...d},style:{}};
-assert.equal(engine.drawJacobian(ctx,view,jac,[[0,0],[1,0]]),'E has degree 1: drawn as E − p₀.');
+assert.equal(engine.drawJacobian(ctx,view,jac,[[0,0],[1,0]]),'D has degree 1: drawn as D − p₀.');
 assert.deepEqual(lines,Array(4).fill('#2f7d70'));
 assert.deepEqual(widths,[1.4,1.4,2.8,2.8]);
 assert.equal(ctx.fillStyle,'#4f73c6');
@@ -384,7 +384,7 @@ jac.graphData={metric:false,points:[{edge:0,at:.25,coefficient:-1}]};
 dots.length=0;
 engine.drawJacobian(ctx,view,jac,[]);assert.equal(dots.length,0);
 jac.graphData.metric=true;
-assert.equal(engine.drawJacobian(ctx,view,jac,[]),'E has degree −1: drawn as E + p₀.\ne₂ is a bridge: in J it is one point.');
+assert.equal(engine.drawJacobian(ctx,view,jac,[]),'D has degree −1: drawn as D + p₀.\ne₂ is a bridge: in J it is one point.');
 const axes=[[1,0],[-1,0],[0,1],[0,-1]];
 assert.equal(model.representatives([1000000.5,-2.5],axes).length,4);
 for(let n=4;n<=8;n++){

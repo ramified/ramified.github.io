@@ -95,10 +95,10 @@ async function run(){
       if (document.querySelector('#workspace-card-picker').hidden) document.querySelector('#workspace-add-card').click();
       select(x,sheaf,map);
     });
-    assert.deepEqual((await read(()=>[...document.querySelectorAll('#workspace-card-options > .workspace-card-option input')].filter(input=>input.dataset.panelType?.startsWith('asset:homology-')).map(input=>input.dataset.panelType))).sort(),['asset:homology-map','asset:homology-sheaf','asset:homology-variety']);
-    await read(()=>option('asset:homology-sheaf').click());
+    assert.deepEqual((await read(()=>[...document.querySelectorAll('#workspace-card-options .workspace-card-option input,#workspace-card-options .workspace-existing-panels input')].filter(input=>input.dataset.panelType?.startsWith('asset:homology-')).map(input=>input.dataset.panelType))).sort(),['asset:homology-map','asset:homology-sheaf','asset:homology-variety']);
+    await read(()=>document.querySelector('#workspace-card-options input[data-panel-type="asset:homology-sheaf"]').click());
     assert.deepEqual(await read(()=>['variety','sheaf','map'].map(kind=>api.assetsCardState.slots.get('homology-'+kind).visible)),[true,false,true],'each panel can be hidden independently');
-    await read(()=>option('asset:homology-sheaf').click());
+    await read(()=>document.querySelector('#workspace-card-options input[data-panel-type="asset:homology-sheaf"]').click());
     await read(()=>{document.querySelector('#workspace-card-picker').hidden=true;document.querySelector('#workspace-assets-context-menu').hidden=true;});
     const shot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-principal-assets.png'),Buffer.from(shot.data,'base64'));
     await checkMathJaxMenu(client, read, await read(()=>key(lie)));

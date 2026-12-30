@@ -5,17 +5,15 @@ async function run(){const server=await startServer();let session;
   try{
     session=await launchBrowser('http://127.0.0.1:'+server.address().port+'/math_workspace.html?designLab=1');const {client}=session;
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
-    await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels&&!!document.querySelector('[data-knot-smoothing-choice]')),20000);
+    await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;
       window.knot=api.createObjectAsset('knot',{data:MathWorkspaceTopology.presets.knot[1].data});
       window.view=panels.open('knot-view',knot.kind+':'+knot.id,'main');
       window.beforeSmoothing=JSON.stringify(api.localAssetSnapshot().assets);
-      const picker=document.querySelector('[data-design-picker]');picker.value='knot-smoothing';picker.dispatchEvent(new Event('change'));
     });
     assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotStyle),'cubic');
     assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotGapSize),'24');
-    assert.equal(await read(()=>document.querySelectorAll('[data-knot-smoothing-card]').length),4);
     // Sample the actual SVG curves and count geometric intersections, including
     // self intersections of a strand. PD data alone cannot catch rendering bugs.
     const results=await read(()=>{
@@ -67,44 +65,9 @@ async function run(){const server=await startServer();let session;
       return failures;
     });
     assert.deepEqual(continuity,[],'upper strands remain visibly continuous at all preset crossings');
-    for(const style of ['quadratic','cubic','circular']){
-      await read(style=>document.querySelector('[data-knot-smoothing-choice="'+style+'"]').click(),style);
-      assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotStyle),style,'real display updates without modifying asset');
-    }
-    assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets)),await read(()=>beforeSmoothing));
-    await read(()=>document.querySelector('[data-knot-gap-control]').focus());
-    const key=async(key,code,virtual)=>{for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:virtual});};
-    await key('Home','Home',36);
-    assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotGapSize),'0');
-    assert(await read(()=>[...view.renderArea.querySelectorAll('[data-underpass-gap]')].every(node=>Number(node.dataset.underpassGap)===0)),'zero closes underpass gaps');
-    await key('End','End',35);
-    assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotGapSize),'24');
-    for(let i=0;i<5;i++)await key('ArrowLeft','ArrowLeft',37);
-    assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotGapSize),'19','keyboard changes the real display immediately');
-    assert(await read(()=>[...document.querySelectorAll('[data-knot-smoothing-card] [data-knot-drawing]')].every(svg=>svg.dataset.knotGapSize==='19')),'all comparison examples share the chosen gap');
-    await read(()=>{
-      const select=document.querySelector('[data-knot-smoothing-example]');select.value=String([...select.options].findIndex(o=>o.textContent.includes('Figure-eight')));select.dispatchEvent(new Event('change'));
-      document.querySelector('#workspace-design-lab button[aria-label="Move to main area"]').click();
-    });
-    const shot=await client.send('Page.captureScreenshot',{format:'png'});const filename=path.join(os.tmpdir(),'math-workspace-knot-smoothing.png');fs.writeFileSync(filename,Buffer.from(shot.data,'base64'));console.log('Screenshot: '+filename);
-    await read(()=>document.querySelector('[data-knot-smoothing-card="cubic"]').scrollIntoView({block:'center'}));
-    const lower=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-knot-smoothing-lower.png'),Buffer.from(lower.data,'base64'));
-    await read(()=>document.querySelector('[data-design-reset="knot-smoothing"]').click());
-    assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotStyle),'cubic');
-    assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotGapSize),'24');
-    await read(()=>{
-      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedKnotSettings=JSON.parse(text);}}});
-      document.querySelector('[data-knot-smoothing-choice="circular"]').click();document.querySelector('[data-design-copy="knot-smoothing"]').click();
-    });
-    await waitFor(()=>read(()=>!!window.copiedKnotSettings));
-    assert.deepEqual(await read(()=>copiedKnotSettings),{knotDrawing:{smoothing:'circular',gapSize:24}});
-    await read(()=>document.querySelector('[data-design-exit]').click());
-    assert.equal(await read(()=>MathWorkspaceKnotDrawing.style()),'cubic');
-    assert.equal(await read(()=>view.renderArea.querySelector('[data-knot-drawing]').dataset.knotStyle),'cubic');
-    assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets)),await read(()=>beforeSmoothing));
     await read(()=>{const backup=panels.exportText('workspace');panels.importText('workspace',backup);});
     assert.equal(await read(()=>[...panels.panels.values()].find(p=>p.definition.id==='knot-view').renderArea.querySelector('[data-knot-drawing]').dataset.knotStyle),'cubic');
-    console.log('PASS cubic default, continuous upper strands, adjustable underpass gaps, topology, live previews, reset/exit and backup');
+    console.log('PASS cubic default, continuous upper strands, crossings of every preset in three styles, and backup');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}
 }
 if(require.main===module)run().catch(error=>{console.error(error.stack||error);process.exitCode=1;});

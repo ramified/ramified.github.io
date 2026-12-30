@@ -1,0 +1,164 @@
+#tutorial-map {
+  --map-serif: var(--ws-font-display, "STIX Two Text", Georgia, serif);
+  --map-green: #DCE9E3;
+  --map-lilac: #E3DEEB;
+  --map-rose: #F6E3E1;
+  --map-sand: #F6E9D2;
+  --map-blue: #2F67A8;
+  --map-brown: #8B4A2B;
+  --map-line: #8D9F94;
+  --map-gutter: 20px;
+  padding: 12px var(--map-gutter) 16px;
+}
+#tutorial-map-frame { margin-inline: auto; }
+.tutorial-map-art { display: none; }
+.tutorial-map-region h2, .tutorial-map-more h2 {
+  color: #53665B;
+  font: italic 400 20px/1.2 var(--map-serif);
+}
+#tutorial-map .tutorial-map-node {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  font: 400 15px/1.18 var(--map-serif);
+  cursor: pointer;
+}
+.tutorial-map-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  aspect-ratio: 1;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid #B9C9C0;
+  border-radius: 50%;
+  background: #F8FAF7;
+}
+.tutorial-map-mark svg { display: block; width: 100%; height: 100%; }
+.tutorial-map-title { overflow-wrap: anywhere; }
+#tutorial-map .tutorial-map-postscript { min-height: 26px; gap: 9px; font-size: 13px; }
+.tutorial-map-postscript .tutorial-map-mark {
+  width: 10px;
+  border-color: #698778;
+  background: #E5EEE7;
+}
+.tutorial-map-node[aria-expanded="true"] .tutorial-map-mark {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.tutorial-map-node:hover .tutorial-map-title,
+.tutorial-map-node[aria-expanded="true"] .tutorial-map-title { color: var(--accent); }
+.tutorial-map-node:hover .tutorial-map-mark { border-color: var(--accent); }
+.tutorial-map-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+.tutorial-map-more { max-width: 760px; margin-inline: auto; }
+.tutorial-map-more h2 { margin: 20px 0 12px; }
+.tutorial-map-more .tutorial-map-root + .tutorial-map-root { margin-top: 12px; }
+.tutorial-map-postscript { margin-inline-start: min(calc(28px + var(--depth) * 16px), 30%); }
+
+@media (min-width: 1100px) {
+  #tutorial-map-frame {
+    position: relative;
+    left: 50%;
+    translate: -50%;
+    margin-inline: 0;
+    width: min(calc(100% + 2 * var(--map-gutter)), calc(var(--stage-width) * var(--stage-scale)));
+    height: calc(var(--stage-height) * var(--stage-scale));
+    overflow: clip;
+  }
+  #tutorial-map-stage {
+    position: absolute;
+    top: 0;
+    left: calc(50% - var(--stage-width) / 2);
+    width: var(--stage-width);
+    height: var(--stage-height);
+    transform-origin: top center;
+    scale: var(--stage-scale, 1);
+  }
+  .tutorial-map-art {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .tutorial-map-terrain { fill: none; stroke: #8FA69A; stroke-width: 1; opacity: .31; }
+  .tutorial-map-related { fill: none; stroke: #A2B2A8; stroke-width: 1.15; stroke-dasharray: 4 6; }
+  .tutorial-map-parents { fill: none; stroke: var(--map-line); stroke-width: 1.15; }
+  .tutorial-map-arrow { fill: var(--map-line); stroke: none; }
+  .tutorial-map-region h2, .tutorial-map-region .tutorial-map-node {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+  }
+  .tutorial-map-region .tutorial-map-node {
+    transform: translate(calc(var(--mark-size) / -2), -50%);
+    margin: 0;
+  }
+  .tutorial-map-region .tutorial-map-mark { width: var(--mark-size); }
+  .tutorial-map-region .tutorial-map-title { max-width: 170px; }
+  .tutorial-map-region .tutorial-map-postscript .tutorial-map-title { max-width: 210px; }
+  .tutorial-map-region--isles h2 { display: none; }
+  /* Pointing at a node keeps its postscripts and related tutorials and fades the rest. */
+  .tutorial-map-title, .tutorial-map-mark, .tutorial-map-mark svg, .tutorial-map-art [data-ends] { transition: opacity .18s, stroke .18s, border-color .18s; }
+  /* The circles stay opaque so that the background never shows through them. */
+  .is-tracing .tutorial-map-node:not(.is-near) :is(.tutorial-map-title, .tutorial-map-mark svg),
+  .is-tracing [data-ends]:not(.is-near) { opacity: .32; }
+  .is-tracing .tutorial-map-node:not(.is-near) .tutorial-map-mark { border-color: #D5DED8; }
+  .is-tracing .tutorial-map-related .is-near { stroke: var(--accent); }
+}
+@media (width < 1100px) {
+  #tutorial-map { max-width: 800px; margin-inline: auto; padding-block: 4px 24px; }
+  .tutorial-map-region h2 { margin: 21px 0 12px; }
+  .tutorial-map-region .tutorial-map-root + .tutorial-map-root { margin-top: 12px; }
+}
+#tutorial-map-card {
+  position: fixed;
+  z-index: 20;
+  width: min(320px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+#tutorial-map-card h2 {
+  padding-inline-end: 30px;
+  font: 600 18px/1.24 var(--ws-font-display, "STIX Two Text", Georgia, serif);
+}
+#tutorial-map-card p {
+  margin-top: 7px;
+  color: var(--muted);
+  font: 400 14px/1.4 var(--ws-font-ui, "Source Sans 3", system-ui, sans-serif);
+}
+.tutorial-map-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tutorial-map-actions:not(:empty) { margin-top: 12px; }
+.tutorial-map-actions a { font: 600 13px/1.3 var(--ws-font-ui, "Source Sans 3", system-ui, sans-serif); }
+#tutorial-map-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+#tutorial-map-close:hover { background: var(--bg); color: var(--accent); }
+#tutorial-map-close:focus-visible, .tutorial-map-actions a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

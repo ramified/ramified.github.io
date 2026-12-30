@@ -1,10 +1,43 @@
 // Use the existing sheaf scene and its authoritative Assets projection. The
 // full calculator and the object display share drawing, geometry and hit tests.
 export const sheafDiagramPanel = String.raw`
+function __workspaceArrangeSheafOverview(assets) {
+  // Constructors can reposition their inputs. Reapply dragged and restored positions last.
+  const views=new Map(assets.map(a=>[__workspaceAssetKey(a),a]));
+  for (const item of [...state.varieties,...state.sheaves]) {
+    const asset=views.get(item.__workspaceAssetKey);
+    if (asset?.viewPosition?.auto) item.labelPositionDirty=false;
+    else if (asset?.viewPosition) __workspaceProjectionLayout(item,asset);
+  }
+  const order=state.sequences.filter(s=>s.workspaceTerm).flatMap(s=>s.sheafIds);
+  const sheaves=visibleCanvasSheaves().sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
+  const pending=new Map(visibleCanvasVarieties().map(v=>[v.id,v])), rows=[[]];
+  const maps=visibleCanvasMaps().filter(m=>m.domainKind==='variety' && m.domainId!==m.codomainId);
+  // Remove targets first. Put a cycle together if it has no final target.
+  for (let level=1;pending.size;level++) {
+    const layer=[...pending.values()].filter(v=>!maps.some(m=>m.domainId===v.id && pending.has(m.codomainId)));
+    if (!layer.length) layer.push(...pending.values());
+    (rows[level]??=[]).push(...layer);
+    for (const v of layer) {
+      pending.delete(v.id);
+      (rows[level===1?0:level+1]??=[]).push(...sheaves.filter(s=>s.baseVarietyId===v.id));
+    }
+  }
+  rows.filter(row=>row.length).forEach((row,y,all)=>row.forEach((item,x)=>{
+    if (item.labelPositionDirty) return;
+    // Close together, so that the picture is not scaled down more than needed.
+    item.labelX=.5+(x-(row.length-1)/2)*Math.min(90/880,.9/row.length);
+    item.labelY=.5+(y-(all.length-1)/2)*Math.min(80/280,1/all.length);
+  }));
+}
 __editor.setAssetAdapter({panel(config) {
   const categoryOverview = config.operation === 'category-diagram';
   if (config.operation !== 'sheaf-view' && !categoryOverview) return false;
   if (categoryOverview) __workspaceConfigureCategoryOverview();
+  else {
+    const materialize=__workspaceMaterializeSheaves;
+    __workspaceMaterializeSheaves=(assets,ids)=>{materialize(assets,ids);__workspaceArrangeSheafOverview(assets);__workspaceSpreadMaps();};
+  }
   const assetRef = item => {
     const key=item?.__workspaceAssetKey || '', split=key.indexOf(':');
     return split<0 ? null : {kind:key.slice(0,split),id:key.slice(split+1)};
@@ -13,6 +46,48 @@ __editor.setAssetAdapter({panel(config) {
   style.textContent = '.workspace-native-content>.sheaf-stage{height:100%!important;min-height:0!important;padding:0!important;box-sizing:border-box;border:1px solid var(--border);border-radius:4px;background:#fffdf8}';
   document.head.append(style);
   __workspaceConfigureOverviewArrows();
+  const stage=refs.canvas.closest('.sheaf-stage');
+  let pick=null, lastTap=null;
+  const hint=document.createElement('span');
+  function setPick(kind,domain) {
+    if (!kind && !pick) return;
+    pick=kind ? {kind,domain} : null;
+    lastTap=null;
+    state.suppressLabelClickUntil=0;
+    hint.hidden=!pick;
+    const what=kind==='sheaf'?'a variety':domain?'the codomain':'the domain';
+    hint.textContent=pick?(window.matchMedia('(pointer: coarse)').matches?'Tap ':'Click ')+what+'.':'';
+    renderCanvas(state.lastResult);
+  }
+  if (!categoryOverview) {
+    __workspaceConfigureArrowEnds();
+    hint.hidden=true;
+    hint.className='hint';
+    hint.style.cssText='position:absolute;top:10px;left:10px;z-index:3;pointer-events:none';
+    stage.append(hint);
+    const paint=renderCanvas, role=activeMapEndpointRole;
+    renderCanvas=function(result) {
+      state.canvasPickEnabled=!!pick;
+      paint(result);
+      options.onOverviewVarieties?.(visibleCanvasVarieties().length>0);
+      for (const label of refs.canvasLabels.querySelectorAll('[data-object-kind]')) {
+        const key=objectByKind(label.dataset.objectKind,label.dataset.objectId)?.__workspaceAssetKey;
+        if (key) label.dataset.workspaceAssetKey=key;
+      }
+    };
+    activeMapEndpointRole=(kind,id)=>pick?null:role(kind,id);
+    activePickFlow=()=>pick && ({
+      allowedObjectKinds:['variety'], available:()=>true, candidate:()=>true,
+      selectedState:(kind,id)=>pick.domain && objectByKind(kind,id)?.__workspaceAssetKey===pick.domain?'domain':null,
+      candidateClass:pick.domain?'is-map-codomain-candidate':'is-pick-candidate',
+      handle(kind,id) {
+        const key=objectByKind(kind,id).__workspaceAssetKey, {kind:type,domain}=pick;
+        if (type==='map' && !domain) return setPick(type,key);
+        setPick(null);
+        options.onOverviewPick(type,domain?{domain,codomain:key}:{base:key});
+      }
+    });
+  }
   refs.clearCanvas.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();options.onOverviewAction?.('clear');},{capture:true});
   const setProjectionReadOnly = __workspaceSetProjectionReadOnly;
   __workspaceSetProjectionReadOnly = function(locked) { setProjectionReadOnly(locked); refs.clearCanvas.disabled=false; };
@@ -31,11 +106,21 @@ __editor.setAssetAdapter({panel(config) {
   };
   const finishLabelDrag = finishCanvasLabelDrag;
   finishCanvasLabelDrag = function(event) {
-    if (state.labelDrag) {
-      state.labelDrag.canvasRect = refs.canvas.closest('.sheaf-stage').getBoundingClientRect();
-      if (event?.type === 'pointercancel') state.labelDrag.moved = false;
+    const drag=state.labelDrag;
+    if (drag) {
+      drag.canvasRect = stage.getBoundingClientRect();
+      if (event?.type === 'pointercancel') drag.moved = false;
     }
-    return finishLabelDrag(event);
+    const result=finishLabelDrag(event);
+    if (!categoryOverview && drag) {
+      if (drag.moved) renderCanvas(state.lastResult);
+      // The first selection replaces the label, so native dblclick has no stable target.
+      const key=!drag.moved && event.type==='pointerup' && drag.item.__workspaceAssetKey;
+      if (key && key===lastTap?.key && event.timeStamp-lastTap.time<400) {
+        lastTap=null; options.onOverviewModify(key);
+      } else lastTap=key?{key,time:event.timeStamp}:null;
+    }
+    return result;
   };
   startMapCanvasDrag = () => {};
   selectObject = function(kind,id,redraw=true) {
@@ -53,6 +138,8 @@ __editor.setAssetAdapter({panel(config) {
       renderCanvas(state.lastResult);
       if (focusId) [...refs.canvasLabels.querySelectorAll('[data-object-kind][data-object-id]')].find(label=>label.dataset.objectId===focusId&&label.dataset.objectKind===focusKind)?.focus({preventScroll:true});
     } else {
+      if (!categoryOverview) for (const control of refs.canvasLabels.querySelectorAll('[data-map-control]'))
+        if (control.dataset.mapId!==id) control.remove();
       for (const label of refs.canvasLabels.querySelectorAll('[data-object-kind][data-object-id]')) label.classList.toggle('is-active',label.dataset.objectKind===kind&&label.dataset.objectId===id);
     }
     options.onSelectAsset?.(assetRef(item));
@@ -64,7 +151,6 @@ __editor.setAssetAdapter({panel(config) {
     if (state.labelDrag) selectObject(target.dataset.objectKind,target.dataset.objectId,false);
     return result;
   };
-  const stage=refs.canvas.closest('.sheaf-stage');
   let blankPress=null;
   const isBlank = event => {
     if (event.target.closest('[data-object-kind],[data-map-control],button,input,select,textarea,a')) return false;
@@ -83,6 +169,8 @@ __editor.setAssetAdapter({panel(config) {
   stage.addEventListener('click',event=>{
     const press=blankPress;blankPress=null;
     if (!press || press.moved || !isBlank(event) || state.labelDrag || state.mapControlDrag) return;
+    if (pick) return setPick(null);
+    lastTap=null;
     state.activeVarietyId=null;state.activeSheafId=null;state.activeMapId=null;
     state.activeSequenceId=null;state.activeGlobalInvariantId=null;
     __workspaceSetCanvasAppearanceTarget(null);
@@ -113,7 +201,7 @@ __editor.setAssetAdapter({panel(config) {
     if (!valid.length) return fitWholeScene();
     const left = Math.min(...valid.map(p=>p.x)), right = Math.max(...valid.map(p=>p.x));
     const top = Math.min(...valid.map(p=>p.y)), bottom = Math.max(...valid.map(p=>p.y));
-    const width = stage.clientWidth, height = stage.clientHeight;
+    const width = stage.clientWidth, height = stage.clientHeight - (categoryOverview ? 0 : refs.clearCanvas.parentElement.offsetHeight + 10);
     const scale = Math.min(1.25,Math.max(1,width-48)/Math.max(1,right-left),Math.max(1,height-48)/Math.max(1,bottom-top));
     const offsetX = width/2-(left+right)*scale/2, offsetY = height/2-(top+bottom)*scale/2;
     scene.style.transform = 'translate('+offsetX+'px,'+offsetY+'px) scale('+scale+')';
@@ -131,17 +219,20 @@ __editor.setAssetAdapter({panel(config) {
       key:item.__workspaceAssetKey,active:item.__workspaceAssetKey===__workspaceAppearanceTargetKey,
       point:__workspaceRecordKind(item)==='map'
         ? {x:Number(item.labelT),y:Number(item.labelOffset),mode:'map-curve',curve:__workspaceClone(item.curve),defaultBendPx:Number(item.defaultBendPx),modified:item.modified===true,hidden:item.hiddenOnCanvas===true}
-        : {x:Number(item.labelX),y:Number(item.labelY),hidden:item.hiddenOnCanvas===true}
+        : {x:Number(item.labelX),y:Number(item.labelY),hidden:item.hiddenOnCanvas===true,...(!categoryOverview&&!item.labelPositionDirty?{auto:true}:{})}
     })),
     capture: () => ({layout:__editor.captureAssetLayout()}),
     result: () => ({text:__workspaceAssetsCurrent.map(asset=>asset.name).join('\n')}),
     io(action,ref) {
+      if (!categoryOverview && action==='pick') return setPick(ref);
+      if (action==='picking') return pick;
       if (action === 'selection') {
         const item = __workspaceAppearanceObject();
         return assetRef(item);
       }
-      if (action === 'select') {
+      if (action === 'select' || action === 'add' && !categoryOverview) {
         const item=allCanvasObjects().find(item=>item.__workspaceAssetKey===__workspaceAssetKey(ref));
+        if (item && action === 'add') item.hiddenOnCanvas=false;
         return item ? selectObject(__workspaceRecordKind(item),item.id) : false;
       }
       if (action === 'hide') { const item=allCanvasObjects().find(item=>item.__workspaceAssetKey===ref); if(item)hideCanvasObject(__workspaceRecordKind(item),item.id); return !!item; }
@@ -150,6 +241,7 @@ __editor.setAssetAdapter({panel(config) {
         for (const point of ref) {
           const item=allCanvasObjects().find(item=>item.__workspaceAssetKey===(point.id||point.key));
           if (item) __workspaceProjectionLayout(item,{viewPosition:point.point||point});
+          if (item && point.point?.auto) item.labelPositionDirty=false;
         }
         renderCanvas(state.lastResult); return true;
       }

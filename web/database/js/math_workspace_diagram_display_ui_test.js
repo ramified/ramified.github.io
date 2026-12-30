@@ -6,6 +6,7 @@ try{
   session=await launchBrowser('http://127.0.0.1:'+server.address().port+'/math_workspace.html');const {client}=session;
   const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
   await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+  await read(()=>MathWorkspaceLoader.ensure(['complex']));
   await read(()=>{
     window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;
     window.c=api.createObjectAsset('complex');window.f=api.createObjectAsset('filtration',{data:{quotients:['\\frac{H^0(X,F)}{H^1(X,G)}','\\frac{\\frac{A}{B}}{\\frac{C}{D}}']}});

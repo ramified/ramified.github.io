@@ -8,10 +8,6 @@
   const noteElement = () => document.getElementById('workspace-tutorial-note');
   const removeNote = () => noteElement()?.remove();
   const closeCreationDialog = () => document.querySelector('#workspace-create-dialog[open]')?.close();
-  window.addEventListener('workspace-mathjax-ready', () => {
-    const heading = noteElement()?.querySelector('.workspace-tutorial-guide-header > :first-child');
-    if (heading) writeTutorialText(heading, heading.textContent);
-  }, { once: true });
 
   function block(event) {
     event.preventDefault();
@@ -51,6 +47,7 @@
     const header = element('div', '', 'workspace-tutorial-guide-header');
     const heading = element(actions ? 'h2' : 'p', '');
     writeTutorialText(heading, title);
+    window.addEventListener('workspace-mathjax-ready', () => writeTutorialText(heading, title), { once: true });
     if (!computedEquation) heading.setAttribute('role', 'status');
     header.append(heading, closeButton(removeNote));
     box.append(header);
@@ -93,7 +90,8 @@
     if (!actions.length) return;
     const { output, equation, above } = definition.readResult(state);
     if (!output) throw new Error(copy.failed);
-    const box = note(finished && definition.finishedTitle || definition.resultTitle, !finished && equation, actions, !finished && definition.resultInstruction,
+    const title = finished && definition.finishedTitle || definition.resultTitle;
+    const box = note(typeof title === 'function' ? title(state) : title, !finished && equation, actions, !finished && definition.resultInstruction,
       () => launch(definition.id, 'result'));
     if (!finished && definition.mathInstruction) {
       const write = () => writeTutorialText(box.querySelector(':scope > p'), definition.resultInstruction);
@@ -394,7 +392,7 @@
 
   // A picture above an editor can occupy both dock edges. In that case use
   // the gap between them, staying in the visible viewport above the keyboard.
-  function placeClearPhoneGuide(bar, screen, targets, protectedAreas) {
+  function placeClearPhoneGuide(bar, screen, targets, protectedAreas, priority) {
     bar.style.maxHeight = bar.style.maxWidth = '';
     bar.dataset.side = '';
     bar.classList.remove('workspace-tutorial-guide-tight');
@@ -404,12 +402,13 @@
     // Rings are drawn just outside their targets.
     const outset = area => ({ left: area.left - 4, top: area.top - 4, right: area.right + 4, bottom: area.bottom + 4 });
     targets = targets.map(outset);
-    const areas = [...targets, ...protectedAreas.map(outset)];
+    priority = priority.map(outset);
+    const areas = [...targets, ...priority, ...protectedAreas.map(outset)];
     const overlap = (y, rects) => rects.reduce((sum, area) => sum + overlapArea(8, y, width, height, area), 0);
     const candidates = [top, last, first, ...areas.flatMap(area => [area.bottom + 5, area.top - height - 5])]
       .filter(y => y >= first && y <= last);
     const y = candidates.find(y => !overlap(y, areas)) ?? candidates.sort((a, b) =>
-      overlap(a, targets) - overlap(b, targets) || overlap(a, areas) - overlap(b, areas))[0];
+      overlap(a, targets) - overlap(b, targets) || overlap(a, priority) - overlap(b, priority) || overlap(a, areas) - overlap(b, areas))[0];
     bar.dataset.dock = y === last ? 'bottom' : 'top';
     const offset = y - (bar.dataset.dock === 'bottom' ? innerHeight - 8 - height : 8);
     bar.style.translate = offset ? `0 ${offset}px` : '';
@@ -516,7 +515,7 @@
       const number = count(steps.slice(0, index + 1));
       bar.dataset.step = step.why ? 'why' : step.tip ? 'tip' : String(number);
       counter.textContent = step.why ? why.textContent : step.tip ? copy.tip
-        : steps.slice(index).some(item => item.choices) ? String(number) : `${number}/${count(steps)}`;
+        : steps.slice(index).some(item => item.choices || item.branch) ? String(number) : `${number}/${count(steps)}`;
       if (steps[index + 1]?.why) actions.append(why);
       next.hidden = !!step.choices;
       if (step.choices) {
@@ -560,7 +559,8 @@
         pendingRestore = state.api.restoreWorkspace(saved.workspace);
         await pendingRestore;
         if (stopped) return;
-        steps = saved.steps;
+        // A completed edit may restore the next checkpoint's workspace, but its branch is undecided again.
+        steps = checkpoints[previous].steps;
         state.keys = { ...saved.keys };
         state.seen = new Set(saved.seen);
         state.revision = undefined;
@@ -641,6 +641,7 @@
           // Give an editor that owns Escape the first chance to cancel its draft.
           const field = steps[index].escapeTarget?.(state);
           if (field && event.composedPath().includes(field)) return;
+          if (document.querySelector('#workspace-card-picker:not([hidden])')) return;
           block(event);
           if (event.repeat) return;
           clearPress();
@@ -663,6 +664,15 @@
         return;
       }
       if (event.type === 'pointerdown') {
+        // Let the product dismiss the reference picker, then consume the rest of the press.
+        const refs = document.querySelector('.workspace-reference-picker');
+        if (refs && !path.includes(refs) && !path.some(node => node.getAttribute?.('aria-expanded') === 'true' && node.dataset.assetsReference)) {
+          dismissingMenu = true;
+          clearPress();
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         const menu = document.querySelector('#workspace-assets-context-menu:not([hidden])');
         dismissingMenu = !!menu && !path.includes(menu) && !(lockedMenu && path.includes(next));
         if (dismissingMenu) {
@@ -680,7 +690,12 @@
       }
       if (event.type === 'auxclick') return;
       if (event.type === 'workspace-tab-drop') {
-        if (!currentCue?.dropPane || event.detail !== currentCue.dropPane || path[0] !== currentCue.element) block(event);
+        // Dropping a tab on a pane shows it, as a click does. Only a step about the arrangement asks for one pane.
+        const goal = currentCue?.dropPane;
+        // The product reports a null pane for both tab reordering and a side drop.
+        // Only a live drop in Panels has the visible card placeholder.
+        const pane = event.detail || (goal?.querySelector?.('.workspace-card-drop-placeholder:not([hidden])') && goal);
+        if (!pane || goal && pane !== goal || path[0] !== currentCue?.element) block(event);
         return;
       }
       let targets = allowedTargets;
@@ -703,8 +718,10 @@
         || path[0] === cue.scrollArea && ['pointerdown', 'mousedown', 'mouseup'].includes(event.type));
       const paneBackground = cue?.focusPane && path.includes(cue.focusPane) && event.button === 0
         && !path.some(node => node.matches?.('button, input, select, a, [data-asset-key], [data-object-panel]'));
-      const asset = path.find(node => node.dataset?.assetKey);
-      const assetShortcut = asset && (event.type === 'dragstart' || event.type === 'keydown'
+      const asset = path.find(node => node.dataset?.assetKey && !node.classList?.contains('workspace-reference-option'));
+      const drag = asset && cue?.dragFrom && path.includes(cue.dragFrom) && !event.button
+        && ['pointerdown', 'mousedown', 'mouseup', 'dragstart'].includes(event.type);
+      const assetShortcut = asset && (event.type === 'dragstart' && !drag || event.type === 'keydown'
         && !['Enter', 'ContextMenu'].includes(event.key) && !(event.shiftKey && event.key === 'F10'));
       // The product rebuilds its tab buttons when the canvas changes. The guide's
       // allow-list may still hold the previous button for the same panel.
@@ -713,7 +730,7 @@
       const targetAllowed = targets.some(target => path.includes(target)
         || tabId && target.dataset?.canvasTab === tabId
         || closeId && target.dataset?.canvasTabClose === closeId);
-      const allowed = !assetShortcut && (targetAllowed || context || scroll || paneBackground);
+      const allowed = !assetShortcut && (targetAllowed || drag || context || scroll || paneBackground);
       if (event.type === 'click' && (!allowed || path.includes(cue?.element))) spotlight.flash();
       if (event.type === 'pointerdown' && event.isPrimary) {
         clearPress();
@@ -781,7 +798,8 @@
     function advance(explain = false, choice) {
       if (stopped || restoring || !choice && !refresh()) return;
       // Keep the unresolved list in the choice checkpoint so Back can take a different path.
-      if (choice) steps = [...steps.slice(0, index + 1), ...prepare(choice.steps), ...steps.slice(index + 1)];
+      const branch = choice?.steps || steps[index].branch?.(state);
+      if (branch) steps = [...steps.slice(0, index + 1), ...prepare(branch), ...steps.slice(index + 1)];
       const nextIndex = explain ? index + 1 : following();
       if (nextIndex === steps.length) {
         stop();
@@ -804,14 +822,17 @@
       }
       const docked = innerWidth <= 620;
       const bounds = !docked && !typeList && modal ? modal.getBoundingClientRect() : viewport();
-      const rect = element => (!modal || element && modal.contains(element)) ? visibleRect(element) : null;
+      const rect = element => !modal || element instanceof Node && modal.contains(element) ? visibleRect(element) : null;
       const typeGrid = rect(typeList);
       const outlinedNodes = currentCue.outline ?? [target, ...(currentCue.highlights || [])];
-      const young = typeList && rect(typeList.querySelector(`[data-create-group] [data-create-kind="${definition.createKind || 'young'}"]`)?.closest('.workspace-create-tile'));
+      const young = typeList && rect(typeList.querySelector(`[data-create-group] [data-create-kind="${currentCue.createKind || definition.createKind || 'young'}"]`)?.closest('.workspace-create-tile'));
       const tabBar = visibleRect(document.getElementById('workspace-canvas-tabs'));
       const modalControl = typeGrid && target && !typeList.contains(target) && !bar.contains(target) && rect(target);
       const step = steps[index];
-      const protectedAreas = [tabBar, young, modalControl, ...(step.protect?.(state) || []).map(rect)].filter(Boolean);
+      const chrome = [tabBar, young, modalControl].filter(Boolean);
+      const protectedAreas = [...chrome, ...(step.protect?.(state) || []).map(rect).filter(Boolean)];
+      // Reserve entire blocks first. If they fill the screen, keep the controls and results clear.
+      const priority = (step.priority?.(state) || []).map(rect).filter(Boolean);
       // Completing a picker step can hide its anchor while leaving the guide in the same host.
       const keepAnchor = completed && placement && placement.anchor === anchor && !isVisible(anchor);
       const anchorRect = typeGrid || (keepAnchor ? placement.rect : rect(anchor));
@@ -827,7 +848,7 @@
         if (step.clearOnPhone) {
           const growing = rect(step.growingOutput?.(state));
           if (growing) protectedAreas.push({ ...growing, bottom: bounds.bottom });
-          placeClearPhoneGuide(bar, phoneScreen(), reserved, protectedAreas);
+          placeClearPhoneGuide(bar, phoneScreen(), reserved, protectedAreas, priority);
         } else if (!placement || !placement.docked || !completed || !sameRect(placement.menuRect, menuRect) || placement.completed && (!sameRect(placement.rect, anchorRect) || !sameRect(placement.bounds, bounds))) {
           placeDockedGuide(bar, reserved, protectedRects, !placement?.docked);
         }
@@ -855,7 +876,8 @@
             || shifted.top + box.height <= area.top || shifted.top >= area.bottom);
         if (fits) moveBox(bar, shifted.left, shifted.top);
         else placeGuide(bar, bounds, anchorRect, reserved, { preferLeft: !typeGrid && !!(currentCue.scrollArea || currentCue.preferLeft),
-          protectedAreas, typeGrid, targetRect: target && !bar.contains(target) && rect(target) });
+          protectedAreas: priority.length ? [...chrome, ...priority] : protectedAreas,
+          typeGrid, targetRect: target && !bar.contains(target) && rect(target) });
         placement = { anchor, bounds, rect: anchorRect, menuRect };
       }
       const ringRect = rect(target);
@@ -882,7 +904,8 @@
       const ready = step.tip && !step.why || done;
       const ariaDisabled = ready ? null : 'true';
       const focusNext = !step.keepFocus && !step.tip && done && next.ariaDisabled === 'true' && !focusInTextField();
-      const primaryLabel = step.primaryLabel || (following() === steps.length ? copy.finish : copy.next);
+      const last = following() === steps.length && !(step.branch && prepare(step.branch(state)).length);
+      const primaryLabel = step.primaryLabel || (last ? copy.finish : copy.next);
       why.hidden = step.why || !steps[index + 1]?.why;
       why.style.visibility = done ? 'visible' : 'hidden';
       if (next.textContent !== primaryLabel) next.textContent = primaryLabel;
@@ -1033,7 +1056,11 @@
       readWorkspace(state);
       example.showResult(state);
       readWorkspace(state);
-      if (mode === 'result') return finishResult(state, tutorial);
+      if (mode === 'result') {
+        // The picture takes its final height a frame later. The note must clear that height.
+        await layoutSettled();
+        return request === launchNumber && finishResult(state, tutorial);
+      }
     }
     stopWalkthrough = walkthrough(state, tutorial, 'guide');
   }

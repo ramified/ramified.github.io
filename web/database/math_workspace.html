@@ -11,12 +11,12 @@
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&family=Source+Sans+3:wght@400;500;600;700&display=swap"></noscript>
 <link rel="stylesheet" href="css/site.css?v=20260903-1">
 <link rel="stylesheet" href="css/import_export_panel.css?v=20260821-7">
-<link rel="stylesheet" href="css/math_workspace.css?v=20261228-formula-names-2">
+<link rel="stylesheet" href="css/math_workspace.css?v=20261230-overview-1">
 <link rel="stylesheet" href="css/ramified_theme.css?v=20261124-type-1">
 <link rel="stylesheet" href="css/ramified_ui_refine.css?v=20261216-dead-css-1">
 <link rel="stylesheet" href="css/math_workspace_typography.css?v=20261125-io-font-1">
 <link rel="stylesheet" href="css/math_workspace_palette.css?v=20261227-buttons-1">
-<link rel="stylesheet" href="css/math_workspace_tutorials.css?v=20261228-toric-feedback-1">
+<link rel="stylesheet" href="css/math_workspace_tutorials.css?v=20261230-tutorial-map-1">
 </head>
 <body class="ramified-theme">
 <header>
@@ -77,6 +77,7 @@
               <button id="workspace-io-export" class="btn" type="button" disabled>refresh</button>
               <button id="workspace-io-copy" class="btn btn-ghost" type="button" disabled>copy</button>
               <button id="workspace-io-download" class="btn btn-ghost" type="button" disabled>download</button>
+              <a id="workspace-io-sagecell" class="btn btn-ghost" target="_blank" rel="noopener" hidden>Open in SageMathCell</a>
             </div>
             <textarea id="workspace-io-output" class="workspace-io-output" readonly aria-label="Exported data"></textarea>
           </div>
@@ -125,11 +126,11 @@
 <script src="js/calculator_cards.js?v=20260903-1"></script>
 <script src="js/calculator_input_settings.js?v=20261019-workspace-settings-1"></script>
 <script src="js/math_workspace_presentation.js?v=20261027-presentation-1"></script>
-<script src="js/math_workspace_rings.js?v=20261027-repair-input-1"></script>
 <script src="js/place_ramification_engine.js?v=20261204-places-1"></script>
 <script src="js/math_workspace_places.js?v=20261204-places-3"></script>
+<script src="js/math_workspace_rings.js?v=20261229-matrix-3"></script>
 <script src="js/math_workspace_tropical.js?v=20261228-graph-metric-1"></script>
-<script src="js/math_workspace_slicing.js?v=20261228-graph-metric-1"></script>
+<script src="js/math_workspace_slicing.js?v=20261230-import-1"></script>
 <script src="js/math_workspace_mosaic.js?v=20261227-one-board-1"></script>
 <script>MathWorkspaceLoader.include('knot', 'js/mosaic_knot_data.js?v=20261029-topology-1');</script>
 <script>MathWorkspaceLoader.include('link', 'js/mosaic_link_data.js?v=20261029-topology-1');</script>
@@ -140,31 +141,31 @@
 <script src="js/math_workspace_knot_operations.js?v=20261029-knot-english-halo-2"></script>
 <script src="js/math_workspace_knot_editing.js?v=20261227-pd-text-1"></script>
 <script src="js/math_workspace_topology_ui.js?v=20261228-graph-metric-1"></script>
-<script src="js/math_workspace_io.js?v=20261228-graph-metric-1"></script>
-<script src="js/math_workspace_defaults.js?v=20261228-graph-metric-1"></script>
+<script src="js/math_workspace_io.js?v=20261229-matrix-3"></script>
+<script src="js/math_workspace_defaults.js?v=20261229-classes-3"></script>
 <script src="js/math_workspace_numbers.js?v=20261030-input-parity-2"></script>
 <script src="js/math_workspace_structures.js?v=20261027-presentation-1"></script>
-<script src="js/math_workspace_sheaf_model.js?v=20261031-sheaf-options-1"></script>
+<script src="js/math_workspace_sheaf_model.js?v=20261229-classes-3"></script>
 <script src="js/meromorphic_functions.js?v=20261229-one-function-1"></script>
 <script src="js/math_workspace_meromorphic.js?v=20261229-one-function-1"></script>
-<script src="js/math_workspace_diagnostics.js?v=20261228-graph-metric-1"></script>
+<script src="js/math_workspace_diagnostics.js?v=20261229-matrix-3"></script>
 <script src="js/math_workspace_panel_registry.js?v=20261030-shared-complex-display-1"></script>
-<script src="js/math_workspace_objects.js?v=20261228-formula-names-2"></script>
+<script src="js/math_workspace_objects.js?v=20261230-overview-1"></script>
 <script src="js/math_workspace_panel_catalog.js?v=20261225-character-1"></script>
 <script src="js/math_workspace_settings.js?v=20261123-on-demand-1"></script>
-<script src="js/math_workspace_native_manifest.js?v=20261228-graph-metric-1&amp;build=a630d5c9bf70d662"></script>
-<script>MathWorkspaceLoader.include('native', "js/math_workspace_native_editors_v8.js?v=20261228-graph-metric-1&build=b597303852ad1df3");</script>
+<script src="js/math_workspace_native_manifest.js?v=20261230-overview-1&amp;build=57abbd3c84a253e7"></script>
+<script>MathWorkspaceLoader.include('native', "js/math_workspace_native_editors_v8.js?v=20261229-classes-3&build=c7e4e065e8b3b390");</script>
 <script src="js/strand_drawing.js?v=20261021-icon-braids-1"></script>
 <script src="js/dynkin_diagram_geometry.js?v=20261021-dynkin-icons-1"></script>
-<script src="js/math_workspace_asset_icons.js?v=20261228-formula-names-2"></script>
+<script src="js/math_workspace_asset_icons.js?v=20261229-names-1"></script>
 <script src="js/math_workspace_creation.js?v=20261228-graph-metric-1"></script>
 <script src="js/math_workspace_design_lab.js?v=20261026-scalar-input-1"></script>
 <script src="js/math_workspace_empty_create_lab.js?v=20261125-empty-create-default-1"></script>
 <script src="js/math_workspace_cartan.js?v=20261021-approved-designs-1"></script>
 <script src="js/math_workspace_pane_outline.js?v=20261030-connected-default-1"></script>
-<script src="js/math_workspace.js?v=20261228-formula-names-2"></script>
+<script src="js/math_workspace.js?v=20261230-classes-14"></script>
 <script src="js/math_workspace_touch.js?v=20261026-touch-1"></script>
-<script src="js/math_workspace_tutorial_catalog.js?v=20261229-critical-strip-1"></script>
-<script src="js/math_workspace_tutorials.js?v=20261228-tropical-jacobian-2"></script>
+<script src="js/math_workspace_tutorial_catalog.js?v=20261230-overview-2"></script>
+<script src="js/math_workspace_tutorials.js?v=20261230-classes-7"></script>
 </body>
 </html>

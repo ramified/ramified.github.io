@@ -8,13 +8,14 @@ async function run(){
     const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const message=JSON.parse(String(event.data));if(message.method==='Runtime.exceptionThrown')errors.push(message.params.exceptionDetails.exception?.description||message.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['young','double-young','category','dynkin','complex','slice','matrix','ramification','strand']));
     await read(()=>{window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.get=k=>api.localAssetSnapshot().assets.find(a=>key(a)===k);window.one=api.createObjectAsset('young',{data:{rows:[1]}});window.power=panels.open('plethysm',key(one),'side');window.defaultRows=()=>api.localAssetSnapshot().assets.filter(a=>a.kind==='young'&&a.isDefault).map(a=>a.data.rows);});
     assert.deepEqual(await read(()=>defaultRows()),[[2]]);
     for(let degree=3;degree<=8;degree++){
       await read(degree=>{power.powerDegree.value=String(degree);power.powerDegree.dispatchEvent(new Event('input'));},degree);
       assert.deepEqual(await read(()=>defaultRows()),[[degree]],'only the current power default remains after changing n');
     }
-    await read(()=>{window.shared=power.computation.refs.lambda;window.advanced=panels.open('plethysm','','side',{refs:{lambda:shared,mu:key(one)}});panels.move(advanced,'hidden');power.powerDegree.value='9';power.powerDegree.dispatchEvent(new Event('input'));});
+    await read(()=>{window.shared=power.computation.refs.lambda;window.advanced=panels.open('plethysm','','side',{newInstance:true,refs:{lambda:shared,mu:key(one)}});panels.move(advanced,'hidden');power.powerDegree.value='9';power.powerDegree.dispatchEvent(new Event('input'));});
     assert.deepEqual(await read(()=>defaultRows()),[[8],[9]],'a saved panel retains its shared operand');
     await read(()=>{window.user=api.createObjectAsset('young',{data:{rows:[3]}});const select=advanced.node.querySelector('[data-object-reference="lambda"]');select.value=key(user);select.dispatchEvent(new Event('change'));});
     assert.equal(await read(()=>!!get(shared)),false);assert.deepEqual(await read(()=>defaultRows()),[[9]]);

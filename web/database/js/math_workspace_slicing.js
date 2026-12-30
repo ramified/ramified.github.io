@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
   const places = root.MathWorkspacePlaces || (typeof require === 'function' ? require('./math_workspace_places.js') : null);
+  const rings = root.MathWorkspaceRings || (typeof require === 'function' ? require('./math_workspace_rings.js') : null);
   const tropical = root.MathWorkspaceTropical || (typeof require === 'function' ? require('./math_workspace_tropical.js') : null);
   const labels = { frame: 'Frame', polytope: 'Polytope', sphere: 'Sphere', point: 'Coordinate point', vector: 'Vector', roots: 'Roots', lattice: 'Lattice', voronoi: 'Voronoi cell', formula: 'Equations', tropical: 'Tropical polynomial', weyl: 'Weyl chambers', character: 'Formal character', cone: 'Rational cone', fan: 'Fan' };
   const kinds = Object.keys(labels), keyOf = a => a ? a.kind + ':' + a.id : '';
@@ -543,7 +544,7 @@
     selected.filter(Boolean).forEach(visit);
     return {assets:[...found.values()],missing};
   }
-  function issues(asset,assets,native=true) {
+  function issues(asset,assets,native=true,requireBasis=false) {
     const result=closure([keyOf(asset)],assets),missing=result.missing.slice(),get=k=>assets.find(a=>keyOf(a)===k);
     for(const a of result.assets) {
       let d=a.data;
@@ -577,7 +578,11 @@
         }
       }
       if(a.kind==='lattice'&&d.basisMode==='matrix-object'&&get(d.matrix)) {
-        try { const p=materialize(get(d.matrix),assets); rows(p.data.entries,n,'Lattice basis',true); } catch(e) { missing.push(e.message); }
+        // The lattice itself draws the column span. Its dependents need a basis.
+        try {
+          const basis=rows(materialize(get(d.matrix),assets).data.entries,n,'Lattice basis');
+          if((requireBasis||keyOf(a)!==keyOf(asset))&&!independent(basis)) missing.push('This construction requires an invertible lattice basis.');
+        } catch(e) { missing.push(e.message); }
       }
       if(numberField) {
         if(numberField.issue) missing.push(numberField.issue);
@@ -639,7 +644,7 @@
     if(asset.kind==='matrix'&&asset.data.field) {
       const field=assets.find(a=>keyOf(a)===asset.data.field&&a.kind==='field');
       if(!field)throw new Error('Choose an existing coefficient Ring asset for this matrix.');
-      if(['function-field','finite-extension'].includes(field.data.dataType))throw new Error('This coefficient ring is preserved, but the matrix engine does not yet support its arithmetic.');
+      if(rings.matrixUnsupported(field.data))throw new Error('Matrices over '+rings.fieldLabel(field.data)+' are not computed here. Use SageMath.');
       return {...asset,data:{...asset.data,...field.data}};
     }
     if(asset.kind==='variety'&&asset.type==='toric') {
@@ -670,7 +675,7 @@
       if(!asset&&!spec.optional) missing.push('Choose '+spec.label+'.');
       else if(asset&&(!(spec.kinds||[spec.kind]).includes(asset.kind)||spec.subtype&&asset.type!==spec.subtype)) missing.push('Choose a compatible '+spec.label+'.');
     }
-    for(const asset of result.assets) { objects[keyOf(asset)]=asset; missing.push(...issues(asset,assets)); }
+    for(const asset of result.assets) { objects[keyOf(asset)]=asset; missing.push(...issues(asset,assets,true,definition.id==='lattice-character')); }
     if(!missing.length) for(const asset of result.assets) if(asset.type==='fan-polytope') {
       const issue=fanPolytope(asset,assets)?.issue;
       if(issue) missing.push(issue);
@@ -691,7 +696,7 @@
     const add=(kind,type,data,name,key)=>{ const item={kind,type,data:normalizeObject(kind,type,data),name:String(name||labels[kind]||kind),id:key||'import-'+(++serial)}; records.push(item); return keyOf(item); };
     const normal=a=>add(a.kind,a.type||a.kind,a.data,a.name,a.id);
     if(value.module!=='higher-dimensional-slice-explorer') {
-      if(!isAsset(value)&&!tropical.kinds.includes(value.kind)&&value.kind!=='matrix') throw new Error('This is not a supported slicing asset.');
+      if(!isAsset(value)&&value.kind!=='matrix') throw new Error('This is not a supported slicing asset.');
       if(!value.data||typeof value.data!=='object') throw new Error('The imported asset has no mathematical data.');
       if(value.dependencies!=null&&!Array.isArray(value.dependencies)) throw new Error('Dependencies must be an array of assets.');
       for(const dependency of value.dependencies||[]) {

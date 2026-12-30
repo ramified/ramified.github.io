@@ -104,7 +104,7 @@ async function checkNumberFieldLattices(client,read) {
   assert.deepEqual(await read(modifyRows),{refs:['matrix'],nested:[],viewOnly:false});
   await read(()=>{setLatticeMode('matrix-object');choose(fieldLatticePanel,'matrix',key(assets.matrix));});
   assert.deepEqual(await read(modifyRows),{refs:['matrix'],nested:[],viewOnly:false});
-  await read(()=>{setLatticeMode('dynkin');choose(fieldLatticePanel,'lie',key(assets.lie));});
+  await read(()=>{setLatticeMode('root');choose(fieldLatticePanel,'lie',key(assets.lie));});
   assert.deepEqual(await read(modifyRows),{refs:['lie'],nested:[],viewOnly:false});
   await read(()=>setLatticeMode('lmfdb-field'));
   assert.deepEqual(await read(modifyRows),{refs:['numberField'],nested:[],viewOnly:false});
@@ -871,7 +871,7 @@ async function run(){
         innerLabelTop:label.getBoundingClientRect().top, innerControlTop:inner.getBoundingClientRect().top
       };
     };
-    await read(()=>{inputFor('roots').node.style.width='360px';});
+    await read(()=>{for(const kind of ['roots','weyl','lattice','voronoi','point','vector','sphere','frame','polytope','cone','fan','matrix','formula','tropical','toric-variety']){const p=inputFor(kind);panels.move(p,'side');p.node.classList.add('is-pinned');}inputFor('roots').node.style.width='360px';});
     const alignment=await read(formMetrics);
     assert(Math.abs(alignment.width-360)<=2,JSON.stringify(alignment));
     assert(Math.max(...alignment.left)-Math.min(...alignment.left)<=2,JSON.stringify(alignment));
@@ -980,7 +980,7 @@ async function run(){
       for (const slider of [trans,rot]) assert(slider.gap>=0&&slider.gap<=8&&Math.abs(slider.offset)<=3,JSON.stringify(slider));
     }
     assert.deepEqual(layout.results.map(rows=>rows.map(row=>row.label)),[
-      ['validation','canonical rays','exact checks'],['fan','support','orbits','sources'],
+      ['validation','canonical rays'],['fan','support','orbits','sources'],
     ]);
     for (const row of layout.results.flat()) {
       assert(row.visible&&Math.abs(row.offset)<=2,JSON.stringify(row));
@@ -1095,7 +1095,7 @@ async function run(){
       };
     });
     assert.deepEqual(names.display,['V₂','p₂','Σ₂','w₁₂','x²','y³⁴','Aₐₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓₑ','Bᵢ','C₊',
-      'D₍ᵢ₊₁₂₌₋₎ᵦᵧᵨᵩᵪₔ','E 2b','F 2b','G 2a','H i 2']);
+      'D₍ᵢ₊₁₂₌₋₎ᵦᵧᵨᵩᵪₔ','E_2b','F_2b','G^2a','H_i₂']);
     assert.deepEqual(names.stored,names.cases);
     assert.deepEqual(names.option,['p₂ · ℝ⁴','p₂ · Coordinate point in R^4',names.key]);
     assert.match(names.menu,/^p₂ · /u);

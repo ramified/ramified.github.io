@@ -7,6 +7,13 @@ for(const type of ['complex','real','rational','finite-field','finite-extension'
 assert(!rings.isField({kind:'matrix',data:{dataType:'rational'}}));
 assert.match(rings.classification(z.data),/not a field/);
 assert.equal(objects.kindLabels.field,'Ring');
+assert.equal(objects.fieldLabel(asset('p','finite-field').data),'𝔽₇');
+const finite=asset('F','finite-extension').data;
+assert.equal(objects.fieldLabel(finite),'𝔽₄₉');
+assert.equal(objects.fieldLabel({...finite,finiteFieldDegree:20}),'𝔽₇₉₇₉₂₂₆₆₂₉₇₆₁₂₀₀₁');
+assert(rings.matrixUnsupported(finite));
+assert(rings.matrixUnsupported({dataType:'function-field'}));
+assert(!rings.matrixUnsupported({dataType:'finite-field'}));
 const spec={kind:'field',requiresField:true},definition={};
 assert(!objects.compatible(z,spec,definition));assert(objects.compatible(q,spec,definition));
 assert(objects.compatible(z,{kind:'field'},definition),'ordinary coefficient references accept rings');

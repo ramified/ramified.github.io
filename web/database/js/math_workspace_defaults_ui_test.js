@@ -14,6 +14,7 @@ async function run() {
       if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     });
     await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
+    await read(()=>MathWorkspaceLoader.ensure(['dynkin','slice','matrix','complex']));
     await read(() => {
       window.api = MathWorkspaceAssetsTest; window.panels = MathWorkspaceObjectPanels;
       window.key = asset => asset.kind + ':' + asset.id;

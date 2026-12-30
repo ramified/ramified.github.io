@@ -1,5 +1,6 @@
 (function (root) {
   'use strict';
+  const sheafModel = root.MathWorkspaceSheafModel || (typeof require === 'function' ? require('./math_workspace_sheaf_model.js') : null);
   const rings = root.MathWorkspaceRings || (typeof require === 'function' ? require('./math_workspace_rings.js') : null);
   const diagnostics = root.MathWorkspaceDiagnostics || (typeof require === 'function' ? require('./math_workspace_diagnostics.js') : null);
   const panelRegistry = root.MathWorkspacePanelInstances || (typeof require === 'function' ? require('./math_workspace_panel_registry.js') : null);
@@ -16,15 +17,7 @@
   const kindLabels = { ...topology.labels, ...structures.labels, ...slicing.labels, variety: 'Variety', sheaf:'Sheaf', map:'Map', number:'Number', young: 'Young diagram', lie: 'Lie type', field: 'Ring', place:'Place', matrix: 'Matrix', category: 'Category', functor: 'Functor', dynkin: 'Marked Dynkin diagram', strands: 'Strands' };
   inputKinds.push(...meromorphic.kinds);
   Object.assign(kindLabels,meromorphic.labels);
-  const coefficientTypes = [['complex','Complex numbers ℂ'],['real','Real numbers ℝ'],['rational','Rational numbers ℚ'],['integer','Integer ring ℤ'],['finite-field','Prime field'],['finite-extension','Finite field F_(p^n)'],['rational-function','Rational function field over ℚ'],['function-field','Function field over a constant field'],['number-field','Number field']];
-  function fieldLabel(data) {
-    if (data.dataType === 'finite-field') return 'GF(' + data.finiteFieldPrime + ')';
-    if (data.dataType === 'finite-extension') return 'GF(' + data.finiteFieldPrime + '^' + data.finiteFieldDegree + ')';
-    if (data.dataType === 'function-field') return 'k(' + data.rationalFunctionVariables.join(', ') + ')' + (data.functionFieldPolynomial?'['+data.functionFieldGenerator+'] / ('+data.functionFieldPolynomial+')':'');
-    if (data.dataType === 'rational-function') return 'ℚ(' + data.rationalFunctionVariables.join(', ') + ')';
-    if (data.dataType === 'number-field') return 'ℚ(' + data.numberFieldSymbol + ') / (' + data.numberFieldPolynomial + ')';
-    return coefficientTypes.find(([type]) => type === data.dataType)?.[1] || data.dataType;
-  }
+  const { coefficientTypes, fieldLabel } = rings;
   // Compact notation for reference menus ("R = ℂ"), so ring choices fit the sidebar's inline selects.
   const ringSymbols = { complex: 'ℂ', real: 'ℝ', rational: 'ℚ', integer: 'ℤ' };
   function ringNotation(data) { return ringSymbols[data?.dataType] || fieldLabel(data || {}); }
@@ -247,7 +240,7 @@
     { id: 'dynkin-view', label:'Marked Dynkin diagram', engine:'dynkin', assetView:true, viewRole:'dynkin', light:true, slots:[dynkin()] },
     { id: 'lie-view', label:'Dynkin diagram', engine:'dynkin', assetView:true, readOnly:true, viewRole:'lie', light:true, slots:[lie()] },
     { id: 'strands-view', label:'Strands', engine:'strand', assetView:true, viewRole:'strands', light:true, slots:[strands()] },
-    { id: 'sheaf-view', label:'Variety and Sheaf Overview', engine:'complex', assetView:true, sheafView:true, overview:true, readOnly:true, viewRole:'asset', light:true, slots:[slot('asset','Add / select object',null,{kinds:['variety','sheaf','map'],optional:true,emptyLabel:'Choose an object to add…'})] },
+    { id: 'sheaf-view', label:'Variety and Sheaf Overview', engine:'complex', assetView:true, sheafView:true, overview:true, readOnly:true, viewRole:'asset', light:true, slots:[slot('asset','Add object',null,{kinds:['variety','sheaf','map'],optional:true,emptyLabel:'Choose an object to add…'})] },
     { id: 'geometry-view', label:'Projection / 2D Slice', engine:'slice', assetView:true, geometryView:true, slicing:true, slicingScene:true, light:true, slots:[slot('asset','Object',null,{kinds:[...slicing.kinds,'variety'],optional:true,emptyLabel:'Choose an object…'}),slot('frame','Frame','frame')] },
     { id: 'lie-input', label: 'Lie type Input', input: 'lie' },
     { id: 'number-input', label: 'Number Input', input: 'number' },
@@ -343,6 +336,21 @@
   const inputRefs = (definition, computation) => Object.entries(computation.refs || {})
     .filter(([id]) => !definition.slots?.some(spec => spec.id === id && !slotActive(spec, computation.settings)))
     .flatMap(([, value]) => value);
+  function sheafOverviewNodes(key,assets) {
+    const nodes = key ? [key] : [];
+    if (!key?.startsWith('variety:')) return nodes;
+    for (const asset of assets) {
+      if (asset.kind === 'sheaf' && asset.data.base === key) nodes.push(keyOf(asset));
+      if (asset.kind === 'map') {
+        let ends = asset.data;
+        if (asset.type === 'composition') {
+          try { ends = sheafModel.endpoints(asset,assets); } catch { continue; }
+        }
+        if (ends.domain === key || ends.codomain === key) nodes.push(keyOf(asset));
+      }
+    }
+    return nodes;
+  }
   function contextFor(computation, assets, validation = diagnostics.analyze(assets)) {
     const definition = byType.get(computation.type), objects = {}, missing = [];
     if (definition.id === 'lr' && lrForcesFixedRank(assets.find(asset => keyOf(asset) === computation.refs.lie))) {
@@ -403,7 +411,8 @@
       // Project the same authoritative records used by the sheaf calculator.
       // A sheaf needs its base, and a map needs both endpoints and their bases.
       const visited = new Set(), pending = [];
-      for (const key of new Set([...(computation.refs.nodes || []),...(objects.asset ? [keyOf(objects.asset)] : [])])) {
+      const nodes = computation.refs.nodes || sheafOverviewNodes(computation.refs.asset,assets);
+      for (const key of new Set([...nodes,...(objects.asset ? [keyOf(objects.asset)] : [])])) {
         const asset = assets.find(asset => keyOf(asset) === key && ['variety','sheaf','map'].includes(asset.kind));
         if (!asset) { missing.push(key); continue; }
         if (asset !== objects.asset) objects[key] = asset;
@@ -481,6 +490,12 @@
   function mount(api) {
     const registry=panelRegistry.create(key=>!!get(key));
     const panels = new Map(), computations = new Map(), ioRenderers = new Map(), legacyViews=new Map(), dynkinFocus=new Map(),dynkinSelectionModes=new Map();
+    root.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open],.workspace-reference-picker')) return;
+      for (const p of panels.values()) if (p.definition.sheafView && !p.node.hidden && p.propertyRenderer?.editor.objectIO('picking')) {
+        event.preventDefault(); event.stopPropagation(); p.propertyRenderer.editor.objectIO('pick', null);
+      }
+    }, true);
     let nextId = 0, snapshot = api.snapshot(), toricFace = null;
     const get = key => snapshot.assets.find(asset => keyOf(asset) === key);
     const toricKey = key => {
@@ -520,7 +535,7 @@
       const { status } = panel.computation;
       if (status === 'pending') return feedback(panel, 'Computing…');
       if (status !== 'uncomputed' && status !== 'stale') return feedback(panel);
-      const prompt = status === 'uncomputed' ? 'Press Compute.' : text || 'Inputs changed — press Compute.';
+      const prompt = status === 'uncomputed' ? 'Press Compute.' : panel.definition.engine === 'matrix' || !text ? 'Inputs changed — press Compute.' : text;
       const nativePrompt = panel.propertyRenderer?.editor.objectIO('compute-prompt', { status, prompt });
       feedback(panel, nativePrompt ? '' : status === 'uncomputed' ? prompt : text);
     }
@@ -533,12 +548,6 @@
       const existing=snapshot.assets.find(a=>a.kind==='field'&&JSON.stringify(a.data)===JSON.stringify(data));
       const parent=existing||api.ensureDefault('field',{data});
       api.update(refOf(matrix),{data:{...matrix.data,field:keyOf(parent)}});
-    }
-    function editMatrixAsset(asset) {
-      const key=keyOf(asset);
-      const existing=find('matrix-input',key);
-      if(existing)return reveal(existing);
-      return open('matrix-input',key,'side');
     }
     function latticeBasisMatrix(panel) {
       const asset=get(panel.assetKey);if(!asset)return;
@@ -585,6 +594,14 @@
         toricFace:key=>toricFace && toricKey(key)===toricFace.key ? toricFace.face : null, pickToricFace, toricMode,
         characterInput:key=>[...panels.values()].find(p=>p.insert&&!p.closed&&p.assetKey===key), pickWeight, onCharacterUndo:undoCharacter,
         onOverviewAction: action => overviewAction(panel,action),
+        onOverviewPick: panel.createOverviewObject,
+        onOverviewVarieties: panel.enableOverviewChoices,
+        onOverviewModify: key => open(capabilityFor(get(key)).modify, key, 'side', { beside: true }),
+        onOverviewEndpoint(key, field, target) {
+          const asset = get(key);
+          try { api.update(refOf(asset), { data: { ...asset.data, [field]: target } }); feedback(panel); }
+          catch (error) { feedback(panel, error.message, true); }
+        },
         onRemoveOverviewAsset: key => removeOverviewAsset(panel,key),
         onExportOverview: format => exportCategoryOverview(panel,format),
         onSelectAsset: ref => {
@@ -693,7 +710,9 @@
           else if (statusChanged || optionsChanged) computeFeedback(panel, 'Use compute to update the result.');
         } else if (change?.interaction === 'object-compute' || panel.definition.light) {
           if (!panel.definition.light) panel.computation.hasComputed = true;
-          panel.computation.status = 'current'; feedback(panel);
+          panel.computation.status = 'current';
+          // A presentation notification follows pointerup, including a refused endpoint change.
+          if (!panel.definition.sheafView || panel.message.dataset.state !== 'error') feedback(panel);
         } else if (optionsChanged && !panel.definition.light) {
           panel.computation.status = panel.computation.hasComputed ? 'stale' : 'uncomputed'; panel.computation.result = null;
           computeFeedback(panel, 'Options changed. Use compute to update the result.');
@@ -785,6 +804,11 @@
       const signature = JSON.stringify([options.map(([asset, text, full]) => [keyOf(asset), text, full]), canEdit]);
       if (select.dataset.signature !== signature || (value && ![...select.options].some(option => option.value === value))) {
         select.replaceChildren(new Option(spec.emptyLabel || (spec.optional ? 'None (when the rule uses one input)' : `Choose ${operandSymbol || spec.label}…`), ''));
+        if (definition.sheafView) {
+          const separator = new Option('────────');
+          separator.disabled = true;
+          select.append(new Option('New variety', ':variety'), new Option('New sheaf…', ':sheaf'), new Option('New map…', ':map'), separator);
+        }
         const counts = new Map();
         if (compact) for (const [, text] of options) counts.set(text, (counts.get(text) || 0) + 1);
         for (const [asset, text, full] of options) {
@@ -820,6 +844,13 @@
       const operandSymbol = panel.referenceOperands && { lambda: 'λ', mu: 'μ' }[spec.id];
       const entry = { row, select, spec, definition, read, operandSymbol };
       const commit = value => {
+        if (definition.sheafView) {
+          select.value = '';
+          panel.propertyRenderer?.editor.objectIO('pick', null);
+          if (!value) return;
+          if (value === ':variety') return panel.createOverviewObject('variety');
+          if (value.startsWith(':')) return panel.propertyRenderer.editor.objectIO('pick', value.slice(1));
+        }
         write(value);
         if(definition.slicingScene) {
           const refs=panel.computation.refs;
@@ -836,8 +867,21 @@
           panel.computation.refs.active = value;
         }
         refreshPanel(panel);
-        if (definition.overview && value) selectOverviewAsset(panel,value);
+        if (definition.overview && value) selectOverviewAsset(panel,value,'add');
       };
+      if (definition.sheafView) {
+        panel.enableOverviewChoices = enabled => {
+          panel.hasVarieties = enabled;
+          select.options[2].disabled = select.options[3].disabled = !enabled;
+        };
+        panel.createOverviewObject = (kind, data) => {
+          try {
+            const asset = data ? api.create(kind, { data }) : api.create(kind);
+            commit(keyOf(asset));
+            open(capabilityFor(asset).modify, keyOf(asset), 'side');
+          } catch (error) { feedback(panel, error.message, true); }
+        };
+      }
       const beside = ['lie','field'].includes(spec.kind) || definition.input==='character'&&spec.kind==='young';
       const openInput = (asset, created) => open(spec.kind + '-input', keyOf(asset), 'side', { beside: true, created });
       const create = () => {
@@ -848,9 +892,11 @@
         if (beside) openInput(asset, true);
       };
       const edit = () => {
-        if (actions.edit) return actions.edit();
-        const asset = get(read());
-        if (asset) return beside ? openInput(asset) : api.edit(refOf(asset));
+        const asset = actions.editAsset ? actions.editAsset() : get(read());
+        if (!asset) return;
+        const owner = definition.input && panel.location === 'side' && !panel.node.classList.contains('is-pinned') ? panel : null;
+        if (owner || actions.editAsset) return open(capabilityFor(asset).modify, keyOf(asset), 'side', { owner });
+        return beside ? openInput(asset) : api.edit(refOf(asset));
       };
       select.addEventListener('change', async () => {
         const value = select.value;
@@ -878,7 +924,7 @@
       if (!definition.input || spec.id !== 'asset') {
         const editButton = button('edit', edit, `Edit ${spec.label}`);
         row.append(editButton);
-        if (!actions.edit) entry.editButton = editButton;
+        if (!actions.editAsset) entry.editButton = editButton;
       }
       if (spec.optional && spec.id !== 'asset' && !definition.geometryView && !definition.input
           && !definition.display && !definition.scene && !definition.slicingScene) {
@@ -1002,7 +1048,7 @@
         panel.numberControls={mode,value,replace,positive};panel.numberValueRow=field('Value',value);panel.numberReplaceRow=field('Substitute value in calculations',replace);panel.numberPositiveRow=field('Assume positive',positive);
         panel.controls.append(field('Mode',mode),panel.numberValueRow,panel.numberReplaceRow,panel.numberPositiveRow,element('p','workspace-card-context','Choose Asset in a variety’s Genus or a sheaf’s Rank to use this Number. References follow renames and shared value changes.'));
       } else if (definition.input === 'field') {
-        const type=element('select','workspace-control'); type.setAttribute('aria-label','Coefficient type'); type.append(...coefficientTypes.map(([value,label])=>new Option(label,value))); panel.coefficientType=type;panel.ringClassification=element('p','workspace-card-context');panel.ringClassification.setAttribute('role','status');panel.controls.append(panel.ringClassification);
+        const type=element('select','workspace-control'); type.setAttribute('aria-label','Coefficient type'); type.append(...coefficientTypes.map(([value,label])=>new Option(label,value))); panel.coefficientType=type;
         const prime=element('input','workspace-control'); prime.type='number'; prime.min='2'; prime.max='999983'; prime.step='1'; prime.setAttribute('aria-label','Prime');
         const variables=element('input','workspace-control'); variables.type='text'; variables.setAttribute('aria-label','Variables');
         const symbol=element('input','workspace-control'); symbol.type='text'; symbol.setAttribute('aria-label','Generator');
@@ -1012,6 +1058,7 @@
         const functionPolynomial=element('input','workspace-control');functionPolynomial.type='text';functionPolynomial.setAttribute('aria-label','Algebraic relation (optional)');
         panel.fieldControls={finiteFieldPrime:prime,finiteFieldDegree:degree,rationalFunctionVariables:variables,numberFieldSymbol:symbol,numberFieldPolynomial:polynomial,functionFieldGenerator:functionGenerator,functionFieldPolynomial:functionPolynomial}; panel.fieldRows={};
         referenceControl(panel,slot('constantField','Constant field','field',{requiresField:true}),definition,()=>get(panel.assetKey)?.data.constantField||'',value=>{const asset=get(panel.assetKey);if(asset)try{api.update(refOf(asset),{data:{...asset.data,constantField:value}});feedback(panel);}catch(error){feedback(panel,error.message,true);}});
+        panel.fieldRows.constantField=panel.selectors.find(entry=>entry.spec.id==='constantField').row;
         const commit=()=>{
           const asset=get(panel.assetKey); if(!asset)return;
           try {
@@ -1052,7 +1099,7 @@
           const asset=get(panel.assetKey); if(!asset)return;
           if(value)api.update(refOf(asset),{data:{...asset.data,field:value}});
           else { const data={...slicing.materialize(asset,snapshot.assets).data};delete data.field;api.update(refOf(asset),{data});ensureMatrixField(panel.assetKey); }
-        },{create:()=>{const asset=get(panel.assetKey);if(!asset)return;const data=normalize('field','field',slicing.materialize(asset,snapshot.assets).data);const parent=api.create('field',{data});api.update(refOf(asset),{data:{...asset.data,field:keyOf(parent)}});open('field-input',keyOf(parent),'side');}});
+        },{create:()=>{const asset=get(panel.assetKey);if(!asset)return;const data=get(asset.data.field)?.data || normalize('field','field',asset.data);const parent=api.create('field',{data});api.update(refOf(asset),{data:{...asset.data,field:keyOf(parent)}});open('field-input',keyOf(parent),'side',{created:true});}});
         referenceControl(panel,lie(),definition,()=>get(panel.assetKey)?.data.construction?.lie||'',value=>{ const asset=get(panel.assetKey); if(asset?.data.construction) api.update(refOf(asset),{data:{...asset.data,construction:{...asset.data.construction,lie:value}}}); });
         panel.selectors.filter(entry=>['field','lie'].includes(entry.spec.id)).forEach(entry=>panel.controls.append(entry.row));
       } else if (definition.input === 'young') {
@@ -1279,7 +1326,7 @@
         const parent=get(value);
         commit({lattice:parent?keyOf(api.ensureDefault('lattice',root.MathWorkspaceDefaults.weightLattice(parent.data.rank,value))):''});
       });
-      const actions=element('div','workspace-form-actions');
+      const actions=element('div','workspace-form-actions'); actions.hidden=true;
       actions.append(button('Save as new',()=>{
         const expression=terms.filter(t=>t.on&&(t.shown??t.coefficient)).map((t,i)=>{
           const c=t.shown??t.coefficient;
@@ -1309,7 +1356,10 @@
         const count=terms.filter(t=>t.on).length, inM=data.basis==='M'||terms.some(t=>t.module==='M');
         diagramRows(data.diagrams);
         panel.characterNote=result.note;
-        actions.hidden=terms.every(t=>t.on&&t.shown===undefined);
+        const plain=terms.every(t=>t.on&&t.shown===undefined);
+        // Once used, the button keeps its place. Otherwise the list jumps when the last term is ticked.
+        if(!plain) actions.hidden=false;
+        actions.style.visibility=plain?'hidden':'';
         all.checked=count>0&&count===terms.length; all.indeterminate=count>0&&count<terms.length;
         line.firstChild.textContent=name+' =';
         if(list.dataset.rows!==JSON.stringify(terms.map(label))) {
@@ -1430,7 +1480,7 @@
       if(kind==='lattice') specs.push(slot('graph','Graph','dual-graph'));
       if(kind==='cone') specs.push(slot('cone','Dual of','cone'));
       specs.forEach(spec=>referenceControl(panel,spec,definition,()=>get(panel.assetKey)?.data[spec.id]||'',value=>commit({[spec.id]:value,...(kind==='variety'?{[spec.id==='fan'?'cone':'fan']:''}:{}),...(kind==='lattice'&&spec.id==='matrix'?{basisMode:'matrix-object'}:{})}),kind==='lattice'&&spec.id==='matrix'?{
-        edit:()=>editMatrixAsset(latticeBasisMatrix(panel)),
+        editAsset:()=>latticeBasisMatrix(panel),
         create:()=>{const asset=get(panel.assetKey);if(!asset)return;if(asset.data.basisMode==='matrix-input')latticeBasisMatrix(panel);else{const n=asset.data.ambientDimension,matrix=api.create('matrix',{data:normalize('matrix','matrix',{rows:n,cols:n,dataType:'real'})});commit({basisMode:'matrix-object',matrix:keyOf(matrix)});}}
       }:{}));
       if(kind==='lattice') {
@@ -1709,12 +1759,24 @@
       const asset = get(key), panel = [...panels.values()].find(panel => 'property:' + panel.computation?.id === key);
       const kind = asset?.kind || panel?.definition.engine;
       const formats = slicing.isAsset(asset) || panel?.definition.slicing ? (asset?.kind==='frame'?['json','latex','plain']:['json','plain']) : ['strands','strand','dynkin'].includes(kind) ? ['json','latex','plain'] : kind === 'matrix' && panel?.definition.id !== 'matrix-invariants' ? ['json','latex','python','sage','macaulay2','mathematica','matlab','rows'] : ['category','functor'].includes(kind) ? ['json','latex','plain','preset'] : ['json'];
-      return [...new Set([...formats.filter(id => !asset || !['sage','macaulay2'].includes(id)), ...(asset ? window.MathWorkspaceIO.casFormats(asset) : [])])].map(id => ({ id, label: { json: 'JSON asset / result', sage: 'SageMath', macaulay2: 'Macaulay2', latex: 'LaTeX', plain: 'Plain text', preset: 'Category JSON preset', rows: 'Rows' }[id] || id }));
+      return [...new Set([...formats.filter(id => !asset || !['sage','macaulay2'].includes(id)), ...(asset ? window.MathWorkspaceIO.casFormats(asset) : [])])].map(id => ({ id, label: { json: 'JSON asset / result', sage: 'SageMath', macaulay2: 'Macaulay2', python: 'Python', mathematica: 'Mathematica', matlab: 'MATLAB', latex: 'LaTeX', plain: 'Plain text', preset: 'Category JSON preset', rows: 'Rows' }[id] || id }));
+    }
+    function matrixSageCode(asset) {
+      const field = get(asset.data.field).data;
+      return root.MathWorkspaceIO.sageMatrix(asset, field, get(field.constantField)?.data);
     }
     function exportText(key, format = 'json') {
       if (key === 'workspace') return JSON.stringify(api.captureWorkspace(), null, 2);
       const asset = get(key);
-      if(asset&&format!=='json'&&snapshot.diagnostics?.[key]&&!snapshot.diagnostics[key].valid)throw new Error('Needs repair: '+diagnostics.messages(snapshot.diagnostics[key],snapshot.assets).join(' '));
+      const diagnostic = snapshot.diagnostics?.[key];
+      if (asset && format !== 'json' && diagnostic?.valid === false) {
+        if (diagnostic.matrixUnsupported) {
+          const code = format === 'sage' && matrixSageCode(asset);
+          if (code) return code;
+          throw new Error(diagnostic.issues[0].message);
+        }
+        throw new Error('Needs repair: '+diagnostics.messages(diagnostic,snapshot.assets).join(' '));
+      }
       if (asset && ['sage','macaulay2'].includes(format)) {
         if (!window.MathWorkspaceIO.casFormats(asset).includes(format)) throw new Error('This object has no supported native definition in the selected computer algebra system.');
         if (asset.data.constructionMode==='dual') {
@@ -1968,8 +2030,9 @@
         const source = definition.slicingScene && spec.id === 'frame' && frameSource(panel.computation.refs);
         const view = source
           ? { ...definition, frameFits: frame => slicing.fitsFrame(source,frame,snapshot.assets) } : definition;
-        const value = read();
+        const value = definition.sheafView ? '' : read();
         updateSelector(select, spec, view, value, operandSymbol);
+        if (definition.sheafView) panel.enableOverviewChoices(panel.hasVarieties);
         if (editButton) editButton.disabled = !get(value);
         const hiddenByRule = !slotActive(spec, panel.computation?.settings)
           || definition.id === 'branching' && spec.id === 'mu' && !panel.computation.rule.startsWith('diag-')
@@ -1987,6 +2050,7 @@
     }
     function refreshPanel(panel) {
       if (panel.refreshing) return;
+      if (panel.closed && panel.definition.sheafView) panel.propertyRenderer?.editor.objectIO('pick', null);
       if (panel.definition.id === 'lr' && lrForcesFixedRank(get(panel.computation.refs.lie))) {
         panel.computation.settings.fixedRank = true;
       }
@@ -2041,17 +2105,16 @@
               const controls=panel.numberControls,pending=panel.numberDraftMode?.key===panel.assetKey?panel.numberDraftMode:null;controls.mode.value=pending?.mode||(asset.data.hasValue?'value':'symbolic');sync(controls.value,pending?.value??asset.data.value);controls.replace.checked=pending?pending.replace:asset.data.replaceWithValue;controls.positive.checked=pending?pending.positive:asset.data.positive;
               panel.numberValueRow.hidden=panel.numberReplaceRow.hidden=controls.mode.value!=='value';panel.numberPositiveRow.hidden=controls.mode.value==='value';
             } else if (asset.kind === 'field') {
-              panel.ringClassification.textContent=rings.classification(asset.data);
               panel.coefficientType.value=asset.data.dataType;
               const visible={finiteFieldPrime:['finite-field','finite-extension'],finiteFieldDegree:['finite-extension'],rationalFunctionVariables:['rational-function','function-field'],numberFieldSymbol:['number-field'],numberFieldPolynomial:['number-field'],functionFieldGenerator:['function-field'],functionFieldPolynomial:['function-field']};
               for(const [key,control] of Object.entries(panel.fieldControls)) { sync(control,key==='rationalFunctionVariables'?asset.data[key].join(', '):asset.data[key]??(key==='finiteFieldDegree'?2:key==='functionFieldGenerator'?'u':''));panel.fieldRows[key].hidden=!visible[key].includes(asset.data.dataType); }
-              panel.selectors.filter(entry=>entry.spec.id==='constantField').forEach(entry=>entry.row.hidden=asset.data.dataType!=='function-field');panel.functionFieldNote.hidden=asset.data.dataType!=='function-field';
+              panel.fieldRows.constantField.hidden=panel.functionFieldNote.hidden=asset.data.dataType!=='function-field';
             } else if (asset.kind === 'matrix') {
               panel.matrixConstruction.value=asset.data.construction?.basis||'manual'; panel.inputIssues=[];
               panel.selectors.filter(entry=>entry.spec.id==='lie').forEach(entry=>{entry.row.hidden=!asset.data.construction;});
               panel.selectors.filter(entry=>entry.spec.id==='field').forEach(entry=>{entry.row.hidden=!!asset.data.construction;});
               try { slicing.materialize(asset,snapshot.assets); } catch(error) { panel.inputIssues=[error.message]; }
-              feedback(panel,panel.inputIssues.join(' '),!!panel.inputIssues.length);
+              feedback(panel,panel.inputIssues.join(' '),!!panel.inputIssues.length && !snapshot.diagnostics?.[panel.assetKey]?.matrixUnsupported);
             } else if (asset.kind === 'young') { sync(panel.rows, asset.data.partition); panel.youngType.value = asset.type; }
             else if (asset.kind === 'lie') { panel.family.value = asset.data.family; sync(panel.rank, asset.data.rank); panel.rank.disabled = !['A','B','C','D'].includes(asset.data.family); }
             else if (['dynkin','strands'].includes(asset.kind)) {
@@ -2094,7 +2157,16 @@
             if(panel.definition.slicingScene) placeSceneControls(panel, false);
             computation.status = context.invalid ? 'invalid' : 'missing'; computation.signature = ''; computation.result = null; panel.renderArea.hidden = true;
             if (panel.propertyRenderer) setRendererVisible(panel.propertyRenderer, false, true);
-            feedback(panel, (context.invalid ? '⚠ Needs repair: ' : 'Required inputs: ') + context.missing.join('; '), context.invalid);
+            const diagnostic = snapshot.diagnostics?.[computation.refs.matrix];
+            if (panel.definition.engine === 'matrix' && diagnostic?.matrixUnsupported) {
+              feedback(panel, diagnostic.issues[0].message);
+              const code = panel.definition.id === 'matrix-view' && matrixSageCode(get(computation.refs.matrix));
+              if (code) {
+                const link = element('a', 'btn btn-ghost', 'Open in SageMathCell');
+                link.target = '_blank'; link.rel = 'noopener'; link.href = root.MathWorkspaceIO.sageCellUrl('sage', code);
+                panel.message.append(' ', link);
+              }
+            } else feedback(panel, (context.invalid ? '⚠ Needs repair: ' : 'Required inputs: ') + context.missing.join('; '), context.invalid);
           } else {
             panel.renderArea.hidden = false;
             if (!panel.propertyRenderer) {
@@ -2152,7 +2224,19 @@
         .filter(other => other && other !== panel && other.location === 'side'
           && sideGroup(other) === group && !other.node.classList.contains('is-pinned'));
     }
-    function move(panel, location, { before, restoring = false } = {}) {
+    function placeSide(panel, { before, restoring, owner }) {
+      const peers = restoring ? [] : unpinnedSidePeers(panel);
+      if (peers.includes(owner)) {
+        // Keep only the editor from which this reference was opened.
+        if (owner.node.nextSibling !== panel.node) api.side.insertBefore(panel.node, owner.node.nextSibling);
+      } else if (panel.node.parentElement !== api.side) {
+        const lastPinned = restoring || !sideGroup(panel) ? null
+          : [...api.side.children].findLast(node => !node.hidden && node.classList.contains('is-pinned'));
+        api.side.insertBefore(panel.node, peers[0]?.node || (lastPinned ? lastPinned.nextSibling : before || api.side.firstChild));
+      }
+      for (const other of peers) if (other !== owner) move(other, 'hidden');
+    }
+    function move(panel, location, options = {}) {
       if (panel.location === 'side' && location === 'side') return;
       if (location === 'hidden' && panel.location !== 'hidden' && sideGroup(panel) === 'input') {
         // Blur the innermost editor control before parking its panel.
@@ -2169,14 +2253,7 @@
       panel.node.dataset.location = location;
       if(location==='main'){panel.collapsed=false;panel.node.classList.remove('collapsed');panel.head.setAttribute('aria-expanded','true');}
       if (location === 'main') api.placeMain(panel);
-      else if (location === 'side') {
-        const peers = restoring ? [] : unpinnedSidePeers(panel);
-        const lastPinned = restoring || !sideGroup(panel) ? null
-          : [...api.side.children].findLast(node => !node.hidden && node.classList.contains('is-pinned'));
-        const position = peers[0]?.node || (lastPinned ? lastPinned.nextSibling : before || api.side.firstChild);
-        api.side.insertBefore(panel.node, position);
-        for (const other of peers) move(other, 'hidden');
-      }
+      else if (location === 'side') placeSide(panel, options);
       else api.parking.append(panel.node);
       if (location !== 'hidden') api.installChrome(panel);
       refreshPanel(panel); requestAnimationFrame(() => updateDensity(panel)); api.pickerChanged();
@@ -2194,7 +2271,7 @@
         if (firstSlot && !options.id) refs[firstSlot.id] = assetKey;
         else if (!options.id && !definition.slicing && definition.fromKinds?.includes(get(assetKey)?.kind)) refs.lie = get(assetKey).data.lie;
         if (definition.scene && !refs.nodes) refs.nodes = assetKey ? [assetKey] : snapshot.assets.filter(asset => ['category', 'functor'].includes(asset.kind) && !asset.isDefault).map(keyOf);
-        if (definition.sheafView && !refs.nodes) refs.nodes = refs.asset ? [refs.asset] : [];
+        if (definition.sheafView && !refs.nodes) refs.nodes = sheafOverviewNodes(refs.asset,snapshot.assets);
         if (definition.slicingScene && !refs.nodes) {
           const asset=get(assetKey);
           refs.nodes=asset?.kind==='character'?[assetKey,asset.data.lattice].filter(Boolean):asset&&asset.kind!=='frame'?[assetKey]:[];
@@ -2209,7 +2286,7 @@
             if(JSON.stringify(nodes)!==JSON.stringify(existing.computation.refs.nodes)){existing.computation.refs.nodes=nodes;refreshPanel(existing);}
           }
           if (options.beside && existing.location !== location) move(existing, location);
-          if(!options.keepPickerOpen)api.closePicker();return location==='hidden'?existing:reveal(existing,location);
+          if(!options.keepPickerOpen)api.closePicker();return location==='hidden'?existing:reveal(existing,location,options.owner);
         }
       }
       if(type==='matrix-input' && !options.id)ensureMatrixField(assetKey);
@@ -2297,7 +2374,7 @@
         definition.slots.forEach(spec => referenceControl(panel, spec, definition, () => computation.refs[spec.id] || '', value => { computation.refs[spec.id] = value; }));
         if (panel.referenceAdditions) (panel.referenceOperands || panel.references).append(panel.referenceAdditions);
       }
-      move(panel, location, { restoring: !!options.id }); if (!options.keepPickerOpen) api.closePicker();
+      move(panel, location, { restoring: !!options.id, owner: options.owner }); if (!options.keepPickerOpen) api.closePicker();
       panel.observer = new ResizeObserver(() => {updateDensity(panel);}); panel.observer.observe(node);
       return panel;
     }
@@ -2305,8 +2382,9 @@
       const definition=byType.get(type);if(!definition)return null;
       registry.sync(panels.values());return registry.find(definition,assetKey,refs,rule);
     }
-    function reveal(panel,location=panel.lastLocation||'side'){
-      if(panel.closed||panel.location==='hidden')move(panel,panel.lastLocation|| (location==='hidden'?'side':location));
+    function reveal(panel,location=panel.lastLocation||'side',owner){
+      if(panel.closed||panel.location==='hidden')move(panel,panel.lastLocation|| (location==='hidden'?'side':location),{owner});
+      else if(panel.location==='side' && panel.definition.input)placeSide(panel,{owner});
       else if(panel.location==='main')api.placeMain(panel);
       panel.collapsed=false;panel.node.classList.remove('collapsed');panel.head.setAttribute('aria-expanded','true');
       // Reuse must not rebuild controls or replace a focused editing draft.
@@ -2342,6 +2420,7 @@
         refreshPanel(panel);return;
       }
       if (!panel.definition.overview) return;
+      if (panel.definition.sheafView) panel.propertyRenderer?.editor.objectIO('pick', null);
       const refs = panel.computation.refs;
       if (action === 'clear') {
         refs.nodes = []; refs.active = '';
@@ -2367,11 +2446,11 @@
       refreshPanel(panel);
       return true;
     }
-    function selectOverviewAsset(panel, key) {
+    function selectOverviewAsset(panel, key, action = 'select') {
       const asset = get(key), editor = panel.propertyRenderer?.editor;
       if (!asset || !editor || !Object.values(contextFor(panel.computation,snapshot.assets,snapshot.diagnostics).objects).some(item=>keyOf(item)===key)) return false;
       panel.computation.refs.active = key;
-      editor.objectIO('select',refOf(asset)); api.ioChanged(); return true;
+      editor.objectIO(action,refOf(asset)); api.ioChanged(); return true;
     }
     function openOverview(type, key) {
       const definition = byType.get(type);
@@ -2380,7 +2459,8 @@
       if (!panel) panel = open(type,key,'hidden',{refs:{active:key}});
       else {
         const refs = panel.computation.refs;
-        refs.nodes = [...new Set([...(refs.nodes || (refs.asset ? [refs.asset] : [])),key])];
+        const added = definition.sheafView ? sheafOverviewNodes(key,snapshot.assets) : [key];
+        refs.nodes = [...new Set([...(refs.nodes || (refs.asset ? [refs.asset] : [])),...added])];
         refs.active = key;
         if (definition.sheafView) refs.asset = key;
         refreshPanel(panel);
@@ -2709,7 +2789,7 @@
     });
     return { panels, computations, registry,find,reveal,compare,open, openOverview, selectAsset, move, refresh, listCards, setVisible, syncPresentation, syncSidePin, capturePanels, clearPanels, restorePanels, ioEntries, exportFormats, exportText, importText, resize: () => panels.forEach(updateDensity), closed: id => { const panel = panels.get(id); if (panel) { panel.lastLocation = 'main'; panel.location = 'hidden'; panel.closed = true; refreshPanel(panel); api.pickerChanged(); } } };
   }
-  const api = { normalize, kindLabels, powerRows, fieldLabel, definitions, capabilities, capabilityFor, contextFor, compatible, keyOf, mount, inputKinds, prepareCategoryGraph, strandContext, dynkinEdges, rootObjectIssues, lieEngineIssues, prepareRootImport, panelResources, assetResources };
+  const api = { normalize, kindLabels, powerRows, fieldLabel, definitions, capabilities, capabilityFor, contextFor, sheafOverviewNodes, compatible, keyOf, mount, inputKinds, prepareCategoryGraph, strandContext, dynkinEdges, rootObjectIssues, lieEngineIssues, prepareRootImport, panelResources, assetResources };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MathWorkspaceObjects = api;
 }(typeof window !== 'undefined' ? window : globalThis));

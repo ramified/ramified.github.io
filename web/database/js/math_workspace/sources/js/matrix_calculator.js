@@ -576,7 +576,6 @@
     }
     refs.clearMatrix.addEventListener('click', () => setAllEntries(''));
     refs.operation.addEventListener('change', updateOperationControls);
-    refs.resultMode.addEventListener('change', clearOperationResult);
     refs.charpolyFactor.addEventListener('click', factorCharacteristicPolynomial);
     refs.operationOutput.addEventListener('click', handleOperationOutputClick);
     refs.powerExponent.addEventListener('change', () => {
@@ -592,9 +591,6 @@
     refs.clearPolynomialAction?.addEventListener('click', () => {
       refs.polynomialActionInput.value = '';
       clearPolynomialActionResult();
-    });
-    [refs.polynomialActionVariables, refs.polynomialActionMode, refs.polynomialActionInput].filter(Boolean).forEach((control) => {
-      control.addEventListener(control.tagName === 'TEXTAREA' ? 'input' : 'change', clearPolynomialActionResult);
     });
     refs.applyBulk.addEventListener('click', openImportDialog);
     refs.confirmImport.addEventListener('click', applyBulkInput);
@@ -724,7 +720,7 @@
   }
 
   function finiteFieldPlain(p = currentFiniteFieldPrime()) {
-    return `F_${p}`;
+    return `𝔽${String(p).replace(/\d/g, digit => '₀₁₂₃₄₅₆₇₈₉'[digit])}`;
   }
 
   function rationalFunctionLatex(variables = currentFieldInfo().variables || ['t']) {
@@ -1820,7 +1816,7 @@
   }
 
   function computePolynomialAction() {
-    clearPolynomialActionResult();
+    clearPolynomialActionResult('');
     try {
       const data = readMatrix(true);
       if (data.errors.length) throw new Error(matrixDataErrorMessage(data.errors[0]));
@@ -1843,12 +1839,12 @@
     }
   }
 
-  function clearPolynomialActionResult() {
+  function clearPolynomialActionResult(prompt = 'Press Compute.') {
     state.lastPolynomialAction = null;
     if (!refs.polynomialActionOutput) return;
     if (window.MathJax?.typesetClear) window.MathJax.typesetClear([refs.polynomialActionOutput]);
     refs.polynomialActionMessage.textContent = '';
-    refs.polynomialActionOutput.innerHTML = '<span class="hint">No polynomial action yet.</span>';
+    refs.polynomialActionOutput.textContent = prompt;
   }
 
   function exportPolynomialAction(result, format) {
@@ -5178,7 +5174,7 @@
     if (power === 0) return '';
     const name = mode === 'latex' ? formatLatexIdentifier(variable) : variable;
     if (power === 1) return name;
-    if (mode === 'python') return `${name}**${power}`;
+    if (mode === 'python' || mode === 'sympy') return `${name}**${power}`;
     return mode === 'latex' ? `${name}^{${power}}` : `${name}^${power}`;
   }
 
@@ -5210,6 +5206,7 @@
     if (value.den === 1n) return value.num.toString();
     if (mode === 'latex') return `\\frac{${value.num.toString()}}{${value.den.toString()}}`;
     if (mode === 'python') return `Fraction(${value.num.toString()}, ${value.den.toString()})`;
+    if (mode === 'sympy') return `Rational(${value.num}, ${value.den})`;
     return `${value.num.toString()}/${value.den.toString()}`;
   }
 
@@ -5472,8 +5469,7 @@
   }
 
   function computeSelectedOperation() {
-    refs.operationMessage.textContent = '';
-    state.lastOperationResult = null;
+    clearOperationResult('');
     const data = readMatrix(true);
     if (data.errors.length) {
       const first = data.errors[0];
@@ -5546,7 +5542,7 @@
             { title: '\\omega', matrix: result.W },
             { title: 'B_2', matrix: result.B2 }
           ],
-          note: `Numerical Bruhat form for rank ${result.rank}: B_1 and B_2 are invertible upper triangular matrices, and omega is a partial permutation matrix.`
+          note: `Numerical Bruhat form for rank ${result.rank}: B₁ and B₂ are invertible upper triangular matrices, and ω is a partial permutation matrix.`
         };
       } else if (!payload && op === 'qr') {
         const result = qrDecomposition(A);
@@ -5643,7 +5639,7 @@
           { title: '\\omega', matrix: result.W, exact: true, field },
           { title: 'B_2', matrix: result.B2, exact: true, field }
         ],
-        note: `Exact Bruhat form over ${fieldText} with rank ${result.rank}; B_1 and B_2 are invertible upper triangular matrices, and omega is a partial permutation matrix.`
+        note: `Exact Bruhat form over ${fieldText} with rank ${result.rank}; B₁ and B₂ are invertible upper triangular matrices, and ω is a partial permutation matrix.`
       };
     }
     if (op === 'rcf') {
@@ -5699,7 +5695,7 @@
           { title: '\\omega', matrix: result.W, exact: true },
           { title: 'B_2', matrix: result.B2, exact: true }
         ],
-        note: `Exact Bruhat form with rank ${result.rank}: B_1 and B_2 are invertible upper triangular matrices, and omega is a partial permutation matrix.`
+        note: `Exact Bruhat form with rank ${result.rank}: B₁ and B₂ are invertible upper triangular matrices, and ω is a partial permutation matrix.`
       };
     }
     if (op === 'rcf') {
@@ -5790,11 +5786,11 @@
     refs.matrixStatus.textContent = `${block.title} loaded into canvas`;
   }
 
-  function clearOperationResult() {
+  function clearOperationResult(prompt = 'Press Compute.') {
     state.lastOperationResult = null;
     refs.operationMessage.textContent = '';
     clearOperationMath();
-    refs.operationOutput.innerHTML = '<span class="hint">No computation yet.</span>';
+    refs.operationOutput.textContent = prompt;
   }
 
   function exportOperationResult() {
@@ -5885,7 +5881,7 @@
     return lines.join('\n');
   }
 
-  function operationFieldPrelude(field, format) {
+  function operationFieldPrelude(field, format, pythonImports = 'from fractions import Fraction\nfrom sympy import Matrix, symbols') {
     if (!field) return '';
     if (field.kind === 'finite-field') {
       if (format === 'sage') return `F = GF(${field.p})`;
@@ -5898,7 +5894,7 @@
       const joined = variables.join(', ');
       if (format === 'sage') return `R = PolynomialRing(QQ, names=(${variables.map((name) => `'${name}'`).join(', ')}))\n${variables.length === 1 ? `${joined},` : joined} = R.gens()\nK = FractionField(R)`;
       if (format === 'macaulay2') return `kk = frac(QQ[${joined}])`;
-      if (format === 'python') return `from fractions import Fraction\nfrom sympy import Matrix, symbols\n${joined} = symbols('${variables.join(' ')}')`;
+      if (format === 'python') return `${pythonImports}\n${joined} = symbols('${variables.join(' ')}')`;
       return '';
     }
     if (field.kind === 'number-field') {
@@ -5906,7 +5902,7 @@
       const sagePoly = formatPolyQ(field.modulus, 'x', 'text');
       if (format === 'sage') return `x = polygen(QQ, 'x')\nK.<${field.symbol}> = NumberField(${sagePoly})`;
       if (format === 'macaulay2') return `kk = QQ[${field.symbol}]/(${poly})`;
-      if (format === 'python') return `from fractions import Fraction\nfrom sympy import Matrix, symbols\n${field.symbol} = symbols('${field.symbol}')\n# relation: ${poly} = 0`;
+      if (format === 'python') return `${pythonImports}\n${field.symbol} = symbols('${field.symbol}')\n# relation: ${poly} = 0`;
       return '';
     }
     return '';
@@ -5948,7 +5944,7 @@
       return `${name} = Matrix(${matrixCodeValue(matrix, format, exact)})`;
     }
     if (format === 'macaulay2') {
-      if (field?.kind === 'finite-field' || field?.kind === 'rational-function' || field?.kind === 'number-field') return `${name} = matrix kk ${matrixCodeValue(matrix, format, exact)}`;
+      if (field?.kind === 'finite-field' || field?.kind === 'rational-function' || field?.kind === 'number-field') return `${name} = matrix(kk, ${matrixCodeValue(matrix, format, exact)})`;
       return `${name} = matrix ${matrixCodeValue(matrix, format, exact)}`;
     }
     if (format === 'mathematica') return `${name} = ${matrixCodeValue(matrix, format, exact)};`;
@@ -6060,7 +6056,7 @@
   }
 
   function sourceModeForFormat(format) {
-    return format === 'latex' ? 'latex' : format === 'python' ? 'python' : 'text';
+    return ['latex', 'python', 'sympy'].includes(format) ? format : 'text';
   }
 
   function matrixBlock(title, matrix, note = '', exact = false) {
@@ -6250,51 +6246,51 @@
     refs.exportOut.value = exportMatrix(data.details, format, data.fieldInfo);
   }
 
-  function exportMatrix(details, format, fieldInfo = null) {
-    if (fieldInfo?.kind === 'finite-field') return exportFiniteFieldMatrix(details, format, fieldInfo.p);
-    if (fieldInfo?.kind === 'rational-function' || fieldInfo?.kind === 'number-field') return exportAlgebraicMatrix(details, format, fieldInfo);
+  function exportMatrix(details, format, fieldInfo = null, name = 'A') {
+    if (fieldInfo?.kind === 'finite-field') return exportFiniteFieldMatrix(details, format, fieldInfo.p, name);
+    if (fieldInfo?.kind === 'rational-function' || fieldInfo?.kind === 'number-field') return exportAlgebraicMatrix(details, format, fieldInfo, name);
+    const ring = { integer: 'ZZ', rational: 'QQ' }[fieldInfo?.kind];
     if (format === 'latex') return exportLatex(details);
-    if (format === 'python') return exportPython(details);
-    if (format === 'sage') return exportSage(details);
-    if (format === 'macaulay2') return exportMacaulay2(details);
-    if (format === 'mathematica') return exportMathematica(details);
-    if (format === 'matlab') return exportMatlab(details);
+    if (format === 'python') return exportPython(details, name);
+    if (format === 'sage') return exportSage(details, name, ring);
+    if (format === 'macaulay2') return exportMacaulay2(details, name, ring);
+    if (format === 'mathematica') return exportMathematica(details, name);
+    if (format === 'matlab') return exportMatlab(details, name);
     if (format === 'rows' || format === 'bulk') return exportRows(details);
     return '';
   }
 
-  function exportAlgebraicMatrix(details, format, fieldInfo) {
+  function exportAlgebraicMatrix(details, format, fieldInfo, name) {
     const matrix = algebraicMatrixFromDetails(details);
-    const rows = matrixCodeValue(matrix, format, true);
-    const prelude = operationFieldPrelude(fieldInfo, format);
+    const rows = matrixCodeValue(matrix, format === 'python' ? 'sympy' : format, true);
+    const prelude = operationFieldPrelude(fieldInfo, format, sympyImports(rows) + ', symbols');
     if (format === 'latex') return matrixToLatexValue(matrix, true);
-    if (format === 'sage') return `${prelude}\nA = Matrix(K, ${rows})`;
-    if (format === 'macaulay2') return `${prelude}\nA = matrix kk ${rows}`;
-    if (format === 'python') return `${prelude}\nA = Matrix(${rows})`;
-    if (format === 'mathematica') return `A = ${rows};`;
-    if (format === 'matlab') return `A = ${rows};`;
+    if (format === 'sage') return `${prelude}\n${name} = Matrix(K, ${rows})`;
+    if (format === 'macaulay2') return `${prelude}\n${name} = matrix(kk, ${rows})`;
+    if (format === 'python') return `${prelude}\n${name} = Matrix(${rows})`;
+    if (format === 'mathematica' || format === 'matlab') return `${name} = ${rows};`;
     return matrixRowsValue(matrix, true);
   }
 
-  function exportFiniteFieldMatrix(details, format, p) {
+  function exportFiniteFieldMatrix(details, format, p, name) {
     const rows = finiteFieldResidueRows(details, p);
     if (format === 'latex') {
       return `\\begin{pmatrix}\n${rows.map((row) => row.join(' & ')).join(' \\\\\n')}\n\\end{pmatrix}`;
     }
     if (format === 'python') {
-      return `p = ${p}\nA = [\n    ${rows.map((row) => '[' + row.join(', ') + ']').join(',\n    ')}\n]`;
+      return `from sympy import Matrix\np = ${p}\n${name} = Matrix([\n    ${rows.map((row) => '[' + row.join(', ') + ']').join(',\n    ')}\n])\n# Reduce a result M with M.applyfunc(lambda x: x % p)`;
     }
     if (format === 'sage') {
-      return `F = GF(${p})\nA = Matrix(F, [\n    ${rows.map((row) => '[' + row.join(', ') + ']').join(',\n    ')}\n])`;
+      return `F = GF(${p})\n${name} = Matrix(F, [\n    ${rows.map((row) => '[' + row.join(', ') + ']').join(',\n    ')}\n])`;
     }
     if (format === 'macaulay2') {
-      return `kk = ZZ/${p}\nA = matrix kk {\n    ${rows.map((row) => '{' + row.join(', ') + '}').join(',\n    ')}\n}`;
+      return `kk = ZZ/${p}\n${name} = matrix(kk, {\n    ${rows.map((row) => '{' + row.join(', ') + '}').join(',\n    ')}\n})`;
     }
     if (format === 'mathematica') {
-      return `p = ${p};\nA = Mod[{\n     ${rows.map((row) => '{' + row.join(', ') + '}').join(',\n     ')}\n}, p];`;
+      return `p = ${p};\n${name} = Mod[{\n     ${rows.map((row) => '{' + row.join(', ') + '}').join(',\n     ')}\n}, p];`;
     }
     if (format === 'matlab') {
-      return `p = ${p};\nA = mod([${rows.map((row) => row.join(', ')).join(';\n     ')}], p);`;
+      return `p = ${p};\n${name} = mod([${rows.map((row) => row.join(', ')).join(';\n     ')}], p);`;
     }
     return rows.map((row) => row.join(', ')).join('\n');
   }
@@ -6308,31 +6304,33 @@
     return `\\begin{pmatrix}\n${rows}\n\\end{pmatrix}`;
   }
 
-  function exportPython(details) {
-    const usesFraction = details.flat().some((entry) => entry.real.rational || entry.imag.rational);
+  function sympyImports(rows) {
+    return 'from sympy import Matrix' + (rows.includes('Rational(') ? ', Rational' : '') + (/\bI\b/.test(rows) ? ', I' : '');
+  }
+
+  function exportPython(details, name) {
     const rows = details.map((row) => '[' + row.map((entry) => sourceComplex(entry, 'python')).join(', ') + ']').join(',\n    ');
-    const prefix = usesFraction ? 'from fractions import Fraction\n\n' : '';
-    return `${prefix}A = [\n    ${rows}\n]`;
+    return `${sympyImports(rows)}\n${name} = Matrix([\n    ${rows}\n])`;
   }
 
-  function exportSage(details) {
+  function exportSage(details, name, ring) {
     const rows = details.map((row) => '[' + row.map((entry) => sourceComplex(entry, 'sage')).join(', ') + ']').join(',\n    ');
-    return `A = Matrix([\n    ${rows}\n])`;
+    return `${name} = Matrix(${ring ? ring + ', ' : ''}[\n    ${rows}\n])`;
   }
 
-  function exportMacaulay2(details) {
+  function exportMacaulay2(details, name, ring) {
     const rows = details.map((row) => '{' + row.map((entry) => sourceComplex(entry, 'macaulay2')).join(', ') + '}').join(',\n    ');
-    return `A = matrix {\n    ${rows}\n}`;
+    return `${name} = matrix${ring ? '(' + ring + ', ' : ' '}{\n    ${rows}\n}${ring ? ')' : ''}`;
   }
 
-  function exportMathematica(details) {
+  function exportMathematica(details, name) {
     const rows = details.map((row) => '{' + row.map((entry) => sourceComplex(entry, 'mathematica')).join(', ') + '}').join(',\n     ');
-    return `A = {\n     ${rows}\n};`;
+    return `${name} = {\n     ${rows}\n};`;
   }
 
-  function exportMatlab(details) {
+  function exportMatlab(details, name) {
     const rows = details.map((row) => row.map((entry) => sourceComplex(entry, 'matlab')).join(', ')).join(';\n     ');
-    return `A = [${rows}];`;
+    return `${name} = [${rows}];`;
   }
 
   function exportRows(details) {
@@ -6347,7 +6345,6 @@
     const reZero = Math.abs(entry.value.re) < DISPLAY_TOL;
     const imZero = Math.abs(entry.value.im) < DISPLAY_TOL;
     if (imZero) return sourcePart(entry.real, format);
-    if (format === 'python') return `complex(${sourcePart(entry.real, format)}, ${sourcePart(entry.imag, format)})`;
     const unit = imagUnit(format);
     if (reZero) return sourceImag(entry.imag, format, unit, false);
     const sign = entry.imag.value < 0 ? ' - ' : ' + ';
@@ -6371,7 +6368,7 @@
       const num = Number(part.rational.numText);
       const den = Number(part.rational.denText);
       if (format === 'latex') return latexFraction(num, den);
-      if (format === 'python') return `Fraction(${formatReal(num, 14)}, ${formatReal(den, 14)})`;
+      if (format === 'python') return `Rational(${formatReal(num, 14)}, ${formatReal(den, 14)})`;
       return `${formatReal(num, 14)}/${formatReal(den, 14)}`;
     }
     const raw = stripLeadingPlus(part.raw);

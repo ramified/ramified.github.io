@@ -15,6 +15,7 @@ tutorial (`js/math_workspace_tutorial_catalog.js`) or the tutorial engine (`js/m
 - Tutorials open in their own tab. Guide me and Show me the result start from a blank workspace in that tab.
   Show me how continues from the displayed example. Ending a tutorial leaves the workspace as the user left it.
   A postscript is an ordinary tutorial with a `parent`. It continues in that workspace, or starts from the parent's result when opened from the catalogue.
+- A new root tutorial needs a place and picture in `js/math_workspace_tutorials_map.js`. Postscripts are placed automatically. Dashed links show related topics without implying an order.
 - Cue, hint and completion copy only refer to objects the user has reached in the flow.
 
 ## The bar (Driver.js / Apple TipKit density)

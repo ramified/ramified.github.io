@@ -11,6 +11,7 @@ async function run(){
     const replace=async(selector,text)=>{await read(selector=>inputQuery(selector).focus(),selector);await press('a','KeyA',2);await client.send('Input.insertText',{text});};
     const commit=()=>read(()=>{document.activeElement.blur();api.flushAssetInputInstance(inputInstance());});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['complex','matrix']));
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.get=a=>api.localAssetSnapshot().assets.find(item=>key(item)===key(a));
       window.warning=a=>document.querySelector('[data-asset-key="'+key(a)+'"] .workspace-asset-warning');window.mode=field=>{const control=inputQuery('[data-scalar-mode="'+field+'"]');control.value='literal';control.dispatchEvent(new Event('change',{bubbles:true}));};

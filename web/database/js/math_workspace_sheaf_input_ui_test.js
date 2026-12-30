@@ -7,6 +7,7 @@ const {startServer,launchBrowser,stopBrowser,waitFor,evaluate}=require('./math_w
   session=await launchBrowser('http://127.0.0.1:'+server.address().port+'/math_workspace.html');
   const read=(fn,...args)=>evaluate(session.client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
   await waitFor(()=>read(()=>!!window.MathWorkspaceAssetsTest&&!!window.MathWorkspaceObjectPanels),20000);
+  await read(()=>MathWorkspaceLoader.ensure(['complex']));
   const initial=await read(()=>{
    const api=MathWorkspaceAssetsTest,k=a=>a.kind+':'+a.id;
    const P=api.createObjectAsset('variety',{type:'projective',data:{dimension:'3'}});
@@ -26,6 +27,28 @@ const {startServer,launchBrowser,stopBrowser,waitFor,evaluate}=require('./math_w
    return {construction:payload.construction,rank:payload.rank,controls:[...root.querySelectorAll('#input-card input,#input-card select,#input-card button')].map(n=>({id:n.id,value:n.value,disabled:n.disabled})),functions:['createProductVariety','createSelfSumSheafConstruction','createRecommendationsFromDraft'].map(name=>[name,typeof editor.environment.window[name]])};
   });
   assert.equal(result.construction.type,'direct-sum');assert.equal(result.rank,'5');
+  const created=await read(()=>{
+   const api=MathWorkspaceAssetsTest,k=api.assetKey;
+   const source=api.createObjectAsset('sheaf',{type:'structure',data:{base:k(inputSeeds.P)}});
+   openAssetInput(source);
+   const subtype=inputQuery('[data-assets-subtype]');
+   subtype.value='ideal-sheaf';subtype.dispatchEvent(new Event('change',{bubbles:true}));
+   const errors=()=>[...inputQueryAll('[aria-invalid="true"]')].map(n=>n.dataset.assetsReference||n.dataset.assetsField||'name');
+   inputQuery('[data-assets-editor]').requestSubmit();
+   const missing=errors();
+   inputQuery('[data-assets-reference="map"]').click();
+   const add=document.querySelector('.workspace-reference-picker .workspace-reference-option:only-child');
+   const label=add?.textContent;add?.click();
+   const map=inputQuery('[data-assets-reference="map"]').dataset.assetsReferenceValue;
+   inputQuery('[data-assets-editor]').requestSubmit();
+   const selected=errors();
+   const other=[...MathWorkspaceObjectPanels.panels.values()].find(p=>p.assetKey===map);
+   const both=!inputPanel().node.hidden && other?.location==='side';
+   subtype.value='structure';subtype.dispatchEvent(new Event('change',{bubbles:true}));
+   return {label,both,map,missing,selected};
+  });
+  assert.equal(created.label,'+ New map');assert.match(created.map,/^map:/);assert(created.both);
+  assert.deepEqual(created.missing,['map']);assert.deepEqual(created.selected,['confirmed']);
   await read(()=>{const api=MathWorkspaceAssetsTest;window.selfAsset=api.createObjectAsset('sheaf',{type:'self-direct-sum',data:{parent:api.assetKey(inputSeeds.E),multiplicity:'3'}});auditInput.computation.refs.asset=api.assetKey(selfAsset);MathWorkspaceObjectPanels.refresh();const count=auditInput.propertyRenderer.editor.shadow.querySelector('#sheaf-self-sum-count');count.focus();count.select();});
   await session.client.send('Input.insertText',{text:'1'});await session.client.send('Input.insertText',{text:'2'});
   const saved=await read(()=>{const editor=auditInput.propertyRenderer.editor;editor.shadow.querySelector('#add-object').click();const a=MathWorkspaceAssetsTest.localAssetSnapshot().assets.find(a=>a.id===selfAsset.id&&a.kind==='sheaf');return {data:a.data,message:auditInput.message.textContent};});
@@ -50,7 +73,7 @@ const {startServer,launchBrowser,stopBrowser,waitFor,evaluate}=require('./math_w
   const constructions=await read(()=>{
    const api=MathWorkspaceAssetsTest,k=api.assetKey,P=inputSeeds.P,E=inputSeeds.E,F=inputSeeds.F,Q=api.localAssetSnapshot().assets.find(a=>a.name==='ProductFactorQ');
    const f=api.createObjectAsset('map',{data:{domain:k(Q),codomain:k(P)}}),g=api.createObjectAsset('map',{data:{domain:k(P),codomain:k(Q)}});
-   const cases={'tensor':{first:k(E),second:k(F)},'dual':{parent:k(E)},'self-tensor-product':{parent:k(E),multiplicity:'3'},'internal-hom':{first:k(E),second:k(E)},schur:{parent:k(E),partition:'2,1'},'map-operation':{map:k(f),parent:k(E),operation:'pullback'},'ideal-sheaf':{map:k(f),confirmed:true},'normal-bundle':{map:k(f),confirmed:true},'conormal-bundle':{map:k(f),confirmed:true},'relative-tangent':{map:k(g),confirmed:true},'relative-cotangent':{map:k(g),confirmed:true}};
+   const cases={'ses-term':{first:k(E),second:k(F),role:'middle'},'tensor':{first:k(E),second:k(F)},'dual':{parent:k(E)},'self-tensor-product':{parent:k(E),multiplicity:'3'},'internal-hom':{first:k(E),second:k(E)},schur:{parent:k(E),partition:'2,1'},'map-operation':{map:k(f),parent:k(E),operation:'pullback'},'ideal-sheaf':{map:k(f),confirmed:true},'normal-bundle':{map:k(f),confirmed:true},'conormal-bundle':{map:k(f),confirmed:true},'relative-tangent':{map:k(g),confirmed:true},'relative-cotangent':{map:k(g),confirmed:true}};
    const results=[];
    for(const [type,data]of Object.entries(cases)){
     const a=api.createObjectAsset('sheaf',{type,data});auditInput.computation.refs.asset=k(a);MathWorkspaceObjectPanels.refresh();

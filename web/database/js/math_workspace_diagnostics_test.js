@@ -16,4 +16,14 @@ ring.data.dataType='integer';validation=diagnostics.analyze([...graph,extension]
 assert(!validation['field-extension:E'].valid);assert(validation['field:R'].valid);
 ring.data.dataType='rational';integer.data.value='3';
 assert(Object.values(diagnostics.analyze([...graph,extension])).every(value=>value.valid),'repairs clear derived diagnostics');
+const matrix={kind:'matrix',id:'A',name:'A',data:{field:'field:R',rows:1,cols:1,entries:[['1']]}};
+const lattice={kind:'lattice',id:'L',data:{basisMode:'matrix-object',matrix:'matrix:A'},dependencies:[{kind:'matrix',id:'A'}]};
+const assets=[ring,matrix,lattice];
+ring.data={dataType:'finite-extension',finiteFieldPrime:7,finiteFieldDegree:2};
+validation=diagnostics.analyze(assets);
+assert.equal(validation['matrix:A'].valid,false);
+assert.deepEqual(diagnostics.messages(validation['matrix:A'],assets),[]);
+assert.deepEqual(diagnostics.messages(validation['lattice:L'],assets),['A: Matrices over 𝔽₄₉ are not computed here. Use SageMath.']);
+ring.data={dataType:'function-field',constantField:'field:missing'};
+assert.match(diagnostics.messages(diagnostics.analyze(assets)['matrix:A'],assets).join(' '),/Missing asset/);
 console.log('Dependency diagnostics: independent upstream definitions, transitive invalidation, preserved values and repair passed');

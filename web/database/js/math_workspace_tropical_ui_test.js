@@ -279,7 +279,7 @@ async function jacobians(viewports){
       };
       await press(await edgePoint(0,.35));
       assert.equal(await read(()=>points()[0].edge),0);
-      await checkDegree('E has degree 1: drawn as E − p₀.');
+      await checkDegree('D has degree 1: drawn as D − p₀.');
       await read(()=>{window.savedJ=drawn;window.savedGraph=geometry();window.savedView=JSON.stringify(jEditor().objectIO('view').viewport);});
       await drag(await edgePoint(0,.35),await edgePoint(0,0));
       await drag(await edgePoint(0,0),await edgePoint(2,.55));
@@ -287,7 +287,7 @@ async function jacobians(viewports){
       await press(await edgePoint(2,.55));
       assert.equal(await read(()=>points()[0].coefficient),1,'clicking a point preserves its coefficient');
       assert(await read(()=>JSON.stringify(geometry().edges)===JSON.stringify(savedGraph.edges)),'point drag preserves the layout');
-      await checkDegree('E has degree 1: drawn as E − p₀.');
+      await checkDegree('D has degree 1: drawn as D − p₀.');
       assert(await read(()=>drawn===savedJ&&JSON.stringify(jEditor().objectIO('view').viewport)===savedView),'same Jacobian scene and viewport');
       const coefficient='[aria-label="Coefficient of p₁"]';
       await click(coefficient,true);
@@ -302,7 +302,7 @@ async function jacobians(viewports){
       await click(coefficient,true);await key('a','KeyA',65,2);await key('-','Minus',189,0,'-');
       assert.equal(await read(()=>points()[0].coefficient),1);
       await key('1','Digit1',49,0,'1');await key('Tab','Tab',9);
-      await checkDegree('E has degree −1: drawn as E + p₀.');
+      await checkDegree('D has degree −1: drawn as D + p₀.');
       await switchTo('jView');
       const before=await waitFor(()=>read(()=>lattice().length&&lattice()),5000,'lattice points');
       await switchTo('modify');

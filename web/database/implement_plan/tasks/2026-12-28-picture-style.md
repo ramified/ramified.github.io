@@ -26,6 +26,7 @@
 5. **点**：主色浅填充 + 1.6px 主色描边。
 6. **文字**：图里的数学文字用数学字体，和所属对象同色，不压线。
 7. **强调**：只靠粗细、实线虚线和大小，不加新颜色。
+8. **关系图**（Variety and Sheaf Overview、Category and Functor Overview）：所有线和名字用青绿 `#2f7d70`。映射是带箭头的主线；层到底空间是不带箭头的细线。选中只用外框或加粗，不换颜色。
 
 ## 用在 Graph 和 J 上
 
@@ -57,7 +58,8 @@
 | Kostka tableaux、Weyl orbit、LR 等结果里的小杨图 | 青绿细线、浅青绿底、数学字体（没有单独画草图，和 Young 一致） |
 | 坐标系的箭头（u₁、ω₁ 等） | 现在是橙红 `#b05835`，建议改成棕 `#7f5b3b`，和 Σ 的射线一致（没有画草图） |
 
-已经符合、不改：toric、cube、tropical、Weyl chambers、KL、knots（分支颜色）、Place Ramification、Category / Sheaf overview。
+已经符合、不改：toric、cube、tropical、Weyl chambers、KL、knots（分支颜色）、Place Ramification。
+2026-12-29 更正：Category / Sheaf overview 原先算作符合，用户指出红褐色的线不对，按规则 8 改。
 不在这批：标着 experimental 的 Homology、Poincaré disk、Universal cover、Hyperbolic metric 等。
 
 ## 范围

@@ -10,6 +10,7 @@ async function run(){
   const settle=()=>read(()=>new Promise(resolve=>{let n=5;const tick=()=>--n?requestAnimationFrame(tick):resolve();requestAnimationFrame(tick);}));
   const errors=[];await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
   await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+  await read(()=>MathWorkspaceLoader.ensure(['young','category','dynkin','complex','slice','matrix','ramification','strand','double-young']));
   await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:2,mobile:false});
   await read(()=>{window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.asset=api.createObjectAsset('young',{data:{partition:'3,2'}});window.view=panels.open('young-view',key(asset),'main');window.original=view.propertyRenderer;window.beforeAssets=JSON.stringify(api.localAssetSnapshot());});
   await settle();

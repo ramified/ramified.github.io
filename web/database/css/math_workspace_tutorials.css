@@ -13,28 +13,6 @@
   height: 30px;
 }
 
-#workspace-tutorial-catalog {
-  max-width: 860px;
-  margin: 32px auto;
-  padding: 0 20px;
-}
-#workspace-tutorial-catalog article {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 12px 24px;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--border);
-}
-#workspace-tutorial-catalog h2 { margin: 0; font-size: 1.2rem; }
-#workspace-tutorial-catalog p { margin: 6px 0 0; color: var(--muted); }
-#workspace-tutorial-catalog article:has(h3) { margin-left: 24px; padding-block: 8px; }
-#workspace-tutorial-catalog h3 { margin: 0; font: inherit; }
-#workspace-tutorial-catalog h3 span { color: var(--muted); }
-@media (max-width: 740px) {
-  #workspace-tutorial-catalog article { grid-template-columns: 1fr; }
-}
-
 .workspace-tutorial-guide,
 .workspace-tutorial-note {
   box-sizing: border-box;
@@ -206,8 +184,8 @@ body[data-tutorial-guide] #workspace-create-dialog [data-create-shortcuts] { dis
 
 .workspace-tutorial-guide [data-tutorial-target] { outline: 3px solid var(--accent); }
 dialog:has(> .workspace-tutorial-dim)::backdrop { background: transparent; }
-body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-picker) { z-index: 10040; }
-body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-picker) [data-tutorial-target] {
+body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-picker, .workspace-reference-picker) { z-index: 10040; }
+body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-picker, .workspace-reference-picker) [data-tutorial-target] {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
@@ -247,6 +225,3 @@ body[data-tutorial-guide] :is(#workspace-assets-context-menu, #workspace-card-pi
   stroke-linejoin: round;
 }
 .workspace-tutorial-ring svg:has(polyline) { opacity: .28; stroke-linecap: round; }
-@media (max-width: 640px) {
-  #workspace-tutorial-catalog { margin-block: 20px; }
-}

@@ -34,6 +34,15 @@ const sheafGraph = [
   {kind:'sheaf',id:'e',name:'E',type:'locally-free',data:{base:'variety:x',rank:'2'},dependencies:[{kind:'variety',id:'x'}]},
   {kind:'map',id:'f',name:'f',type:'sheaf',data:{domain:'sheaf:e',codomain:'sheaf:e'},dependencies:[{kind:'sheaf',id:'e'}]}
 ];
+const y={...sheafGraph[0],id:'y',name:'Y'};
+const incoming={kind:'map',id:'i',name:'i',type:'ordinary',data:{domain:'variety:y',codomain:'variety:x'},dependencies:[y,sheafGraph[0]]};
+const outgoing={...incoming,id:'j',name:'j',data:{domain:'variety:x',codomain:'variety:y'}};
+const neighbors=[...sheafGraph,y,incoming,outgoing,{...sheafGraph[1],id:'other',data:{base:'variety:y'},dependencies:[y]}];
+assert.deepEqual(model.sheafOverviewNodes('variety:x',neighbors),['variety:x','sheaf:e','map:i','map:j']);
+for(const asset of ['sheaf:e','map:i'])assert.deepEqual(model.sheafOverviewNodes(asset,neighbors),[asset]);
+const fromVariety=model.contextFor({type:'sheaf-view',refs:{asset:'variety:x'}},neighbors);
+assert.deepEqual(new Set(Object.values(fromVariety.objects).map(model.keyOf)),new Set(['variety:x','variety:y','sheaf:e','map:i','map:j']));
+assert.deepEqual(Object.keys(model.contextFor({type:'sheaf-view',refs:{nodes:['variety:x']}},neighbors).objects),['variety:x'],'explicit membership survives removal');
 const sheafView = {type:'sheaf-view',refs:{asset:'map:f'}};
 const sheafContext = model.contextFor(sheafView,sheafGraph);
 assert.deepEqual(sheafContext.missing,[]);

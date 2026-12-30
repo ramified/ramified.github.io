@@ -154,7 +154,11 @@ async function sceneBrowser(kind, review, test) {
         await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       } else {
         await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 });
-        for (let i = 1; i <= 5; i++) await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * i / 5, y: from.y + (to.y - from.y) * i / 5, button: 'left', buttons: 1 });
+        // The last short moves let a drop target see the tile before it is let go.
+        for (const t of [0.2, 0.4, 0.6, 0.8, 0.98, 0.99, 1]) {
+          await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, button: 'left', buttons: 1 });
+          await delay(40);
+        }
         await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', buttons: 0, clickCount: 1 });
       }
       await delay(300);

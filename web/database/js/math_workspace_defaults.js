@@ -39,7 +39,7 @@
     if (kind === 'variety' && type === 'toric' && !Object.hasOwn(data, 'fan') && !Object.hasOwn(data, 'cone')) put('fan', 'fan', { data: { ambientDimension: Number(data.dimension ?? 4) } });
     if (kind === 'variety' && type === 'product') { put('first', 'variety', space); put('second', 'variety', space); }
     if (kind === 'sheaf') {
-      if (['direct-sum', 'tensor', 'internal-hom'].includes(type)) {
+      if (['direct-sum', 'tensor', 'internal-hom', 'ses-term'].includes(type)) {
         put('first', 'sheaf', { type: 'structure' }); put('second', 'sheaf', { type: 'tangent' });
       } else if (['dual', 'self-direct-sum', 'self-tensor-product', 'schur'].includes(type)) put('parent', 'sheaf', { type: 'structure' });
       else if (['ideal-sheaf', 'normal-bundle', 'conormal-bundle', 'relative-tangent', 'relative-cotangent', 'map-operation'].includes(type)) {put('map', 'map');if(type==='map-operation')put('parent','sheaf',{type:'structure'});}

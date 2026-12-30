@@ -11,6 +11,9 @@ async function run() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const workspace = '/math_workspace.html';
   const catalog = '/math_workspace_tutorials.html';
+  const catalogReady = () => !!document.querySelector('#tutorial-map [data-tutorial="young-lr"]');
+  const youngNode = '#tutorial-map [data-tutorial="young-lr"]';
+  const cardLinks = '#tutorial-map-card .tutorial-map-actions a';
   const path = mode => `${workspace}?tutorial=young-lr&mode=${mode}`;
   const createPreferencesKey = 'math-workspace-create-preferences-v1';
   const createPreferences = '{"favorites":["young"],"recent":["young"],"hiddenRows":[]}';
@@ -258,11 +261,13 @@ async function run() {
       }
     }
 
-    await navigate(catalog, () => !!document.querySelector('#workspace-tutorial-catalog article'));
-    assert.deepEqual(await read(() => [...document.querySelectorAll('#workspace-tutorial-catalog article:first-child a')]
-      .map(link => [link.textContent, link.getAttribute('href'), link.target])), [
+    await navigate(catalog, catalogReady);
+    await click(youngNode, { scroll: true });
+    assert.deepEqual(await read(selector => [...document.querySelectorAll(selector)]
+      .map(link => [link.textContent, link.getAttribute('href'), link.target]), cardLinks), [
       ['Show me the result', path('result').slice(1), ''], ['Guide me', path('guide').slice(1), '']
     ]);
+    assert.equal(await read(() => document.querySelector('#workspace-tutorials-back').getAttribute('href')), 'math_workspace.html');
     assert.deepEqual(errors, [], 'catalog console');
     const workspaceMarkup = await (await fetch(origin + workspace)).text();
     assert.match(workspaceMarkup, /<a id="workspace-tutorials-link"[^>]+href="math_workspace_tutorials\.html" target="_blank" rel="noopener">Tutorials<\/a>/);
@@ -1420,8 +1425,9 @@ async function run() {
     assert.equal(await computationStatus(), 'current');
     assert.equal(await resultEquation(), exampleEquation);
 
-    await navigate(catalog, () => !!document.querySelector('#workspace-tutorial-catalog article'));
-    await click('#workspace-tutorial-catalog article a:nth-child(2)');
+    await navigate(catalog, catalogReady);
+    await click(youngNode, { scroll: true });
+    await click(cardLinks + ':nth-child(2)');
     await cue(1, /Click New object/, assetsView);
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);
     assert.deepEqual(await tutorialStorageKeys(), []);
@@ -1446,12 +1452,13 @@ async function run() {
     await result({ guided: true });
     assert.deepEqual(await tutorialStorageKeys(), []);
 
-    await navigate(catalog, () => !!document.querySelector('#workspace-tutorial-catalog article'));
+    await navigate(catalog, catalogReady);
+    await click(youngNode, { scroll: true });
     const catalogHistory = await client.send('Page.getNavigationHistory');
-    await click('#workspace-tutorial-catalog article a:first-child');
+    await click(cardLinks + ':first-child');
     await result();
     await client.send('Page.navigateToHistoryEntry', { entryId: catalogHistory.entries[catalogHistory.currentIndex].id });
-    await waitFor(() => read(() => !!document.querySelector('#workspace-tutorial-catalog article')));
+    await waitFor(() => read(catalogReady), 15000, 'browser Back to catalogue');
     await click('#workspace-tutorials-back');
     await waitFor(() => read(() => !!window.MathWorkspaceTutorialAPI));
     assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.snapshot().assets), []);

@@ -9,8 +9,10 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&family=Source+Sans+3:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="css/site.css?v=20260903-1">
 <link rel="stylesheet" href="css/ramified_theme.css?v=20261124-type-1">
-<link rel="stylesheet" href="css/math_workspace_tutorials.css?v=20261228-toric-feedback-1">
-<script src="js/math_workspace_tutorial_catalog.js?v=20261229-critical-strip-1" defer></script>
+<link rel="stylesheet" href="css/math_workspace_tutorials.css?v=20261230-tutorial-map-1">
+<link rel="stylesheet" href="css/math_workspace_tutorials_map.css?v=20261230-tutorial-map-1">
+<script src="js/math_workspace_tutorial_catalog.js?v=20261230-overview-2" defer></script>
+<script src="js/math_workspace_tutorials_map.js?v=20261230-tutorial-map-1" defer></script>
 <script>
   window.MathJax = {
     options: { enableMenu: false },
@@ -24,6 +26,16 @@
   <h1>Math Workspace Tutorials</h1>
   <span><a id="workspace-tutorials-back" href="math_workspace.html">Math Workspace</a></span>
 </header>
-<main id="workspace-tutorial-catalog"></main>
+<main id="tutorial-map">
+  <div id="tutorial-map-frame">
+    <div id="tutorial-map-stage"></div>
+  </div>
+</main>
+<aside id="tutorial-map-card" role="dialog" aria-labelledby="tutorial-map-card-title" hidden>
+  <button id="tutorial-map-close" type="button" aria-label="Close">×</button>
+  <h2 id="tutorial-map-card-title"></h2>
+  <p id="tutorial-map-card-blurb" hidden></p>
+  <div class="workspace-tutorial-actions tutorial-map-actions"></div>
+</aside>
 </body>
 </html>

@@ -7,6 +7,7 @@ async function run(){
   session=await launchBrowser('http://127.0.0.1:'+server.address().port+'/math_workspace.html');const {client}=session;
   const read=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
   await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+  await read(()=>MathWorkspaceLoader.ensure(['young','double-young','category','dynkin','complex','slice','matrix','ramification','strand']));
   await read(()=>{window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;window.asset=api.createObjectAsset('young',{data:{partition:'3,2'}});window.view=panels.open('young-view',key(asset),'main');});
   const drag=async delta=>{const start=await read(()=>{const handle=document.getElementById('workspace-canvas-resizer');handle.scrollIntoView({block:'center'});const rect=handle.getBoundingClientRect();return{x:rect.left+rect.width/2,y:rect.top+rect.height/2,height:Number(handle.getAttribute('aria-valuenow'))};});await mouse(client,'mouseMoved',start.x,start.y,0);await mouse(client,'mousePressed',start.x,start.y,1);for(let step=1;step<=5;step++)await mouse(client,'mouseMoved',start.x,start.y+delta*step/5,1);await mouse(client,'mouseReleased',start.x,start.y+delta,0);await waitFor(()=>read(height=>Number(document.getElementById('workspace-canvas-resizer').getAttribute('aria-valuenow'))===height,start.height+delta));return start.height+delta;};
   const height=await drag(100);
@@ -33,7 +34,7 @@ async function run(){
   assert.equal(await read(()=>api.canvasHeightFor(geometry.id)),await read(()=>expected),'workspace backups retain object panel heights');
   assert.equal(await read(()=>api.canvasHeightFor(matrixView.id)),await read(()=>expected));
   await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:500,deviceScaleFactor:1,mobile:false});
-  await read(()=>{api.setSplitView(false);window.shortView=panels.open('young-view',key(asset),'main');});
+  await read(()=>{api.setSplitView(false);window.shortView=panels.open('young-view',key(api.createObjectAsset('young',{data:{partition:'2,1'}})),'main');});
   await waitFor(()=>read(()=>Number(document.getElementById('workspace-canvas-resizer').getAttribute('aria-valuenow'))<420));
   const shortHeight=await drag(20);
   assert(shortHeight<420,'dragging a short auto-sized view must not jump to the old minimum');

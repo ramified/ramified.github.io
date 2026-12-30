@@ -320,6 +320,7 @@ async function main() {
       api.bindAssetPropertySlot('homology', { kind: 'sheaf', id: sheaf.id }, { focus: false });
       api.bindAssetPropertySlot('homology', { kind: 'map', id: boundMap.id }, { focus: false });
       api.bindAssetPropertySlot('characteristic-classes', { kind: 'sheaf', id: sheaf.id }, { focus: false });
+      api.bindAssetPropertySlot('characteristic-steps', { kind: 'sheaf', id: sheaf.id }, { focus: false });
       api.bindAssetPropertySlot('sheaf-cohomology', { kind: 'sheaf', id: sheaf.id }, { focus: false });
       await new Promise((resolve) => setTimeout(resolve, 80));
 
@@ -389,7 +390,7 @@ async function main() {
     assert.strictEqual(cardIdentity.secondTitle, 'Y · Input');
     assert.strictEqual(cardIdentity.restoredTitle, 'X · Input');
     assert.strictEqual(cardIdentity.restoredDraft, 'X_{', 'A → B → A must restore the invalid draft with its title owner');
-    assert.strictEqual(cardIdentity.renamedTitle, 'X renamed · Input');
+    assert.strictEqual(cardIdentity.renamedTitle, 'X_renamed · Input');
     assert.strictEqual(cardIdentity.renamedKey, cardIdentity.firstKey, 'rename must preserve stable Input Instance identity');
     assert(cardIdentity.restoredPanel, 'Modify reopens the existing panel for A');
     assert.deepStrictEqual(cardIdentity.createTitles, {
@@ -397,7 +398,7 @@ async function main() {
       sheaf: ['E₂ · Input', '\\mathcal{E}_{2}', 'side'],
       map: ['f · Input', 'f', 'side']
     });
-    assert.strictEqual(cardIdentity.propertyShells.hodge.title, 'X renamed · Hodge Numbers');
+    assert.strictEqual(cardIdentity.propertyShells.hodge.title, 'X_renamed · Hodge Numbers');
     assert.deepStrictEqual(cardIdentity.afterRetarget, cardIdentity.beforeRetarget, 'Property Slot chrome presentation must survive retarget');
     assert.strictEqual(cardIdentity.chromeResult.revisionAfter, cardIdentity.chromeResult.revisionBefore, 'Card chrome must not increment Asset revision');
     assert.strictEqual(cardIdentity.chromeResult.statusAfter, cardIdentity.chromeResult.statusBefore, 'Card chrome must not trigger Input autosave');

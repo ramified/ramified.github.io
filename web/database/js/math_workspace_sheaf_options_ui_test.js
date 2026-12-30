@@ -125,6 +125,26 @@ async function run(){
       console.log('PASS actual divisor classes, characteristic coefficients and raw editing');
     }
     if(!mode||mode==='--ops-only'){
+      await read(()=>{
+        window.sequence=api.createObjectAsset('sheaf',{name:'G',type:'ses-term',data:{first:k(E),second:k(B)}});
+        select(sequence);
+      });
+      assert.equal(await read(()=>inputQuery('[data-assets-field="role"]').value),'middle');
+      for(const role of ['sub','quotient','middle']){
+        await set('role',role);await save();
+        assert.deepEqual(await read(()=>[get(sequence).data.role,get(sequence).data.first,get(sequence).data.second]),await read(value=>[value,k(E),k(B)],role));
+        assert(await read(()=>inputQuery('[data-ses-preview]').dataset.sesPreview.includes('G')));
+      }
+      assert.equal(await read(()=>native(sequence).graph.entries.filter(entry=>!entry.assetKey && entry.kind==='map' && entry.data.workspaceSheafComplex.payload.construction?.type==='short-exact-sequence-map').length),0);
+      assert.deepEqual(await read(()=>{
+        classCoefficients(sequence,1);
+        const root=api.assetsCardState.slots.get('characteristic-classes').rendererSession.editor.inspectorShadow;
+        const details=root.querySelector('#class-card details'),chart=root.querySelector('#class-chart');
+        const closed=!details.open;details.open=true;
+        const term=details.querySelector('#class-term-row'),card=root.querySelector('#class-card');
+        const fits=card.offsetWidth<=card.parentElement.clientWidth+1 && term.scrollWidth<=term.clientWidth+1;
+        return [closed,!!(chart.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING),!!details.querySelector('#class-bracket-display'),!root.querySelector('#further-simplify,#reset-simplify'),fits];
+      }),[true,true,true,true,true]);
       await read(()=>{select(B);});
       assert.equal(await read(()=>!!inputQuery('[data-assets-field="exact"]')),true,'OPS-001: expose ordinary/derived selection');
       for(const value of ['true','false','true']){

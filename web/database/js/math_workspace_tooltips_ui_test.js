@@ -15,6 +15,7 @@ async function run() {
       if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     });
     await waitFor(() => read(() => !!window.MathWorkspaceObjectPanels), 20000);
+    await read(()=>MathWorkspaceLoader.ensure(['young','double-young','category','dynkin','complex','slice','matrix','ramification','strand']));
     await read(() => {
       window.api = MathWorkspaceAssetsTest; window.panels = MathWorkspaceObjectPanels;
       window.young = api.createObjectAsset('young', {name:'lambda', data:{rows:[2,1]}});

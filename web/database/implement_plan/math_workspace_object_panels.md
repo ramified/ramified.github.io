@@ -348,9 +348,7 @@ none; Unassigned only helps review the latter, which stay discoverable under
 All subjects. Changes refresh the creation dialog immediately. Reset and Exit
 restore defaults; Copy settings exports a versioned `subjectsByKind` mapping
 containing every asset kind and stable subject IDs. Preview settings never enter
-workspace backups. `math_workspace_subject_assignments_ui_test.js` covers draft
-editing/IME, filtering, live reassignment, export, reset, exit/remount, backup
-isolation, and responsive layout. Run `math_workspace_creation_test.js` for
+workspace backups. Run `math_workspace_creation_test.js` for
 catalog coverage, view routing, dynamic subject search, and assignment validation.
 The approved subject mapping is now the default, including Point in Linear
 algebra, Fan in Representation theory, and Matrix only in Linear algebra.
@@ -637,9 +635,12 @@ property actions retain their existing placement rules.
 Variety, Sheaf and Map Open actions use `sheaf-view`, a display surface extracted
 from the existing native Sheaf overview. It shares the workspace Sheaf Complex
 renderer, authoritative asset projection, arrows, labels and pointer geometry.
-The display includes transitive dependencies (base varieties and map endpoints),
-keeps missing references explicit, and never publishes mathematical changes from
-canvas gestures. Each overview owns its positions and curves; asset updates and
+The display includes transitive dependencies (base varieties and map endpoints)
+and keeps missing references explicit. The Add object row stays visible and returns
+to its prompt after each choice, with varieties picked in the picture for a new
+sheaf or map. Dragging a map end or a sheaf’s editable base to another label uses
+the same validation as Modify, which also opens on a double-click or double-tap.
+Each overview owns its positions and curves; asset updates and
 workspace backups preserve them. Content framing keeps small diagrams readable
 in a split pane without changing saved coordinates. Toric varieties also have
 this overview; their existing geometric projection panels remain available.

@@ -59,7 +59,7 @@ async function run(){const server=await startServer();let session;
     await clickCross(1,'multi');assert(await read(()=>!!document.querySelector('[data-knot-detach-dialog]')));
     await english('[data-knot-detach-dialog]');
     assert.deepEqual(await read(()=>[...document.querySelectorAll('[data-knot-detach-dialog] button')].map(button=>button.textContent)),['Make independent and apply','Preview only','Cancel']);
-    const dialogPosition=await read(()=>{const d=document.querySelector('[data-knot-detach-dialog]'),r=d.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,vw:document.documentElement.clientWidth,vh:innerHeight};});
+    const dialogPosition=await read(()=>{const d=document.querySelector('[data-knot-detach-dialog]'),r=d.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,vw:document.documentElement.getBoundingClientRect().width,vh:innerHeight};});
     assert(Math.abs(dialogPosition.x+dialogPosition.width/2-dialogPosition.vw/2)<2&&Math.abs(dialogPosition.y+dialogPosition.height/2-dialogPosition.vh/2)<2,'confirmation is centered: '+JSON.stringify(dialogPosition));
     const dialogShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-knot-sync-dialog.png'),Buffer.from(dialogShot.data,'base64'));
     assert.equal(await read(()=>multi.view.renderArea.querySelector('[data-knot-sync-mosaic]').checked),true,'checkbox remains checked while asking');

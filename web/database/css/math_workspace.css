@@ -109,6 +109,7 @@ html { scrollbar-gutter: stable; }
 .workspace-object-panel[data-panel-type='matrix-input'] .workspace-form-fields .workspace-object-reference > label { grid-template-rows: auto; }
 .workspace-object-reference > .btn, .workspace-reference-additions > .btn { padding: 4px 6px; flex-shrink: 0; }
 .workspace-object-references { display: grid; gap: 8px; }
+.workspace-object-panel[data-panel-type='sheaf-view'] .workspace-object-references { flex: none; --ws-inline-columns: auto minmax(0,1fr); }
 .workspace-reference-additions { display: flex; flex-wrap: wrap; gap: var(--ws-inline-gap); }
 .workspace-reference-operands {
   --ws-inline-columns: auto minmax(0, 1fr);
@@ -161,6 +162,7 @@ html { scrollbar-gutter: stable; }
 .workspace-io-card .import-export-panel { padding: 2px 0; }
 .workspace-io-output, .workspace-io-input { min-height: 130px; width: 100%; resize: vertical; }
 .workspace-io-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.workspace-io-actions a.btn, .workspace-status a.btn { font-weight: var(--ws-btn-weight); line-height: normal; text-decoration: none; }
 .workspace-status { min-height: 1.5em; color: var(--muted); font-size: var(--ws-text-sm); }
 .workspace-status[data-state='error'] { color: var(--accent2); }
 .workspace-status[data-state='success'] { color: var(--accent); }
@@ -283,6 +285,7 @@ html { scrollbar-gutter: stable; }
 .workspace-reference-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-reference-option-name mjx-container { margin: 0 !important; }
 .workspace-reference-option small { color: var(--muted); font: var(--ws-text-xs) var(--ws-font-ui); white-space: nowrap; }
+[data-ses-preview] { min-width: 0; overflow-x: auto; white-space: nowrap; }
 .workspace-reference-picker-empty { margin: 5px; color: var(--muted); font-size: var(--ws-text-sm); }
 @keyframes workspace-reference-reject { 50% { transform: translateX(2px); } }
 .workspace-check { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text); cursor: pointer; user-select: none; }

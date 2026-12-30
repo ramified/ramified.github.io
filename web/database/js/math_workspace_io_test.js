@@ -14,6 +14,28 @@ for (const a of [asset('young',{partition:'3,2'},'partition'), asset('lie',{fami
 }
 assert.equal(io.casExport(asset('young',{partition:'3,2'},'partition'),'sage'),'partition = Partition([3, 2])\n');
 assert.equal(io.casExport({...asset('vector',{ambientDimension:3}),name:'w'},'sage'),'w = vector(QQ, [1, 0, 0])\n');
+for (const format of ['sage','macaulay2','python','mathematica','matlab']) {
+  const name = value => io.casName({kind:'matrix',name:value},format);
+  assert.equal(name('Basis'), 'Basis');
+  assert.equal(name('A_{2}'), 'A2');
+  assert.equal(name('B_12'), 'B12');
+  for (const invalid of ['\\mathcal{A}', 'A_{i+1}', 'Matrix', 'for', 'x = 1']) assert.equal(name(invalid), 'A');
+}
+assert.equal(io.casExport({...asset('vector',{ambientDimension:3}),name:'w_{23}'},'macaulay2'),'w23 = vector(QQ, {1, 0, 0});\n');
+const matrix = {...asset('matrix',{entries:[['1',''],['3','-1/4']]}),name:'A_{2}'};
+const finite = {dataType:'finite-extension',finiteFieldPrime:7,finiteFieldDegree:2};
+const field = {dataType:'function-field',rationalFunctionVariables:['t'],functionFieldGenerator:'u'};
+const over = ring => 'A2 = matrix('+ring+', [[1, 0], [3, -1/4]])';
+assert.equal(io.sageMatrix(matrix,finite),'F.<a> = GF(49)\n'+over('F'));
+for (const [kind,k] of [['rational','QQ'],['real','RR'],['complex','CC'],['finite-field','GF(7)'],['finite-extension',"GF(49, 'a')"]])
+  assert.equal(io.sageMatrix(matrix,field,{...finite,dataType:kind}),'K.<t> = FunctionField('+k+')\n'+over('K'));
+const many={...field,rationalFunctionVariables:['t1','t2']}, q={dataType:'rational'};
+assert.equal(io.sageMatrix(matrix,many,q),'S.<t1, t2> = QQ[]\nK = S.fraction_field()\n'+over('K'));
+assert.equal(io.sageMatrix(matrix,{...field,functionFieldPolynomial:'u^2 - 3'},q),'K.<t> = FunctionField(QQ)\nT.<u> = K[]\nL.<u> = K.extension(u^2 - 3)\n'+over('L'));
+assert.equal(io.sageMatrix(matrix,{...many,functionFieldPolynomial:'u^2 - 3'},q),undefined);
+assert.equal(io.sageMatrix(matrix,field,{dataType:'number-field'}),undefined);
+assert.equal(io.sageMatrix(asset('matrix',{entries:[['x; y']]}),finite),undefined);
+assert.equal(io.casExport({...asset('young',{partition:'3,2'},'partition'),name:'Y_{2}'},'sage'),'Y2 = Partition([3, 2])\n');
 assert.equal(io.casExport({...asset('vector',{ambientDimension:3}),name:'false'},'macaulay2'),'v = vector(QQ, {1, 0, 0});\n');
 assert.equal(io.casExport({...asset('vector',{ambientDimension:3}),name:'a_b'},'macaulay2'),'v = vector(QQ, {1, 0, 0});\n');
 assert.equal(io.casExport(asset('point',{ambientDimension:3,position:[1.5,-2,1e-7]}),'macaulay2'),'p = vector(QQ, {(3/2), -2, (1/10000000)});\n');
@@ -53,6 +75,14 @@ assert.throws(()=>io.migrateHomologyCards({assetCards:{instances:[],slots:[{card
 assert.throws(()=>io.migrateHomologyCards({assetCards:{instances:[{cardType:'homology',targetRef:{kind:'matrix'}}],slots:[]}}),/Invalid legacy/);
 const options = {subtypes:{young:[['partition','Young']],frame:slicing.subtypes.frame},definitions:model.definitions,calculatorIds:[],nameKey:name=>name,validName:name=>!!name,normalize:model.normalize,references:()=>[]};
 assert.deepEqual(io.validate(io.parse(JSON.stringify(backup)),options),backup);
+const stepBackup=io.clone(backup);
+stepBackup.assets=[{kind:'sheaf',id:'E',type:'structure',name:'E',data:{}}];
+stepBackup.assetCards.instances.push({cardType:'characteristic-steps',targetRef:{kind:'sheaf',id:'E'},localUiState:{}});
+stepBackup.assetCards.slots.push({cardType:'characteristic-steps',activeInstanceKey:'asset:sheaf:E:characteristic-steps',recentInstanceKeys:[],visible:true,snapshot:{ui:{controls:[{id:'workspace-step-family',value:'chern'}]}}});
+const stepOptions={...options,subtypes:{sheaf:[['structure','Structure sheaf']]},normalize:(_kind,_type,data)=>data};
+assert.deepEqual(io.validate(io.parse(JSON.stringify(stepBackup)),stepOptions),stepBackup);
+const oldBackup={...stepBackup,assetCards:{slots:[],instances:[]}};
+assert.deepEqual(io.validate(io.parse(JSON.stringify(oldBackup)),stepOptions),oldBackup);
 const docked={id:'dock:workspace-io-card',source:'sidebar',key:'workspace-io-card',location:'main',canvasHeight:720};
 assert.doesNotThrow(()=>io.validate({...backup,workspace:{...backup.workspace,dockedPanels:[docked],tabs:['assets',docked.id]}},options));
 assert.throws(()=>io.validate({...backup,workspace:{...backup.workspace,dockedPanels:[docked]}},options),/conflicting saved location/);

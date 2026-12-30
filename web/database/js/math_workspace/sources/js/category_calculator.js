@@ -907,9 +907,9 @@
     const selected = state.activeKind === 'functor' && state.activeId === functor.id;
     const dashed = functor.variance === 'contravariant';
     ctx.save();
-    ctx.strokeStyle = selected ? '#8b3a2a' : '#3d6b4f';
+    ctx.strokeStyle = RELATION_COLOR;
     ctx.fillStyle = ctx.strokeStyle;
-    ctx.lineWidth = selected ? 2.2 : 1.55;
+    ctx.lineWidth = selected ? 3.8 : 2.8;
     if (dashed) ctx.setLineDash([8, 6]);
     if (domain.id === codomain.id) {
       drawLoopArrow(ctx, domain);

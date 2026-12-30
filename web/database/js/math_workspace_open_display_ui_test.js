@@ -11,6 +11,7 @@ async function run(){
     const clickPoint=async point=>{await mouse(client,'mouseMoved',point.x,point.y,0);await mouse(client,'mousePressed',point.x,point.y,1);await mouse(client,'mouseReleased',point.x,point.y,0);};
     await client.send('Runtime.enable');client.socket.addEventListener('message',event=>{const m=JSON.parse(String(event.data));if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);});
     await waitFor(()=>read(()=>!!window.MathWorkspaceObjectPanels),20000);
+    await read(()=>MathWorkspaceLoader.ensure(['young','category','dynkin','complex','slice','matrix','ramification','strand','double-young']));
     await read(()=>{
       window.api=MathWorkspaceAssetsTest;window.panels=MathWorkspaceObjectPanels;window.key=a=>a.kind+':'+a.id;
       window.x=api.createObjectAsset('variety',{name:'X',type:'projective',data:{dimension:'2'}});
@@ -34,7 +35,9 @@ async function run(){
     assert.equal(await read(()=>view.definition.id),'sheaf-view');
     await waitFor(()=>read(()=>view.propertyRenderer.editor.captureSceneGeometry()?.view.scale>0));
     assert(await read(()=>view.propertyRenderer.editor.shadow.querySelector('#sheaf-canvas').getClientRects().length>0));
-    assert.equal(await read(()=>view.propertyRenderer.editor.captureAssetLayout().length),1);
+    assert.equal(await read(()=>view.propertyRenderer.editor.captureAssetLayout().length),4,'opening X includes E, f and the other endpoint');
+    assert(await read(()=>[...view.propertyRenderer.editor.shadow.querySelectorAll('.sheaf-canvas-label')].every(label=>getComputedStyle(label).color==='rgb(47, 125, 112)')));
+    await read(()=>view.propertyRenderer.editor.shadow.querySelector('#clear-canvas').click());
     assert(await read(()=>view.propertyRenderer.editor.shadow.querySelector('.workspace-native-surface .canvas-corner-actions').getClientRects().length));
     assert.equal(await read(()=>getComputedStyle(view.propertyRenderer.editor.shadow.querySelector('.sheaf-stage')).borderTopWidth),'1px');
     assert.deepEqual(await read(()=>[...view.propertyRenderer.editor.shadow.querySelectorAll('.canvas-corner-actions button')].map(button=>button.textContent)),['clear','show','collect']);
@@ -73,6 +76,7 @@ async function run(){
     await read(()=>{window.mapX=mapView.propertyRenderer.editor.captureAssetLayout().find(entry=>entry.key===key(x)).point.x;});
     await read(()=>openAsset(functor));
     assert.equal(await read(()=>view.definition.id),'category-diagram');
+    assert.equal(await read(()=>getComputedStyle(view.propertyRenderer.editor.shadow.querySelector('.sheaf-canvas-label.is-active')).color),'rgb(47, 125, 112)');
     assert.equal(await read(()=>JSON.parse(view.propertyRenderer.editor.objectIO('export','preset')).categories.length),2);
     assert.equal(await read(()=>JSON.parse(view.propertyRenderer.editor.objectIO('export','preset')).functors.length),1);
     assert(await read(()=>view.propertyRenderer.editor.shadow.querySelector('#sheaf-canvas').getClientRects().length>0));

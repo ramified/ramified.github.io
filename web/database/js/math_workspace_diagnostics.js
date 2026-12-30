@@ -61,14 +61,18 @@
         if(dependency)issues.push(...visit(dependency).issues);
         else issues.push({sourceKey:key,message:'Missing asset: '+ref});
       }
+      const unsupported = !issues.length && asset.kind==='matrix' && !asset.data.construction && rings.matrixUnsupported(byKey.get(asset.data.field)?.data);
       if(!issues.length)issues=localIssues(asset,assets).map(message=>({sourceKey:key,message}));
       const unique=new Map(issues.map(issue=>[issue.sourceKey+'\n'+issue.message,issue]));
       result[key]={valid:!unique.size,issues:[...unique.values()]};visiting.delete(key);
+      // Unsupported arithmetic blocks dependents, but the matrix itself needs no repair.
+      if(unsupported)result[key].matrixUnsupported=true;
       return result[key];
     }
     assets.forEach(visit);return result;
   }
   function messages(diagnostic,assets){
+    if(diagnostic?.matrixUnsupported)return [];
     return (diagnostic?.issues||[]).map(issue=>{
       const source=assets.find(asset=>keyOf(asset)===issue.sourceKey);
       return (source?(source.plainName||source.name)+': ':'')+issue.message;

@@ -9047,7 +9047,11 @@
     try {
       rule = parseHomologyRuleEquation(refs.homologyRuleEquation?.value || '', geometry);
     } catch (error) {
-      if (refs.homologyMessage) refs.homologyMessage.textContent = error.message || 'Invalid rule.';
+      const lhs = refs.homologyRuleEquation.value.split('=')[0].replace(/[{}\s]/g, '');
+      const tangent = /^c_\d+\((.+)\)$/.exec(lhs);
+      const hint = error.message?.startsWith('Unknown class') && tangent && [geometry.labelLatex, geometry.labelPlain].some(label => tangent[1] === label?.replace(/[{}\s]/g, ''))
+        ? ' Set it in Sheaf Class Relations of the tangent sheaf.' : '';
+      if (refs.homologyMessage) refs.homologyMessage.textContent = (error.message || 'Invalid rule.') + hint;
       return;
     }
     const validationMessage = validateHomologyRuleInput(rule, { ...geometry, homology });
@@ -10579,6 +10583,7 @@
     const codim = Math.max(0, Math.min(targetGeometry.dim, targetGeometry.dim - sourceGeometry.dim));
     const homology = ensureHomologySystem(data.codomain, targetGeometry);
     const classId = idealSheafImageClassId(data.map);
+    const isPoint = data.domain.type === 'point';
     const classSymbol = idealSheafImageClassSymbol(data.domain);
     const nextClass = {
       id: classId,
@@ -10588,10 +10593,10 @@
     };
     homology.customClasses = [
       ...(homology.customClasses || []).filter((item) => item.id !== classId),
-      nextClass
+      ...(isPoint ? [] : [nextClass])
     ];
     targetGeometry = geometryFromVariety(data.codomain);
-    const targetClassId = homologyVariableId(classId, targetGeometry);
+    const targetClassId = homologyVariableId(isPoint ? HOMOLOGY_POINT_CLASS : classId, targetGeometry);
     const divisorPoly = divisorPolynomialFromCoefficients(data.hypersurfaceDivisorCoefficients || {}, targetGeometry);
     const divisorRuleRhs = divisorPoly.isZero() ? null : serializeHomologyPoly(divisorPoly);
     const unitPushforwardId = defineMapHomologyVariable(data.map, 'pushforward', mapSourceUnitVariableId(data.map), codim, '1', {
@@ -19981,6 +19986,7 @@
       refreshConstructedObjects();
       normalizeActiveHomologyTarget();
       normalizeControlVisibility();
+      const stepVariables = state.classStepSession && new Map(VARS);
       VARS.clear();
       defineGlobalInvariantVariables();
       const chosenSheaf = inputIsModifyMode() ? selectedSheaf() : null;
@@ -20008,6 +20014,10 @@
       }
       state.lastResult = result;
       invalidateClassStepSessionIfStale(result);
+      // A restored intermediate expression may use symbols absent from the final chart.
+      if (state.classStepSession && stepVariables) {
+        for (const [id, def] of stepVariables) if (!VARS.has(id)) VARS.set(id, def);
+      }
       if (refs.classMessage) refs.classMessage.textContent = '';
       renderResult(result);
       refreshExport();
@@ -27485,7 +27495,6 @@
       builtin: true,
       enabled: true,
       stepSourceLabel: 'Tangent class',
-      classStepDisplayLatex: `${tangentChernHomologyClassSymbol(geometry, index)}=c_{${index}}(\\mathcal{T}_{${geometry.labelLatex}})`,
       classStepRuleGeometry: geometry,
       lhs: { powers: { [id]: 1 } },
       rhs: serializeHomologyPoly(rhs)
@@ -27544,7 +27553,6 @@
       stepSourceLabel: 'Todd',
       classStepGroupKey: `Todd:${geometry.varietyId || homologyScopeId(geometry)}`,
       classStepDisplayKey: `Todd:${geometry.varietyId || homologyScopeId(geometry)}`,
-      classStepDisplayLatex: `\\operatorname{td}(${geometry.labelLatex})`,
       classStepApplyAllOccurrences: true,
       lhs: { powers: { [id]: 1 } },
       rhs: serializeHomologyPoly(rhs)
@@ -27595,7 +27603,6 @@
       stepSourceLabel: classStepDerivedSourceLabel(target),
       classStepGroupKey: `${target}:sheaf:${sheaf?.sourceObject?.id || sheaf?.id || data.sheafObjectId || ''}`,
       classStepDisplayKey: `${target}:sheaf:${sheaf?.sourceObject?.id || sheaf?.id || data.sheafObjectId || ''}`,
-      classStepDisplayLatex: `${classStepTargetSymbolLatex(target)}(${sheaf.labelLatex})`,
       classStepApplyAllOccurrences: true,
       lhs: { powers: { [id]: 1 } },
       rhs: serializeHomologyPoly(rhs)
@@ -28106,8 +28113,6 @@
     const rhs = scalarExpressionPoly(rawRank, source);
     if (!rhs) return null;
     if (polyEquals(Poly.variable(def.id), rhs)) return null;
-    const label = sheafLabelLatex(sheaf);
-    const rhsLatex = formatPolyLatex(rhs);
     return {
       id: `step-rank-character-${def.id}`,
       builtin: true,
@@ -28115,7 +28120,6 @@
       stepSourceLabel: 'rank',
       classStepRuleGeometry: geometry,
       classStepPayoffRule: true,
-      classStepDisplayLatex: `\\operatorname{ch}_{0}(${label})=${rhsLatex}`,
       lhs: { powers: { [def.id]: 1 } },
       rhs: serializeHomologyPoly(rhs)
     };
@@ -32636,15 +32640,15 @@
       && Array.from(Poly.from(poly).terms.keys()).some((key) => monomialFactorCount(parseMonoKey(key), lhs) > 0);
   }
 
-  function applySelectedClassStepRules() {
-    const session = state.classStepSession;
+  function applySelectedClassStepRules({ preview } = {}) {
+    const session = preview || state.classStepSession;
     if (!session) return;
     const selected = (session.candidates || []).filter((candidate) => candidate.selected !== false);
     const simplifySelected = selected.some(classStepCandidateIsSimplify);
     const substitutionCandidates = selected.filter((candidate) => !classStepCandidateIsSimplify(candidate));
     if (!substitutionCandidates.length && !simplifySelected) {
       session.message = 'Select at least one rule.';
-      renderClassStepPanel();
+      if (!preview) renderClassStepPanel();
       return;
     }
     const oncePerRule = refs.classStepOncePerRule?.checked !== false;
@@ -32652,7 +32656,10 @@
     const budget = createSymbolicBudget('step-by-step formula', { maxMillis: 450 });
     let changed = false;
     try {
-      const targets = classStepRuleApplicationDegrees(session);
+      // For a derived class, advance the displayed formula. Updating its hidden
+      // Chern components as well can reintroduce a completed Todd expansion.
+      const displayOnly = preview && classStepTargetUsesFormalDerivedVariables(session.target);
+      const targets = displayOnly ? [] : classStepRuleApplicationDegrees(session);
       const rules = substitutionCandidates.flatMap((item) => classStepCandidateRules(item)
         .map((rule) => classStepMaterializeRule(session, rule, { budget })));
       if (session.formulaSession) {
@@ -32687,7 +32694,7 @@
       }
       if (session.family === 'character') {
         session.rankComponent = componentOrZero(session.components, 0);
-      } else if (session.rankComponent) {
+      } else if (!displayOnly && session.rankComponent) {
         const beforeRank = Poly.from(session.rankComponent);
         const afterRank = applyClassStepRulesForStep(beforeRank, rules, session, {
           simplify: simplifySelected,
@@ -32723,8 +32730,13 @@
       session.message = changed ? 'Applied selected rules.' : 'Selected rules made no change.';
     } catch (error) {
       if (!error?.symbolicBudgetExceeded) throw error;
+      if (preview) throw error;
       session.message = `${error.message} Kept the last completed step.`;
       recordSymbolicWarning(session.message);
+    }
+    if (preview) {
+      if (changed) recordClassStepHistory(session, 'apply');
+      return;
     }
     rememberClassStepComponents(session);
     if (changed) recordClassStepHistory(session, 'apply');
@@ -32748,6 +32760,7 @@
     if (explicitRules.length) {
       out = applyClassStepRulesToPoly(out, explicitRules, maxDegree, {
         ...options,
+        usedRules: session.usedRules,
         onePass: options.simplify ? options.onePass : true
       });
     }
@@ -32759,6 +32772,7 @@
 
   function applyClassStepSimplifyPoly(poly, session, options = {}) {
     return applyHomologyRules(poly, {
+      usedRules: session.usedRules,
       geometry: session.geometry,
       homology: session.geometry?.homology || null,
       homologyRulePasses: currentHomologyRulePasses(),
@@ -32767,12 +32781,13 @@
     });
   }
 
-  function undoLastClassStep() {
+  function undoLastClassStep({ silent } = {}) {
     const session = state.classStepSession;
     if (!session || !Array.isArray(session.stepHistory) || session.stepHistory.length <= 1) return;
     session.stepHistory.pop();
     const previous = session.stepHistory[session.stepHistory.length - 1];
     if (!restoreClassStepSnapshot(session, previous?.snapshot)) return;
+    if (silent) return;
     session.message = 'Cancelled the last step.';
     rememberClassStepComponents(session);
     renderClassStepPanel();
@@ -32870,7 +32885,9 @@
     for (let pass = 0; pass < limit; pass += 1) {
       const before = out;
       for (const rule of rules) {
+        const input = out;
         out = stripUnitPowersFromPoly(applyOneClassStepRule(out, rule, maxDegree, options));
+        if (options.usedRules && !polyEquals(input, out)) options.usedRules.add(rule);
       }
       if (polyEquals(before, out)) break;
     }
@@ -33803,7 +33820,11 @@
 
   function applyHomologyRuleSweep(poly, rules, maxDegree, options = {}) {
     let out = Poly.from(poly);
-    for (const rule of rules) out = applyOneHomologyRule(out, rule, maxDegree, options);
+    for (const rule of rules) {
+      const input = out;
+      out = applyOneHomologyRule(out, rule, maxDegree, options);
+      if (options.usedRules && !polyEquals(input, out)) options.usedRules.add(rule);
+    }
     return out.truncate(maxDegree);
   }
 
@@ -41257,6 +41278,7 @@
     const showSelection = inputIsModifyMode();
     const pickFlow = activePickFlow();
     visibleCanvasMaps().forEach((map) => {
+      if (map.construction?.type === 'short-exact-sequence-map') return;
       const endpoints = mapEndpointLabels(map, labels);
       if (!endpoints) return;
       const pos = mapLabelPosition(map, endpoints, width, height);
@@ -41432,8 +41454,8 @@
       labelMap.set(`${label.objectKind}:${label.objectId}`, label);
     });
     ctx.save();
-    ctx.strokeStyle = 'rgba(139, 58, 42, 0.65)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = RELATION_COLOR;
+    ctx.lineWidth = 1.4;
     labels.forEach((label) => {
       if (label.objectKind !== 'sheaf') return;
       const sheaf = state.sheaves.find((item) => item.id === label.objectId);
@@ -41458,11 +41480,13 @@
       const from = labelMap.get(`${map.domainKind}:${map.domainId}`);
       const to = labelMap.get(`${map.codomainKind}:${map.codomainId}`);
       if (!from || !to) return;
-      drawMapArrow(ctx, map, from, to, map.id === state.activeMapId ? '#8b3a2a' : 'rgba(139,58,42,0.72)', width, height);
+      ctx.lineWidth = map.id === state.activeMapId ? 3.8 : 2.8;
+      drawMapArrow(ctx, map, from, to, RELATION_COLOR, width, height);
     });
     if (state.mapDrag) {
       const from = labelMap.get(`${state.mapDrag.domainKind}:${state.mapDrag.domainId}`);
-      if (from) drawArrowFromLabel(ctx, from, state.mapDrag.x, state.mapDrag.y, 'rgba(139,58,42,0.42)');
+      ctx.lineWidth = 2.8;
+      if (from) drawArrowFromLabel(ctx, from, state.mapDrag.x, state.mapDrag.y, RELATION_COLOR);
     }
     ctx.restore();
   }
@@ -41480,7 +41504,8 @@
       const geometry = shortExactSequenceTailGeometry(sequence, right, width, height);
       if (!geometry) return;
       const active = sequence.id === state.activeSequenceId;
-      const color = active ? '#8b3a2a' : 'rgba(139,58,42,0.7)';
+      const color = RELATION_COLOR;
+      ctx.lineWidth = active ? 3.8 : 2.8;
       if (geometry.path) drawBezierPathArrow(ctx, geometry.path, color);
       else drawArrow(ctx, geometry.start.x, geometry.start.y, geometry.end.x, geometry.end.y, color);
       if (active && inputIsModifyMode()) drawSequenceTailGuides(ctx, geometry);
@@ -41817,7 +41842,7 @@
     const path = geometry?.path;
     if (!path) return;
     ctx.save();
-    ctx.strokeStyle = 'rgba(139,58,42,0.32)';
+    ctx.strokeStyle = RELATION_COLOR;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     path.anchors.forEach((anchor, index) => {
@@ -43152,7 +43177,6 @@
     const angle = Math.atan2(y2 - y1, x2 - x1);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
@@ -43170,7 +43194,6 @@
     if (!segments.length) return;
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(segments[0].start.x, segments[0].start.y);
     segments.forEach((segment) => {
@@ -43196,7 +43219,7 @@
     const path = mapRawCurveGeometry(map, from, to, width, height);
     if (!path) return;
     ctx.save();
-    ctx.strokeStyle = 'rgba(139,58,42,0.34)';
+    ctx.strokeStyle = RELATION_COLOR;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     path.anchors.forEach((anchor, index) => {

@@ -8051,8 +8051,7 @@
           return options.warn ? `${object.name} kept its last basis because its matrix source is missing.` : "";
         }
         refreshMatrixPresetFromDynkin(source);
-        const rows = validateFullRankMatrixRows(source.data?.matrixRows, state.ambientDim, `${source.name} matrix`);
-        data.basisRows = cloneMatrixRows(rows, state.ambientDim);
+        data.basisRows = validateFiniteMatrixRows(source.data.matrixRows, state.ambientDim, `${source.name} matrix`);
         data.latticeStatus = `linked to matrix ${source.name}`;
       } else if (data.basisMode === "dynkin") {
         if (data.dynkinRank<2) return ""; // The workspace embeds low ranks in the plane.
@@ -8110,6 +8109,8 @@
       data.description = `Exact 2D Voronoi-cell slice for lattice ${source.name}.`;
       return warning || "";
     } catch (error) {
+      // Do not fall back to a previously invertible matrix after an edit.
+      if (source.data.basisMode === "matrix-object") data.cachedBasisRows = source.data.basisRows;
       data.voronoiStatus = `Voronoi basis warning: ${error.message}`;
       return options.warn ? `${object.name}: ${error.message}` : warning || "";
     }
@@ -11905,7 +11906,7 @@
     }
     ctx.fillStyle="#4f73c6";ctx.font='italic '+18*r+'px "Cambria Math","STIX Two Math","Times New Roman",serif';ctx.strokeStyle="#fffdf8";ctx.lineWidth=3*r;
     if(object.graphData?.metric && object.graphData.points.length) {
-      const image=model.image(j,object.graphData), degree=model.degree(object.graphData), name="E";
+      const image=model.image(j,object.graphData), degree=model.degree(object.graphData), name="D";
       if(degree)notes.push(name+" has degree "+String(degree).replace("-","−")+": drawn as "+name+(degree>0?" − ":" + ")+(Math.abs(degree)===1?"":Math.abs(degree))+"p₀.");
       for(const shift of cell?model.representatives(image,vectors):copies) {
         const p=projectAmbient(cell?shift:add(image,shift),view);
@@ -14075,12 +14076,45 @@
     }
   }
 
+  // Column Euclid over a common denominator preserves the integer span, even
+  // when no subset of the input columns generates it. Keep the arrows intact.
+  function latticePointBasis(entries) {
+    const fractions = transposeMatrix(entries).map(column => column.map(window.ToricConeMath.parseRational));
+    const scale = fractions.flat().reduce((d, x) => d / gcdBigInt(d, x.den) * x.den, 1n);
+    const columns = fractions.map(column => column.map(x => x.num * (scale / x.den)));
+    let rank = 0;
+    for (let i = 0; i < entries.length; i++) {
+      for (let j = rank + 1; j < columns.length; j++) {
+        while (columns[j][i]) {
+          const q = columns[rank][i] / columns[j][i];
+          const remainder = columns[rank].map((x, k) => x - q * columns[j][k]);
+          [columns[rank], columns[j]] = [columns[j], remainder];
+        }
+      }
+      const pivot = columns[rank];
+      if (!pivot[i]) continue;
+      // Keep earlier generators short without changing earlier pivots.
+      for (let j = 0; j < rank; j++) {
+        const q = columns[j][i] / pivot[i];
+        columns[j] = columns[j].map((x, k) => x - q * pivot[k]);
+      }
+      rank++;
+    }
+    return entries.map((_, i) => columns.slice(0, rank).map(column => Number(column[i]) / Number(scale)));
+  }
+
   function resolveLatticeBasis(object, options = {}) {
     normalizeLatticeDataInPlace(object, state.ambientDim);
     const warning = refreshLatticeBasis(object, options);
     const rows = cloneMatrixRows(object.data.basisRows, state.ambientDim);
     try {
-      validateFullRankMatrixRows(rows, state.ambientDim, `${object.name} basis`);
+      if (options.points && object.data.basisMode === "matrix-object") {
+        if (matrixRank(rows) < rows.length) {
+          const source = state.objects.find(o => o.id === object.data.matrixSourceId);
+          const basisRows = latticePointBasis(source.data.matrixEntries || rows);
+          return { ok: true, basisRows, warning };
+        }
+      } else validateFullRankMatrixRows(rows, state.ambientDim, `${object.name} basis`);
       return { ok: true, basisRows: rows, warning };
     } catch (error) {
       object.data.latticeStatus = `lattice basis warning: ${error.message}`;
@@ -14089,6 +14123,19 @@
   }
 
   function latticeCoefficientBounds(basisRows, ambientRadius, boundShape = "ball") {
+    if (basisRows[0].length < basisRows.length) {
+      // In column echelon form each pivot row bounds one more coefficient.
+      // Both a ball and a box bound each ambient coordinate by the radius.
+      const bounds = [];
+      for (const row of basisRows) {
+        const i = row.findLastIndex(x => x !== 0);
+        if (i < 0) continue;
+        let reach = ambientRadius;
+        for (let j = 0; j < i; j++) reach += Math.abs(row[j]) * bounds[j];
+        bounds[i] = Math.min(bounds[i] ?? Infinity, Math.ceil(reach / Math.abs(row[i]) + 1));
+      }
+      return bounds;
+    }
     try {
       const inverse = inverseMatrix(basisRows, "Lattice basis");
       const shape = normalizeLatticeBoundShape(boundShape);
@@ -14110,12 +14157,12 @@
   }
 
   function enumerateLatticeVectors(basisRows, ambientRadius, options = {}) {
-    const n = state.ambientDim;
+    const n = basisRows[0].length;
     const cap = options.cap || LATTICE_ENUMERATION_CAP;
     const includeZero = options.includeZero === true;
     const boundShape = normalizeLatticeBoundShape(options.boundShape || "ball");
     const bounds = latticeCoefficientBounds(basisRows, ambientRadius, boundShape);
-    const maxShell = Math.min(options.maxShell || Math.max(...bounds), Math.max(...bounds));
+    const maxShell = Math.min(options.maxShell || Infinity, Math.max(0, ...bounds));
     const vectors = [];
     let candidateCount = 0;
     let capped = false;
@@ -14141,7 +14188,9 @@
         return;
       }
       const bound = Math.min(bounds[index], shell);
-      for (let value = -bound; value <= bound; value += 1) {
+      // A rank-one shell has just its two endpoints, even for tiny rational steps.
+      const step = n === 1 && shell ? 2 * shell : 1;
+      for (let value = -bound; value <= bound; value += step) {
         coeffs[index] = value;
         visitShell(shell, index + 1, coeffs, shellUsed || Math.abs(value) === shell);
         if (capped) return;
@@ -14195,7 +14244,7 @@
   }
 
   function latticeProjectionData(object) {
-    const dynkin=hasDynkinBasis(object.data), resolved=dynkin?null:resolveLatticeBasis(object);
+    const dynkin=hasDynkinBasis(object.data), resolved=dynkin?null:resolveLatticeBasis(object,{points:true});
     const data=object.data, boundShape=normalizeLatticeBoundShape(data.latticeBoundShape), radius=normalizeLatticeBoundRadius(data.latticeBoundRadius);
     const result={points:[],pointMetadata:[],rays:[],enumerated:0,visible:0,drawn:0,suppressedByRootLattice:0,
       showPoints:data.showLatticePoints!==false,boundShape,boundRadius:radius,displayCapped:false,enumerationCapped:false,capped:false,infoOnly:false};
@@ -14217,7 +14266,8 @@
     if (object.jacobian) result.copies=search.vectors.slice(0,LATTICE_PROJECTION_POINT_CAP).map(v=>v.ambient);
     const drawn=result.showPoints?visible.slice(0,LATTICE_PROJECTION_POINT_CAP):[];
     result.points=drawn.map(v=>v.ambient);
-    result.pointMetadata=dynkin?drawn:drawn.map(v=>({...v,lattice:true}));
+    // Reduced coefficients are not coordinates in the original columns.
+    result.pointMetadata=dynkin?drawn:drawn.map(v=>({...v,lattice:v.coeffs.length===state.ambientDim}));
     result.suppressedByRootLattice=projected.length-visible.length;
     result.enumerated=search.enumerated??search.vectors.length;
     result.visible=result.showPoints?(search.visible??projected.length)-result.suppressedByRootLattice:0;
