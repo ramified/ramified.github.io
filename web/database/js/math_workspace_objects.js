@@ -130,6 +130,14 @@
     if (family.startsWith('E')) edges.push('2-' + (rank - 1));
     return edges;
   }
+  // After a change of the Lie type: drop vertices it does not have and start with the default directions.
+  function fitDynkin(data, lie) {
+    const vertices = data.vertices.filter(v => v <= lie.rank), edges = dynkinEdges(lie);
+    const directed = data.quiver && ['A','D','E6','E7','E8'].includes(lie.family);
+    const keep = directed && Object.keys(data.quiver).length === edges.length && edges.every(edge => data.quiver[edge]);
+    return { ...data, vertices: vertices.length ? vertices : [1],
+      quiver: keep ? data.quiver : directed ? Object.fromEntries(edges.map(edge => [edge, 1])) : null };
+  }
   function rootObjectIssues(asset, parent) {
     if (!parent || parent.kind !== 'lie') return ['Choose an existing Lie type asset.'];
     const data = asset.data, lie = parent.data, issues = [];
@@ -233,7 +241,7 @@
     {id:'knot-info',label:'Knot / Link Information',topologyView:true,viewRole:'asset',light:true,slots:[slot('asset','Knot / Link','knot')]},
     {id:'dual-graph-view',label:'Graph Display',engine:'mosaic',topology:true,marker:'dual-graph-card',assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset','Graph','dual-graph')]},
     {id:'dual-graph-info',label:'Graph Invariants',topologyView:true,viewRole:'asset',light:true,slots:[slot('asset','Graph','dual-graph')]},
-    {id:'dual-graph-divisors',label:'Boundary Divisors',engine:'mosaic',topology:true,marker:'dual-graph-degenerations-card',viewRole:'asset',light:true,slots:[slot('asset','Graph','dual-graph')]},
+    {id:'dual-graph-divisors',label:'Boundary Divisors',engine:'mosaic',topology:true,marker:'dual-graph-degenerations-card',viewRole:'asset',light:true,slots:[slot('asset','Graph','dual-graph',{accept:a=>!a.data.metric})]},
     ...slicing.definitions,
     { id: 'young-input', label: 'Young diagram Input', input: 'young' },
     { id: 'young-view', label: 'Young diagram', engine:'young', assetView:true, viewRole:'lambda', light:true, slots:[slot('lambda','Young diagram','young')] },
@@ -294,7 +302,12 @@
   capabilities.meromorphic.open='meromorphic-view';
   capabilities.dirichlet.open='dirichlet-input';
   capabilities.place.open='place-view';
-  function capabilityFor(asset){return asset?.kind==='variety'&&asset.type==='toric'?{...capabilities.variety,modify:'toric-variety-input'}:capabilities[asset?.kind];}
+  function capabilityFor(asset){
+    const base=capabilities[asset?.kind];
+    if(asset?.kind==='variety'&&asset.type==='toric')return {...base,modify:'toric-variety-input'};
+    if(asset?.kind==='dual-graph'&&asset.data?.metric)return {...base,properties:base.properties.filter(id=>id!=='dual-graph-divisors')};
+    return base;
+  }
   for(const kind of mosaic.kinds){kindLabels[kind]=kind==='mosaic-space'?'Mosaic Space':'Mosaic Diagram';capabilities[kind].open='mosaic-view';}
   for(const kind of topology.kinds)capabilities[kind].open=kind+'-view';
   for(const kind of structures.kinds)capabilities[kind].open=kind+'-view';
@@ -573,7 +586,7 @@
       return matrix;
     }
     function findBoundaryGraph(matches) {
-      return matches && snapshot.assets.find(a=>a.kind==='dual-graph'&&a.data.dual&&!a.data.source&&matches(a.data));
+      return matches && snapshot.assets.find(a=>a.kind==='dual-graph'&&!a.data.metric&&!a.data.source&&matches(a.data));
     }
     function createNative(panel, engine, role) {
       const host = element('section', 'workspace-object-native'), inspectorHost = element('section', 'workspace-object-native-inspector');
@@ -660,7 +673,7 @@
       if (change?.interaction === 'mosaic-generate') {
         const {kind,data}=change,source=panel.computation.refs.asset;
         const asset=snapshot.assets.find(a=>a.kind===kind&&a.data.source===source)
-          ||api.create(kind,{data:{...data,dual:false,source,hasSnapshot:true}});
+          ||api.create(kind,{data:{...data,source,hasSnapshot:true}});
         if(kind==='knot')open('knot-info',keyOf(asset),'side',{beside:true});
         else {open(kind+'-input',keyOf(asset),'side');open(kind+'-view',keyOf(asset),'main');}
         return;
@@ -995,20 +1008,20 @@
       if(topology.kinds.includes(definition.input)){
         if(definition.input==='dual-graph'){
           const data=()=>get(panel.assetKey).data,commit=patch=>api.update(refOf(get(panel.assetKey)),{data:{...data(),...patch}});
-          const check=(key,label)=>{
-            const box=element('input');box.type='checkbox';box.setAttribute('aria-label',label);
-            box.onchange=()=>commit({[key]:box.checked});panel.controls.append(field(label,box));return box;
-          };
-          const dual=check('dual','Dual graph'),metric=check('metric','Metric graph'),base=element('select','workspace-control');
+          const type=element('select','workspace-control'),base=element('select','workspace-control');
+          type.setAttribute('aria-label','Type');
+          type.append(new Option('Dual graph','dual'),new Option('Metric graph','metric'));
+          type.onchange=()=>commit({metric:type.value==='metric'});
+          panel.controls.append(field('Type',type));
           base.setAttribute('aria-label','Base point');base.onchange=()=>commit({base:base.selectedIndex});
           const lengths=element('div','workspace-graph-lengths'),row=element('div','workspace-field workspace-field-inline');
           row.append(element('span','input-label','Edge lengths'),lengths);
           const controls=element('div','workspace-form-fields'),label=(v,i)=>v+root.MathWorkspacePlaces.subscript(i+1);
-          controls.append(field('Base point',base),row,button('Create Jacobian',()=>api.create('lattice',{data:{basisMode:'graph-cycles',graph:panel.assetKey}})));
+          controls.append(row,field('Base point',base),button('Create Jacobian',()=>api.create('lattice',{data:{basisMode:'graph-cycles',graph:panel.assetKey}})));
           panel.controls.append(controls);
           const focus=i=>{for(const p of panels.values())if(p.definition.id==='dual-graph-view'&&p.computation.refs.asset===panel.assetKey)p.propertyRenderer?.editor.objectIO('edge-focus',i);};
           panel.refreshGraph=({data:d})=>{
-            dual.checked=d.dual;metric.checked=d.metric;controls.hidden=!d.metric;row.hidden=!d.edges.length;
+            type.value=d.metric?'metric':'dual';controls.hidden=!d.metric;row.hidden=!d.edges.length;
             if(base.length!==d.genera.length)base.replaceChildren(...d.genera.map((_,i)=>new Option(label('v',i),i)));
             base.selectedIndex=d.base;
             if(lengths.childElementCount!==d.lengths.length)lengths.replaceChildren(...d.lengths.map((_,i)=>{
@@ -1839,6 +1852,7 @@
           if(loader?.needs(resources))return loader.ensure(resources).then(()=>exportText(key,format));
           return ioRenderer(asset).objectIO('export', format);
         }
+        if (asset.kind==='dual-graph') return topology.definitionText(asset.kind,asset.data);
         const parent = ['dynkin','strands'].includes(asset.kind) ? get(asset.data.lie) : null;
         const dependencies = dependencyRecords(asset);
         return JSON.stringify({ kind: asset.kind, id: asset.id, name: asset.name, type: asset.type, data: asset.data, properties: asset.properties || {}, ...(dependencies.length ? { dependencies } : {}), ...(parent ? { lieAsset: { kind: 'lie', type: parent.type, data: parent.data } } : {}) }, null, 2);
@@ -1875,6 +1889,7 @@
       }
       const asset = get(key);
       if (!asset) throw new Error('Choose the destination asset first.');
+      if (asset.kind==='dual-graph') return api.update(refOf(asset),{data:topology.importGraph(text,asset.data.metric)});
       if (asset.kind === 'matrix' && !text.trim().startsWith('{')) {
         if(loader?.needs(['matrix']))return loader.ensure(['matrix']).then(()=>importText(key,text));
         return api.update(refOf(asset), { data: normalize('matrix', 'matrix', ioRenderer(asset).objectIO('parse', text)) });
@@ -2196,7 +2211,6 @@
           syncLRMode(panel);
           if (panel.definition.overview && computation.refs.active && !Object.values(context.objects).some(asset=>keyOf(asset)===computation.refs.active)) computation.refs.active = '';
           const bound=get(computation.refs[panel.definition.viewRole||'asset']);
-          if(panel.dynkinRepair){const parent=get(bound?.data.lie);panel.dynkinRepair.hidden=!bound||!parent||!!lieEngineIssues(parent.data,'dynkin').length||!rootObjectIssues(bound,parent).length;}
           panel.title.textContent = panel.definition.assetView&&!panel.definition.overview&&bound?(bound.plainName||bound.name)+' · '+panel.definition.label:panel.definition.shortLabel||panel.definition.label;
           if (panel.definition.shortLabel) panel.title.title = panel.definition.label;
           if (context.missing.length) {
@@ -2368,10 +2382,6 @@
       node.dataset.panelRole=definition.input?'modify':definition.assetView||definition.scene||definition.slicingScene||['matrix-view','slice'].includes(type)?'view':'property';
       panels.set(id, panel); head.append(title, element('em', 'toggle-icon', '▾')); body.append(references, controls, message, renderArea); node.append(head, body);
       if(definition.sheafInput)controls.append(button('Reload saved inputs',()=>{panel.propertyRenderer?.editor.objectIO('input-reset');panel.computation.signature='';refreshPanel(panel);},'Discard this draft and reload the saved Assets'));
-      if(type==='dynkin-view'){
-        panel.dynkinRepair=button('Reset markings and directions',()=>{const asset=get(panel.computation.refs.dynkin);if(asset)api.update(refOf(asset),{data:{...asset.data,vertices:[1],quiver:null}});},'Reset invalid diagram data to vertex 1 without quiver directions');
-        panel.dynkinRepair.hidden=true;body.insertBefore(panel.dynkinRepair,renderArea);
-      }
       if(definition.slicingScene) body.append(references,controls,message);
       if (definition.assetInput) {
         references.hidden = renderArea.hidden = true;
@@ -2840,7 +2850,7 @@
     });
     return { panels, computations, registry,find,reveal,compare,open, openOverview, selectAsset, move, refresh, listCards, setVisible, syncPresentation, syncSidePin, capturePanels, clearPanels, restorePanels, ioEntries, exportFormats, exportText, importText, resize: () => panels.forEach(updateDensity), closed: id => { const panel = panels.get(id); if (panel) { panel.lastLocation = 'main'; panel.location = 'hidden'; panel.closed = true; refreshPanel(panel); api.pickerChanged(); } } };
   }
-  const api = { normalize, kindLabels, powerRows, fieldLabel, definitions, capabilities, capabilityFor, contextFor, sheafOverviewNodes, compatible, keyOf, mount, displayOptions, inputKinds, prepareCategoryGraph, strandContext, dynkinEdges, rootObjectIssues, lieEngineIssues, prepareRootImport, panelResources, assetResources };
+  const api = { normalize, kindLabels, powerRows, fieldLabel, definitions, capabilities, capabilityFor, contextFor, sheafOverviewNodes, compatible, keyOf, mount, displayOptions, inputKinds, prepareCategoryGraph, strandContext, dynkinEdges, fitDynkin, rootObjectIssues, lieEngineIssues, prepareRootImport, panelResources, assetResources };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MathWorkspaceObjects = api;
 }(typeof window !== 'undefined' ? window : globalThis));

@@ -45,9 +45,9 @@ function __workspaceArrangeSheafOverview(assets) {
         for (let j=-Math.floor(1/dy);j<=1/dy;j++) for (let i=-Math.floor(1/dx);i<=1/dx;i++) {
           const x=base.labelX+i*dx, y=base.labelY+j*dy;
           if (x<margin || x>1-margin || y<24/height || y>1-24/height || !free(x,y)) continue;
-          candidates.push({x,y,distance:i*i+j*j});
+          candidates.push({x,y,distance:i*i+j*j+(j>0?1.5:j?0:1e3)});
         }
-        // Grid distance, then above, right, left, below.
+        // Favor nearby positions above the base and use its own row last.
         candidates.sort((a,b)=>a.distance-b.distance || a.y-b.y || b.x-a.x);
       }
       if (candidates.length) place(item,candidates[0].x,candidates[0].y);

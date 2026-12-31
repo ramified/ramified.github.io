@@ -10,7 +10,7 @@ export const classPanelStyles = `
 #class-term-index[hidden] { display:none }
 #class-step-card .sheaf-chart-actions { margin-top:8px }
 #workspace-steps, #workspace-products { margin:8px 0 }
-#workspace-steps, #workspace-step-reason .hint>:first-child, #workspace-products .homology-coefficient-term { overflow-x:auto; overflow-y:hidden; white-space:nowrap; padding:3px 0 }
+#workspace-steps, #workspace-step-reason .hint>:first-child, #workspace-products .homology-coefficient-term { position:relative; overflow-x:auto; overflow-y:hidden; white-space:nowrap; padding:3px 0 }
 #workspace-products .homology-coefficient-term { display:flex }
 #workspace-steps { display:grid; grid-template-columns:32px minmax(0,max-content); column-gap:4px; justify-content:start; align-items:baseline }
 #workspace-steps section { display:contents }

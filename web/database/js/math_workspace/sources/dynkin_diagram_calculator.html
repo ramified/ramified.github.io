@@ -344,7 +344,7 @@
 
     .starting-vertex-grid,
     .starting-chart-grid {
-      grid-template-columns: repeat(var(--starting-cols), var(--starting-cell));
+      grid-template-columns: repeat(var(--starting-cols), var(--starting-column, var(--starting-cell)));
     }
 
     .starting-vertex-grid {
@@ -360,7 +360,7 @@
     }
 
     .starting-transpose-grid {
-      grid-template-columns: repeat(var(--starting-transpose-cols), var(--starting-cell));
+      grid-template-columns: repeat(var(--starting-transpose-cols), var(--starting-column, var(--starting-cell)));
       grid-template-rows: repeat(var(--starting-transpose-rows), var(--starting-cell));
       position: relative;
       touch-action: none;
@@ -470,6 +470,23 @@
       overscroll-behavior-inline: contain;
     }
 
+    @media (width > 620px) {
+      :host([data-workspace-main][data-ar-quiver]) {
+        /* Let the canvas scroll only when even the minimum picture cannot fit. */
+        & :is(.editor-document, .editor-body, #cards) { height: 100%; overflow: visible; }
+        & #dynkin-starting-card { display: grid; height: 100%; align-content: start; padding: 4px; }
+        & :is(.starting-card-body, .starting-output, .ar-scroll-shell) { display: contents; }
+        & .ar-summary { margin-bottom: 10px; }
+        & .ar-chart-wrap { min-height: 180px; max-height: none; }
+        & .ar-scroll-slider { margin-top: 6px; }
+
+        /* Lay out the rows in the card without a separate box for the workspace
+           to measure and add to the canvas height when options open. */
+        & details[open] .workspace-young-display-options-controls { display: contents; }
+        & details[open] .opt-row { margin-top: 6px; }
+      }
+    }
+
     .ar-scroll-slider {
       width: 100%;
       min-width: 0;
@@ -533,7 +550,7 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: var(--starting-cell);
+      min-width: var(--starting-column);
       min-height: var(--starting-cell);
       text-align: center;
       line-height: 1;
@@ -717,7 +734,7 @@
       <div class="card-head"><span class="drag-handle" title="drag card">&#8942;&#8942;</span><span class="card-head-label">Starting Function</span><em class="toggle-icon">&#9662;</em></div>
       <div class="card-body starting-card-body">
         <div class="starting-card-actions" id="dynkin-starting-actions">
-          <label class="dynkin-check-label" for="dynkin-starting-ar-mode">
+          <label class="opt-row" for="dynkin-starting-ar-mode">
             <input id="dynkin-starting-ar-mode" type="checkbox">
             <span>AR quiver</span>
           </label>

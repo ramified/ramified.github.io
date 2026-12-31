@@ -13,7 +13,7 @@
     };
     if(['character','weyl'].includes(kind)) data.ambientDimension ??= 2;
     const n = Number(data.ambientDimension ?? data.position?.length ?? data.basis?.length ?? 4);
-    if(kind==='lattice'&&data.basisMode==='graph-cycles')put('graph','dual-graph',{data:{metric:true,dual:false,genera:[0,0],legs:[[1,3,5],[2,4,6]],edges:[[1,2],[3,4],[5,6]]}});
+    if(kind==='lattice'&&data.basisMode==='graph-cycles')put('graph','dual-graph',{data:{metric:true,genera:[0,0],legs:[[1,3,5],[2,4,6]],edges:[[1,2],[3,4],[5,6]]}});
     if(kind==='mosaic-diagram')put('space','mosaic-space');
     if(kind==='field-extension')put('base','field',{data:{dataType:'rational'}});
     if(kind==='field'&&data.dataType==='function-field')put('constantField','field',{data:{dataType:'rational'}});

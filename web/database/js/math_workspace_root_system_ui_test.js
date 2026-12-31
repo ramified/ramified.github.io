@@ -92,12 +92,12 @@ async function run() {
       const options=arControl('#dynkin-starting-header').closest('details');
       return [options.open,options.querySelector('summary').textContent,arControl('#dynkin-starting-header').checked,
         arControl('#dynkin-ar-coordinates').closest('label').hidden,
-        [...options.querySelectorAll('input,select')].map(n=>n.id),arControl('#dynkin-starting-ar-mode').closest('details')===null];
-    }),[false,'Display options',true,true,['dynkin-starting-header','dynkin-starting-direction','dynkin-ar-coordinates'],true]);
+        [...options.querySelectorAll('.opt-row :is(input,select)')].map(n=>n.id),!!arControl('.starting-chart-wrap')];
+    }),[false,'Display options',true,true,['dynkin-starting-ar-mode','dynkin-starting-header','dynkin-starting-direction','dynkin-ar-coordinates'],true]);
+    await read(()=>arControl('.workspace-young-display-options summary').click());
     await read(() => arControl('#dynkin-starting-ar-mode').click());
     assert.equal(await read(() => ar.propertyRenderer.editor.captureAssetProperties().arMode), true);
     const dynkinShot = await client.send('Page.captureScreenshot',{ format: 'png' }); fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-dynkin.png'),Buffer.from(dynkinShot.data,'base64'));
-    await read(()=>arControl('.workspace-young-display-options summary').click());
     assert.deepEqual(await read(()=>{
       const coordinates=arControl('#dynkin-ar-coordinates'),style=getComputedStyle(arControl('.starting-vertex-label.is-selected'));
       return [coordinates.closest('label').hidden,coordinates.value,style.backgroundColor,style.color,style.borderTopColor];
@@ -183,9 +183,9 @@ async function run() {
     const strandShot = await client.send('Page.captureScreenshot',{ format: 'png' }); fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-strands.png'),Buffer.from(strandShot.data,'base64'));
     await read(() => api.updateObjectAsset({ kind: 'lie', id: lie.id },{ data: { family: 'A', rank: 1 } }));
     assert.equal(await read(() => calc.computation.status), 'missing');
-    assert.equal(await read(() => vertex.computation.status), 'missing');
+    assert.equal(await read(() => vertex.computation.status), 'current');
     assert.equal(await read(() => api.localAssetSnapshot().assets.find(a => a.id === w.id).data.generators.length), 3);
-    assert.deepEqual(await read(() => api.localAssetSnapshot().assets.find(a => a.id === d.id).data.vertices), [1,3]);
+    assert.deepEqual(await read(() => api.localAssetSnapshot().assets.find(a => a.id === d.id).data.vertices), [1], 'A1 has no vertex 3');
     await read(() => { window.li = panels.open('lie-input','lie:' + lie.id,'side'); li.rank.focus(); });
     for (const type of ['keyDown','keyUp']) await client.send('Input.dispatchKeyEvent',{ type,key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2 });
     for (const type of ['keyDown','keyUp']) await client.send('Input.dispatchKeyEvent',{ type,key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8 });
@@ -226,6 +226,54 @@ async function run() {
     assert.equal(await read(() => calc.closed), false);
     await client.send('Emulation.setDeviceMetricsOverride',{ width:760,height:1000,deviceScaleFactor:1,mobile:false });
     assert.equal(await read(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+    await client.send('Emulation.setDeviceMetricsOverride',{ width:1400,height:900,deviceScaleFactor:1,mobile:false });
+    await read(()=>{
+      const e8=api.createObjectAsset('lie',{data:{family:'E8'}});
+      const diagram=api.createObjectAsset('dynkin',{data:{lie:'lie:'+e8.id,vertices:[1]}});
+      window.ar=panels.open('dynkin-starting','dynkin:'+diagram.id,'main');
+      arControl('.workspace-young-display-options summary').click();
+      arControl('#dynkin-starting-ar-mode').click();
+    });
+    const arLayout=()=>read(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const wrap=arControl('.ar-chart-wrap'), body=ar.body.getBoundingClientRect();
+      const formula=arControl('.ar-summary').getBoundingClientRect(), options=arControl('.workspace-young-display-options').getBoundingClientRect();
+      const scrolls=[];
+      for(let node=wrap;node;node=node.parentElement||node.getRootNode().host){
+        const style=getComputedStyle(node);
+        if((node.scrollHeight>node.clientHeight+1 && /auto|scroll/.test(style.overflowY)) ||
+           (node.scrollWidth>node.clientWidth+1 && /auto|scroll/.test(style.overflowX))) scrolls.push(node.className);
+        if(node===ar.node)break;
+      }
+      return {scrolls,height:wrap.offsetHeight,canvas:body.height,
+        visible:formula.top>=body.top && options.bottom<=body.bottom+1 && options.top>=wrap.getBoundingClientRect().bottom-1};
+    });
+    for(const direction of ['horizontal','vertical']){
+      await read(direction=>chooseAR('#dynkin-starting-direction',direction),direction);
+      const open=await arLayout();
+      await read(()=>arControl('.workspace-young-display-options summary').click());
+      const closed=await arLayout();
+      for(const layout of [open,closed]){
+        assert.deepEqual(layout.scrolls,['ar-chart-wrap'],direction+' E8 scrolls only inside the picture');
+        assert(layout.visible && layout.height>=180,JSON.stringify(layout));
+      }
+      assert.equal(open.canvas,closed.canvas,'options do not extend the canvas');
+      assert(open.height<closed.height,'opening options makes room inside the panel');
+      await read(()=>arControl('.workspace-young-display-options summary').click());
+    }
+    const resize=key=>read(key=>document.getElementById('workspace-canvas-resizer').dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey:true})),key);
+    const beforeResize=await arLayout();
+    await resize('ArrowDown');
+    assert((await arLayout()).height>beforeResize.height,'a taller canvas shows more of the vertical quiver');
+    await resize('Home');
+    const short=await arLayout();
+    assert.equal(short.height,180);
+    assert(short.scrolls.some(name=>name.includes('workspace-card-form')),'a short canvas can scroll to the options');
+    await read(()=>{panels.move(ar,'side');panels.reveal(ar);});
+    assert.equal((await arLayout()).height,630,'the side picture retains its 70vh cap at 900px');
+    await client.send('Emulation.setDeviceMetricsOverride',{ width:390,height:900,deviceScaleFactor:1,mobile:false });
+    await read(()=>panels.move(ar,'main'));
+    assert.equal((await arLayout()).height,630,'the phone picture retains the same cap');
     assert.deepEqual(errors, []);
     console.log('math_workspace_root_system_ui_test: native Dynkin/Strands, shared Lie, property focus, quivers, typed words, calculation invalidation, independent views, drafts and atomic legacy imports passed');
   } finally { if (session) { session.client.close(); await stopBrowser(session.browser,session.profile); } await new Promise(resolve => server.close(resolve)); }

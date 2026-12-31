@@ -258,7 +258,8 @@ async function main() {
     await resize(tablet, true);
     await checkLayout(read, tutorials, tablet, true);
     assert(await read(() => matchMedia('(pointer: coarse)').matches), 'tablet uses touch emulation');
-    await checkCards(read, tutorials.filter(tutorial => tutorial.id === 'tropical'), tablet, { press, key, touch: true });
+    const touchLessons = ['tropical', 'tropical-jacobian', 'stable-curves', 'marked-points', 'ar-quiver'];
+    await checkCards(read, tutorials.filter(tutorial => touchLessons.includes(tutorial.id)), tablet, { press, key, touch: true });
 
     await resize(desktop);
     await checkLayout(read, tutorials, desktop, true);

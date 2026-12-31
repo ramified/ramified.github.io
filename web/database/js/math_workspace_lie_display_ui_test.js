@@ -66,6 +66,22 @@ async function run(){
     assert.equal(await read(()=>view.propertyRenderer.editor.objectIO('geometry').vertices.length),3);
     assert.equal(await read(()=>strandInfo.propertyRenderer.editor.readObjectResult().strandCount),3);
     assert.equal(await read(()=>strandInfo.propertyRenderer.editor.readObjectResult().groupType),'D');
+    await read(()=>{
+      panels.move(ar,'main');
+      const root=ar.propertyRenderer.editor.inspectorShadow,summary=root.querySelector('.workspace-young-display-options summary');
+      summary.click();
+      root.getElementById('dynkin-starting-ar-mode').click();
+      const direction=root.getElementById('dynkin-starting-direction');
+      direction.value='horizontal';direction.dispatchEvent(new Event('change',{bubbles:true}));
+      summary.click();
+    });
+    await waitFor(()=>read(()=>!!ar.propertyRenderer.editor.inspectorShadow.querySelector('.ar-chart-wrap .starting-transpose-grid')));
+    assert(await read(()=>{
+      const root=ar.propertyRenderer.editor.inspectorShadow,wrap=root.querySelector('.ar-chart-wrap');
+      const style=getComputedStyle(wrap),padding=parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+      return wrap.scrollHeight===wrap.clientHeight && wrap.clientHeight===root.querySelector('.ar-chart-stack').offsetHeight+padding;
+    }),'the small horizontal D3 quiver keeps its natural height');
+    await read(()=>panels.move(ar,'side'));
     // Reusing A3 internally without relabelling would change the orthogonal vector representation.
     await read(()=>{
       window.vector=api.createObjectAsset('young',{data:{rows:[1]}});window.trivial=api.createObjectAsset('young',{data:{rows:[]}});
@@ -91,16 +107,38 @@ async function run(){
     assert.equal(await read(()=>view.propertyRenderer.editor.objectIO('geometry').vertices.length),4);
     assert(await read(unmarked));
     await read(()=>api.updateObjectAsset({kind:'lie',id:lie.id},{data:{family:'A',rank:2}}));
-    await read(()=>{window.repairView=panels.open('dynkin-view',key(marked),'main');window.invalidBeforeRepair=JSON.stringify(api.localAssetSnapshot().assets.find(asset=>asset.id===marked.id).data);});
-    assert.equal(await read(()=>repairView.dynkinRepair.hidden),false,'invalid legacy markings/directions have a recovery action in the display');
-    assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets.find(asset=>asset.id===marked.id).data)),await read(()=>invalidBeforeRepair),'invalid data stays intact until explicit repair');
-    await read(()=>repairView.dynkinRepair.click());
-    assert.deepEqual(await read(()=>api.localAssetSnapshot().assets.find(asset=>asset.id===marked.id).data),{lie:await read(()=>key(lie)),vertices:[1],quiver:null});
-    assert.equal(await read(()=>repairView.computation.status),'current');assert.equal(await read(()=>repairView.dynkinRepair.hidden),true);
+    // Markings and directions follow the Lie type, and the AR quiver is drawn for the new one.
+    await read(()=>{
+      api.updateObjectAsset({kind:'lie',id:lie.id},{data:{family:'D',rank:4}});
+      api.updateObjectAsset({kind:'dynkin',id:marked.id},{data:{lie:key(lie),vertices:[1,4],quiver:{'0-1':-1,'1-2':1,'1-3':1}}});
+      window.typed=panels.open('dynkin-starting',key(marked),'main');
+      const ar=typed.propertyRenderer.editor.inspectorShadow.querySelector('#dynkin-starting-ar-mode');if(!ar.checked)ar.click();
+    });
+    const typed=()=>read(()=>{
+      const {vertices,quiver}=api.localAssetSnapshot().assets.find(a=>a.id===marked.id).data;
+      return {vertices,quiver,status:typed.computation.status,vectors:typed.propertyRenderer.editor.inspectorShadow.querySelectorAll('.ar-vector-label').length};
+    });
+    assert.equal((await typed()).vectors,12);
+    for(const [family,rank,vertices,quiver,vectors] of [
+      ['E6',6,[1,4],{'0-1':1,'1-2':1,'2-3':1,'3-4':1,'2-5':1},36],
+      ['A',3,[1],{'0-1':1,'1-2':1},6],
+      ['B',3,[1],null,0]
+    ]){
+      await read((family,rank)=>api.updateObjectAsset({kind:'lie',id:lie.id},{data:{family,rank}}),family,rank);
+      assert.deepEqual(await typed(),{vertices,quiver,status:'current',vectors},family+rank);
+      if(family!=='A')continue;
+      // The same when the diagram gets another Lie type object.
+      await read(()=>{
+        const other=api.createObjectAsset('lie',{data:{family:'D',rank:4}}),data=api.localAssetSnapshot().assets.find(a=>a.id===marked.id).data;
+        api.updateObjectAsset({kind:'dynkin',id:marked.id},{data:{...data,lie:key(other)}});
+      });
+      assert.deepEqual(await typed(),{vertices,quiver:{'0-1':1,'1-2':1,'1-3':1},status:'current',vectors:12});
+      await read(()=>api.updateObjectAsset({kind:'dynkin',id:marked.id},{data:{...api.localAssetSnapshot().assets.find(a=>a.id===marked.id).data,lie:key(lie)}}));
+    }
     await read(()=>api.updateObjectAsset({kind:'lie',id:lie.id},{data:{family:'A',rank:13}}));
     assert.equal(await read(()=>view.computation.status),'missing','unsupported ranks preserve the asset and report the renderer limit');
     assert.deepEqual(errors,[]);
-    console.log('PASS Lie display, D3 marked/quiver/properties/strands/LR, low ranks A1/B2/C2, notation, shared updates, restoration and rank limits');
+    console.log('PASS Lie display, D3 marked/quiver/properties/strands/LR, low ranks A1/B2/C2, notation, shared updates, change of type, restoration and rank limits');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}
 }
 if(require.main===module)run().catch(error=>{console.error(error.stack||error);process.exitCode=1;});

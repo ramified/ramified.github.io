@@ -54,7 +54,7 @@ function __workspaceConfigureArrowEnds() {
   const controls=mapCurveControlLabels, start=startMapControlDrag, draw=drawMapArrow;
   const clip=clippedArrowEndpoints, inside=pointInsideEstimatedLabel, offset=labelExitOffset;
   const style=document.createElement('style');
-  style.textContent='.workspace-sheaf-scene .sheaf-map-control.is-endpoint[data-map-id]{z-index:4;cursor:grab;width:24px;height:24px}.workspace-sheaf-scene .sheaf-map-control.is-endpoint[data-map-id]::before{inset:5px}';
+  style.textContent='.workspace-sheaf-scene .sheaf-map-control.is-endpoint[data-map-id]{z-index:4;cursor:grab;width:24px;height:24px}.workspace-sheaf-scene .sheaf-map-control.is-endpoint[data-map-id]::before{inset:8px}';
   document.head.append(style);
   let drag=null;
   mapCurveControlLabels=function(labels,width,height) {
@@ -63,10 +63,8 @@ function __workspaceConfigureArrowEnds() {
     const asset=item && __workspaceAssetsCurrent.find(a=>__workspaceAssetKey(a)===item.__workspaceAssetKey);
     const list=controls(labels,width,height).filter(c=>!c.disabled);
     if (!asset || item.hiddenOnCanvas) return list;
-    const add=(control,field,p,label)=>{
-      // Move the square off the label, leaving its centre free to start a label drag.
-      const dx=p.x-label.x,dy=p.y-label.y,shift=9/Math.max(1,Math.hypot(dx,dy));
-      list.push({mapId:item.id,control,x:p.x+dx*shift,y:p.y+dy*shift,
+    const add=(control,field,{x,y})=>{
+      list.push({mapId:item.id,control,x,y,
         className:'sheaf-map-control is-anchor is-endpoint',title:'Drag to change '+field,ariaLabel:'Change '+field});
     };
     if (map && ['ordinary','sheaf'].includes(asset.type)) {
@@ -74,14 +72,14 @@ function __workspaceConfigureArrowEnds() {
       if (!ends) return list;
       const path=__workspaceArrowPath(map,ends,width,height);
       if (path) {
-        add('anchor:0','domain',path.segments[0].start,ends.from);
-        add('anchor:'+(path.anchors.length-1),'codomain',path.segments.at(-1).end,ends.to);
+        add('anchor:0','domain',path.segments[0].start);
+        add('anchor:'+(path.anchors.length-1),'codomain',path.segments.at(-1).end);
       }
     } else if (asset.kind==='sheaf' && (window.MathWorkspaceSheafModel.direct.has(asset.type) ||
         asset.type==='tensor' && !window.MathWorkspaceSheafModel.tensorParents(asset.data).length)) {
       const byId=canvasLabelMap(labels), from=byId.get('sheaf:'+item.id), to=byId.get('variety:'+item.baseVarietyId);
       const line=from && to && clip(from,to);
-      if (line) add('base','base variety',{x:line.x2,y:line.y2},to);
+      if (line) add('base','base variety',{x:line.x2,y:line.y2});
     }
     return list;
   };
@@ -97,10 +95,15 @@ function __workspaceConfigureArrowEnds() {
     draw(ctx,map,from,to,...rest);
   };
   startMapControlDrag=function(target,event) {
+    const hits=target.getRootNode().elementsFromPoint(event.clientX,event.clientY);
+    if (target.classList.contains('is-endpoint')) {
+      const label=hits.find(node=>node.dataset?.objectKind);
+      if (label) return startCanvasLabelDrag(label,event);
+    }
     // On a short curve an end square can overlap a bend handle's hit area.
     const point=__workspaceScenePoint(event.clientX,event.clientY);
     const distance=node=>Math.hypot(node.offsetLeft-point.x,node.offsetTop-point.y);
-    for (const node of target.getRootNode().elementsFromPoint(event.clientX,event.clientY))
+    for (const node of hits)
       if (node.dataset?.mapControl && distance(node)<distance(target)) target=node;
     if (!target.classList.contains('is-endpoint')) return start(target,event);
     event.preventDefault();

@@ -4,7 +4,7 @@ const path = require('node:path');
 const { waitFor, delay } = require('./math_workspace_drag_regression_test');
 const { sceneBrowser, guide, next, back } = require('./math_workspace_tutorial_scene_ui');
 
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-31-round4-l3-sheaf-lessons');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-31-round5-l1-sheaf-lessons');
 const sizes = ['1400x900', '1140x480', '390x740'];
 const ids = ['sheaf-classes', 'ideal-sheaf-classes', 'class-extra-information', 'new-sheaves'];
 const note = '#workspace-tutorial-note', action = note + ' .workspace-tutorial-actions button';
@@ -230,17 +230,50 @@ async function run({ lesson, viewports = sizes, seeds = [] } = {}) {
         await shot('tip-done');
         await click(next);
       }
-      async function history(k, target) {
+      async function history(k, ...targets) {
         await add('characteristic-steps', k);
         if (!await visible(family)) await use(historyTab);
-        if (await value(family) !== target) await choose(family, target);
-        for (let i = 0; i < 30 && !await read(s => sceneProbe.find(s).disabled, advance); i++) await use(advance);
-        await check(true);
-        assert(await read(s => sceneProbe.find(s).disabled && sceneProbe.find('#workspace-steps').children.length > 1, advance));
+        const stopped = () => read(s => sceneProbe.find(s).disabled, advance);
+        const curve = id === ids[2];
+        if (curve) {
+          assert.equal(await value(family), 'character');
+          assert.deepEqual(await read(s => [...sceneProbe.find(s).options].map(o => o.text), family), ['c','ch','td','s','√td','v','κ']);
+        }
+        let conclusion;
+        for (const target of targets) {
+          if (await value(family) !== target) await choose(family, target);
+          await point(target === 'todd' ? family : advance, .5, .5, true);
+          if (curve) {
+            const prompt = target === 'todd' ? 'Choose c or ch.' : 'Choose c or ch, then press Next step until it stops.';
+            assert.equal((await check(!!conclusion)).text, conclusion || prompt);
+          } else if (branch === 'result') assert.equal((await check(false)).text, 'Press Next step until it stops.');
+          assert(!await stopped());
+          await shot(target + '-before');
+          for (let i = 0; i < 30 && !await stopped(); i++) {
+            const button = await point(advance, .5, .5, true), top = await read(() => scrollY);
+            await press(button);
+            if (target === 'todd') assert.equal((await check(false)).text, 'Choose c or ch.');
+            else if (conclusion && !await stopped()) assert.equal((await check(true)).text, conclusion);
+            assert.equal(await read(() => scrollY), top, 'the page stays where it is');
+          }
+          assert(await stopped() && await read(() => sceneProbe.find('#workspace-steps').children.length > 1));
+          if (target === 'todd') {
+            await shot('todd-stopped');
+            continue;
+          }
+          if (curve) {
+            conclusion = target === 'chern' ? '½[C]² = [p] and ½f_*c₁(C) = −[p] cancel.' : '−½f_*c₁(C) = [p], because C has genus 2.';
+            await waitFor(async () => (await frame()).text === conclusion, 5000, conclusion);
+          }
+          await check(true);
+          await shot(target + '-done');
+        }
         if (id === ids[1]) {
           assert.equal(await read(() => sceneProbe.find('#workspace-steps').querySelectorAll('section').length), 5);
-          assert(await read(k => !MathWorkspaceTutorialAPI.assetProperty('characteristic-classes', k), k));
+          assert.equal(await read(k => !!MathWorkspaceTutorialAPI.assetProperty('characteristic-classes', k), k), branch === 'result');
+          assert.match((await frame()).text, / = ch\(𝒪_\{.+\}\) − ch\(R.+_\*𝒪_.+\)\./);
         }
+        if (id === ids[3]) assert.equal((await frame()).text, 'The classes of a pullback are the pullbacks of the classes.');
         await use('#workspace-step-back');
         await check(true);
         await use(advance);
@@ -476,33 +509,47 @@ async function run({ lesson, viewports = sizes, seeds = [] } = {}) {
         } else assert.equal(await read(s => document.querySelector(s).textContent, next), 'Done', 'no layout tip with both visible');
         await proceed(true);
       }
-      async function result(i) {
+      async function result(i, ...targets) {
         await visit(ids[i], true);
-        const [x] = await keys('variety'), [t,e] = await keys('sheaf');
+        const [,c] = await keys('variety'), [t,e] = await keys('sheaf');
         assert.equal((await keys('sheaf')).length, 2);
         assert.equal((await keys('variety')).length, 2);
         assert.equal((await keys('map')).length, 1);
-        if (i === 1) {
-          assert(await visible(row) && await visible(family) && !await visible('#class-card'));
-          assert.equal(await value(family), 'character');
-          assert(await read(s => sceneProbe.find(s).disabled, advance));
+        const layout = await read(() => {
+          const api = MathWorkspaceTutorialAPI, view = sceneProbe.view();
+          return {
+            panels: api.panels().filter(p => !p.closed).map(p => [p.definition.id, p.location]),
+            tabs: [...document.querySelectorAll('[data-canvas-tab]')].map(b => b.dataset.canvasTab === view.id ? 'Overview' : b.dataset.canvasTab),
+            split: api.panelsFit('assets', 'sheaf-view'),
+            cards: [...document.querySelectorAll('#workspace-cards [data-asset-card-slot]')].filter(n => n.checkVisibility()).map(n => n.dataset.assetCardSlot),
+            selected: api.selected(), overview: api.assetKey(view.propertyRenderer.editor.objectIO('selection'))
+          };
+        });
+        assert.deepEqual(layout.panels, [['sheaf-view', 'main']]);
+        assert.deepEqual(layout.tabs, ['assets', 'Overview']);
+        assert.deepEqual(layout.cards, ['characteristic-classes']);
+        assert.deepEqual(layout.selected, [e]);
+        assert.equal(layout.overview, e);
+        assert(await visible(row) && await visible('#class-card .card-body'));
+        if (layout.split) assert(await visible('#workspace-canvas-pane-primary .workspace-assets-view') &&
+          await visible('#workspace-canvas-pane-secondary [data-panel-type="sheaf-view"]'));
+        assert(await read(k => !!MathWorkspaceTutorialAPI.assetProperty('characteristic-classes', k), e));
+        if (i === 1) await classes(e, '1 + [p]', '1 - [p]');
+        else if (i === 2) {
+          assert.equal(await read(s => document.querySelector(s + ' h2').textContent, note), 'With [C]² = 2[p]: c(I_C) = 1 − [C].');
+          await classes(e, '1 - [C]', '1 - [C] + [p]');
         } else {
-          assert(await read(k => !!MathWorkspaceTutorialAPI.assetProperty('characteristic-classes', k), e));
-          if (i === 2) {
-            assert.equal(await value(coefficient('C')), '2');
-            await classes(e, '1 - [C]', '1 - [C] + [p]');
-          } else {
-            await read(k => { sceneProbe.edit = k; }, e);
-            assert(await visible(row) && await visible(type));
-            assert.equal(await value(operation), 'pullback');
-            assert(await read((t,x) => MathWorkspaceTutorialAPI.snapshot().assets.some(a => a.data.parent === t && a.data.base !== x), t, x));
-            await classes(e, '1', '2');
-          }
+          assert(await read((t,c) => MathWorkspaceTutorialAPI.snapshot().assets.some(a =>
+            a.type === 'map-operation' && (a.data.operation || 'pullback') === 'pullback' && a.data.parent === t && a.data.base === c), t, c));
+          await classes(e, '1', '2');
         }
         await shot('result');
         await use(action);
-        await expect(1, true);
-        await proceed(true);
+        await expect(1, false);
+        await point('#workspace-add-card', .5, .5, true);
+        assert.equal((await check(false)).text, (touch ? 'Tap' : 'Click') + ' Add panel, then tick Step by Step.');
+        await shot('show-how');
+        await history(e, ...targets);
       }
       async function monkey(seed) {
         await visit(lesson);
@@ -542,7 +589,15 @@ async function run({ lesson, viewports = sizes, seeds = [] } = {}) {
             }
             if (!i) continue;
             branch = 'result';
-            await result(i);
+            await result(i, 'character');
+            if (i === 2) {
+              branch = 'result-c';
+              await result(i, 'chern');
+              branch = 'result-ch-c';
+              await result(i, 'character', 'chern');
+              branch = 'result-td';
+              await result(i, 'todd', 'character');
+            }
             if (width !== 1400) continue;
             branch = i === 3 ? 'pullback' : 'parent';
             await visit(ids[0], true);

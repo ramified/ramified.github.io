@@ -1139,7 +1139,6 @@
     gluedHover: null,
     dualGraphLayout: null,
     dualGraphLayoutMethod: 'force',
-    dualGraphLayoutTimings: {},
     dualGraphSimulation: null,
     dualGraphDragging: null,
     dualGraphAnimating: false,
@@ -1501,7 +1500,6 @@
     refs.algebraicCurveCanvas = document.getElementById('algebraic-curve-canvas');
     refs.algebraicCurveViewWrap = document.getElementById('algebraic-curve-view-wrap');
     refs.dualGraphLayoutMethod = document.getElementById('dual-graph-layout-method');
-    refs.dualGraphLayoutTime = document.getElementById('dual-graph-layout-time');
     refs.dualGraphLayoutControls = document.getElementById('dual-graph-layout-controls');
     refs.computeLayout = document.getElementById('compute-layout');
     refs.resetLayout = document.getElementById('reset-layout');
@@ -2266,7 +2264,6 @@
         state.dualGraphAnimating = false;
         state.dualGraphDragging = null;
         state.dualGraphLayout = null;
-        if (refs.computeLayout) refs.computeLayout.textContent = 'Compute layout';
         syncDualGraphLayoutControls();
         updateReport(false);
       });
@@ -4172,7 +4169,6 @@
     pruneGluedEdges();
     state.dualGraphLayout = null;
     state.dualGraphStructureKey = '';
-    state.dualGraphLayoutTimings = {};
     clearDualGraphDegenerationChart();
 
     syncAllInputs(rows, cols, state.lattice, state.boundaryMode);
@@ -4599,7 +4595,6 @@
     state.backgroundHoverEdge = null;
     state.dualGraphLayout = null;
     state.dualGraphStructureKey = '';
-    state.dualGraphLayoutTimings = {};
     clearDualGraphDegenerationChart();
     syncAllInputs(state.rows, state.cols, state.lattice, state.boundaryMode);
     renderTilePalette();
@@ -12901,7 +12896,6 @@
       state.dualGraphData = null;
       state.dualGraphAnimating = false;
       state.dualGraphDragging = null;
-      state.dualGraphLayoutTimings = {};
       clearDualGraphDegenerationChart();
       state.riemannSurfaceModel = null;
       state.selectedRiemannVertex = null;
@@ -12928,9 +12922,7 @@
       state.dualGraphAnimating = false;
       state.dualGraphLayout = null;
       state.dualGraphStructureKey = structureKey;
-      state.dualGraphLayoutTimings = {};
       clearDualGraphDegenerationChart();
-      if (refs.computeLayout) refs.computeLayout.textContent = 'Compute layout';
       syncDualGraphLayoutControls();
     }
 
@@ -12964,14 +12956,11 @@
     if (refs.riemannSurfaceViewWrap) refs.riemannSurfaceViewWrap.hidden = !state.showRiemannSurfaceCanvas;
     if (refs.algebraicCurveViewWrap) refs.algebraicCurveViewWrap.hidden = !state.showAlgebraicCurveCanvas;
     if (refs.dualGraphLayoutControls) refs.dualGraphLayoutControls.hidden = !hasLayoutView;
-    syncDualGraphLayoutControls();
-
     if (!hasLayoutView) {
       state.dualGraphAnimating = false;
       state.dualGraphDragging = null;
-      if (refs.computeLayout) refs.computeLayout.textContent = 'Compute layout';
-      syncDualGraphLayoutControls();
     }
+    syncDualGraphLayoutControls();
     if (!state.showDualGraphCanvas && refs.dualGraphCanvas) refs.dualGraphCanvas.style.cursor = 'default';
     if (!state.showRiemannSurfaceCanvas) {
       state.riemannSurfaceModel = null;
@@ -13029,27 +13018,15 @@
 
     if (state.dualGraphLayoutMethod === 'force') {
       ensureDualGraphLayout(state.dualGraphData);
-      if (state.dualGraphAnimating) {
-        state.dualGraphAnimating = false;
-        if (state.dualGraphLayout && Number.isFinite(state.dualGraphLayout.startedAt)) {
-          state.dualGraphLayoutTimings.force = layoutNow() - state.dualGraphLayout.startedAt;
-          state.dualGraphLayout.startedAt = null;
-        }
-        syncDualGraphLayoutControls();
-      } else {
-        state.dualGraphAnimating = true;
-        if (state.dualGraphLayout) state.dualGraphLayout.startedAt = layoutNow();
-        syncDualGraphLayoutControls();
-        animateDualGraphLayout();
-      }
+      state.dualGraphAnimating = !state.dualGraphAnimating;
+      syncDualGraphLayoutControls();
+      if (state.dualGraphAnimating) animateDualGraphLayout();
       return;
     }
 
     state.dualGraphAnimating = false;
     const size = dualGraphLayoutSize();
-    const startedAt = layoutNow();
     state.dualGraphLayout = calculateGraphLayout(state.dualGraphData, size.width, size.height, state.dualGraphLayoutMethod);
-    state.dualGraphLayoutTimings[state.dualGraphLayoutMethod] = layoutNow() - startedAt;
     syncDualGraphLayoutControls();
     renderVisibleDualGraphVisualizations(state.dualGraphData);
   }
@@ -13061,29 +13038,6 @@
         ? 'Stop'
         : 'Compute layout';
     }
-    syncDualGraphLayoutTime();
-  }
-
-  function syncDualGraphLayoutTime() {
-    if (!refs.dualGraphLayoutTime) return;
-    const timings = state.dualGraphLayoutTimings || {};
-    const labels = [
-      ['force', 'Force'],
-      ['shell', 'Shell'],
-      ['spectral', 'Spectral'],
-      ['kamada-kawai', 'Kamada-Kawai']
-    ];
-    const measured = labels
-      .filter(([key]) => Number.isFinite(timings[key]))
-      .map(([key, label]) => `${label} ${formatLayoutDuration(timings[key])}`);
-    refs.dualGraphLayoutTime.textContent = measured.length ? measured.join(' | ') : '-';
-  }
-
-  function formatLayoutDuration(ms) {
-    if (!Number.isFinite(ms)) return '-';
-    if (ms < 10) return `${ms.toFixed(2)}ms`;
-    if (ms < 100) return `${ms.toFixed(1)}ms`;
-    return `${Math.round(ms)}ms`;
   }
 
   function layoutNow() {
@@ -13099,9 +13053,7 @@
   function ensureDualGraphLayout(graphData) {
     if (state.dualGraphLayout) return state.dualGraphLayout;
     const size = dualGraphLayoutSize();
-    const startedAt = layoutNow();
     state.dualGraphLayout = calculateGraphLayout(graphData, size.width, size.height, state.dualGraphLayoutMethod);
-    state.dualGraphLayoutTimings[state.dualGraphLayoutMethod] = layoutNow() - startedAt;
     syncDualGraphLayoutControls();
     return state.dualGraphLayout;
   }
@@ -14884,7 +14836,7 @@
     });
     const legLabels=graphData.legs.map((leg,i)=>drawDualGraphLeg(ctx,layout,leg,i)).filter(Boolean);
     layout.vertices=graphData.vertices.map(v=>layout.nodeMap.get('v'+v.index));
-    layout.vertices.forEach(({x,y},i)=>drawDualGraphVertex(ctx,x,y,options?.dual===false ? 0 : graphData.vertices[i].genus,14,false,options?.metric && options.base===i));
+    layout.vertices.forEach(({x,y},i)=>drawDualGraphVertex(ctx,x,y,graphData.vertices[i].genus,14,false,options?.metric && options.base===i));
     layout.points=options?.metric ? options.points.map(p=>graphPosition(layout.paths[p.edge],p.at)) : [];
     if (options?.metric) drawGraphLabels(ctx,layout,options,legLabels);
   }
@@ -14948,7 +14900,7 @@
       visits.sort((a,b)=>a.ray-b.ray);
       let gap = -1, start = 0;
       visits.forEach(({ray},i)=>{
-        const size = (visits[i+1]?.ray ?? visits[0].ray+2*pi)-ray;
+        const size = (visits[i+1]?.ray ?? visits[0].ray+2*pi)-ray-.1*visits[i].edge;
         if (size>gap) { gap=size; start=i+1; }
       });
       visits.push(...visits.splice(0,start));
@@ -16435,11 +16387,6 @@
     if (!state.dualGraphAnimating || !state.dualGraphLayout || !state.dualGraphData) return;
     if (!isDualGraphVisualizationVisible()) {
       state.dualGraphAnimating = false;
-      if (Number.isFinite(state.dualGraphLayout.startedAt)) {
-        state.dualGraphLayoutTimings.force = layoutNow() - state.dualGraphLayout.startedAt;
-        state.dualGraphLayout.startedAt = null;
-      }
-      if (refs.computeLayout) refs.computeLayout.textContent = 'Compute layout';
       syncDualGraphLayoutControls();
       return;
     }
@@ -16453,10 +16400,6 @@
 
     if (state.dualGraphAnimating) {
       requestAnimationFrame(animateDualGraphLayout);
-    } else if (Number.isFinite(layout.startedAt)) {
-      state.dualGraphLayoutTimings.force = layoutNow() - layout.startedAt;
-      layout.startedAt = null;
-      syncDualGraphLayoutControls();
     }
   }
 

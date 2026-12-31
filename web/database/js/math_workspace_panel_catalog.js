@@ -14,6 +14,7 @@
   const matches = (asset, input) => !!asset && (input.kinds || [input.kind]).includes(asset.kind)
     && (!input.subtype || asset.type === input.subtype)
     && (!input.subtypes?.[asset.kind] || input.subtypes[asset.kind].includes(asset.type))
+    && (!input.accept || input.accept(asset))
     && (!input.families || input.families.includes(asset.data.family))
     && !(input.excludeTypes || []).includes(asset.type);
   // Extra relations supplement the authoritative input slots in calculator definitions.

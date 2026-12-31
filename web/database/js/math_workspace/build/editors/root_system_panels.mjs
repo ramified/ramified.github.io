@@ -105,6 +105,7 @@ function __startingPanel() {
   const draw = renderStartingFunction;
   renderStartingFunction = function() {
     draw();
+    __editor.inspectorHost.toggleAttribute('data-ar-quiver', state.startingFunctionARMode);
     if (!state.startingFunctionARMode) return;
     const marked = selectedIndices();
     output.querySelector('.ar-summary').textContent = inlineMath(state.arHideUnselected && marked.length === 1
@@ -135,7 +136,7 @@ __editor.setAssetAdapter({
     __panelConfig = config;
     state.highlightSelection = config.operation !== 'lie-view';
     if (config.operation === 'lie-view') __panelStyle('label[for="dynkin-multi-select"],label[for="dynkin-quiver-mode"]{display:none!important}');
-    __panelStyle('#dynkin-type,label[for="dynkin-type"],#dynkin-rank-wrap,#dynkin-starting-wide{display:none!important}.canvas-toolbar{flex-wrap:wrap!important}');
+    __panelStyle('#dynkin-type,label[for="dynkin-type"],#dynkin-rank-wrap,#dynkin-starting-actions{display:none!important}.canvas-toolbar{flex-wrap:wrap!important}');
     $('dynkin-type').disabled = true; $('dynkin-rank').disabled = true;
     $('dynkin-starting-card').removeAttribute('data-card-wide');
     if (config.mode === 'property') __showCard($(config.marker).closest('.card'));

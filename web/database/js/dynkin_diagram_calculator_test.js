@@ -72,4 +72,60 @@ panel.setArCoordinates('one');
 checkCoordinates('one',[4]);
 panel.setArCoordinates('all');
 checkCoordinates('all',[1,2,3,4]);
-console.log('PASS native D3/A3 relabelling, roots, invariants, layout, A1 and B2/C2 dual numbering, workspace B4 fills and AR coordinates');
+
+// Read the actual grid positions independently of the arrow clipping code.
+function digitCenters(html,width,rank) {
+  return html.split('<span class="ar-vector-cell"').slice(1).flatMap(cell=>{
+    const [,cols,rows]=cell.match(/--ar-vector-cols:(\d+);--ar-vector-rows:(\d+)/);
+    const [[,r,c],...digits]=cell.matchAll(/grid-row:(\d+);grid-column:(\d+)/g);
+    assert.equal(digits.length,rank);
+    return digits.map(([,row,col])=>[
+      (c-0.5)*width+(col-(Number(cols)+1)/2)*7,
+      (r-0.5)*68+(row-(Number(rows)+1)/2)*13
+    ]);
+  });
+}
+
+// Check separation in pixels along the axes of the digit box or the stroke normal.
+function checkStroke(x,y,u,v,centers,label) {
+  const dx=u-x,dy=v-y;
+  const limit=Math.abs(dx)*13/2+Math.abs(dy)*7/2+4*Math.hypot(dx,dy);
+  for(const [cx,cy] of centers) {
+    if(cx+7/2+4<=Math.min(x,u) || cx-7/2-4>=Math.max(x,u) ||
+       cy+13/2+4<=Math.min(y,v) || cy-13/2-4>=Math.max(y,v)) continue;
+    assert(Math.abs(dx*(cy-y)-dy*(cx-x))>=limit,
+      label+' stroke '+[x,y,u,v]+' near digit '+[cx,cy]);
+  }
+}
+
+for(const family of ['A','D','E']) for(let rank={A:2,D:4,E:6}[family];rank<=8;rank++) {
+  const type=family==='E'?'E'+rank:family;
+  for(const startingFunctionTransposed of [false,true]) {
+    Object.assign(panel.state,{type,rank,startingFunctionTransposed});
+    panel.render();
+    const label=family+rank+(startingFunctionTransposed?' horizontal':' vertical');
+    const html=chart(),width=Number(html.match(/--starting-column:(\d+)px/)[1]);
+    const columns=Number(html.match(/--ar-vector-cols:(\d+)/)[1]);
+    assert.equal(width,Math.max(68,columns*7+10+23),label+' keeps the E6 gap');
+    const centers=digitCenters(html,width,rank);
+    assert.equal(centers.length,panel.state.roots.length*rank,label);
+    const [,svgWidth,svgHeight,paths]=html.match(/<svg class="ar-arrow-lines" viewBox="0 0 (\d+) (\d+)"[^>]*>(.*?)<\/svg>/);
+    assert.equal(+svgWidth,Math.ceil(Math.max(...centers.map(([x])=>x))/width)*width,label);
+    assert.equal(+svgHeight,Math.ceil(Math.max(...centers.map(([,y])=>y))/68)*68,label);
+    assert(paths.includes('<path class="is-dashed"') && paths.includes('<path d='),label);
+    for(const [,d] of paths.matchAll(/<path[^>]* d="([^"]+)"/g)) {
+      const [x,y,u,v,a,b,tx,ty,c,e]=d.match(/[-\d.]+/g).map(Number);
+      const length=Math.hypot(u-x,v-y);
+      assert(length>=14,label+' arrow length');
+      assert.deepEqual([tx,ty],[u,v],label+' head meets shaft');
+      checkStroke(x,y,u,v,centers,label);
+      for(const [p,q] of [[a,b],[c,e]]) {
+        checkStroke(u,v,p,q,centers,label);
+        const back=((u-p)*(u-x)+(v-q)*(v-y))/length;
+        const wing=((u-p)*(v-y)-(v-q)*(u-x))/length;
+        assert(Math.abs(back-0.12*68)<0.001 && Math.abs(Math.abs(wing)-0.075*68)<0.001,label+' head shape');
+      }
+    }
+  }
+}
+console.log('PASS native D3/A3 relabelling, roots, invariants, layout, A1 and B2/C2 dual numbering, workspace B4 fills, AR coordinates, spacing and arrow clearance');

@@ -240,7 +240,10 @@ async function jacobians(viewports){
         api.createObjectAsset('dual-graph',{data:{genera:[0,0],legs:[[1,3,5],[2,4,6]],edges:[[1,2],[3,4],[5,6]]}});
         window.modify=openKind('dual-graph');
       });
-      await click('[aria-label="Metric graph"]',true);
+      await read(()=>{
+        const type=modify.controls.querySelector('select[aria-label="Type"]');
+        type.value='metric';type.dispatchEvent(new Event('change',{bubbles:true}));
+      });
       assert.equal(await read(()=>asset('dual-graph').data.metric),true);
       await click('[aria-label="Create Jacobian"]',true);
       assert.deepEqual(await read(()=>[asset('lattice').name,asset('lattice').data.basisMode,asset('lattice').data.ambientDimension]),['J','graph-cycles',2]);

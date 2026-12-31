@@ -106,6 +106,13 @@ for (const [name,genera,pairs,counts=[]] of fixtures) {
       if (folder) fs.writeFileSync(path.join(folder,id+'.svg'),svg(picture,width,height));
       try { check(graph,picture,width,height,['K4','parallel'].includes(name)); }
       catch (err) {err.message=id+' '+err.message; throw err;}
+      if (['two-loops','loop-bridge','dumbbell'].includes(name)) {
+        vertices.forEach(({index})=>{const v=layout.nodeMap.get('v'+index); v.x+=1e-9; v.y+=index ? 1e-9 : -1e-9;});
+        const moved=curvePicture(graph,layout,width,height);
+        const points=p=>[...p.arcs.flat(),...p.nodes,...p.labels];
+        const before=points(picture),after=points(moved);
+        assert(before.length===after.length && before.every((p,i)=>near(p,after[i])),'Curve jumped in '+id);
+      }
       count++;
     }
   }

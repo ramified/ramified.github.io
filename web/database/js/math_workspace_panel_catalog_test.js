@@ -103,6 +103,11 @@ const geometryViews=[{id:'frame-only',type:'geometry-view',assetKeys:['frame:f']
 assert.deepEqual(catalog.suggest(['frame:f','sphere:s'],assets,geometryViews).filter(item=>item.id==='slicing-display').map(item=>item.refs.view),['frame-only','sphere-only'],'view settings remain independent of property ownership');
 catalog.configurePrincipals();assert(!find(suggest('lie:g'),'weight'),'reset restores the approved assignments');
 assert(find(suggest('young:a','lie:g'),'weight'));
+assets.push(asset('dual-graph','dual'),asset('dual-graph','metric','dual-graph',{metric:true}));
+const graphPanels=key=>suggest(key).map(p=>p.id);
+assert.deepEqual(graphPanels('dual-graph:dual'),['dual-graph-view','dual-graph-info','dual-graph-divisors']);
+assert.deepEqual(graphPanels('dual-graph:metric'),['dual-graph-view','dual-graph-info']);
+assert.deepEqual(suggest('dual-graph:metric','dual-graph:dual').filter(p=>p.id==='dual-graph-divisors').map(p=>p.refs.asset),['dual-graph:dual']);
 const homologyAssets=[...assets,asset('sheaf','e'),asset('map','f')];
 for(const [key,label] of [['variety:p','Variety Homology Classes'],['sheaf:e','Sheaf Class Relations'],['map:f','Map Pullback / Pushforward']]){
   const kind=key.split(':')[0],list=catalog.suggest([key],homologyAssets).filter(panel=>panel.id.startsWith('asset:homology-'));

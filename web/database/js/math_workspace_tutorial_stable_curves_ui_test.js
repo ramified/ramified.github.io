@@ -4,7 +4,7 @@ const path = require('node:path');
 const { waitFor, delay } = require('./math_workspace_drag_regression_test');
 const { sceneBrowser, next, back } = require('./math_workspace_tutorial_scene_ui');
 
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-31-round4-l2');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-31-round5-l2-graph-ar-lessons/curves');
 const sizes = ['1400x900', '1140x480', '820x1180', '390x740'];
 const parts = ['main-loop', 'main-edge', 'marked', 'skip'];
 const args = process.argv.slice(2), viewports = args.filter(a => /^\d+x\d+$/.test(a)), runs = args.filter(a => !viewports.includes(a));
@@ -12,6 +12,7 @@ for (const part of runs) assert(parts.includes(part), part);
 const create = 'dialog[open] [data-create-group] [data-create-kind="dual-graph"]';
 const g = '[data-topology-preset-g]', n = '[data-topology-preset-n]', surface = '[data-dual-graph-view="rs"]';
 const graph = '[data-dual-graph-view="dual"]', curve = '[data-dual-graph-view="algebraic"]', action = '[data-degeneration-add]';
+const canvas = '#dual-graph-canvas', compute = '#compute-layout', summary = '.workspace-young-display-options > summary';
 const box = 'section[data-panel-type="dual-graph-divisors"] [data-object-reference="asset"]';
 const menu = '#workspace-assets-context-menu:not([hidden])', post = '#workspace-tutorial-note .workspace-tutorial-actions button';
 const tile = k => '[data-asset-key="' + k + '"]';
@@ -29,6 +30,8 @@ sceneBrowser('dual-graph', review, async ({client, viewport, navigate, read, poi
     const count = () => read(() => sceneProbe.grid()?.querySelectorAll('[data-degeneration-index]').length);
     const pressed = (sel = surface) => read(s => sceneProbe.find(s)?.getAttribute('aria-pressed') === 'true', sel);
     const verb = touch ? 'Tap' : 'Click';
+    const compare = (touch ? 'Double-tap' : 'Double-click') + ' G or G₂ to compare.';
+    const vertices = () => read(() => sceneProbe.view().propertyRenderer.editor.objectIO('graph-geometry').vertices);
     let branch;
     const shot = name => screenshot(size + '-lesson-' + branch + '-' + name);
     async function visit(id = 'stable-curves') {
@@ -172,8 +175,18 @@ sceneBrowser('dual-graph', review, async ({client, viewport, navigate, read, poi
       assert.equal(await current(),before,'choosing alone never opens a graph');
       return selector;
     }
+    async function moveVertex() {
+      await point(canvas,.5,.5,true);
+      const [[x,y]] = await vertices(), from = await point(canvas,x,y);
+      await drag(from,{ x:from.x + (x > .5 ? -24 : 24), y:from.y + 6 });
+    }
     async function explore(step,done) {
       const before = await current();
+      const initial = await vertices();
+      await moveVertex();
+      assert.notDeepEqual(await vertices(), initial, 'a vertex can move during a step');
+      assert.equal((await expect(step,done)).hint,'');
+      assert.equal(await current(),before);
       for (const sel of [curve,surface,graph,graph,surface,curve]) {
         const on = await pressed(sel);
         await use(sel);
@@ -211,6 +224,46 @@ sceneBrowser('dual-graph', review, async ({client, viewport, navigate, read, poi
         for (const prop of ['left','top']) assert(Math.abs(f.bar[prop]-start.bar[prop]) < 2,'still on degeneration');
       }
       return current();
+    }
+    async function layoutTip(mode) {
+      await waitFor(() => read(() => document.querySelector('#workspace-tutorial-guide')?.dataset.step === 'tip'));
+      const tip = async text => {
+        const f = await waitFor(async () => { const f = await frame(); return f?.text === text && f; },5000,text);
+        assert(f.done && f.hit && !f.disabled);
+        assert.equal(await read(s => document.querySelector(s).textContent,next),'Done');
+        return f;
+      };
+      if (mode === 'skip') {
+        const before = await vertices();
+        await skip();
+        assert.deepEqual(await vertices(),before);
+        assert.equal(await read(s => sceneProbe.find(s).textContent,compute),'Compute layout');
+        return;
+      }
+      if (mode === 'try') {
+        if (!await visible(compute)) {
+          await point(summary,.5,.5,true);
+          await tip('Open Display options.');
+          await use(summary);
+        }
+        await moveVertex();
+        await point(compute,.5,.5,true);
+        await tip('Press Compute layout.');
+        await use(compute);
+        await point(canvas,.5,.5,true);
+        await tip('Drag a vertex.');
+        const empty = await point(canvas,.03,.06);
+        await drag(empty,{x:empty.x+16,y:empty.y+10});
+        const before = await tip('Drag a vertex.');
+        await shot('tip-before');
+        await moveVertex();
+        const after = await tip('The other views follow. G₄ is still the same graph.');
+        assert.equal(after.hint,'');
+        for (const k of ['top','left']) assert(Math.abs(before.bar[k]-after.bar[k]) < 2,'layout tip stays still');
+        await shot('tip-done');
+        await use(compute);
+      }
+      await click(next);
     }
     async function main(loop) {
       await visit();
@@ -255,8 +308,9 @@ sceneBrowser('dual-graph', review, async ({client, viewport, navigate, read, poi
       assert.equal(await count(),0);
       assert.equal((await graphs()).length,4);
       await click(next);
+      await layoutTip(loop ? 'try' : 'leave');
       await waitFor(() => visible(post));
-      assert.match(await read(() => document.querySelector('#workspace-tutorial-note').textContent),/7 types.*Edit G.*Marked points/);
+      assert((await read(() => document.querySelector('#workspace-tutorial-note').textContent)).includes(compare));
       await shot('result');
       await click(post); await expect(1,false);
       assert.deepEqual(await graphs(),[]);
@@ -282,20 +336,22 @@ sceneBrowser('dual-graph', review, async ({client, viewport, navigate, read, poi
       await click(next); await waitFor(async () => !await frame());
     }
     async function example() {
-      await visit();
-      for (let i=1;i<=6;i++) { await expect(i,false); await skip(); }
-      await waitFor(() => visible(post));
-      assert.equal((await graphs()).length,4);
-      await click(post);
-      for (let i=1;i<=4;i++) { await expect(i,false); await skip(); }
-      await waitFor(async () => !await frame());
-      assert.equal((await graphs()).length,3);
       for (const marked of [false,true]) {
         const id = marked ? 'marked-points' : 'stable-curves';
         await visit(id+'&mode=result');
         await waitFor(() => visible(post),15000,'result');
         assert.equal(await count(),marked ? 3 : 2);
-        assert(await pressed(graph) && await pressed() && !await pressed(curve));
+        assert(await pressed(graph) && await pressed() && await pressed(curve));
+        assert.deepEqual(await read(() => {
+          const api = MathWorkspaceTutorialAPI, p = sceneProbe, display = p.view();
+          const split = api.panelsFit('assets','dual-graph-view');
+          const assets = document.querySelector('.workspace-assets-view');
+          return [!p.input(), p.boundary().location, display.location,
+            display.computation.refs.asset === p.boundary().computation.refs.asset,
+            p.graphs().find(a => api.assetKey(a) === display.computation.refs.asset).plainName,
+            split ? assets.checkVisibility() && assets.closest('[data-pane]').dataset.pane === 'primary' &&
+              display.node.closest('[data-pane]').dataset.pane === 'secondary' : !assets.checkVisibility()];
+        }),[true,'side','main',true,marked ? 'G₂' : 'G₃',true]);
         const note = await read(() => document.querySelector('#workspace-tutorial-note').textContent);
         if (marked) {
           assert.match(note,/10 boundary divisors and 15 boundary points.*Each divisor contains 3 of the points, each point lies on 2 divisors/);
@@ -303,14 +359,25 @@ sceneBrowser('dual-graph', review, async ({client, viewport, navigate, read, poi
             const p = sceneProbe.view(), a = sceneProbe.graphs().find(a => MathWorkspaceTutorialAPI.assetKey(a) === p.computation.refs.asset);
             return [a.plainName,...a.data.legs.map(row => row.map(i => a.data.decorations[i]).filter(Boolean).sort().join('')).sort()];
           }),['G₂','12','345']);
-        } else assert.match(note,/7 types/);
+        } else assert(note.includes('7 types') && note.includes(compare));
         await shot(id+'-example');
         await click(post); await expect(1,false);
         await follow(1,0,marked ? 'Three spheres in a chain: a point of 𝓜̄₀,₅. It lies on 2 of the 10 divisors.'
           : 'G₄ is a degeneration of G₃. Its moduli space is a divisor in that of G₃: dimension 1 → 0.',{pointStep:marked});
-        await click(next); await waitFor(async () => !await frame());
+        await click(next);
+        if (!marked) await layoutTip('leave');
+        await waitFor(async () => !await frame());
         assert.equal(await visible(post),!marked);
       }
+      await visit();
+      for (let i=1;i<=6;i++) { await expect(i,false); await skip(); }
+      await layoutTip('skip');
+      await waitFor(() => visible(post));
+      assert.equal((await graphs()).length,4);
+      await click(post);
+      for (let i=1;i<=4;i++) { await expect(i,false); await skip(); }
+      await waitFor(async () => !await frame());
+      assert.equal((await graphs()).length,3);
     }
     for (branch of runs.length ? runs : parts) {
       try {

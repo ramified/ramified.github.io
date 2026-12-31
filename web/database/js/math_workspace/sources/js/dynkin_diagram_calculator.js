@@ -5,6 +5,9 @@
   const key = (v) => v.join(',');
   const CANVAS_WIDTH = 900;
   const CANVAS_HEIGHT = 360;
+  const AR_CELL_SIZE = 68;
+  const AR_DIGIT_WIDTH = 7;
+  const AR_DIGIT_HEIGHT = 13; // 1em in .ar-vector-label.is-diagram
   const state = {
     type: 'E6',
     rank: 6,
@@ -1074,9 +1077,13 @@
     const cells = Array.from(cellsByPosition.values())
       .map((cell) => ({ ...cell, key: key(cell.root) }))
       .sort((a, b) => a.row - b.row || a.col - b.col);
+    const vectorLayout = dimensionVectorLayout(type, rank);
     return {
       cells,
+      vectorLayout,
       columns: layout.columns,
+      // 5px padding on each side and the 23px gap of E6.
+      columnWidth: Math.max(AR_CELL_SIZE, AR_DIGIT_WIDTH * (vectorLayout?.columns ?? rank) + 10 + 23),
       rows: Math.max(...cells.map((cell) => cell.row), 1),
       heights: normalizedHeights,
       cartan: C,
@@ -1176,7 +1183,7 @@
         `</div>`
       : '';
     return `<div class="ar-scroll-shell">` +
-      `<div class="ar-chart-wrap" data-ar-scroll-wrap><div class="ar-chart-stack" style="--starting-cols:${data.columns};">` +
+      `<div class="ar-chart-wrap" data-ar-scroll-wrap><div class="ar-chart-stack" style="--starting-cols:${data.columns};--starting-column:${data.columnWidth}px;">` +
         header +
         `<div class="starting-chart-grid" style="position:relative;">${auslanderReitenArrowSvg(data, 0, false)}${auslanderReitenCells(data, 0, false)}</div>` +
       `</div></div>` +
@@ -1191,7 +1198,7 @@
       ? startingFunctionVertexLineSvg(layout, state.cartan, true, totalColumns, data.columns, { quiver: true, interactive: true }) + startingFunctionVertexLabels(layout, true)
       : '';
     return `<div class="ar-scroll-shell">` +
-      `<div class="ar-chart-wrap" data-ar-scroll-wrap><div class="ar-chart-stack">` +
+      `<div class="ar-chart-wrap" data-ar-scroll-wrap><div class="ar-chart-stack" style="--starting-column:${data.columnWidth}px;">` +
         `<div class="starting-transpose-grid" data-starting-columns="${data.columns}" data-starting-transposed="true" ` +
           `style="--starting-transpose-cols:${totalColumns};--starting-transpose-rows:${data.columns};">` +
           header +
@@ -1215,14 +1222,13 @@
       const viewRow = transposed ? cell.col : cell.row;
       const viewCol = transposed ? cell.row + columnOffset : cell.col;
       const title = ` title="${escapeHtml(rootTooltip(cell.root))}"`;
-      return `<span class="ar-vector-cell" style="grid-row:${viewRow};grid-column:${viewCol};"${title}>${dimensionVectorLabel(cell.root, state.type, state.rank, visibleVertices)}</span>`;
+      return `<span class="ar-vector-cell" style="grid-row:${viewRow};grid-column:${viewCol};"${title}>${dimensionVectorLabel(cell.root, data.vectorLayout, visibleVertices)}</span>`;
     }).join('');
   }
 
-  function dimensionVectorLabel(root, type, rank, visibleVertices = null) {
+  function dimensionVectorLabel(root, layout, visibleVertices) {
     if (!root.some(Boolean)) return '<span class="ar-vector-label is-single">0</span>';
     if (root.length === 1) return `<span class="ar-vector-label is-single">${root[0]}</span>`;
-    const layout = dimensionVectorLayout(type, rank);
     if (!layout) return `<span class="ar-vector-label is-single">${escapeHtml(root.join(''))}</span>`;
     const entries = root.map((value, index) => {
       const point = layout.points[index] || { row: 1, col: index + 1 };
@@ -1265,8 +1271,9 @@
     if (!arrows.length) return '';
     const columns = transposed ? data.rows + columnOffset : data.columns;
     const rows = transposed ? data.columns : data.rows;
-    const paths = arrows.map((arrow) => arArrowPath(arrow.from, arrow.to, columnOffset, transposed, arrow.dashed)).join('');
-    return `<svg class="ar-arrow-lines" viewBox="0 0 ${columns} ${rows}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
+    const layout = data.vectorLayout ?? dimensionVectorLayout('A', data.cartan.length);
+    const paths = arrows.map(arrow => arArrowPath(arrow, columnOffset, transposed, data.columnWidth, layout)).join('');
+    return `<svg class="ar-arrow-lines" viewBox="0 0 ${columns * data.columnWidth} ${rows * AR_CELL_SIZE}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
   }
 
   function auslanderReitenSolidArrows(data) {
@@ -1323,22 +1330,45 @@
     return `${cell.row}:${cell.col}:${cell.vertex}:${cell.key}`;
   }
 
-  function arArrowPath(from, to, columnOffset, transposed, dashed) {
-    const x1 = transposed ? from.row + columnOffset - 0.5 : from.col - 0.5;
-    const y1 = transposed ? from.col - 0.5 : from.row - 0.5;
-    const x2 = transposed ? to.row + columnOffset - 0.5 : to.col - 0.5;
-    const y2 = transposed ? to.col - 0.5 : to.row - 0.5;
+  function arArrowInset(layout, ux, uy, minimum) {
+    const halfWidth = AR_DIGIT_WIDTH / 2 + 5;
+    const halfHeight = AR_DIGIT_HEIGHT / 2 + 5;
+    let inset = minimum;
+    // The ray can leave a digit box through either far edge. Keep its last exit.
+    for (const { col, row } of layout.points) {
+      const x = (col - (layout.columns + 1) / 2) * AR_DIGIT_WIDTH;
+      const y = (row - (layout.rows + 1) / 2) * AR_DIGIT_HEIGHT;
+      if (ux) {
+        const t = (x + Math.sign(ux) * halfWidth) / ux;
+        if (Math.abs(t * uy - y) <= halfHeight) inset = Math.max(inset, t);
+      }
+      if (uy) {
+        const t = (y + Math.sign(uy) * halfHeight) / uy;
+        if (Math.abs(t * ux - x) <= halfWidth) inset = Math.max(inset, t);
+      }
+    }
+    return inset;
+  }
+
+  function arArrowPath({ from, to, dashed }, columnOffset, transposed, columnWidth, layout) {
+    const x1 = ((transposed ? from.row + columnOffset : from.col) - 0.5) * columnWidth;
+    const y1 = ((transposed ? from.col : from.row) - 0.5) * AR_CELL_SIZE;
+    const x2 = ((transposed ? to.row + columnOffset : to.col) - 0.5) * columnWidth;
+    const y2 = ((transposed ? to.col : to.row) - 0.5) * AR_CELL_SIZE;
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len;
     const uy = dy / len;
-    const startX = x1 + ux * 0.26;
-    const startY = y1 + uy * 0.26;
-    const tipX = x2 - ux * 0.28;
-    const tipY = y2 - uy * 0.28;
-    const back = 0.12;
-    const wing = 0.075;
+    let start = arArrowInset(layout, ux, uy, 0.26 * AR_CELL_SIZE);
+    let end = arArrowInset(layout, -ux, -uy, 0.28 * AR_CELL_SIZE);
+    if (len - start - end < 14) start = end = (len - 14) / 2;
+    const startX = x1 + ux * start;
+    const startY = y1 + uy * start;
+    const tipX = x2 - ux * end;
+    const tipY = y2 - uy * end;
+    const back = 0.12 * AR_CELL_SIZE;
+    const wing = 0.075 * AR_CELL_SIZE;
     const px = -uy;
     const py = ux;
     const a1x = tipX - ux * back + px * wing;
@@ -1966,15 +1996,12 @@
   function nearestStartingHeaderEdge(event) {
     const grid = event.target.closest('.starting-vertex-grid,.starting-transpose-grid');
     if (!grid || !state.cartan.length) return null;
-    const columns = Number(grid.dataset.startingColumns);
-    if (!Number.isInteger(columns) || columns <= 0) return null;
+    const view = grid.querySelector('.starting-vertex-lines')?.viewBox.baseVal;
     const transposed = grid.dataset.startingTransposed === 'true';
     const rect = grid.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    const cellSize = transposed ? rect.height / columns : rect.width / columns;
-    if (!cellSize) return null;
-    const x = (event.clientX - rect.left) / cellSize;
-    const y = (event.clientY - rect.top) / cellSize;
+    if (!view || !rect.width || !rect.height) return null;
+    const x = (event.clientX - rect.left) * view.width / rect.width;
+    const y = (event.clientY - rect.top) * view.height / rect.height;
     const layout = getStartingFunctionLayout(state.type, state.rank, state.cartan);
     let best = null;
     for (let i = 0; i < state.cartan.length; i++) {

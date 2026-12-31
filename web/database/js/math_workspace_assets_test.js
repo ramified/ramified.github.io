@@ -559,7 +559,7 @@ assert.strictEqual(api.normalizedAssetData('variety', 'point', { dimension: '9' 
 assert.strictEqual(api.normalizedAssetData('variety', 'grassmannian', { r: '2', n: '5' }).dimension, '6', 'Grassmannian dimension must derive from r and n');
 assert.strictEqual(api.normalizedAssetData('variety', 'symmetric-product-curve', { power: '4' }).dimension, '4', 'symmetric-product dimension must derive from its power');
 assert.deepStrictEqual(Array.from(api.referenceFieldSpecs('dual-graph','dual-graph'),s=>[s.field,s.expectedKind]),[['source','mosaic-diagram']]);
-assert.equal(api.normalizedAssetData('dual-graph','dual-graph',{genera:[2],legs:[[]]}).dual,true);
+assert(!('dual' in api.normalizedAssetData('dual-graph','dual-graph',{genera:[2],legs:[[]]})));
 assert.deepStrictEqual(Array.from(window.MathWorkspaceSlicing.references({kind:'lattice',data:{basisMode:'graph-cycles'}}),s=>[s.field,s.kind]),[['graph','dual-graph']]);
 assert.deepStrictEqual(Array.from(api.referenceFieldSpecs('variety', 'product'), (spec) => spec.expectedKind), ['variety', 'variety'], 'product factors must accept only varieties');
 assert.deepStrictEqual(Array.from(api.referenceFieldSpecs('map', 'composition'), (spec) => spec.expectedKind), ['map', 'map'], 'map composition must accept only maps');

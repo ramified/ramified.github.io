@@ -5,12 +5,12 @@ const path = require('node:path');
 const { waitFor, delay } = require('./math_workspace_drag_regression_test.js');
 const { sceneBrowser, next, back } = require('./math_workspace_tutorial_scene_ui.js');
 
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-28-graph-metric');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-31-round5-l2-graph-ar-lessons/jacobian');
 const lesson = '?tutorial=tropical-jacobian', note = '#workspace-tutorial-note';
 const mosaic = '#mosaic-canvas', drawing = '#dual-graph-canvas', action = '#draw-action';
 const loop = [[3,4],[4,3],[4,2],[3,2],[2,2],[2,3],[3,4]];
 const junctions = [[3,2],[3,4]];
-const create = '[aria-label="Metric graph"]', jacobian = '[aria-label="Create Jacobian"]';
+const graphType = '[data-panel-type="dual-graph-input"] select[aria-label="Type"]', jacobian = '[aria-label="Create Jacobian"]';
 const edit = '[aria-label="Length of e₁"]';
 const overlaps = (a,b) => Math.round(Math.min(a.right,b.right)) > Math.round(Math.max(a.left,b.left))
   && Math.round(Math.min(a.bottom,b.bottom)) > Math.round(Math.max(a.top,b.top));
@@ -211,6 +211,7 @@ async function run({ viewports = ['1280x720','390x740'], seeds = [] } = {}) {
         await waitFor(()=>visible(note),15000,'result');
         assert.equal(await read(n=>document.querySelector(n+' > p').textContent,note),
           await both() ? 'Drag p₁ along G.' : 'Drag p₁ along G, then open J.');
+        assert.equal((await asset('dual-graph')).data.metric,true);
         assert.deepEqual((await asset('dual-graph')).data.lengths,[1,1,1]);
         assert.deepEqual((await asset('dual-graph')).data.points,[{edge:1,at:.5,coefficient:1}]);
         assert(await visible(drawing));
@@ -277,10 +278,13 @@ async function run({ viewports = ['1280x720','390x740'], seeds = [] } = {}) {
         await use('[data-mosaic-generate="dual-graph"]');
         await forward(5);
         assert.equal((await asset('dual-graph')).data.edges.length,3);
-        assert.equal((await asset('dual-graph')).data.dual,false);
-        if (!await visible(create)) await use(await tab('dual-graph-input'));
+        assert.equal((await asset('dual-graph')).data.metric,false);
+        if (!await visible(graphType)) await use(await tab('dual-graph-input'));
+        await reveal(graphType);
+        await textIs('Set Type to Metric graph.');
+        assert.equal(await read(s=>sceneProbe.find(s).value,graphType),'dual');
         await shot('metric-before');
-        await use(create);
+        await select(graphType,'m');
         await expect(6,true);
         assert.equal((await asset('dual-graph')).data.metric,true);
         await shot('metric-after');

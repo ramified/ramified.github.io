@@ -6,22 +6,14 @@
   const el=(tag,text='',className='')=>Object.assign(document.createElement(tag),{textContent:text,className});
   const button=(text,action)=>{const b=el('button',text,'btn btn-ghost');b.type='button';b.addEventListener('click',action);return b;};
   const field=(text,input,layout='')=>{const label=el('label','',('workspace-field '+layout).trim());label.append(el('span',text,'input-label'),input);return label;};
-  // Definitions stay readable: nested structure is indented, but arrays of plain values stay on one line
-  // ("pd": [[1, 5, 2, 4], ...] instead of one number per line). JSON strings cannot contain raw newlines.
-  const compactJson=value=>JSON.stringify(value,null,2).replace(/\[\s*\n\s*([^\[\]{}]*?)\s*\n\s*\]/g,(_,inner)=>'['+inner.replace(/\s*\n\s*/g,' ')+']');
   function mountInput(host,{read,assets,update,feedback,open,generatePreset,inlineMath,kind}){
-    const graph=kind==='dual-graph',definition=el('details','','workspace-existing-panels');
-    let shownDefinition='';
-    const source=el('select','','workspace-control'),preset=el('select','','workspace-control'),code=el('textarea','','workspace-control workspace-code-control'),hint=el('p','','workspace-card-context');
+    const graph=kind==='dual-graph';
+    let presets,shownDefinition='',code,apply,reset;
+    const source=el('select','','workspace-control'),preset=el('select','','workspace-control'),hint=el('p','','workspace-card-context');
     source.setAttribute('aria-label','Mosaic Diagram source');source.dataset.topologySource='';preset.setAttribute('aria-label','Topology preset');preset.dataset.topologyPreset='';
-    code.rows=9;code.spellcheck=false;code.setAttribute('aria-label','Independent topology definition');code.dataset.topologyDefinition='';
     let dirty=false,lastKey='',lastSource='',baseline='';
-    const text=asset=>compactJson(model.definition(asset.kind,asset.data));
+    const text=asset=>model.definitionText(kind,asset.data);
     const save=data=>{try{update(data);dirty=false;refresh(true);feedback('');}catch(error){feedback(error.message,true);}};
-    const apply=button('Apply definition',()=>{try{const a=read();if(!a||a.data.source)return;
-      const value=JSON.parse(a.kind==='knot'&&/^\s*PD\s*\[/.test(code.value)?code.value.replace(/^\s*PD/,'').replace(/\bX(?=\s*\[)/g,''):code.value);
-      save(model.normalize(a.kind,a.kind==='dual-graph'?{...a.data,...model.definition(a.kind,value)}:Array.isArray(value)?{pd:value,circles:0}:value));}catch(error){feedback(error instanceof SyntaxError?'Could not read this code. Check the brackets and commas.':error.message,true);}});apply.dataset.topologyApply='';
-    const reset=button('Reset draft',()=>{dirty=false;refresh(true);feedback('');});reset.dataset.topologyReset='';
     const detach=button('Make independent',()=>{const a=read();if(a)try{save(model.detach(a,assets()));}catch(error){feedback(error.message,true);}});detach.dataset.topologyDetach='';
     const edit=button('Edit source',()=>{
       const target=read(),a=assets().find(a=>keyOf(a)===target?.data.source);if(!a)return;
@@ -30,7 +22,6 @@
       if(knot)open('mosaic-view',keyOf(a),'main',{beside:true});
     });
     source.addEventListener('change',()=>{const a=read();if(!a)return;
-      if(graph&&dirty&&code.value!==baseline){source.value=a.data.source;definition.open=true;return feedback('Apply or reset your draft before changing the source.');}
       try{if(source.value){const next=model.resolve({...a,data:{...a.data,source:source.value}},assets());save(next);}else if(a.data.source)save(model.detach(a,assets()));}catch(error){source.value=a.data.source;feedback(error.message,true);}});
     const parameters=el('div','','workspace-topology-preset-parameters workspace-object-reference'),genus=el('select','','workspace-control'),markings=el('select','','workspace-control');
     genus.setAttribute('aria-label','Preset genus g');markings.setAttribute('aria-label','Preset markings n');genus.dataset.topologyPresetG='';markings.dataset.topologyPresetN='';
@@ -39,26 +30,24 @@
       const label=inlineMath('\\overline{\\mathcal{M}}_{g,n}','𝓜̄');
       label.firstChild.append(el('sub','g,n'));
       parameters.append(label,el('span','g','input-label'),genus,el('span','n','input-label'),markings);
+      host.append(parameters);
     }
     parameters.hidden=true;
     const load=button('Load preset',()=>loadPreset());load.dataset.topologyLoadPreset='';
-    function loadPreset(){const a=read(),choice=preset.value!==''&&model.presets[a?.kind]?.[Number(preset.value)];if(!a||a.data.source||!choice)return;
+    function loadPreset(){const a=read(),choice=presets[preset.value];if(!a||a.data.source||!choice)return;
       if(choice.generator==='moduli'&&2*Number(genus.value)-2+Number(markings.value)<=0)
         return feedback('Choose more marked points: 2g − 2 + n must be positive.');
       const loader=root.MathWorkspaceLoader,resources=loader?.editorResources('mosaic');
       if(choice.generator&&choice.generator!=='moduli'&&loader?.needs(resources)){
-        const destination=keyOf(a),selection=preset.value;
+        const destination=keyOf(a);
         loader.perform('topology-preset:'+destination,resources,choice.label,()=>{
-          if(host.isConnected&&keyOf(read())===destination&&preset.value===selection)loadPreset();
+          if(host.isConnected&&keyOf(read())===destination&&presets[preset.value]===choice)loadPreset();
         },error=>feedback(error.message,true));
         return;
       }
       try{
         const data=choice.generator==='moduli'?model.moduliPreset(Number(genus.value),Number(markings.value)):choice.generator?generatePreset(choice.generator):model.normalize(a.kind,choice.data);
-        if(!graph)return save(data);
-        const next={...data,dual:true,metric:a.data.metric};
-        if(dirty&&code.value!==baseline){definition.open=true;update(next);}
-        else save(next);
+        save(data);
       }catch(error){feedback(error.message,true);}
     }
     function showPreset(choice){
@@ -68,21 +57,24 @@
     }
     genus.onchange=markings.onchange=loadPreset;
     preset.addEventListener('change',()=>{
-      const choice=model.presets[read().kind][preset.value];
+      const choice=presets[preset.value];
       showPreset(choice);
       if(graph)feedback('');
       if(choice&&(!choice.generator||choice.generator==='moduli'))loadPreset();
     });
-    root.CalculatorInputSettings.listenEditable(code,'input',()=>{dirty=true;},{commitHandled:true});
     const actions=el('div','','workspace-object-reference'),menu=field('Preset',preset,'workspace-field-inline');
     hint.classList.add('workspace-field-aligned');
-    host.append(field('Source',source,'workspace-field-inline'),hint,menu,parameters);
+    host.append(field('Source',source,'workspace-field-inline'),hint,menu);
     if(graph){
-      const buttons=el('div','','workspace-object-reference');
-      buttons.append(apply,reset);
-      definition.append(el('summary','Definition'),el('p','List weights in genera, half-edges in legs and pairs in edges, leaving marked points unpaired.','workspace-card-context'),code,buttons);
-      actions.append(detach,edit);host.append(load,actions,definition);
+      actions.append(detach,edit);host.append(load,actions);
     }else{
+      code=el('textarea','','workspace-control workspace-code-control');
+      code.rows=9;code.spellcheck=false;code.setAttribute('aria-label','Independent topology definition');code.dataset.topologyDefinition='';
+      apply=button('Apply definition',()=>{try{const a=read();if(!a||a.data.source)return;
+        const value=JSON.parse(/^\s*PD\s*\[/.test(code.value)?code.value.replace(/^\s*PD/,'').replace(/\bX(?=\s*\[)/g,''):code.value);
+        save(model.normalize(a.kind,Array.isArray(value)?{pd:value,circles:0}:value));}catch(error){feedback(error instanceof SyntaxError?'Could not read this code. Check the brackets and commas.':error.message,true);}});apply.dataset.topologyApply='';
+      reset=button('Reset draft',()=>{dirty=false;refresh(true);feedback('');});reset.dataset.topologyReset='';
+      root.CalculatorInputSettings.listenEditable(code,'input',()=>{dirty=true;},{commitHandled:true});
       actions.append(load,apply,reset,detach,edit);
       host.append(field('Definition',code,'workspace-field-inline workspace-field-top'),actions);
     }
@@ -92,10 +84,17 @@
       const signature=JSON.stringify(assets().filter(a=>a.kind==='mosaic-diagram').map(a=>[keyOf(a),a.name]));
       if(source.dataset.signature!==signature){source.replaceChildren(new Option('Independent',''),...assets().filter(a=>a.kind==='mosaic-diagram').map(a=>new Option(a.plainName||a.name,keyOf(a))));source.dataset.signature=signature;}
       if(linked&&![...source.options].some(o=>o.value===a.data.source))source.append(new Option('Missing source · '+a.data.source,a.data.source));source.value=a.data.source;
-      if(preset.dataset.kind!==a.kind){preset.replaceChildren(new Option('Choose a preset…',''),...model.presets[a.kind].map((p,i)=>new Option(p.label,String(i))));preset.dataset.kind=a.kind;}
+      const list=a.data.metric?'metric':kind;
+      if(preset.dataset.kind!==list){
+        shownDefinition='';if(graph)feedback('');
+        presets=model.presets[list];
+        preset.replaceChildren(new Option('Choose a preset…',''),...presets.map((p,i)=>new Option(p.label,String(i))));
+        preset.dataset.kind=list;
+      }
       if(force||changedTarget)dirty=false;
-      const value=text(a),presets=model.presets[a.kind];
-      if(graph){
+      const value=text(a);
+      if(graph)actions.hidden=hint.hidden=!linked;
+      if(graph&&!a.data.metric){
         if(force||changedTarget||value!==shownDefinition){
           feedback('');
           const {genera,edges,legs,decorations}=a.data,n=legs[0].length;
@@ -110,11 +109,15 @@
           }
           shownDefinition=value;
         }
-        actions.hidden=hint.hidden=!linked;
-      }else if(!presets[preset.value]?.generator){const i=linked?-1:presets.findIndex(p=>!p.generator&&compactJson(model.definition(a.kind,model.normalize(a.kind,p.data)))===value);preset.value=i<0?'':String(i);}
-      if(!dirty||force||changedTarget){root.CalculatorInputSettings.syncEditableValue(code,value,{force:force||changedTarget});baseline=value;}
-      code.readOnly=linked;apply.disabled=reset.disabled=preset.disabled=genus.disabled=markings.disabled=linked;detach.hidden=edit.hidden=!linked;edit.disabled=!assets().some(item=>keyOf(item)===a.data.source);
-      apply.hidden=reset.hidden=linked;
+      }else if(!presets[preset.value]?.generator){
+        const i=linked?-1:presets.findIndex(p=>!p.generator&&model.definitionText(kind,model.normalize(kind,p.data))===value);
+        preset.value=i<0?'':String(i);
+      }
+      if(!graph){
+        if(!dirty){root.CalculatorInputSettings.syncEditableValue(code,value,{force:force||changedTarget});baseline=value;}
+        code.readOnly=linked;apply.disabled=reset.disabled=linked;apply.hidden=reset.hidden=linked;
+      }
+      preset.disabled=genus.disabled=markings.disabled=linked;detach.hidden=edit.hidden=!linked;edit.disabled=!assets().some(item=>keyOf(item)===a.data.source);
       showPreset(presets[preset.value]);
       const errors=model.issues(a,assets());detach.disabled=!a.data.hasSnapshot&&errors.length>0;detach.textContent=errors.length?'Use last valid result as independent':'Make independent';
       source.options[0].textContent=linked&&errors.length?'Independent (use last valid result)':'Independent';
@@ -122,7 +125,7 @@
       if(errors.length)feedback(errors.join(' '),true);else if(dirty&&baseline!==value)feedback('The saved object changed. Your draft is preserved; Apply definition replaces it, or Reset draft loads the saved version.');
       lastKey=key;lastSource=a.data.source;
     }
-    return {refresh,get edited(){return dirty&&code.value!==baseline;},restoreDraft(){dirty=code.value!==text(read());if(graph&&dirty)definition.open=true;}};
+    return {refresh,get edited(){return dirty&&code.value!==baseline;},restoreDraft(){if(!graph)dirty=code.value!==text(read());}};
   }
   function row(host,label,value){const line=el('div','','stat-row');line.append(el('span',label,'stat-label'),el('span',String(value),'stat-value'));host.append(line);}
   function knotDrawing(data,style){return root.MathWorkspaceKnotDrawing.render(data,style);}

@@ -52,10 +52,28 @@
     }
     if(kind!=='dual-graph')fail('Unsupported topology asset.');
     const def=graph(source);
-    return {source:ref,...def,dual:source.dual!==false,metric:source.metric===true,...tropical.normalize({...source,...def}),...(ref?{hasSnapshot}: {})};
+    return {source:ref,...def,metric:source.metric===true,...tropical.normalize({...source,...def}),...(ref?{hasSnapshot}: {})};
   }
   function definition(kind,data){
     return kind==='knot'?{pd:clone(data.pd),circles:data.circles}:graph(data);
+  }
+  // Definitions stay readable: nested structure is indented, but arrays of plain values stay on one line
+  // ("pd": [[1, 5, 2, 4], ...] instead of one number per line). JSON strings cannot contain raw newlines.
+  const compactJson=value=>JSON.stringify(value,null,2).replace(/\[\s*\n\s*([^\[\]{}]*?)\s*\n\s*\]/g,(_,inner)=>'['+inner.replace(/\s*\n\s*/g,' ')+']');
+  function definitionText(kind,data){
+    const value=definition(kind,data);
+    if(kind==='dual-graph'&&data.metric)Object.assign(value,{metric:true,lengths:data.lengths,base:data.base});
+    return compactJson(value);
+  }
+  function importGraph(text,metric){
+    let value;
+    try{value=JSON.parse(text);}catch{fail('Could not read this code. Check the brackets and commas.');}
+    if(value?.kind!==undefined&&value.kind!=='dual-graph')fail('Imported data has a different object type.');
+    if(value?.kind&&value.type&&value.type!=='dual-graph')fail('Imported data has an unsupported object subtype.');
+    const data=value?.kind?value.data:value;
+    if(!Array.isArray(data?.genera))fail('Supply nonnegative integer genera and one integer half-edge list per vertex.');
+    const lengths=Array.isArray(data.lengths)&&data.lengths.length===data.edges?.length?data.lengths:undefined;
+    return normalize('dual-graph',{...data,metric:data.metric??metric,lengths});
   }
   function dense(payload){
     const tiles=Array.from({length:payload.rows*payload.cols},()=>[]);
@@ -164,7 +182,13 @@
     return {vertices:d.genera.length,edges:d.edges.length,markings:d.legs.flat().length-2*d.edges.length,components,betti,genus:d.genera.reduce((a,b)=>a+b,0)+betti,dimension:d.genera.reduce((total,g,i)=>total+3*g-3+d.legs[i].length,0),stable:d.genera.every((g,i)=>2*g-2+d.legs[i].length>0)};
   }
   const presets={knot:[{label:'Unknot',data:{pd:[],circles:1}},{label:'Trefoil',data:{pd:[[1,4,2,5],[3,6,4,1],[5,2,6,3]],circles:0}},{label:'Two-component unlink',data:{pd:[],circles:2}}],
-    'dual-graph':[{id:'moduli',label:'Smooth curve',generator:'moduli'},{id:'random-stable-curve',label:'Random stable curve',generator:'random-stable-curve'}]};
+    'dual-graph':[{id:'moduli',label:'Smooth curve',generator:'moduli'},{id:'random-stable-curve',label:'Random stable curve',generator:'random-stable-curve'}],
+    metric:[
+      {id:'theta',label:'Theta graph',data:{metric:true,genera:[0,0],legs:[[1,3,5],[2,4,6]],edges:[[1,2],[3,4],[5,6]]}},
+      {id:'cycle',label:'Cycle',data:{metric:true,genera:[0,0,0],legs:[[1,6],[2,3],[4,5]],edges:[[1,2],[3,4],[5,6]]}},
+      {id:'dumbbell',label:'Dumbbell',data:{metric:true,genera:[0,0],legs:[[1,2,3],[4,5,6]],edges:[[1,2],[3,4],[5,6]]}},
+      {id:'k4',label:'K₄',data:{metric:true,genera:[0,0,0,0],legs:[[1,3,5],[2,7,9],[4,8,11],[6,10,12]],edges:[[1,2],[3,4],[5,6],[7,8],[9,10],[11,12]]}}
+    ]};
   const importedPresets=root.MathWorkspaceTopologyPresetData||(typeof require==='function'?require('./math_workspace_topology_preset_data.js'):[]);
   for(const preset of importedPresets){if(preset.id==='trefoil')presets.knot[1]=preset;else presets.knot.push(preset);}
   function moduliPreset(genus,markings){
@@ -195,6 +219,6 @@
     }
     return value;
   }
-  const api={kinds,labels,normalize,definition,planar,knotInfo,graphInfo,fromMosaic,resolve,issues,detach,synchronize,presets,moduliPreset,migrateWorkspace};
+  const api={kinds,labels,normalize,definition,definitionText,importGraph,planar,knotInfo,graphInfo,fromMosaic,resolve,issues,detach,synchronize,presets,moduliPreset,migrateWorkspace};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MathWorkspaceTopology=api;
 })(typeof window!=='undefined'?window:globalThis);

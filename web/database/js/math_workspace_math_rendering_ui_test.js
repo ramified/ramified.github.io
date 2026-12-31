@@ -56,6 +56,7 @@ async function run(){
       window.g=api.createObjectAsset('lie',{data:{family:'A',rank:4}});window.d=api.createObjectAsset('dynkin',{data:{lie:key(g),vertices:[1,3]}});
       window.p=panels.open('dynkin-parabolic',key(d),'side');window.ar=panels.open('dynkin-starting',key(d),'main');window.vertex=panels.open('dynkin-vertex',key(d),'side');
       window.body=p.propertyRenderer.editor.inspectorShadow.querySelector('#dynkin-parabolic');window.mainAr=ar.propertyRenderer.editor.inspectorShadow;
+      mainAr.querySelector('.workspace-young-display-options summary').click();
       mainAr.querySelector('#dynkin-starting-ar-mode').click();
     });
     await waitFor(()=>read(()=>!!body.querySelector('mjx-mtd')&&!!mainAr.querySelector('[data-starting-vertex="1"]')),20000);

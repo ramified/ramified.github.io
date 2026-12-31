@@ -231,8 +231,8 @@ model.setDivisorBasisProvider(undefined);
     add('variety','z','point',{dimension:0});
     add('map','k','ordinary',{domain:'variety:z',codomain:'variety:C'});
     const more=layout();
-    assert.equal(more.TC.labelY,more.C.labelY,'the point above C is occupied');
-    assert.equal(more.TC.labelX,more.C.labelX+90/880,'choose the neighbour on the right before a diagonal');
+    assert.equal(more.TC.labelY,more.C.labelY-80/280,'stay in the row above C when the point occupies the first spot');
+    assert.equal(more.TC.labelX,more.C.labelX-90/880,'S blocks the upper right, so use the upper left');
     assert(more.z.labelX>more.S.labelX);
     for (const id of ['C','x','B','IC']) assert.deepEqual([more[id].labelX,more[id].labelY],[view[id].labelX,view[id].labelY]);
     assert.deepEqual([more.Ix.labelX,more.Ix.labelY,more.S.labelX,more.S.labelY],[.85,.23,.45,.39]);
@@ -257,9 +257,9 @@ model.setDivisorBasisProvider(undefined);
     for (const id of ['A','R','L','B']) add('sheaf',id,'structure',{base:'variety:X'});
     const neighbours=layout();
     assert.deepEqual(['A','R','L','B'].map(id=>[neighbours[id].labelX,neighbours[id].labelY]),
-      [[.5,.5-dy],[.5+dx,.5],[.5-dx,.5],[.5,.5+dy]]);
+      [[.5,.5-dy],[.5+dx,.5-dy],[.5-dx,.5-dy],[.5,.5+dy]]);
     // A wide label two steps away can obstruct the immediate neighbour.
-    assets[2].viewPosition={x:.5+2*dx,y:.5};
+    assets[2].viewPosition={x:.5+2*dx,y:.5-dy};
     const drawn={dataset:{workspaceAssetKey:'sheaf:R'},offsetWidth:140,querySelector:()=>true};
     refs.canvasLabels.querySelectorAll=selector=>selector==='[data-workspace-asset-key]'?[drawn]:[];
     assert.equal(layout().L.labelX,.5-dx);

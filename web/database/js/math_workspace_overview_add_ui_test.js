@@ -335,9 +335,9 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
     const push=make('sheaf','map-operation',{map,parent,operation:'pushforward'});
     show(push);
     const point=k=>editor.captureAssetLayout().find(e=>e.key===k).point;
-    return [point(push).x,point(push).y,bx+dx,positions.every(([k,x,y])=>point(k).x===x && point(k).y===y)];
+    return [point(push).x,point(push).y,bx-dx,.5-dy,positions.every(([k,x,y])=>point(k).x===x && point(k).y===y)];
   });
-  assert(Math.abs(crowded[0]-crowded[2])<1e-6 && crowded[1]===.5 && crowded[3],
-    'a pushforward to X₄ takes the adjacent right column when the row above is occupied, without moving any label');
+  assert(Math.abs(crowded[0]-crowded[2])<1e-6 && Math.abs(crowded[1]-crowded[3])<1e-6 && crowded[4],
+    'a pushforward to X₄ goes upper left when above and upper right are occupied, without moving any label');
   console.log('PASS Overview placement, fitting, pick cancellation, arrow and base edits, validation, parallel arrows, double activation and touch');
 }).catch(error => { console.error(error.stack || error); process.exitCode = 1; });

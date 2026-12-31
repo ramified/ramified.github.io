@@ -22,9 +22,16 @@ assert.throws(()=>model.normalize('dual-graph',{genera:[0],legs:[[1,1]]}),/uniqu
 const graphDiagram={...diagram,id:'G',data:mosaic.fromPayload('mosaic-diagram',{...space.data,diagramType:'dual',tiles:[{row:2,col:2,tile:{type:'vertex',edges:[0,2,3]},decoration:1},{row:2,col:3,tile:[[0,2]]},{row:2,col:4,tile:{type:'vertex',edges:[2]}}],halfEdgeDecorations:{'6:2':'a','6:3':'b'}},key(space))};
 const extracted=model.fromMosaic('dual-graph',graphDiagram,[space,graphDiagram]);assert.deepEqual(extracted.genera,[1,0]);assert.deepEqual(extracted.legs,[[1,3,4],[2]]);assert.deepEqual(extracted.edges,[[1,2]]);assert.deepEqual(extracted.decorations,{3:'a',4:'b'});
 {
-  const {dual,metric,lengths,base,points}=model.normalize('dual-graph',model.definition('dual-graph',extracted));
-  assert.deepEqual({dual,metric,lengths,base,points},{dual:true,metric:false,lengths:[1],base:0,points:[]});
-  const p={edge:0,at:.25,coefficient:-2}, kept={dual:false,metric:true,lengths:[2],base:1,points:[p]};
+  const {metric,lengths,base,points}=model.normalize('dual-graph',model.definition('dual-graph',extracted));
+  assert.deepEqual({metric,lengths,base,points},{metric:false,lengths:[1],base:0,points:[]});
+  for(const metric of [false,true]){
+    const data=model.normalize('dual-graph',{...extracted,dual:metric,metric});
+    assert.equal(data.metric,metric);assert(!('dual' in data));
+    const a={kind:'dual-graph',data},panel=objects.definitions.find(d=>d.id==='dual-graph-divisors');
+    assert.equal(objects.compatible(a,panel.slots[0],panel),!metric);
+    assert.equal(objects.capabilityFor(a).properties.includes(panel.id),!metric);
+  }
+  const p={edge:0,at:.25,coefficient:-2}, kept={metric:true,lengths:[2],base:1,points:[p]};
   const linked={kind:'dual-graph',id:'linked',name:'G',data:{...extracted,...kept,source:key(graphDiagram),hasSnapshot:true,
     legs:[[1,3,4,5],[2,6]],edges:[[1,2],[5,6]],lengths:[2,3],points:[p,{...p,edge:1}]}};
   const all=[space,graphDiagram,linked];
@@ -33,6 +40,8 @@ const extracted=model.fromMosaic('dual-graph',graphDiagram,[space,graphDiagram])
   linked.name='H';
   assert.deepEqual(model.detach(linked,all),{...extracted,...kept});
   assert.deepEqual(model.definition('dual-graph',linked.data),model.definition('dual-graph',extracted));
+  const dual=model.normalize('dual-graph',{...linked.data,metric:false});
+  assert.deepEqual(model.normalize('dual-graph',{...dual,metric:true}),linked.data);
   assert.deepEqual(model.synchronize(all),[]);
 }
 const selfLoop={...graphDiagram,data:{...graphDiagram.data,tiles:[{row:1,col:1,tile:{type:'vertex',edges:[0]}},{row:1,col:5,tile:{type:'vertex',edges:[2]}}]}},wrapped={...space,data:{...space.data,boundary:'wrapped'}};
@@ -106,7 +115,7 @@ const backup={assets:JSON.parse(JSON.stringify(assets)),panels:[{type:'mosaic-kn
   model.migrateWorkspace(saved);
   const reopened=io.validate(saved,{definitions:objects.definitions,subtypes:{'dual-graph':[['dual-graph']],lattice:[['lattice']]},
     normalize:objects.normalize,nameKey:n=>n,validName:Boolean,references:a=>slicing.references(a).map(s=>({key:a.data[s.field],kind:s.kind}))});
-  assert.equal(reopened.assets.length,2);assert.equal(reopened.assets[0].data.dual,true);
+  assert.equal(reopened.assets.length,2);assert.equal(reopened.assets[0].data.metric,false);
   assert.equal(reopened.assets[1].data.graph,'');assert.match(slicing.issues(reopened.assets[1],reopened.assets).join(),/choose Graph/i);
   assert.deepEqual(reopened.panels,[]);assert.deepEqual(reopened.workspace.tabs,['assets']);assert(!reopened.workspace.split);
 }

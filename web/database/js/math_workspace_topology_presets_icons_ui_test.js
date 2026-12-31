@@ -34,6 +34,18 @@ async function run(){const server=await startServer();let session;
     assert.match(graphs.symbol,/data-topology-shape="weighted-loop-label"/);
     assert.deepEqual(graphs.large,[graphs.symbol,graphs.symbol]);
     assert.deepEqual(await read(()=>[...gi.controls.querySelector('[data-topology-preset]').options].filter(option=>option.value!=='').map(option=>option.textContent)),['Smooth curve','Random stable curve'],'graph preset menu retains only the two general generators');
+    assert.deepEqual(await read(()=>{
+      const type=gi.controls.querySelector('select[aria-label="Type"]'),preset=gi.controls.querySelector('[data-topology-preset]');
+      const chooseType=value=>{type.value=value;type.dispatchEvent(new Event('change',{bubbles:true}));};
+      chooseType('metric');
+      const result=[...preset.options].slice(1).map(option=>{
+        preset.value=option.value;preset.dispatchEvent(new Event('change',{bubbles:true}));
+        const {metric,genera,edges}=get(g).data;
+        return [option.textContent,metric,genera.length,edges.length];
+      });
+      chooseType('dual');
+      return result;
+    }),[['Theta graph',true,2,3],['Cycle',true,3,3],['Dumbbell',true,2,3],['K₄',true,4,6]]);
     const expected={'hopf-link':[2,2],'solomon-link':[4,2],'whitehead-link':[5,2],trefoil:[3,1],'figure-eight':[4,1]};
     for(const [id,[crossings,components]]of Object.entries(expected)){
       await read(id=>choose(ki,id),id);assert.equal(await read(()=>get(k).data.pd.length),crossings);assert.equal(await read(()=>MathWorkspaceTopology.knotInfo(get(k).data).componentCount),components);assert.equal(await read(()=>get(k).data.source),'');

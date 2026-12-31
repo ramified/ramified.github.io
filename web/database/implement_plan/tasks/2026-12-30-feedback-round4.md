@@ -201,3 +201,17 @@ Proposed (drawn in a copy, picture sent, all icons are harmonious and still read
 - `var(--map-blue)` → `var(--accent)` in all six icons (matrix, Hodge numbers, irreducible, AR quiver, cube, zeros and poles); the variable `--map-blue` is deleted.
 - Irreducible: the outer weights get opacity .6, otherwise the point in the middle would no longer stand out.
 - Unchanged: the brown cross of the pole, the three colours of the Borromean rings (they tell the components apart), the pale fills.
+
+## Accepted (2026-12-31)
+
+H1–H25 are done; the user committed the state as `aff9001`.
+
+Checked: all lessons in at least two window sizes, the bright area of 30 lessons (none in pieces), the formulas on the built page, all tests without a browser.
+Seven of these fail as before round 4 and have nothing to do with it: `index_card_animation`, `mosaic_calculator_glue_flap`, `ramified_minigames_import_export`, `ramified_minigames_fullscreen`,
+`sheaf_calculator_regression`, `site_import_export_coverage`, `site_resource_paths`.
+
+Differs from the list or stays open:
+- Map: Weyl chambers stands 20 further left, so that its branch keeps clear of Auslander–Reiten quiver.
+- Curve: K₄ (four components, each pair meeting) is still crowded.
+- Matrix lattice: entered from the matrix lesson, the lesson now resets a matrix that does not fit instead of refusing to start.
+- Matrix export on a phone: the result page keeps Import / Export open.

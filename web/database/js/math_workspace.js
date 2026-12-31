@@ -1917,10 +1917,10 @@
   }
   function updateSlicingDimensions(record, next) {
     const key = assetKey(record), affected = new Set([key]);
-    if (!['lie','matrix','roots','weyl','character','lattice','voronoi','cone','fan','polytope','field','place','dual-graph'].includes(next.kind)) return affected;
+    if (!['lie','matrix','roots','weyl','character','lattice','voronoi','cone','fan','polytope','field','place','dual-graph','dynkin'].includes(next.kind)) return affected;
     const oldData=record.data, data=next.data;
-    const dimensions=next.kind==='field' ? ['dataType','numberFieldSymbol','numberFieldPolynomial'] : ['rank','rows','cols','ambientDimension'];
-    if (!['place','lattice','dual-graph'].includes(next.kind)&&dimensions.every(field=>oldData[field]===data[field])
+    const dimensions=next.kind==='field' ? ['dataType','numberFieldSymbol','numberFieldPolynomial'] : ['family','rank','rows','cols','ambientDimension'];
+    if (!['place','lattice','dual-graph','dynkin'].includes(next.kind)&&dimensions.every(field=>oldData[field]===data[field])
       && JSON.stringify(slicing.refKeys(record))===JSON.stringify(slicing.refKeys(next))) return affected;
 
     const before = assetState.snapshot.assets;
@@ -1931,6 +1931,12 @@
       if (visited.has(i)) return;
       visited.add(i);
       const asset = projected[i];
+      if (asset.kind === 'dynkin') {
+        const lie = projected[index.get(asset.data.lie)];
+        const data = lie && window.MathWorkspaceObjects.fitDynkin(asset.data, lie.data);
+        if (data && JSON.stringify(data) !== JSON.stringify(asset.data)) projected[i] = { ...asset, data };
+        return;
+      }
       if (!slicing.isAsset(asset) && asset.kind !== 'matrix') return;
       // Resolve upstream dimensions first, including Lie-derived basis matrices.
       for (const ref of slicing.refKeys(asset)) if (index.has(ref)) reconcile(index.get(ref));

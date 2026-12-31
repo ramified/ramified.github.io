@@ -4,10 +4,11 @@ const path = require('node:path');
 const { waitFor, delay } = require('./math_workspace_drag_regression_test');
 const { sceneBrowser, guide, next, back } = require('./math_workspace_tutorial_scene_ui');
 
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-31-round4-l1-ar-lesson');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-31-round5-l2-graph-ar-lessons/ar');
 const sizes = ['1400x900', '1140x480', '820x1180', '390x740'];
 const ar = '#dynkin-starting-ar-mode', coordinates = '#dynkin-ar-coordinates', direction = '#dynkin-starting-direction';
 const summary = '.workspace-young-display-options > summary', header = '#dynkin-starting-header';
+const resizer = '#workspace-canvas-resizer';
 const move = 'section[data-panel-type="dynkin-starting"] [data-workspace-card-action="move-area"]';
 const vertex = i => '[data-starting-vertex="' + (i - 1) + '"]';
 const choice = 'dialog[open] [data-create-group] [data-create-kind="dynkin"]';
@@ -47,6 +48,16 @@ async function run(viewports, runs = []) {
         if (!await visible(header)) await use(summary);
       }
       const data = () => read(() => sceneProbe.asset().data);
+      async function checkExample() {
+        const type = await read(() => {
+          const api = MathWorkspaceTutorialAPI, lie = sceneProbe.asset().data.lie;
+          const {family,rank} = api.snapshot().assets.find(a => api.assetKey(a) === lie).data;
+          return [family,rank];
+        });
+        assert.deepEqual(type,touch ? ['D',4] : ['E6',6]);
+        assert.deepEqual((await data()).vertices,[1,2,3]);
+        assert.equal((await data()).quiver['0-1'],-1);
+      }
       const horizontal = () => read(() => !!sceneProbe.ar().querySelector('.starting-transpose-grid'));
       const automatic = () => read(() => sceneProbe.panel('dynkin-starting').node.getBoundingClientRect().width >= 600);
       const skip = () => read(() => MathWorkspaceTutorials.skip());
@@ -128,8 +139,8 @@ async function run(viewports, runs = []) {
             const d = api.create('dynkin', null, { lie:api.assetKey(lie) }), k = api.assetKey(d);
             api.openPanel('dynkin-starting', k, 'side');
           }, family, rank);
-          await use(ar);
           await options();
+          await use(ar);
           await choose('one', coordinates);
           const comparisons = await read(rank => {
             const api = MathWorkspaceTutorialAPI, d = sceneProbe.asset(), chart = sceneProbe.ar();
@@ -199,7 +210,8 @@ async function run(viewports, runs = []) {
         }
         await click(choice, !touch);
         await use('section[data-panel-type="dynkin-input"] [aria-label="Edit Lie type"]');
-        await expect(1, false);
+        await reveal(family);
+        assert.equal((await expect(1, false)).text,touch ? 'Choose a type, such as D₄.' : 'Choose a type, such as E₆.');
         if (type === 'D') {
           await choose('B');
           await click(next);
@@ -208,7 +220,7 @@ async function run(viewports, runs = []) {
           await shot('wrong-type');
         }
         if (type !== 'A') await choose(type);
-        if (type !== 'E6') {
+        if (!type.startsWith('E')) {
           await use(rank);
           await key('a','KeyA',65,2);
           await key(String(n),'Digit'+n,48+n,0,String(n));
@@ -262,11 +274,12 @@ async function run(viewports, runs = []) {
         await bright(f, 'dynkin-starting');
         if (await read(() => !!sceneProbe.panel('dynkin-view'))) await bright(f, 'dynkin-view');
         await noVectors(f);
-        if (step === 2) {
+        if (step === 2 && await visible(ar)) {
           const label = await framed(f, 'label[for="dynkin-starting-ar-mode"] span');
+          if (!done) assert(label.visible.length);
           assert.deepEqual(label.marked, label.visible, 'the AR quiver ring includes the label');
         }
-        if (step === 6 && await checked(header)) {
+        if (step === 6 && await checked(ar) && await checked(header)) {
           const labels = await framed(f, '[data-starting-vertex]');
           assert(labels.visible.length && f.rings.length === 1);
           assert.deepEqual(labels.marked, labels.visible, 'the frame stays around the header');
@@ -274,7 +287,7 @@ async function run(viewports, runs = []) {
         if (await visible(ar)) {
           const small = width <= 620 || height <= 600;
           // Only what the pane shows counts. In a small window Display options stand far below the picture, so one ring to press must be clear.
-          const protectedAreas = await read(small => (small ? [] : ['#dynkin-starting-actions','.ar-chart-wrap']).map(s => {
+          const protectedAreas = await read(small => (small ? [] : ['.workspace-young-display-options','.ar-chart-wrap']).map(s => {
             const r = sceneProbe.ar().querySelector(s)?.getBoundingClientRect().toJSON();
             const pane = sceneProbe.panel('dynkin-starting').node.closest('.workspace-canvas-pane')?.getBoundingClientRect();
             return r && { ...r, top:Math.max(r.top, pane?.top ?? 0), bottom:Math.min(r.bottom, pane?.bottom ?? innerHeight) };
@@ -303,18 +316,60 @@ async function run(viewports, runs = []) {
           await use('#workspace-add-card');
           await use(property);
         }
+        await reveal(summary);
+        assert.equal((await check(2,false,'folded')).text,'Open Display options.');
+        await options();
         await reveal(ar);
-        await check(2,false,'before');
+        assert.equal((await check(2,false,'before')).text,'Tick AR quiver.');
         await use(ar);
         const opened = await check(2,true,'done');
         const dashed = await read(() => !!sceneProbe.ar().querySelector('.ar-arrow-lines .is-dashed'));
         assert.equal(opened.text.includes('Auslander–Reiten translation τ'), dashed);
+        await use(summary);
+        await check(2,true);
+        await click(next);
+      }
+      async function resizeTip(mode) {
+        const text = async message => waitFor(async () => {
+          const f = await frame();
+          return f?.done && f.hit && f.text === message && f;
+        },5000,message);
+        const currentHeight = () => read(s => Number(sceneProbe.find(s).getAttribute('aria-valuenow')),resizer);
+        const initial = await currentHeight();
+        if (mode === 'skip') {
+          await skip();
+          assert(await horizontal());
+          assert.equal(await currentHeight(),initial);
+          return;
+        }
+        if (mode === 'leave') {
+          await click(next);
+          assert(await horizontal());
+          return;
+        }
+        await options();
+        const select = await reveal(direction);
+        const ringAt = (f,p) => f.rings.some(r => r.left <= p.x && r.right >= p.x && r.top <= p.y && r.bottom >= p.y);
+        assert(ringAt(await text('Set Direction to Vertical.'),select));
+        await shot('vertical-before');
+        await choose('vertical',direction);
+        assert(!await horizontal());
+        await use(summary);
+        const handle = await reveal(resizer);
+        assert(ringAt(await text('Drag the line below the picture down.'),handle));
+        await shot('resize-before');
+        await drag(handle,{x:handle.x,y:handle.y+75});
+        assert(await currentHeight() > initial);
+        await text('The same quiver, from top to bottom.');
+        await shot('resize-done');
         await click(next);
       }
       async function layout(closeAssets = false) {
         if (await beside()) {
-          await waitFor(() => read(g => document.querySelector(g)?.dataset.step === 'tip',guide));
-          const f = await frame();
+          await waitFor(() => read(g => document.querySelector(g)?.dataset.step === 'tip' &&
+            sceneProbe.panel('dynkin-starting')?.location === 'side',guide));
+          await reveal(move);
+          const f = await waitFor(async () => { const f = await frame(); return f?.text.includes('↗') && f; });
           assert(f.done && f.hit && f.text.includes('↗'));
           await noVectors(f);
           await shot('tip');
@@ -329,6 +384,7 @@ async function run(viewports, runs = []) {
           assert(await horizontal(), 'the whole width shows the quiver from left to right');
           await shot('tip-done');
           await click(next);
+          if (!touch) await resizeTip(branch === 'skip' ? 'skip' : branch.startsWith('E') ? 'try' : 'leave');
         }
         await expect(3,false);
       }
@@ -366,9 +422,8 @@ async function run(viewports, runs = []) {
           assert.equal(f.text, activate+' another vertex.');
           return;
         }
-        const list = missing.join(', ').replace(/, (\d+)$/, ' and $1');
-        assert.equal(f.text, activate+(missing.length === 1 ? ' vertex ' : ' vertices ')+list+'.');
-        return f.text.match(/\d+/g).map(Number);
+        assert.equal(f.text, marked.length === 1 ? 'Mark two more vertices.' : 'Mark one more vertex.');
+        return missing;
       }
       async function oneVertex(order, replay) {
         await setMode(4,'one');
@@ -379,7 +434,8 @@ async function run(viewports, runs = []) {
         await use(vertex(first));
         let one = await check(4,true,'done');
         if (one.text.includes('to see')) {
-          await read(i => sceneProbe.ar().querySelector('[data-ar-vertex="'+i+'"]').scrollIntoView({block:'center'}), first);
+          assert.equal(one.text,(touch ? 'Swipe up' : 'Scroll down')+' to see P('+first+').');
+          await reveal('[data-ar-vertex="'+first+'"] .ar-vector-label');
           await waitFor(async () => (await frame()).text.includes('Coordinate'));
           one = await check(4,true,'seen');
         }
@@ -401,23 +457,24 @@ async function run(viewports, runs = []) {
         const initial = await vertexCue(5,order);
         const added = order.find(i => initial.includes(i));
         await use(vertex(added));
+        await use(summary);
         await vertexCue(5,order);
         // Remove a marked vertex by mistake, then follow the updated instruction.
         await use(vertex(first));
         assert.deepEqual((await data()).vertices,[added]);
         await shot('5-mistake');
-        for (let left = order.length-1; left; --left) {
+        for (let left = 2; left; --left) {
           const numbers = await vertexCue(5,order);
-          assert.equal(numbers.length,left);
-          if (left === order.length-1) assert(numbers.includes(first));
+          assert.equal(numbers.length,order.length-3+left);
+          if (left === 2) assert(numbers.includes(first));
           const i = numbers[0];
           if (left === 1) {
             const hit = await read(i => sceneProbe.diagram().objectIO('geometry').vertices[i-1],i);
             await press(await point('diagram-canvas',hit.x/900,hit.y/360,true));
           } else await use(vertex(i));
         }
-        assert.equal((await data()).vertices.length,order.length);
-        await check(5,true,'done');
+        assert.equal((await data()).vertices.length,3);
+        assert.equal((await check(5,true,'done')).text,'Every coordinate is one starting function.');
         await click(next);
       }
       async function play(type,order,edge,replay=false) {
@@ -441,6 +498,10 @@ async function run(viewports, runs = []) {
         await layout();
         if (replay) {
           await click(back);
+          if (!touch && await beside()) {
+            await waitFor(() => read(g => document.querySelector(g)?.dataset.step === 'tip',guide));
+            await click(back);
+          }
           if (!await beside()) { await expect(2,false); await skip(); }
           await layout(true);
         }
@@ -469,6 +530,14 @@ async function run(viewports, runs = []) {
         await expect(6,false);
         if (replay) {
           await options();
+          await use(ar);
+          await use(summary);
+          await reveal(summary);
+          assert.equal((await check(6,false)).text,'Open Display options.');
+          await options();
+          await reveal(ar);
+          assert.equal((await check(6,false)).text,'Tick AR quiver.');
+          await use(ar);
           await use(header);
           await use(summary);
           await reveal(summary);
@@ -495,20 +564,12 @@ async function run(viewports, runs = []) {
       }
       try {
         if (want('panel')) await product();
-        if (want('D4')) await play('D',[2,3,1,4],0,true);
+        if (want('D4')) await play('D',[2,3,1,4],0,touch);
         if (want('A5')) await play('A',[3,1,5,4,2],2);
-        if (want('E6')) await play('E6',[1,2,3,4,5,6],1);
+        if (want('E6')) await play('E6',[1,2,3,4,5,6],1,!touch);
+        if (!touch && want('E8')) await play('E8',[8,7,6,5,4,3,2,1],1);
         if (!want('skip')) continue;
         branch = 'skip';
-        await visit('?tutorial=ar-quiver');
-        for (let i=1;i<=6;i++) {
-          await expect(i,false);
-          await skip();
-          if (i===2 && await beside()) await skip();
-        }
-        await waitFor(async () => !await frame());
-        assert.deepEqual((await data()).vertices,[1,2,3,4]);
-        assert.equal((await data()).quiver['0-1'],-1);
         await visit('?tutorial=ar-quiver&mode=result');
         const how = '#workspace-tutorial-note .workspace-tutorial-actions button';
         await waitFor(() => visible(how),15000,'AR result');
@@ -516,15 +577,34 @@ async function run(viewports, runs = []) {
         assert.equal(await value(coordinates),'several');
         assert.equal(await read(() => document.querySelector('#workspace-tutorial-note p').textContent),
           'Set Coordinates to One vertex and reverse an arrow again: one pattern, only moved.');
-        assert.equal((await data()).quiver['0-1'],-1);
+        await checkExample();
         await shot('result');
-        await click(how);
+        await options();
+        await use(ar);
+        await use(summary);
+        const hint = () => read(() => document.querySelector('#workspace-tutorial-note p[role="status"]')?.textContent);
+        await use(how);
+        assert.equal(await hint(),'Open Display options.');
+        await options();
+        await use(how);
+        assert.equal(await hint(),'Tick AR quiver.');
+        await use(ar);
+        await use(summary);
+        await use(how);
         await expect(1,false);
         await setMode(1,'one');
         await check(1,false);
         const [focused] = (await data()).vertices;
         await use(vertex(focused === 1 ? 2 : 1));
         await check(1,true);
+        await visit('?tutorial=ar-quiver');
+        for (let i=1;i<=6;i++) {
+          await expect(i,false);
+          await skip();
+          if (i===2 && await beside()) await layout();
+        }
+        await waitFor(async () => !await frame());
+        await checkExample();
         console.log('PASS AR quiver', size);
       } catch (e) {
         await shot('failure');
@@ -535,6 +615,6 @@ async function run(viewports, runs = []) {
   });
 }
 
-// Sizes and parts (panel, D4, A5, E6, skip) in any order; without them everything runs.
+// Sizes and parts (panel, D4, A5, E6, E8, skip) in any order; without them everything runs.
 const args = process.argv.slice(2), chosen = args.filter(a => /^\d+x\d+$/.test(a));
 run(chosen.length ? chosen : sizes, args.filter(a => !chosen.includes(a))).catch(e => { console.error(e); process.exitCode = 1; });

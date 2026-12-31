@@ -83,6 +83,10 @@ html { scrollbar-gutter: stable; }
 .workspace-object-panel[data-location='main'][data-panel-role='view'] > .card-body { display: flex; flex-direction: column; }
 .workspace-object-panel[data-location='main'][data-panel-role='view'] .workspace-object-render-area { flex: 1; min-height: 0; overflow: hidden; }
 .workspace-object-panel[data-location='main'][data-panel-role='view'] .workspace-object-native { height: 100%; }
+@media (width > 620px) {
+  [data-location='main'] .workspace-object-render-area:has(> :is([data-ar-quiver], [data-boundary-divisors])) { min-height: 0; }
+  [data-location='main'] .workspace-object-native-inspector:is([data-ar-quiver], [data-boundary-divisors]) { height: 100%; overflow: visible; }
+}
 .workspace-object-panel[data-panel-type='matrix-view'] > .card-body,
 .workspace-object-panel[data-panel-type='matrix-input'] > .card-body,
 .workspace-object-panel[data-panel-type='field-input'] > .card-body { align-content: start; }

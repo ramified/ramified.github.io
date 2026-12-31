@@ -213,6 +213,10 @@ function graph(n,pairs){
 }
 const theta=graph(2,[[0,1],[0,1],[0,1]]),loops=graph(1,[[0,0],[0,0]]),bridge=graph(2,[[0,0],[0,1],[1,1]]);
 const k4=graph(4,[[0,1],[0,2],[0,3],[1,2],[1,3],[2,3]]);
+const cycle=graph(3,[[0,1],[1,2],[2,0]]);
+assert.deepEqual(topology.presets.metric.map(p=>p.label),['Theta graph','Cycle','Dumbbell','K₄']);
+assert.deepEqual(topology.presets.metric.map(p=>topology.normalize('dual-graph',p.data)),
+  [theta,cycle,bridge,k4].map(g=>topology.normalize('dual-graph',{...g,metric:true,lengths:g.edges.map(()=>1)})));
 const directed=graph(3,[[1,0],[1,2],[2,0],[0,2],[1,1]]);
 const explorer=fs.readFileSync(require.resolve('./math_workspace/sources/js/higher_dimensional_slice_explorer.js'),'utf8');
 const engine=vm.runInNewContext(explorer.slice(0,explorer.indexOf('  window.SiteImportExportPageAdapter ='))+
@@ -301,7 +305,7 @@ for(const graph of [theta,loops,directed,bridge,k4]){
   const context={...pen,save(){},restore(){},setTransform(){},clearRect(){},arc(){},fill(){},
     measureText:text=>({width:8*text.length}),stroke(){strokes.push(this.lineWidth);},strokeText(){},fillText:text=>labels.push(text)};
   const canvas=refs.dualGraphCanvas={style:{},getContext:()=>context,getBoundingClientRect:()=>({left:10,top:15,width:500,height:400})};
-  const options=topology.normalize('dual-graph',{...theta,metric:true,dual:false});
+  const options=topology.normalize('dual-graph',{...theta,metric:true});
   const draw=()=>native.renderDualGraphVisualization(data);
   const old=global.window,oldRequest=global.requestAnimationFrame,oldCancel=global.cancelAnimationFrame;
   let frames=0,writes=0;
@@ -312,6 +316,8 @@ for(const graph of [theta,loops,directed,bridge,k4]){
       setGraphPoints(points){writes++;options.points=points;draw();}});
     draw();assert.equal(canvas.width,1000);assert.deepEqual(strokes.slice(0,3),[2.8,5,2.8]);
     assert.deepEqual(labels,['1','1','1','p₀']);
+    data.vertices[0].genus=3;labels.length=0;draw();
+    assert.deepEqual(labels,['3','1','1','1','p₀'],'a metric graph keeps nonzero vertex genera');
     const layout=state.dualGraphLayout,before=JSON.stringify(layout.paths);
     const event=i=>{const p=native.graphPosition(layout.paths[i],.5);return {clientX:p.x+10,clientY:p.y+15,pointerType:'mouse',button:0,preventDefault(){}};};
     native.handleDualGraphPointerMove(event(0));assert.equal(canvas.style.cursor,'pointer');
@@ -408,7 +414,7 @@ function create(kind,{data={}}={}){
   assets.push(a);return a;
 }
 const J=create('lattice',{data:{ambientDimension:2,basisMode:'graph-cycles'}}),[G]=assets;
-assert.deepEqual(G.data,topology.normalize('dual-graph',{...theta,metric:true,dual:false}));
+assert.deepEqual(G.data,topology.normalize('dual-graph',{...theta,metric:true}));
 assert.equal(J.data.graph,slicing.keyOf(G));
 assert(!objects.capabilities.divisor&&!objects.capabilities['tropical-curve']);
 assert(!('basisRows' in J.data));assert.deepEqual(slicing.refKeys(J),[slicing.keyOf(G)]);
@@ -436,7 +442,7 @@ const baseline=nativeSignature(records);
 G.data.points=d.points;
 assert.notEqual(scene().signature,initial.signature,'the editor receives the new marker');
 assert.equal(nativeSignature(records),baseline,'dragging leaves the scene sources unchanged');
-G.data.metric=!G.data.metric;G.data.dual=!G.data.dual;
+G.data.metric=!G.data.metric;
 assert.equal(nativeSignature(records),baseline);
 G.data.base=1;assert.notEqual(nativeSignature(records),baseline);G.data.base=0;
 G.data.lengths=[1,2,3];close(determinant(slicing.materialize(J,assets).data.basisRows)**2,11);

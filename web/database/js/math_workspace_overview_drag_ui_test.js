@@ -207,8 +207,97 @@ async function run() {
     await read(text=>{const id=view.id;panels.importText('workspace',text);view=panels.panels.get(id);},loopBackup);
     assert.deepEqual(await read(()=>view.propertyRenderer.editor.captureAssetLayout()),loopGeometry,'backup retains the longer control handles exactly');
     const loopShot=await client.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-self-loop-long-handles.png'),Buffer.from(loopShot.data,'base64'));
+
+    const sheaves=await read(()=>{
+      const make=(kind,type,data,name)=>api.createObjectAsset(kind,{type,data,...(name && {name})});
+      window.x4=make('variety','complete-intersection',{ambientDimension:3,degrees:'4'},'X_4');
+      window.p=make('variety','point',{},'p');
+      const curve=make('variety','curve',{genus:2},'C');
+      const inclusion=(source,name)=>make('map','ordinary',{domain:key(source),codomain:key(x4)},name);
+      const i=inclusion(p,'i'), j=inclusion(curve,'j');
+      const ideal=map=>make('sheaf','ideal-sheaf',{map:key(map),confirmed:true});
+      window.tangent=make('sheaf','tangent',{base:key(x4)});
+      const pull=make('sheaf','map-operation',{map:key(j),parent:key(tangent),operation:'pullback'});
+      const items=[ideal(i),tangent,ideal(j),pull];
+      view=panels.open('sheaf-view',key(i),'main',{newInstance:true,refs:{nodes:items.map(key)}});
+      window.editor=view.propertyRenderer.editor;
+      const row=(assets,y)=>assets.map((a,n)=>({key:key(a),x:.36+.14*n,y}));
+      editor.objectIO('layout',[...row([p,x4,curve],.66),...row(items,.32)]);
+      window.box=asset=>editor.shadow.querySelector('[data-workspace-asset-key="'+key(asset)+'"]').getBoundingClientRect();
+      return items;
+    });
+    const typeset=()=>waitFor(()=>read(()=>!!editor.shadow.querySelector('[data-workspace-asset-key="'+key(x4)+'"] mjx-container')));
+    await typeset();
+    const ink=()=>read(()=>editor.shadow.querySelector('#sheaf-canvas').toDataURL());
+    for (const asset of sheaves) {
+      const {x,y}=await read(a=>{
+        const r=box(a);
+        return {x:r.left+r.width/2,y:r.top+r.height/2};
+      },asset);
+      await mouse(client,'mousePressed',x,y,1);
+      let before=await ink();
+      for (let i=1;i<=8;i++) {
+        await mouse(client,'mouseMoved',x+4*i,y,1);
+        const after=await ink();
+        assert(after!==before,asset.name+' line follows move '+i);
+        before=after;
+      }
+      await mouse(client,'mouseReleased',x+32,y,0);
+      assert(await ink()===before,asset.name+' line stays put on release');
+    }
+
+    // Isolate one base line and one arrow so we can compare the handles to the actual canvas commands.
+    await read(()=>{
+      window.arrow=api.createObjectAsset('map',{type:'ordinary',data:{domain:key(p),codomain:key(x4)}});
+      view=panels.open('sheaf-view',key(arrow),'main',{newInstance:true,refs:{nodes:[key(arrow),key(tangent)]}});
+      window.editor=view.propertyRenderer.editor;
+    });
+    await typeset();
+    const distances=await read(()=>{
+      const ctx=editor.shadow.querySelector('#sheaf-canvas').getContext('2d'), {moveTo,lineTo}=ctx;
+      const moves=[],lines=[];
+      ctx.moveTo=function(x,y){moves.push({x,y});moveTo.call(this,x,y);};
+      ctx.lineTo=function(x,y){lines.push({x,y});lineTo.call(this,x,y);};
+      const distance=(control,point)=>{
+        const {scale}=editor.captureSceneGeometry().view,canvas=ctx.canvas.getBoundingClientRect();
+        const r=editor.shadow.querySelector('[data-map-control="'+control+'"]').getBoundingClientRect();
+        return Math.hypot(r.left+r.width/2-canvas.left-point.x*scale,r.top+r.height/2-canvas.top-point.y*scale);
+      };
+      editor.objectIO('select',tangent);
+      const base=distance('base',lines[0]);
+      moves.length=0;
+      editor.objectIO('select',arrow);
+      ctx.moveTo=moveTo;ctx.lineTo=lineTo;
+      // The first move starts the base line, the next two start the shaft and the arrowhead.
+      return [base,distance('anchor:0',moves[1]),distance('anchor:1',moves[2])];
+    });
+    assert(distances.every(d=>d<.1),'base, tail and tip centered on the painted ends: '+distances);
+    await typeset();
+    const edge=await read(()=>{
+      const r=box(x4),x=r.left+3,y=r.top+r.height/2;
+      return {x,y,overlap:editor.shadow.elementFromPoint(x,y)?.dataset.mapControl};
+    });
+    assert.equal(edge.overlap,'anchor:1','the square covers the press 3 px inside X₄');
+    await mouse(client,'mousePressed',edge.x,edge.y,1);
+    await mouse(client,'mouseMoved',edge.x+24,edge.y,1);
+    await mouse(client,'mouseReleased',edge.x+24,edge.y,0);
+    await typeset();
+    const moved=await read(()=>box(x4).left+3);
+    assert(Math.abs(moved-edge.x-24)<1,'dragging the covered edge moves X₄');
+    await read(()=>editor.objectIO('select',arrow));
+    await typeset();
+    const tip=await read(()=>{
+      const r=editor.shadow.querySelector('[data-map-control="anchor:1"]').getBoundingClientRect(), dest=box(p);
+      return {x:r.left+r.width/2-2,y:r.top+r.height/2,left:box(x4).left,endX:dest.left+dest.width/2,endY:dest.top+dest.height/2};
+    });
+    assert(tip.x<tip.left,'press on the square outside X₄');
+    await mouse(client,'mousePressed',tip.x,tip.y,1);
+    await mouse(client,'mouseMoved',tip.endX,tip.endY,1);
+    await mouse(client,'mouseReleased',tip.endX,tip.endY,0);
+    assert(await read(()=>api.localAssetSnapshot().assets.find(a=>key(a)===key(arrow)).data.codomain===key(p)),
+      'dragging the exposed square changes the codomain');
     assert.deepEqual(errors,[]);
-    console.log('PASS Shared overview UI, persistent functor/map labels, curve handle drags, show/collect/clear, drag-out, Assets preservation and old/new backups');
+    console.log('PASS Shared overview UI, persistent functor/map labels, live sheaf drags, arrow ends, curve handle drags, show/collect/clear, drag-out, Assets preservation and old/new backups');
   } finally {
     if(session){session.client.close();await stopBrowser(session.browser,session.profile);}
     await new Promise(resolve=>server.close(resolve));

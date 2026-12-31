@@ -120,6 +120,8 @@ body[data-tutorial-guide] #workspace-create-dialog [data-create-shortcuts] { dis
 .workspace-tutorial-counter { font-weight: 600; }
 .workspace-tutorial-equation { font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 620px) {
+  /* Leave room to scroll the last controls clear of the result note. */
+  body:has(> .workspace-tutorial-note) { padding-bottom: 180px; }
   .workspace-tutorial-guide[data-dock] {
     left: 8px !important;
     right: 8px;

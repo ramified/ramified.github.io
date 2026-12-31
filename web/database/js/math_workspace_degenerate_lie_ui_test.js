@@ -29,7 +29,11 @@ async function run(){
       assert.deepEqual(await read(()=>opened[1].propertyRenderer.editor.readObjectResult().cartan),rank===1?[[2]]:[[2,0],[0,2]]);
       assert.match(await read(()=>lr.propertyRenderer.editor.inspectorShadow.getElementById('schur-out').textContent),/Coefficient = 1/);
       assert.equal(await read(()=>api.localAssetSnapshot().assets.find(a=>key(a)===key(g)).data.family),family);
-      await read(()=>{const ar=opened.find(p=>p.definition.id==='dynkin-starting');ar.propertyRenderer.editor.inspectorShadow.getElementById('dynkin-starting-ar-mode').click();});
+      await read(()=>{
+        const root=opened.find(p=>p.definition.id==='dynkin-starting').propertyRenderer.editor.inspectorShadow;
+        root.querySelector('.workspace-young-display-options summary').click();
+        root.getElementById('dynkin-starting-ar-mode').click();
+      });
       assert.equal(await read(()=>opened.find(p=>p.definition.id==='dynkin-starting').propertyRenderer.editor.captureAssetProperties().arMode),true,'edgeless quivers support AR mode');
       if(family==='C'){
         await read(()=>{api.updateObjectAsset({kind:'lie',id:g.id},{data:{family:'C',rank:2}});window.input=panels.open('lie-input',key(g),'side');input.rank.focus();});

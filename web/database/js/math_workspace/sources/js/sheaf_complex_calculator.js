@@ -42615,8 +42615,6 @@
       id,
       target,
       canvasRect,
-      offsetX: event.clientX - labelRect.left,
-      offsetY: event.clientY - labelRect.top,
       startX: event.clientX,
       startY: event.clientY,
       lastLabelX: labelRect.left - canvasRect.left + labelRect.width / 2,
@@ -42628,33 +42626,6 @@
     document.addEventListener('pointermove', updateCanvasLabelDrag);
     document.addEventListener('pointerup', finishCanvasLabelDrag);
     document.addEventListener('pointercancel', finishCanvasLabelDrag);
-  }
-
-  function updateCanvasLabelDrag(event) {
-    const drag = state.labelDrag;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    const width = drag.canvasRect.width || 1;
-    const height = drag.canvasRect.height || 1;
-    const x = event.clientX - drag.canvasRect.left - drag.offsetX + drag.target.offsetWidth / 2;
-    const y = event.clientY - drag.canvasRect.top - drag.offsetY + drag.target.offsetHeight / 2;
-    const clampedX = clamp(x, 24, width - 24);
-    const clampedY = clamp(y, 24, height - 24);
-    if (drag.kind === 'map') {
-      updateMapLabelDragPosition(drag.item, clampedX, clampedY, width, height);
-    } else {
-      preserveEndpointHandlesForMovedObject(drag.kind, drag.id, clampedX - drag.lastLabelX, clampedY - drag.lastLabelY, width, height);
-      setCanvasLabelPosition(drag.item, clampedX, clampedY, width, height);
-      drag.item.labelPositionDirty = true;
-      drag.lastLabelX = clampedX;
-      drag.lastLabelY = clampedY;
-    }
-    drag.target.style.left = `${clampedX}px`;
-    drag.target.style.top = `${clampedY}px`;
-    if (Math.abs(event.clientX - drag.startX) > 2 || Math.abs(event.clientY - drag.startY) > 2) {
-      drag.moved = true;
-      redrawCanvasSurface();
-    }
   }
 
   function updateMapLabelDragPosition(map, x, y, width, height) {
@@ -43128,7 +43099,8 @@
     curve.anchors.forEach((anchor, index) => {
       updateMapControlElement(map.id, `anchor:${index}`, anchor);
     });
-    redrawCanvasSurface();
+    // A label drag redraws once after updating all affected maps.
+    if (!state.labelDrag) redrawCanvasSurface();
   }
 
   function updateMapControlElement(mapId, control, point) {

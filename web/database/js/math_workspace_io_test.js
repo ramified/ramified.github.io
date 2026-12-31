@@ -94,4 +94,43 @@ assert.throws(()=>io.validate({...backup,assets:[young],workspace:{...backup.wor
 assert.throws(()=>io.parse(JSON.stringify({...backup,version:2})),/supported/);
 assert.throws(()=>io.validate({...backup,assets:[young]},{...options,references:()=>[{key:'young:missing',kind:'young'}]}),/missing or incompatible/);
 assert.throws(()=>io.validate({...backup,assets:[young]},{...options,references:()=>[{key:'young:A1',kind:'young'}]}),/cycle/);
+// Use the panel's import/export path without opening an editor.
+{
+  const kind='dual-graph',shape={genera:[2,0],legs:[[1,3,5],[2,4]],edges:[[1,2],[3,4]],decorations:{5:'P'}};
+  const target=asset(kind,shape),key=model.keyOf(target);
+  global.addEventListener=()=>{};
+  global.document={querySelectorAll:()=>[]};
+  global.window={MathWorkspaceSheafModel:require('./math_workspace_sheaf_model.js')};
+  const panels=model.mount({side:new EventTarget(),snapshot:()=>({assets:[target]}),
+    update:(ref,patch)=>{assert.equal(model.keyOf(ref),key);Object.assign(target,patch);}});
+  delete global.window;delete global.document;delete global.addEventListener;
+  const load=data=>panels.importText(key,JSON.stringify(data));
+  for(const metric of [false,true]){
+    const short=metric?{...shape,metric,lengths:[2.5,4],base:1}:shape;
+    const expected=asset(kind,short).data;
+    load({kind,type:kind,id:'old',name:'Old',data:{...expected,dual:metric}});
+    assert.deepEqual(target.data,expected,'old export with both flags '+metric);
+    const text=panels.exportText(key);
+    assert.deepEqual(JSON.parse(text),short);
+    assert(text.includes('"legs": [\n    [1, 3, 5],\n    [2, 4]'));
+    if(metric)assert(text.includes('"lengths": [2.5, 4]'));
+    load({genera:[0],legs:[[]],edges:[],metric:false});
+    panels.importText(key,text);
+    assert.deepEqual(target.data,expected,'short round trip');
+  }
+  for(const lengths of [undefined,[9],[9,9,9]]){
+    load({...shape,lengths});
+    assert.equal(target.data.metric,true);
+    assert.deepEqual(target.data.lengths,[1,1]);
+  }
+  load({kind,data:{...shape,dual:true,lengths:[3,4]}});
+  assert.equal(target.data.metric,true,'missing metric keeps the chosen type');
+  assert.deepEqual(target.data.lengths,[3,4]);
+  const before=structuredClone(target);
+  assert.throws(()=>load({...shape,edges:[[1,2],[1,4]]}),/distinct, unpaired half-edges/);
+  assert.throws(()=>load({...shape,lengths:[1,0]}),/positive edge lengths/);
+  assert.throws(()=>load({kind:'knot',data:{}}),/different object type/);
+  assert.throws(()=>panels.importText(key,'{'),/brackets and commas/);
+  assert.deepEqual(target,before);
+}
 console.log('math_workspace_io_test: versioned backups, strict graphs, direct native constructors, supported formats and exact coordinates passed');

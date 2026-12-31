@@ -709,11 +709,9 @@
       border-color: var(--accent);
     }
 
-    .dual-graph-layout-time {
-      font-family: var(--ws-font-ui, 'JetBrains Mono', monospace);
-      font-size: var(--ws-text-xs, 0.68rem);
-      overflow-wrap: anywhere;
-    }
+    /* Reserve the full label width when Compute layout becomes Stop. */
+    #compute-layout { display: inline-grid; }
+    #compute-layout::after { content: "Compute layout"; visibility: hidden; height: 0; }
 
     .slice-mode-row {
       display: inline-flex;
@@ -803,6 +801,17 @@
       max-height: 420px;
       overflow-y: auto;
       padding-right: 3px;
+    }
+
+    @media (width > 620px) {
+      :host([data-workspace-main][data-boundary-divisors]) {
+        & :is(.editor-document, .editor-body) { height: 100%; overflow: visible; }
+        & .workspace-native-surface { display: grid; height: 100%; align-content: start; }
+        & :is(.workspace-native-content, .card-body) { display: contents; }
+        & .dual-graph-degeneration-scroll { min-height: 180px; max-height: none; }
+        /* Opening options takes space from the list without growing the canvas. */
+        & details[open] .workspace-young-display-options-controls { display: contents; }
+      }
     }
 
     .dual-graph-degeneration-grid {
@@ -1941,9 +1950,8 @@
                 <option value="kamada-kawai">Kamada-Kawai</option>
               </select>
             </label>
-              <button class="btn" id="compute-layout" type="button" data-shortcut-primary>Compute layout</button>
+            <button class="btn" id="compute-layout" type="button" data-shortcut-primary>Compute layout</button>
             <button class="btn btn-ghost" id="reset-layout" type="button">Reset</button>
-            <span class="hint dual-graph-layout-time" id="dual-graph-layout-time">-</span>
           </div>
           <div id="dual-graph-view-wrap">
             <canvas id="dual-graph-canvas" width="300" height="300" style="width: 100%; margin-top: 8px; border: 1px solid var(--border); border-radius: 3px; background: #fffdf8; cursor: default; touch-action: none;"></canvas>

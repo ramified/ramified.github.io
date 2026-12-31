@@ -170,6 +170,8 @@ __editor.setAssetAdapter({
       const body=__mosaicCard.querySelector('.card-body');
       if(config.operation==='dual-graph-view'){
         const wrap=refs.dualGraphCanvasWrap, {shell}=__editor.mountObjectSurfaces({content:[wrap]});
+        refs.graphName=wrap.querySelector('.slice-info-label');
+        refs.graphName.classList.add('graph-display-name');
         refs.dualGraphViewButtons.forEach(b=>b.textContent=({dual:'Graph',rs:'Surface',algebraic:'Curve'})[b.dataset.dualGraphView]);
         refs.showRiemannSurfaceCanvas.setAttribute('aria-label','Surface');
         refs.showAlgebraicCurveCanvas.setAttribute('aria-label','Curve');
@@ -186,6 +188,7 @@ __editor.setAssetAdapter({
         style.textContent+='#dual-graph-canvas-wrap{display:flex!important;flex-direction:column;height:100%;margin:0!important;gap:4px}'+
           '#dual-graph-canvas-wrap>[id$="-view-wrap"]{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}'+
           '#dual-graph-canvas-wrap canvas{display:block;flex:1 1 0px;height:0!important;min-height:90px!important;width:100%!important;box-sizing:border-box;margin:0!important}'+
+          '.graph-display-name{color:var(--text);min-width:0;overflow-wrap:anywhere}'+
           '#graph-points{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;min-height:30px;max-height:40%;overflow-y:auto;font:italic 18px '+GRAPH_FONT+';color:#4f73c6}'+
           '#graph-points label{white-space:nowrap}#graph-points input{width:3.6em;min-width:0;box-sizing:border-box;height:28px;padding:2px 3px;text-align:center;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:3px;font:16px '+GRAPH_FONT+'}';
       }else{
@@ -193,6 +196,7 @@ __editor.setAssetAdapter({
         refs.emphasizeDegenerations.parentElement.remove();
         body.style.paddingTop='0';
         const {shell}=__editor.mountObjectSurfaces({modify:[body]});
+        __editor.inspectorHost.setAttribute('data-boundary-divisors','');
         __mountDisplayOptions(shell,[body.querySelector('.dual-graph-degeneration-options-row')]);
         style.textContent='.dual-graph-degeneration-tile{width:100%;max-width:240px;grid-template-columns:minmax(0,1fr)}'+
           '.dual-graph-degeneration-tile[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}';
@@ -259,8 +263,9 @@ __editor.setAssetAdapter({
       const signature=JSON.stringify([genera,legs,edges,decorations,refs.graphPoints?'':state.graphName]);
       if(refs.graphPoints){
         state.graphOptions=graph;
-        refs.dualGraphCanvasWrap.querySelector('.slice-info-row').hidden=!graph.dual;
-        if(!graph.dual){state.showDualGraphCanvas=true;state.showRiemannSurfaceCanvas=state.showAlgebraicCurveCanvas=false;}
+        refs.graphName.textContent=state.graphName;
+        refs.dualGraphCanvasWrap.querySelector('.slice-info-value').hidden=graph.metric;
+        if(graph.metric){state.showDualGraphCanvas=true;state.showRiemannSurfaceCanvas=state.showAlgebraicCurveCanvas=false;}
         __graphCoefficients(graph);
       }
       if(signature!==__mosaicProjected){

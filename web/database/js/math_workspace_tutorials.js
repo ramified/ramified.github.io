@@ -167,7 +167,7 @@
     let right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom);
     for (let node = target, parent = parentOf(node); parent && parent !== document.body; node = parent, parent = parentOf(node)) {
       const style = getComputedStyle(parent);
-      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+      if (style.display === 'contents' || style.overflowX === 'visible' && style.overflowY === 'visible') continue;
       const bounds = parent.getBoundingClientRect();
       if (style.overflowX !== 'visible') {
         left = Math.max(left, bounds.left);
@@ -998,6 +998,14 @@
       }
       highlightedAreas = [...outlined, ...unmasked];
       for (const rect of bright) if (rect.panel && !frames.includes(rect)) highlightedAreas.push({ rect, joined: true });
+      // A bright area that reaches the resize bar goes on across it, and that part of the bar can be dragged.
+      const resizer = !docked && document.querySelector('#workspace-canvas-resizer');
+      const handle = resizer && rect(resizer);
+      if (handle) bright.forEach((area, i) => {
+        if (Math.abs(area.bottom - handle.top) > 2 || area.left < handle.left - 2 || area.right > handle.right + 2) return;
+        bright[i] = { ...area, bottom: handle.bottom };
+        highlightedAreas.push({ rect: { ...bright[i], panel: { node: resizer, ...handle } }, joined: true });
+      });
       spotlight.update(frames, bright);
     }
     function refresh() {

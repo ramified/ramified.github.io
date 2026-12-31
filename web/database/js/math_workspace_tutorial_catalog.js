@@ -1778,16 +1778,17 @@
     // The result runs several actions before the next tutorial snapshot.
     const liveData = s => panel(s).propertyRenderer.editor.collectAssets().data;
     const labels = s => [...chart(s).querySelectorAll('[data-starting-vertex]')];
-    const tick = (box, text) => cue(labelOf(box), text);
     const edit = s => [lieEditor(s)?.family, lieEditor(s)?.rank].filter(Boolean);
-    const chooseType = 'Choose a type, such as D₄.', rankHint = 'Choose a larger rank, up to 8.';
+    const smallExample = () => coarse() || phone();
+    const chooseType = () => smallExample() ? 'Choose a type, such as D₄.' : 'Choose a type, such as E₆.';
+    const rankHint = 'Choose a larger rank, up to 8.';
     function typeHint(s) {
       if (!input(s)) return 'Create a Dynkin diagram first.';
       if (!lieEditor(s)) return 'Press Edit in the Lie type row.';
       const { family, rank } = lieType(s);
       if (!['A','D','E6','E7','E8'].includes(family)) return 'Choose A, D or E.';
       if (rank < (family === 'D' ? 3 : 2) || rank > 8 || lieEditor(s).rank.valueAsNumber !== rank) return rankHint;
-      return s.chosen ? '' : chooseType;
+      return s.chosen ? '' : chooseType();
     }
     const make = {
       enter(s) {
@@ -1801,7 +1802,7 @@
         if (!record(s)) return createObjectCue('dynkin', 'Dynkin', 'Dynkin', 'a Dynkin diagram', true, false);
         if (!lieEditor(s)) return lieCue(s, dynkin);
         const hint = typeHint(s);
-        return cue(hint === rankHint ? lieEditor(s).rank : lieEditor(s).family, hint || chooseType);
+        return cue(hint === rankHint ? lieEditor(s).rank : lieEditor(s).family, hint || chooseType());
       },
       workArea: s => [lieEditor(s)?.node], doneSpotlight: s => lieEditor(s)?.family, keepFocus: true, showDoneOffscreen: true,
       unmasked: s => [lieEditor(s)?.node || input(s)?.selectors.find(entry => entry.spec.id === 'lie')?.row],
@@ -1816,25 +1817,30 @@
         const d = record(s) || s.api.create('dynkin');
         s.keys.dynkin = s.api.assetKey(d);
         const lie = s.api.snapshot().assets.find(a => s.api.assetKey(a) === d.data.lie);
-        s.api.update(lie, { data: { family: 'D', rank: 4 } });
+        s.api.update(lie, { data: smallExample() ? { family: 'D', rank: 4 } : { family: 'E6', rank: 6 } });
         s.example = true;
       }
     };
-    const area = s => [control(s, 'starting-actions'), chart(s), options(s), diagram(s)?.node].filter(Boolean);
+    // On the main canvas the chart uses display: contents. Its scroll box has the visible bounds.
+    const scrollBox = s => chart(s)?.querySelector('.ar-chart-wrap');
+    const area = s => [chart(s), options(s), diagram(s)?.node].filter(Boolean);
     const light = s => [panel(s)?.node, diagram(s)?.node].filter(Boolean);
+    const summary = s => options(s)?.querySelector('summary');
+    const option = (s, box, text) => options(s).open ? cue(labelOf(box), text) : cue(summary(s), 'Open Display options.');
     const common = { clearOnPhone: true, keepFocus: true, unmasked: light, protect: light, workArea: area,
-      priority: area, placementAnchor: ar, showDoneOffscreen: true };
-    const on = s => !!ar(s)?.checked, enable = s => tick(ar(s), 'Tick AR quiver.');
+      priority: s => [...area(s), scrollBox(s)], placementAnchor: summary, showDoneOffscreen: true };
+    const on = s => !!ar(s)?.checked, enable = s => option(s, ar(s), 'Tick AR quiver.');
     const open = {
-      ...common, done: on, doneSpotlight: s => labelOf(ar(s)), growingOutput: () => $('#workspace-cards'),
+      ...common, done: on, doneSpotlight: s => enable(s).element, growingOutput: () => $('#workspace-cards'),
       unmasked: s => panel(s) ? light(s) : [assetsView()],
       target: s => panel(s) ? enable(s) : assetPropertyCue(s, key(s), 'Δ', type, title),
       doneText: s => 'Each vector is an indecomposable representation.' + ($('.ar-arrow-lines .is-dashed', chart(s)) ? ' Dashed arrows are the Auslander–Reiten translation τ.' : ''),
-      waitingHint: s => panel(s) ? 'Tick AR quiver.' : 'Add ' + title + ' first.',
+      waitingHint: s => panel(s) ? enable(s).text : 'Add ' + title + ' first.',
       perform(s) {
         s.api.closePicker();
         const p = panel(s) || s.api.openPanel(type, key(s), 'side');
-        native(p, 'dynkin-starting-ar-mode').click();
+        const box = native(p, 'dynkin-starting-ar-mode');
+        if (!box.checked) box.click();
       }
     };
     const beside = () => $('.workspace-inspector')?.getBoundingClientRect().left >= canvasPanes()?.getBoundingClientRect().right;
@@ -1853,6 +1859,26 @@
         if (!alone()) singleView().click();
       }
     };
+    const orientation = s => control(s, 'starting-direction');
+    const vertical = s => orientation(s).value === 'vertical';
+    const resizer = () => $('#workspace-canvas-resizer');
+    const height = () => Number(resizer().getAttribute('aria-valuenow'));
+    const resize = {
+      ...common, tip: true, when: () => !smallExample(), skip: s => panel(s)?.location !== 'main',
+      enter(s) {
+        s.initialHeight = height();
+        const handle = resizer();
+        s.noResize = handle.getAttribute('aria-disabled') === 'true' || s.initialHeight >= Number(handle.getAttribute('aria-valuemax'));
+      },
+      done: s => on(s) && vertical(s) && (s.noResize || height() > s.initialHeight),
+      protect: s => [...light(s), resizer()],
+      target(s) {
+        if (!on(s)) return enable(s);
+        if (!vertical(s) || s.noResize) return option(s, orientation(s), 'Set Direction to Vertical.');
+        return cue(resizer(), 'Drag the line below the picture down.');
+      },
+      waitingHint: s => resize.target(s).text, doneText: 'The same quiver, from top to bottom.'
+    };
     const viewTitle = 'Marked Dynkin diagram', hasDiagram = s => !!diagram(s);
     const read = {
       // when runs at launch, skip also checks for a diagram opened during the guide.
@@ -1862,19 +1888,18 @@
       waitingHint: s => read.target(s).text, doneText: 'Each number stands where its vertex stands in Δ.',
       perform: s => s.api.openPanel('dynkin-view', key(s), 'side')
     };
-    const option = (s, box, text) => options(s).open ? tick(box, text) : cue($('summary', options(s)), 'Open Display options.');
     const header = s => !on(s) ? enable(s) : !headerBox(s).checked ? option(s, headerBox(s), 'Tick Dynkin diagram.') : null;
+    const goal = s => Math.min(3, lieType(s).rank);
     function verticesCue(s, mode) {
       const restore = header(s);
       if (restore) return restore;
       const single = mode === 'one';
       if (coordinates(s).value !== mode) return option(s, coordinates(s), single ? 'Set Coordinates to One vertex.' : 'Set Coordinates to Several vertices.');
       const missing = labels(s).filter(b => !b.classList.contains('is-selected'));
-      if (!missing.length || single && s.switched) return { element: chart(s), outline: [] };
-      const numbers = missing.map(b => b.textContent);
-      const what = single ? 'another vertex' : numbers.length === 1 ? 'vertex ' + numbers[0]
-        : 'vertices ' + numbers.slice(0, -1).join(', ') + ' and ' + numbers.at(-1);
-      return { ...cue(missing[0], activate() + ' ' + what + '.'), outline: missing };
+      const left = goal(s) - marked(s).length;
+      if (!missing.length || (single ? s.switched : left <= 0)) return { element: chart(s), outline: [] };
+      const text = single ? activate() + ' another vertex.' : left === 1 ? 'Mark one more vertex.' : 'Mark two more vertices.';
+      return { ...cue(missing[0], text), outline: missing };
     }
     function showHeader(s) {
       if (!on(s)) ar(s).click();
@@ -1892,11 +1917,12 @@
       target: s => verticesCue(s, 'one'), waitingHint: s => one.target(s).text,
       doneText(s) {
         if (!on(s)) return '';
-        const i = marked(s)[0], areas = [$('.ar-chart-wrap', chart(s)), panel(s).node.closest('.workspace-canvas-pane')].filter(Boolean);
+        const i = marked(s)[0], areas = [scrollBox(s), panel(s).node.closest('.workspace-canvas-pane')].filter(Boolean);
         const start = $('[data-ar-vertex="' + i + '"] .ar-vector-label', chart(s));
-        if (start?.getBoundingClientRect().bottom > Math.min(innerHeight, ...areas.map(a => a.getBoundingClientRect().bottom)))
+        const bottom = a => a.getBoundingClientRect().top + a.clientTop + a.clientHeight;
+        if (start?.getBoundingClientRect().bottom > Math.min(innerHeight, ...areas.map(bottom)))
           return (coarse() ? 'Swipe up' : 'Scroll down') + ' to see P(' + i + ').';
-        const axis = control(s, 'starting-direction').value === 'vertical' ? 'column' : 'row';
+        const axis = vertical(s) ? 'column' : 'row';
         return `Coordinate ${i} is dim Hom(P(${i}), M), the starting function of P(${i}), the first vector in ${axis} ${i}.`;
       },
       perform(s) {
@@ -1909,12 +1935,12 @@
       }
     };
     const together = {
-      ...common, done: s => on(s) && headerBox(s).checked && coordinates(s).value === 'several' && marked(s).length === lieType(s).rank,
+      ...common, done: s => on(s) && headerBox(s).checked && coordinates(s).value === 'several' && marked(s).length >= goal(s),
       target: s => verticesCue(s, 'several'), waitingHint: s => together.target(s).text, doneText: 'Every coordinate is one starting function.',
       perform(s) {
         showHeader(s);
         choose(coordinates(s), 'several');
-        const vertices = Array.from({ length: lieType(s).rank }, (_, i) => i + 1);
+        const vertices = Array.from({ length: goal(s) }, (_, i) => i + 1);
         s.api.update(record(s), { data: { ...liveData(s), vertices } });
       }
     };
@@ -1941,7 +1967,7 @@
     return {
       id: 'ar-quiver', title: 'Auslander–Reiten quiver', createKind: 'dynkin', resources: ['dynkin'], refresh,
       blurb: 'Build the Auslander–Reiten quiver of a Dynkin quiver and see where its dimension vectors come from.',
-      steps: [make, open, tip, read, one, together, reverse], walkthroughSteps: [one, together, reverse],
+      steps: [make, open, tip, resize, read, one, together, reverse], walkthroughSteps: [one, together, reverse],
       resultTitle: 'Every coordinate is one starting function.',
       resultInstruction: 'Set Coordinates to One vertex and reverse an arrow again: one pattern, only moved.',
       result: make.perform,
@@ -1953,7 +1979,8 @@
         if (beside()) tip.perform(s);
         read.perform(s);
       },
-      readResult: s => ({ output: chart(s) }), prepareWalkthrough: s => !on(s) && 'Tick AR quiver first.'
+      readResult: s => ({ output: scrollBox(s) || chart(s) }),
+      prepareWalkthrough: s => !panel(s) ? 'Reset to bring back the example.' : !on(s) && enable(s).text
     };
   }
 
@@ -1970,19 +1997,27 @@
     const info = asset => window.MathWorkspaceTopology.graphInfo(asset.data);
     const grid = s => native(panel(s), 'dual-graph-degenerations-grid');
     const action = s => panel(s)?.propertyRenderer.editor.inspectorShadow.querySelector('[data-degeneration-add]');
-    const viewButtons = s => views(s).flatMap(p => [...p.propertyRenderer.editor.shadow.querySelectorAll('[data-dual-graph-view]')]).filter(shown);
+    // The picture wrapper includes the three view buttons as well as the canvases.
     const pictures = s => views(s).map(p => native(p, 'dual-graph-canvas-wrap')).filter(shown);
-    const picture = s => native(view(s, current(s)), 'dual-graph-canvas-wrap');
+    const newest = s => view(s, current(s));
+    const picture = s => native(newest(s), 'dual-graph-canvas-wrap');
     const displays = s => views(s).map(p => p.body).filter(shown);
     const open = s => openDiagramCue(s, key(s), 'G');
-    const display = s => view(s) || s.api.openPanel(kind + '-view', key(s), 'main');
+    function display(s) {
+      if (view(s)) return view(s);
+      const p = s.api.openPanel(kind + '-view', key(s), 'hidden');
+      s.api.moveToMain(p); // As with Open, keep Assets beside the graph where they fit.
+      return p;
+    }
     const parameters = s => [...input(s)?.controls.querySelectorAll('[data-topology-preset-g],[data-topology-preset-n]') || []];
     const row = s => parameters(s)[0]?.parentElement;
     function create(g, n, doneText) {
       const text = 'Choose g = ' + g + ' and n = ' + n + '.';
       return {
-        keepFocus: true, clearOnPhone: true, doneText, doneSpotlight: row, workArea: parameters,
-        protect: s => [row(s), input(s)?.message], unmasked: s => [assetTile(key(s)), input(s)?.message],
+        keepFocus: true, clearOnPhone: true, doneText, doneSpotlight: row,
+        workArea: s => [...parameters(s), ...pictures(s)],
+        protect: s => [row(s), input(s)?.message, ...pictures(s)],
+        unmasked: s => [assetTile(key(s)), input(s)?.message, ...displays(s)],
         done(s) {
           const d = record(s)?.data, [genus, marks] = parameters(s);
           return d?.genera[0] === g && d.legs[0].length === n && +genus?.value === g && +marks?.value === n;
@@ -2002,7 +2037,7 @@
       };
     }
     const two = {
-      clearOnPhone: true, protect: pictures, workArea: viewButtons, unmasked: s => view(s) ? displays(s) : [assetsView()],
+      clearOnPhone: true, protect: pictures, workArea: pictures, unmasked: s => view(s) ? displays(s) : [assetsView()],
       done: s => surface(view(s))?.getAttribute('aria-pressed') === 'true',
       target: s => view(s) ? panelCue(view(s), surface(view(s)), 'Press Surface to see the curve too.', 'G') : open(s),
       doneSpotlight: s => surface(view(s)), doneText: 'A vertex is a component, an edge is a node.',
@@ -2012,7 +2047,7 @@
     const common = {
       clearOnPhone: true, keepFocus: true, protect, placementAnchor: box,
       unmasked: s => [...displays(s), panel(s)?.node || assetsView()],
-      workArea: s => [grid(s), ...viewButtons(s)], doneSpotlight: picture,
+      workArea: s => [grid(s), ...pictures(s)], doneSpotlight: picture,
       enter(s) {
         s.from = graph(s);
         // An early choice is fine. The double-click shortcut must not add the next edge before Next.
@@ -2065,6 +2100,58 @@
     const add = boundary('One node can appear in two ways: a loop, or an edge between two parts.');
     const five = create(0, 5, 'A sphere with five marked points.');
     const ten = boundary('Ten graphs: one for each way to split 5 points into 2 + 3.');
+    function showGraphs(s) {
+      add.perform(s);
+      s.panels = s.api.panels();
+      const first = view(s);
+      s.api.focusPanels([first, panel(s)]);
+      // Each degeneration inherits its source's views.
+      for (const button of first.propertyRenderer.editor.shadow.querySelectorAll('[data-dual-graph-view]'))
+        if (button.getAttribute('aria-pressed') !== 'true') button.click();
+    }
+    const canvas = s => native(newest(s), 'dual-graph-canvas');
+    const compute = s => native(newest(s), 'compute-layout');
+    const options = s => compute(s).closest('details');
+    const graphButton = s => $('[data-dual-graph-view="dual"]', newest(s).propertyRenderer.editor.shadow);
+    const vertices = s => newest(s).propertyRenderer.editor.objectIO('graph-geometry').vertices;
+    const layout = {
+      tip: true, clearOnPhone: true, keepFocus: true, showDoneOffscreen: true,
+      unmasked: displays, workArea: s => [...pictures(s), options(s)], protect: s => [picture(s), options(s)],
+      placementAnchor: picture,
+      enter(s) {
+        s.computedLayout = s.draggedVertex = false;
+        const graph = canvas(s), button = compute(s);
+        let start;
+        const run = () => { s.computedLayout = true; };
+        // Only a vertex hit puts the native dual graph canvas into its grabbing state.
+        const down = e => { start = s.computedLayout && graph.style.cursor === 'grabbing' && e; };
+        const move = e => {
+          if (start && e.pointerId === start.pointerId && graph.style.cursor === 'grabbing' &&
+              (e.clientX !== start.clientX || e.clientY !== start.clientY)) s.draggedVertex = true;
+        };
+        button.addEventListener('click', run);
+        graph.addEventListener('pointerdown', down);
+        graph.addEventListener('pointermove', move);
+        return () => {
+          button.removeEventListener('click', run);
+          graph.removeEventListener('pointerdown', down);
+          graph.removeEventListener('pointermove', move);
+        };
+      },
+      done: s => s.draggedVertex,
+      target(s) {
+        if (!shown(canvas(s))) return cue(graphButton(s), 'Press Graph.');
+        if (!s.computedLayout) return options(s).open ? cue(compute(s), 'Press Compute layout.')
+          : cue($('summary', options(s)), 'Open Display options.');
+        const graph = canvas(s);
+        return { ...cue(graph, 'Drag a vertex.'), outline: vertices(s).map(([u,v]) => pictureRing(graph, () => {
+          const r = graph.getBoundingClientRect(), x = r.left + u*r.width, y = r.top + v*r.height;
+          return { left: x-14, right: x+14, top: y-14, bottom: y+14 };
+        })) };
+      },
+      waitingHint: s => layout.target(s).text,
+      doneText: s => 'The other views follow. ' + nameOf(graph(s)) + ' is still the same graph.'
+    };
     const base = {
       createKind: kind, resources: ['mosaic', 'knot', 'link'], refresh, keepInstruction: true,
       readResult: s => ({ output: pictures(s)[0] || panel(s).node, above: true }),
@@ -2077,14 +2164,12 @@
     return [{
       ...base, id: 'stable-curves', title: 'Degenerations of stable curves',
       blurb: 'Degenerate a curve of genus 2 one node at a time: each time a divisor in the moduli space before.',
-      steps: [make, two, add, degenerate, degenerate, degenerate], walkthroughSteps: [degenerate],
+      steps: [make, two, add, degenerate, degenerate, degenerate, layout], walkthroughSteps: [degenerate, layout],
       resultTitle: 'Genus 2 has 7 types: 1, 2, 2, 2 with 0, 1, 2, 3 nodes. ✨',
-      resultInstruction: 'Edit G to try your own g and n.', mathInstruction: true,
+      get resultInstruction() { return (coarse() ? 'Double-tap' : 'Double-click') + ' G or G₂ to compare.'; },
       result: make.perform,
       showResult(s) {
-        two.perform(s);
-        add.perform(s);
-        s.panels = s.api.panels();
+        showGraphs(s);
         advance(s);
         advance(s, tiles(s).find(t => t.textContent === '×2'));
       }
@@ -2096,9 +2181,7 @@
       resultInstruction: 'Each divisor contains 3 of the points, each point lies on 2 divisors.',
       result: five.perform,
       showResult(s) {
-        two.perform(s);
-        ten.perform(s);
-        s.panels = s.api.panels();
+        showGraphs(s);
         // Locate 12 | 345 by its marked legs, independently of the tile order.
         const { divisors, decorations } = JSON.parse(panel(s).propertyRenderer.editor.objectIO('export'));
         const i = divisors.findIndex(({ graph }) => JSON.parse(graph.match(/\[\[.*?\]\]/)[0])
@@ -2944,7 +3027,8 @@
       perform: s => generateGraph(s).click()
     };
     const gInput = s => knotPanel(s, 'dual-graph-input', s.keys.G);
-    const metric = s => $('[aria-label="Metric graph"]', gInput(s)?.controls);
+    const graphType = s => $('select[aria-label="Type"]', gInput(s)?.controls);
+    const setMetric = 'Set Type to Metric graph.';
     const graph = {
       key: s => s.keys.G, displayName: () => 'G', view: graphView,
       result: s => [graphPicture(s),graphControl(s,'graph-points')].filter(Boolean),
@@ -3082,11 +3166,11 @@
         generateG,
         {
           done: s => s.assets.get(s.keys.G)?.data.metric, doneSpotlight: lengthRows,
-          clearOnPhone: true, protect: s => [metric(s), ...edits(s)], workArea: edits,
+          clearOnPhone: true, protect: s => [graphType(s), ...edits(s)], workArea: edits,
           unmasked: s => [...graph.result(s), lengthRows(s)],
-          target: s => modifyGraph(s,metric(s)?.closest('label') || metric(s),'Tick Metric graph.'),
+          target: s => modifyGraph(s, graphType(s), setMetric),
           doneText: 'Every edge has a length now: a metric graph, also called a tropical curve. Press Next.',
-          waitingHint: 'Tick Metric graph.', perform: s => metric(s).click()
+          waitingHint: setMetric, perform: s => chooseValue(graphType(s), 'metric')
         },
         lengthStep, jacobianStep, dragPoint
       ],
@@ -3547,24 +3631,30 @@
       const panel = s => card(s, role, history);
       const select = s => $('#workspace-step-family', panel(s));
       const next = s => $('#workspace-step-next', panel(s));
-      const change = s => select(s)?.value !== family;
-      const instruction = 'Press Next step until it stops.';
+      const families = Array.isArray(family) ? family : [family];
+      const choice = families.length > 1;
+      const change = s => !families.includes(select(s)?.value);
+      const prompt = choice ? 'Choose c or ch.' : family === 'chern' ? 'Set Class to c.' : 'Set Class to ch.';
+      const instruction = choice ? 'Choose c or ch, then press Next step until it stops.' : 'Press Next step until it stops.';
       return {
-        ...add, keepFocus: true, doneText, enter(s) { s.stepsFinished = false; },
+        ...add, keepFocus: true, showDoneOffscreen: true, enter(s) { s.stepsFinished = ''; },
+        doneText: choice ? s => change(s) ? prompt : doneText(s) : doneText,
         done(s) {
           if (!add.done(s)) return false;
-          return s.stepsFinished ||= !change(s) && next(s)?.disabled && panel(s).querySelectorAll('#workspace-steps section').length > 1;
+          if (!change(s) && next(s)?.disabled && panel(s).querySelectorAll('#workspace-steps section').length > 1)
+            s.stepsFinished = select(s).value;
+          return !!s.stepsFinished;
         },
         doneSpotlight: panel, priority: s => [select(s), next(s)],
         target(s) {
           if (s.stepsFinished || !add.done(s)) return add.target(s);
-          if (change(s)) return cue(select(s), family === 'chern' ? 'Set Class to c.' : 'Set Class to ch.');
+          if (change(s)) return cue(select(s), prompt);
           return cue(next(s), instruction);
         },
-        waitingHint: s => add.done(s) ? instruction : add.waitingHint,
+        waitingHint: s => !add.done(s) ? add.waitingHint : choice && change(s) ? prompt : instruction,
         perform(s) {
           if (!add.done(s)) add.perform(s);
-          if (change(s)) choose(select(s), family);
+          if (select(s).value !== families[0]) choose(select(s), families[0]);
           for (let i = 0; i < 50 && !next(s).disabled; i++) next(s).click();
         }
       };
@@ -3727,14 +3817,20 @@
         editor.objectIO('layout', [{ id: keys.curve, x: base.x, y: Math.min(.92, line + 80 / 280) }]);
       }
     };
-    const post = (steps, last, ...tips) => ({
-      ...common, parent: main.id, steps: [...steps, last, ...tips], walkthroughSteps: [last],
-      prepareWalkthrough(s) { if (!this.readResult(s).output) return 'Reset to bring back the example.'; },
+    const post = (role, steps, last, ...tips) => ({
+      ...common, parent: main.id, steps: [...steps, last, ...tips],
+      // The guided point lesson finishes with Step by Step alone.
+      readResult: s => ({ output: card(s, role, classes) || card(s, role, history) }),
+      prepareWalkthrough(s) { if (!card(s, role, classes)) return 'Reset to bring back the example.'; },
       result(s) {
         this.prepare(s);
         for (const step of steps) if (!step.tip) step.perform(s);
       },
-      showResult(s) { last.perform(s); }
+      showResult(s) {
+        s.api.focusPanels([diagram(s)]);
+        s.api.select(s.keys[role]);
+        showClasses(role, '').perform(s);
+      }
     });
     const labelsClear = s => {
       const hit = drawing(s)?.objectIO('arrow-crossing');
@@ -3757,23 +3853,35 @@
       target: s => cue(drawn(s, 'point'), `Drag ${name(s, 'point')} until the labels are clear.`)
     };
     const pointResult = s => `${name(s, 'pointIdeal', 'ch')} = 1 − [p].`;
-    const pointSteps = stepsStep('pointIdeal', 'character', pointResult);
+    const pointSteps = stepsStep('pointIdeal', 'character', s => {
+      const x = get(s, 'variety'), p = get(s, 'point'), f = get(s, 'pointMap');
+      const surface = formula({ name: `\\mathcal{O}_{${x.name}}`, plainName: `𝒪_{${x.plainName}}` }, 'ch');
+      const image = formula({ name: `R{${f.name}}_*\\mathcal{O}_{${p.name}}`, plainName: `R${f.plainName}_*𝒪_${p.plainName}` }, 'ch');
+      return `${name(s, 'pointIdeal', 'ch')} = ${surface} − ${image}.`;
+    });
     const idealPoint = {
-      ...post([point, pointMap, movePoint, pointIdeal], pointSteps, more),
+      ...post('pointIdeal', [point, pointMap, movePoint, pointIdeal], pointSteps, more),
       id: 'ideal-sheaf-classes', title: 'The ideal sheaf of a point',
-      prepare: prepare(), readResult: output('pointIdeal', history), resultTitle: pointResult,
-      showResult(s) { s.api.focusPanels([diagram(s)]); pointSteps.perform(s); }
+      prepare: prepare(), resultTitle: pointResult, walkthroughSteps: [pointSteps]
     };
     const curveClasses = showClasses('curveIdeal', s => `${name(s, 'curveIdeal', 'c')} still contains [${curveName(s)}]².`);
+    const curveSteps = stepsStep('curveIdeal', ['chern', 'character'], s => {
+      const c = get(s, 'curve'), f = get(s, 'curveMap');
+      const term = formula({ name: `\\tfrac12 {${f.name}}_*c_1(${c.name})`, plainName: `½${f.plainName}_*c₁(${c.plainName})` });
+      if (s.stepsFinished === 'character') return `−${term} = [p], because ${name(s, 'curve')} has genus 2.`;
+      const square = formula({ name: `\\tfrac12 [${c.name}]^2`, plainName: `½[${c.plainName}]²` });
+      return `${square} = [p] and ${term} = −[p] cancel.`;
+    });
     const extra = {
-      ...post([curveClasses], number), id: 'class-extra-information', title: 'The ideal sheaf of a curve',
-      prepare: prepare('curveIdeal'), readResult: output('curveIdeal', classes), resultTitle: curveResult,
-      result(s) { this.prepare(s); s.api.focusPanels([]); curveClasses.perform(s); }
+      ...post('curveIdeal', [curveClasses], number), id: 'class-extra-information', title: 'The ideal sheaf of a curve',
+      prepare: prepare('curveIdeal'), walkthroughSteps: [curveSteps],
+      resultTitle: s => `With [${curveName(s)}]² = 2[p]: ${name(s, 'curveIdeal', 'c')} = 1 − [${curveName(s)}].`,
+      result(s) { this.prepare(s); number.perform(s); }
     };
     const constructions = {
-      ...post([fields], compare(showClasses('new', s => explanation[branch(s)])), both),
+      ...post('new', [fields], compare(showClasses('new', s => explanation[branch(s)])), both),
       id: 'new-sheaves', title: 'New sheaves from old ones', createKind: 'sheaf',
-      prepare: prepare('curveMap'), readResult: output('new', classes),
+      prepare: prepare('curveMap'), walkthroughSteps: [stepsStep('new', 'character', explanation.pullback)],
       resultTitle: s => `${name(s, 'new', 'c')} = 1, ${name(s, 'new', 'ch')} = 2.`, finishedTitle: s => explanation[branch(s)]
     };
     return [main, idealPoint, extra, constructions];

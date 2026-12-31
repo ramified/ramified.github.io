@@ -146,6 +146,11 @@ const dynkin = { kind: 'dynkin', id: 'd', data: model.normalize('dynkin','dynkin
 assert.deepEqual(model.rootObjectIssues(dynkin,root), []);
 root.data.rank = 3;
 assert.match(model.rootObjectIssues(dynkin,root).join(' '), /quiver edges/);
+const fitted = (family, rank) => { const { vertices, quiver } = model.fitDynkin(dynkin.data, { family, rank }); return [vertices, quiver]; };
+assert.deepEqual(fitted('A',4), [[1,3], dynkin.data.quiver], 'directions that still fit stay');
+assert.deepEqual(fitted('D',4), [[1,3], { '0-1':1,'1-2':1,'1-3':1 }]);
+assert.deepEqual(fitted('A',2), [[1], { '0-1':1 }]);
+assert.deepEqual(fitted('B',4), [[1,3], null]);
 assert.throws(() => model.normalize('strands','strands',{ generators: [{ family: 'unknown', index: 1 }] }));
 assert.throws(() => model.normalize('strands','strands',{ generators: [{ family: 'braid', index: 1 }] }));
 const legacyWord = { kind: 'strand-diagram-calculator', version: 4, groupType: 'symmetric', strandCount: 5, appliedGenerators: [{ family: 'braid', index: 4, sign: -1 }] };
