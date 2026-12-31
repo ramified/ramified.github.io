@@ -43179,7 +43179,8 @@
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
+    // The line ends inside the head; at the tip it would be wider than the head.
+    ctx.lineTo(x2 - 8 * Math.cos(angle), y2 - 8 * Math.sin(angle));
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(x2, y2);
@@ -43194,12 +43195,6 @@
     if (!segments.length) return;
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(segments[0].start.x, segments[0].start.y);
-    segments.forEach((segment) => {
-      ctx.bezierCurveTo(segment.c1.x, segment.c1.y, segment.c2.x, segment.c2.y, segment.end.x, segment.end.y);
-    });
-    ctx.stroke();
     const last = segments[segments.length - 1];
     const tangent = cubicBezierTangent(last.start, last.c1, last.c2, last.end, 1);
     const fallback = { x: last.end.x - last.c2.x, y: last.end.y - last.c2.y };
@@ -43207,6 +43202,13 @@
       Math.abs(tangent.y) > 0.001 || Math.abs(tangent.x) > 0.001 ? tangent.y : fallback.y,
       Math.abs(tangent.y) > 0.001 || Math.abs(tangent.x) > 0.001 ? tangent.x : fallback.x
     );
+    ctx.beginPath();
+    ctx.moveTo(segments[0].start.x, segments[0].start.y);
+    segments.forEach((segment) => {
+      const back = segment === last ? 8 : 0, dx = back * Math.cos(angle), dy = back * Math.sin(angle);
+      ctx.bezierCurveTo(segment.c1.x, segment.c1.y, segment.c2.x - dx, segment.c2.y - dy, segment.end.x - dx, segment.end.y - dy);
+    });
+    ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(last.end.x, last.end.y);
     ctx.lineTo(last.end.x - 10 * Math.cos(angle - 0.45), last.end.y - 10 * Math.sin(angle - 0.45));

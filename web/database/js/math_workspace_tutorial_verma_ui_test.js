@@ -148,9 +148,11 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
       assert.deepEqual(after.bar, before.bar, name + ' bar stays still');
       // A checked weight gains its own mark. The button and list move only when the list expands.
       if (name !== 'step-1' && name !== 'walls') {
-        const stable = f => f.rings.map((r,i) => [r,f.holes[i]]).filter(([r]) => Math.abs(r.width - 34) > 1);
+        const stable = f => f.rings.filter(r => Math.abs(r.width - 34) > 1);
+        // A frame outside the bright area has a hole of its own, which goes with it.
+        const area = f => f.holes.filter(h => !f.rings.some(r => ['left','top','right','bottom'].every(k => Math.abs(h[k] - r[k]) < 8)));
         assert.deepEqual(stable(after), stable(before), name + ' control frames stay still');
-        assert.deepEqual(after.holes.slice(after.rings.length), before.holes.slice(before.rings.length), name + ' spotlight stays still');
+        assert.deepEqual(area(after), area(before), name + ' spotlight stays still');
       }
       if (name === 'step-4' || name.endsWith('-repair') && (await terms()).every(t => t.on))
         assert(await read(() => !document.querySelector('.workspace-tutorial-ring[data-circle]')), 'mark replaces the dashed circle');
@@ -1241,12 +1243,12 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
 async function catalogue() {
   const matrixPostscripts = ['matrix-operations', 'matrix-lattice', 'matrix-export'];
   const classPostscripts = ['ideal-sheaf-classes', 'class-extra-information', 'new-sheaves'];
-  const guideOnly = ['knot-pd', ...matrixPostscripts, ...classPostscripts];
-  const ids = ['young-lr', 'matrix', ...matrixPostscripts, 'hodge-ci', 'sheaf-classes', ...classPostscripts, 'cube', 'tropical', 'tropical-jacobian', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'zeros-and-poles', 'knots', 'knot-pd'];
-  const mapOrder = ['young-lr', ...lessons, 'weyl-chambers', 'kl-polynomials', 'cube', 'tropical', 'tropical-jacobian',
-    'hodge-ci', 'sheaf-classes', ...classPostscripts, 'toric', 'dual-cones', 'affine-charts', 'gluing-charts',
+  const ids = ['young-lr', 'matrix', ...matrixPostscripts, 'hodge-ci', 'sheaf-classes', ...classPostscripts, 'cube', 'tropical', 'tropical-jacobian', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'ar-quiver', 'stable-curves', 'marked-points', 'zeros-and-poles', 'knots', 'knot-pd'];
+  const mapOrder = ['young-lr', ...lessons, 'weyl-chambers', 'kl-polynomials', 'ar-quiver', 'cube', 'tropical', 'tropical-jacobian',
+    'hodge-ci', 'sheaf-classes', ...classPostscripts, 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', 'stable-curves', 'marked-points',
     'matrix', ...matrixPostscripts, 'zeros-and-poles', 'knots', 'knot-pd'];
-  const childIds = [...guideOnly, 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons.slice(1), 'kl-polynomials'];
+  const childIds = ['knot-pd', 'marked-points', ...matrixPostscripts, ...classPostscripts,
+    'dual-cones', 'affine-charts', 'gluing-charts', ...lessons.slice(1), 'kl-polynomials'];
   const catalogueReview = path.join(__dirname, '../implement_plan/ui_review_screens/tutorial-map-production');
   await sceneBrowser('character', catalogueReview, async ({client, viewport, read, navigate, click, key, screenshot}) => {
     await navigate();
@@ -1256,10 +1258,10 @@ async function catalogue() {
     // The click helper's probe is only installed on workspace pages.
     await read(() => { window.sceneProbe = { find: s => document.querySelector(s), hit: (x, y) => document.elementFromPoint(x, y), contains: (node, hit) => node.contains(hit) }; });
     assert.deepEqual(await read(() => MathWorkspaceTutorialCatalog.tutorials.map(tutorial => tutorial.id)), ids, 'catalogue order');
-    const copy = await read(() => Object.fromEntries(MathWorkspaceTutorialCatalog.tutorials.map(({id, title, blurb}) => [id, {title, blurb}])));
+    const copy = await read(() => Object.fromEntries(MathWorkspaceTutorialCatalog.tutorials.map(({id, title, blurb, result}) => [id, {title, blurb, result: !!result}])));
     assert.deepEqual(ids.slice(ids.indexOf('tropical-jacobian')).map(id => copy[id].title),
       ['Tropical Jacobian', 'Toric varieties', 'Dual cones', 'Affine charts', 'Gluing charts', 'Irreducible representations', ...postscripts,
-        'Weyl chambers', 'Kazhdan–Lusztig polynomials', 'Zeros and poles of ζ(s)', 'Knots and links', 'Enter a knot as text']);
+        'Weyl chambers', 'Kazhdan–Lusztig polynomials', 'Auslander–Reiten quiver', 'Degenerations of stable curves', 'Marked points', 'Zeros and poles of ζ(s)', 'Knots and links', 'Enter a knot as text']);
     for (const [width, height] of [[1495,746], [390,740], [360,640]]) {
       await viewport(width, height, width < 600);
       await delay(350);
@@ -1287,7 +1289,8 @@ async function catalogue() {
         assert(card.visible, id + ' opens its card');
         assert.equal(card.title, copy[id].title);
         assert.equal(card.blurb, copy[id].blurb || '');
-        assert.deepEqual(card.links, (guideOnly.includes(id) ? ['guide'] : ['result', 'guide']).map(mode => [
+        const modes = classPostscripts.includes(id) && !copy[id].result ? ['guide'] : ['result', 'guide'];
+        assert.deepEqual(card.links, modes.map(mode => [
           mode === 'guide' ? 'Guide me' : 'Show me the result', 'math_workspace.html?tutorial=' + id + '&mode=' + mode, ''
         ]));
         await key('Escape', 'Escape', 27);

@@ -30,6 +30,8 @@ tutorial (`js/math_workspace_tutorial_catalog.js`) or the tutorial engine (`js/m
 
 ## Keep the page still
 The user's eye must stay on what they are changing. **When a step becomes done, nothing moves except Next.**
+- Within one visible panel, join bright pieces less than 44 px apart into a rectangle that includes the ring and its margin.
+  Controls in the newly lit space work without advancing the step. Keep the rectangle still on completion.
 - The spotlight stays on the work area (`workArea`, `doneSpotlight`), and does not jump
   to Next. Next turns primary in place.
 - The bar is placed once, on step entry (Next, Back or launch). It moves only when the anchor element changes

@@ -48,7 +48,12 @@ async function run() {
     await clickDynkin(false);
     await waitFor(() => read(() => api.localAssetSnapshot().assets.find(a => a.id === d.id).data.vertices.length === 2));
     assert.equal(await read(()=>vertex.propertyRenderer.editor.readObjectResult().vertex),2,'Vertex Data still describes the clicked vertex after unmarking it');
-    await read(()=>{window.backupFocus=panels.exportText('workspace');panels.importText('workspace',backupFocus);window.di=[...panels.panels.values()].find(p=>p.definition.id==='dynkin-input');window.dv=[...panels.panels.values()].find(p=>p.definition.id==='dynkin-view');window.vertex=[...panels.panels.values()].find(p=>p.definition.id==='dynkin-vertex');window.ar=[...panels.panels.values()].find(p=>p.definition.id==='dynkin-starting');window.cartan=[...panels.panels.values()].find(p=>p.definition.id==='dynkin-cartan');});
+    const restoreWorkspace = () => read(() => {
+      const ids = {di:di.id,dv:dv.id,vertex:vertex.id,ar:ar.id,cartan:cartan.id,parabolic:parabolic.id};
+      panels.importText('workspace',panels.exportText('workspace'));
+      for (const [name,id] of Object.entries(ids)) window[name]=panels.panels.get(id);
+    });
+    await restoreWorkspace();
     assert.equal(await read(()=>vertex.propertyRenderer.editor.readObjectResult().vertex),2,'focused vertex survives workspace restore without changing markings');
     assert.deepEqual(await read(()=>api.localAssetSnapshot().assets.find(a=>a.id===d.id).data.vertices),[1,3]);
     await read(()=>{window.otherDynkin=api.createObjectAsset('dynkin',{data:{lie:'lie:'+lie.id,vertices:[1]}});window.otherDynkinView=panels.open('dynkin-view','dynkin:'+otherDynkin.id,'side');});
@@ -74,9 +79,71 @@ async function run() {
     assert.deepEqual(await read(() => api.localAssetSnapshot().assets.find(a => a.id === d.id).data.quiver), { '0-1': 1,'1-2': 1,'2-3': 1 },'adding directions again initializes the whole diagram');
     await clickDynkin(true);await waitFor(()=>read(()=>api.localAssetSnapshot().assets.find(a=>a.id===d.id).data.quiver['0-1']===-1));
     assert.equal(await read(()=>document.querySelector('[data-asset-key="dynkin:'+d.id+'"] .workspace-asset-icon svg').outerHTML),await read(()=>iconBeforeQuiver),'adding, reversing and removing quiver directions never changes the thumbnail');
-    await read(() => ar.propertyRenderer.editor.inspectorShadow.querySelector('#dynkin-starting-ar-mode').click());
+    await read(() => {
+      panels.reveal(ar);
+      window.arControl=(selector,panel=ar)=>panel.propertyRenderer.editor.inspectorShadow.querySelector(selector);
+      window.chooseAR=(selector,value)=>{
+        const select=arControl(selector);
+        select.value=value;
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+    });
+    assert.deepEqual(await read(()=>{
+      const options=arControl('#dynkin-starting-header').closest('details');
+      return [options.open,options.querySelector('summary').textContent,arControl('#dynkin-starting-header').checked,
+        arControl('#dynkin-ar-coordinates').closest('label').hidden,
+        [...options.querySelectorAll('input,select')].map(n=>n.id),arControl('#dynkin-starting-ar-mode').closest('details')===null];
+    }),[false,'Display options',true,true,['dynkin-starting-header','dynkin-starting-direction','dynkin-ar-coordinates'],true]);
+    await read(() => arControl('#dynkin-starting-ar-mode').click());
     assert.equal(await read(() => ar.propertyRenderer.editor.captureAssetProperties().arMode), true);
     const dynkinShot = await client.send('Page.captureScreenshot',{ format: 'png' }); fs.writeFileSync(path.join(os.tmpdir(),'math-workspace-dynkin.png'),Buffer.from(dynkinShot.data,'base64'));
+    await read(()=>arControl('.workspace-young-display-options summary').click());
+    assert.deepEqual(await read(()=>{
+      const coordinates=arControl('#dynkin-ar-coordinates'),style=getComputedStyle(arControl('.starting-vertex-label.is-selected'));
+      return [coordinates.closest('label').hidden,coordinates.value,style.backgroundColor,style.color,style.borderTopColor];
+    }),[false,'all','rgb(211, 229, 223)','rgb(47, 125, 112)','rgb(47, 125, 112)']);
+    await read(()=>arControl('#dynkin-starting-header').click());
+    assert.equal(await read(()=>!!arControl('.starting-vertex-label')),false);
+    await read(()=>{
+      arControl('#dynkin-starting-header').click();
+      chooseAR('#dynkin-starting-direction','horizontal');
+      ar.propertyRenderer.editor.objectIO('panel-width',320);
+    });
+    assert(await read(()=>!!arControl('.starting-transpose-grid')),'manual direction survives resizing');
+    const coordinates = value => read(value=>chooseAR('#dynkin-ar-coordinates',value),value);
+    const marks = () => read(()=>parabolic.propertyRenderer.editor.readObjectResult().vertices);
+    const clickHeader = async vertex => {
+      const point=await read(async vertex=>{
+        const button=arControl('[data-starting-vertex="'+(vertex-1)+'"]');
+        button.scrollIntoView({block:'center',inline:'center'});
+        await new Promise(requestAnimationFrame);
+        const rect=button.getBoundingClientRect();
+        return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+      },vertex);
+      await mouse(client,'mousePressed',point.x,point.y,1);
+      await mouse(client,'mouseReleased',point.x,point.y,0);
+    };
+    await coordinates('one');await clickHeader(1);
+    assert.deepEqual(await marks(),[1]);
+    await coordinates('several');await clickHeader(3);
+    assert.deepEqual(await marks(),[1,3]);
+    await clickHeader(3);
+    assert.deepEqual(await marks(),[1]);
+    await coordinates('one');
+    assert.deepEqual(await marks(),[3],'One vertex keeps focus even after unmarking that vertex');
+    await coordinates('several');await clickHeader(1);
+    await read(()=>arControl('#dynkin-starting-ar-mode').click());
+    assert(await read(()=>arControl('#dynkin-ar-coordinates').closest('label').hidden));
+    await clickHeader(1);
+    assert.deepEqual(await marks(),[1],'a starting-function click replaces the hidden multi-selection');
+    assert.equal(await read(()=>arControl('.starting-vertex-label.is-selected').textContent),'1');
+    await read(()=>arControl('#dynkin-starting-ar-mode').click());
+    await clickHeader(3);
+    assert.deepEqual(await marks(),[1,3]);
+    assert.equal(await read(()=>arControl('#dynkin-ar-coordinates',panels.compare(ar)).value),'several');
+    await restoreWorkspace();
+    assert.deepEqual(await read(()=>[arControl('#dynkin-ar-coordinates').value,arControl('#dynkin-starting-direction').value,
+      !!arControl('.ar-chart-wrap .starting-transpose-grid')]),['several','horizontal',true]);
     await read(() => {
       window.si = panels.open('strands-input','strands:' + w.id,'main');
       window.si2 = panels.open('strands-input','strands:' + w.id,'side');

@@ -1,4 +1,5 @@
 import { chrome } from './linear_category_panels.mjs';
+import { displayOptions } from './object_panels.mjs';
 
 // Project explicit mathematical objects into the unchanged calculator engines.
 // Local selection, layout and display controls remain renderer state.
@@ -13,7 +14,7 @@ function __textResult(format) {
 }
 `;
 
-export const dynkinObjectPanel = chrome + resultText + String.raw`
+export const dynkinObjectPanel = chrome + displayOptions + resultText + String.raw`
 let __dynkinAsset = null, __hasQuiver = false, __focusedVertex = null;
 const __oldRenderVertexData = renderVertexData;
 renderVertexData = function() { return __oldRenderVertexData(__panelConfig.operation === 'dynkin-vertex'); };
@@ -22,7 +23,7 @@ const __oldToggleEdge = toggleQuiverEdge, __oldCanUseAR = canUseStartingFunction
 const __oldSetMultiSelect = setMultiSelect;
 setMultiSelect = function(enabled) {
   __oldSetMultiSelect(enabled);
-  if (__panelConfig.operation === 'dynkin-view') {
+  if (['dynkin-view','dynkin-starting'].includes(__panelConfig.operation)) {
     __focusedVertex = state.selected + 1;
     __editor.notifyChange({interaction:'dynkin-vertex-focus'});
   }
@@ -69,13 +70,66 @@ selectDynkinVertex = function(index) {
   if (!Number.isInteger(index) || index < 0 || index >= state.rank) return;
   __focusedVertex = index + 1;
   if (__panelConfig.operation === 'dynkin-starting') {
-    __oldSelectVertex(index);
+    // A starting function has one vertex, even when AR remembers several.
+    __oldSelectVertex(index, state.startingFunctionARMode && state.multiSelect);
     __editor.notifyChange({interaction:'dynkin-vertex-focus'});
     return;
   }
   state.selected = index; renderVertexData(); renderStartingFunction(); queueMathTypeset();
 };
-toggleQuiverEdge = function(i,j) { if ((['input','view'].includes(__panelConfig.mode) || __panelConfig.operation === 'dynkin-starting') && __hasQuiver) return __oldToggleEdge(i,j); };
+toggleQuiverEdge = function(i,j) {
+  if (!__hasQuiver) return;
+  if (['input','view'].includes(__panelConfig.mode)) return __oldToggleEdge(i,j);
+  if (__panelConfig.operation === 'dynkin-starting') { __oldToggleEdge(i,j); __editor.notifyChange(); }
+};
+function __startingPanel() {
+  const output = $('dynkin-starting-function');
+  __mountDisplayOptions(__panelCard, $('dynkin-starting-actions').querySelectorAll('.opt-row'));
+  const cells = auslanderReitenCells;
+  auslanderReitenCells = function(data, offset, transposed) {
+    const visible = state.arHideUnselected && selectedIndices();
+    let index = 0;
+    return cells(data, offset, transposed).replace(/class="ar-vector-cell"/g, match => {
+      const cell = data.cells[index++];
+      const muted = visible && visible.every(i => !cell.root[i]);
+      return match + ' data-ar-vertex="' + (cell.vertex + 1) + '"' + (muted ? ' data-ar-zero' : '');
+    });
+  };
+  // The same picture style as the marked Dynkin diagram.
+  const math = '"Cambria Math","STIX Two Math","Times New Roman",serif';
+  __panelStyle('.ar-chart-wrap,.starting-chart-wrap{background:#fffdf8}'
+    + '.ar-arrow-lines path,.starting-vertex-lines :is(line,path){stroke:' + DYNKIN_COLOR + ';stroke-width:1.4px;opacity:1}'
+    + '.ar-arrow-lines path.is-dashed{opacity:.6}.ar-vector-cell[data-ar-zero]{opacity:.4}'
+    + '.ar-vector-label,.starting-chart-cell:not(.is-empty){color:' + DYNKIN_COLOR + ';font-family:' + math + '}'
+    + '.starting-vertex-label{border:1.6px solid ' + DYNKIN_COLOR + ';background:#fffdf8;color:' + DYNKIN_COLOR + ';font:400 .95rem ' + math + '}');
+  const draw = renderStartingFunction;
+  renderStartingFunction = function() {
+    draw();
+    if (!state.startingFunctionARMode) return;
+    const marked = selectedIndices();
+    output.querySelector('.ar-summary').textContent = inlineMath(state.arHideUnselected && marked.length === 1
+      ? '\\dim\\operatorname{Hom}(P(' + (marked[0] + 1) + '),M)'
+      : '\\underline{\\dim}\\,M=(\\dim\\operatorname{Hom}(P(i),M))_i');
+    const grid = output.querySelector('[data-starting-columns]');
+    if (!grid) return;
+    // Both the SVG and default orientations enumerate edges in Cartan order.
+    const keys = Object.keys(defaultQuiverOrientations(state.cartan)), lines = grid.querySelectorAll('.starting-vertex-lines line');
+    let active;
+    function hover(event) {
+      const edge = event.type === 'pointermove' && event.pointerType === 'mouse'
+        && !event.target.closest('.starting-vertex-label') && nearestStartingHeaderEdge(event);
+      const line = edge && lines[keys.indexOf(edgeKey(edge.i, edge.j))];
+      if (active === line) return;
+      if (active) active.style.strokeWidth = '';
+      active = line;
+      if (line) line.style.strokeWidth = '3px';
+      grid.style.cursor = line ? 'pointer' : '';
+      grid.title = line ? 'Reverse this arrow' : '';
+    }
+    grid.addEventListener('pointermove', hover);
+    grid.addEventListener('pointerleave', hover);
+  };
+}
 __editor.setAssetAdapter({
   panel(config) {
     __panelConfig = config;
@@ -84,8 +138,8 @@ __editor.setAssetAdapter({
     __panelStyle('#dynkin-type,label[for="dynkin-type"],#dynkin-rank-wrap,#dynkin-starting-wide{display:none!important}.canvas-toolbar{flex-wrap:wrap!important}');
     $('dynkin-type').disabled = true; $('dynkin-rank').disabled = true;
     $('dynkin-starting-card').removeAttribute('data-card-wide');
-    $('dynkin-starting-ar-mode').closest('label').title = 'Show the AR quiver; add quiver directions if needed';
     if (config.mode === 'property') __showCard($(config.marker).closest('.card'));
+    if (config.operation === 'dynkin-starting') __startingPanel();
     if(config.mode==='view') {
       const toolbar=document.querySelector('.canvas-toolbar');
       $('dynkin-type').closest('label')?.setAttribute('hidden','');$('dynkin-type').hidden=true;$('dynkin-rank-wrap').hidden=true;
@@ -123,6 +177,8 @@ __editor.setAssetAdapter({
   capture: () => ({ vertex: ['dynkin-view','dynkin-starting'].includes(__panelConfig.operation) ? __focusedVertex : state.selected + 1, multiSelect:state.multiSelect, arMode: state.startingFunctionARMode, transpose: state.startingFunctionTransposed }),
   result: () => ({ text: __textResult('plain'), hasResult: true, vertex: __panelConfig.operation === 'lie-view' ? null : state.selected + 1, vertices: __panelConfig.operation === 'lie-view' ? [] : selectedIndices().map(i => i + 1), cartan: state.cartan.map(row => row.slice()) }),
   io(action, format) {
+    if (action === 'panel-width' && format && !state.manualTranspose && state.startingFunctionTransposed !== (format >= 600))
+      setStartingFunctionTransposed(format >= 600);
     if (action === 'selection-mode') {
       if (typeof format === 'boolean' && state.multiSelect !== format && ['dynkin-view','dynkin-starting'].includes(__panelConfig.operation)) {
         state.multiSelect = format;
@@ -162,7 +218,7 @@ function __strandView(value) {
 __editor.setAssetAdapter({
   panel(config) {
     __panelConfig = config;
-    __panelStyle('label[for="strand-group-type"],label[for="strand-count"],#strand-calculation-task-row,#strand-calculation-wide{display:none!important}.strand-input-chart{overflow:auto;max-height:400px}.strand-field-row{flex-wrap:wrap}');
+    __panelStyle('label[for="strand-group-type"],label[for="strand-count"],#strand-calculation-task-row,#strand-calculation-wide,#strand-copy-calculation-latex,#strand-copy-calculation-result{display:none!important}.strand-input-chart{overflow:auto;max-height:400px}.strand-field-row{flex-wrap:wrap}');
     refs.groupType.disabled = true; refs.count.disabled = true;
     document.getElementById('strand-calculation-card').removeAttribute('data-card-wide');
     if (config.mode === 'input') {

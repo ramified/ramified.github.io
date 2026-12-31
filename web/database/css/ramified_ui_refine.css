@@ -57,7 +57,7 @@ body.ramified-theme .btn-ghost { color: var(--text); border: 1px solid var(--des
       body.ramified-theme .btn-ghost:hover { color: var(--accent); border-color: var(--accent); background: transparent; }
       body.ramified-theme .workspace-canvas-tab-group:has(.active) { border-color: var(--border); }
       body.ramified-theme .workspace-canvas-tab.active { color: var(--text); }
-      body.ramified-theme .workspace-asset-item[aria-selected='true'] { color: var(--text); border-color: var(--accent); }
+      body.ramified-theme .workspace-assets-content:where(:not(:has(.is-pick-candidate))) .workspace-asset-item[aria-selected='true'] { color: var(--text); border-color: var(--accent); }
       body.ramified-theme .card-head :is(.workspace-card-tool, .card-pin-btn, .toggle-icon, .drag-handle),
       body.ramified-theme .workspace-canvas-tab-close { color: var(--muted); background: transparent; }
       body.ramified-theme .card-head :is(.workspace-card-tool, .card-pin-btn, .toggle-icon, .drag-handle):hover,

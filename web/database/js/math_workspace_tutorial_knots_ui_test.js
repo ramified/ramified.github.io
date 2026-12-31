@@ -572,6 +572,26 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
         await shot('reconnect-'+(i+1));
       }
     }
+    async function pdExample() {
+      await start('knot-pd',true);
+      await waitFor(()=>read(s=>!!document.querySelector(s),actions),20000,'PD result');
+      assert.equal(await read(s=>document.querySelector(s+' h2').textContent,note),'The trefoil knot in PD code.');
+      const data = (await asset('knot')).data;
+      assert.deepEqual(data.pd,JSON.parse(pd.replace(/PD|X/g,'')));
+      assert.equal(data.circles,0);
+      assert.deepEqual(JSON.parse(await value(definition)).pd,data.pd);
+      assert(await read((a,b)=>sceneProbe.panel('knot-view').location==='main' && sceneProbe.panel('knot-input').location==='side'
+        && sceneProbe.find(a).checkVisibility() && sceneProbe.find(b).checkVisibility(),shape,definition));
+      await shot('result');
+      await click(actions+' button');
+      await expect(1,false);
+      assert.equal(await progress(),'1/1');
+      await addInfo();
+      await expect(1,true);
+      await reveal(info);
+      await textIs('This is the trefoil knot.');
+      await finish('knot-pd');
+    }
     async function example() {
       await start('knots',true);
       await waitFor(()=>read(s=>!!document.querySelector(s),actions),20000,'knot result');
@@ -735,6 +755,7 @@ async function run({lesson, seeds = [], viewports = ['1280x720','390x740'], monk
           for (const id of paths) {
             prefix = [id,size,touch?'touch':'mouse',seed].join('-');
             try {
+              if (id === 'knot-pd' && !monkey) await pdExample();
               if (id === 'knots') await example(); else await flow(id);
               console.log('PASS '+prefix);
             } catch (error) {

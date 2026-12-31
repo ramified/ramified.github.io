@@ -935,10 +935,11 @@
     };
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
-    ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x, end.y);
+    const angle = Math.atan2(end.y - ctrl.y, end.x - ctrl.x);
+    // The line ends inside the head; at the tip it would be wider than the head.
+    ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x - 0.8 * ARROW_HEAD * Math.cos(angle), end.y - 0.8 * ARROW_HEAD * Math.sin(angle));
     ctx.stroke();
-    const tangent = { x: end.x - ctrl.x, y: end.y - ctrl.y };
-    drawArrowHead(ctx, end, Math.atan2(tangent.y, tangent.x));
+    drawArrowHead(ctx, end, angle);
   }
 
   function drawLoopArrow(ctx, category) {
@@ -948,7 +949,7 @@
     const startAngle = Math.PI * 0.18;
     const endAngle = Math.PI * 1.68;
     ctx.beginPath();
-    ctx.arc(center.x, center.y, radius, startAngle, endAngle, false);
+    ctx.arc(center.x, center.y, radius, startAngle, endAngle - 0.8 * ARROW_HEAD / radius, false);
     ctx.stroke();
     const end = {
       x: center.x + Math.cos(endAngle) * radius,

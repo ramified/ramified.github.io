@@ -170,20 +170,50 @@ __editor.setAssetAdapter({
       const body=__mosaicCard.querySelector('.card-body');
       if(config.operation==='dual-graph-view'){
         const wrap=refs.dualGraphCanvasWrap, {shell}=__editor.mountObjectSurfaces({content:[wrap]});
-        __mountDisplayOptions(shell,[refs.dualGraphLayoutControls]);
+        refs.dualGraphViewButtons.forEach(b=>b.textContent=({dual:'Graph',rs:'Surface',algebraic:'Curve'})[b.dataset.dualGraphView]);
+        refs.showRiemannSurfaceCanvas.setAttribute('aria-label','Surface');
+        refs.showAlgebraicCurveCanvas.setAttribute('aria-label','Curve');
+        const surfaceControls=refs.riemannSurfaceViewWrap.querySelector('.dual-graph-control-row');
+        __mountDisplayOptions(shell,[refs.dualGraphLayoutControls,surfaceControls]);
         refs.graphPoints=document.createElement('div');refs.graphPoints.id='graph-points';
         refs.dualGraphViewWrap.after(refs.graphPoints);
         state.setGraphPoints=points=>__editor.notifyChange({interaction:'graph-points',points});
         const sync=syncDualGraphCanvasVisibility;
-        syncDualGraphCanvasVisibility=()=>{sync();refs.graphPoints.hidden=!state.showDualGraphCanvas||!state.graphOptions?.metric;};
+        syncDualGraphCanvasVisibility=()=>{
+          sync();surfaceControls.hidden=!state.showRiemannSurfaceCanvas;
+          refs.graphPoints.hidden=!state.showDualGraphCanvas||!state.graphOptions?.metric;
+        };
         style.textContent+='#dual-graph-canvas-wrap{display:flex!important;flex-direction:column;height:100%;margin:0!important;gap:4px}'+
           '#dual-graph-canvas-wrap>[id$="-view-wrap"]{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}'+
           '#dual-graph-canvas-wrap canvas{display:block;flex:1 1 0px;height:0!important;min-height:90px!important;width:100%!important;box-sizing:border-box;margin:0!important}'+
           '#graph-points{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;min-height:30px;max-height:40%;overflow-y:auto;font:italic 18px '+GRAPH_FONT+';color:#4f73c6}'+
           '#graph-points label{white-space:nowrap}#graph-points input{width:3.6em;min-width:0;box-sizing:border-box;height:28px;padding:2px 3px;text-align:center;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:3px;font:16px '+GRAPH_FONT+'}';
       }else{
-        document.getElementById('toggle-degenerations-wide')?.remove();
-        __editor.mountObjectSurfaces({modify:[body]});
+        refs.computeDegenerations.remove();refs.exportDegenerations.remove();refs.toggleDegenerationsWide.remove();
+        refs.emphasizeDegenerations.parentElement.remove();
+        body.style.paddingTop='0';
+        const {shell}=__editor.mountObjectSurfaces({modify:[body]});
+        __mountDisplayOptions(shell,[body.querySelector('.dual-graph-degeneration-options-row')]);
+        style.textContent='.dual-graph-degeneration-tile{width:100%;max-width:240px;grid-template-columns:minmax(0,1fr)}'+
+          '.dual-graph-degeneration-tile[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}';
+        shell.append(style);
+        // The editor viewport observer only runs for the canvas pane. This grid lives in the inspector.
+        new shell.ownerDocument.defaultView.ResizeObserver(repaintDualGraphDegenerationCanvases).observe(refs.dualGraphDegenerationsGrid);
+        const add=document.createElement('button');
+        add.type='button';add.className=refs.computeDegenerations.className;add.dataset.degenerationAdd='';
+        const matches=graph=>data=>stableGraphIsomorphismCount(graph,dualGraphDataFromStandardGraph(data))>0;
+        state.syncBoundaryAction=()=>{
+          if(!state.dualGraphDegenerations.length){add.remove();return;}
+          if(!add.parentNode)refs.dualGraphDegenerationsStatus.after(add);
+          const graph=state.selectedDegeneration?.graphData;
+          add.disabled=!graph;
+          add.textContent=options.boundaryGraphLabel(graph&&matches(graph));
+        };
+        state.openBoundaryGraph=graph=>__editor.notifyChange({
+          interaction:'boundary-graph', data:{...standardDualGraphFromGraphData(graph),decorations:__mosaicAsset.data.decorations},
+          matches:matches(graph)
+        });
+        add.onclick=()=>state.openBoundaryGraph(state.selectedDegeneration.graphData);
       }
       return true;
     }
@@ -225,14 +255,18 @@ __editor.setAssetAdapter({
     __mosaicAsset=snapshot.assets.find(a=>__mosaicKey(a)===key);if(!__mosaicAsset)return false;
     if(__mosaicAsset.kind==='dual-graph'){
       const graph=__mosaicAsset.data,{genera,legs,edges,decorations}=graph;
-      const signature=JSON.stringify([genera,legs,edges,decorations]);
+      state.graphName=__mosaicAsset.plainName||__mosaicAsset.name;
+      const signature=JSON.stringify([genera,legs,edges,decorations,refs.graphPoints?'':state.graphName]);
       if(refs.graphPoints){
         state.graphOptions=graph;
         refs.dualGraphCanvasWrap.querySelector('.slice-info-row').hidden=!graph.dual;
         if(!graph.dual){state.showDualGraphCanvas=true;state.showRiemannSurfaceCanvas=state.showAlgebraicCurveCanvas=false;}
         __graphCoefficients(graph);
       }
-      if(signature!==__mosaicProjected){applyImportedStandardDualGraph(graph);__mosaicProjected=signature;}
+      if(signature!==__mosaicProjected){
+        applyImportedStandardDualGraph(graph);__mosaicProjected=signature;
+        if(__mosaicConfig.operation==='dual-graph-divisors')computeAndRenderDualGraphDegenerations();
+      }
       if(__mosaicConfig.operation==='dual-graph-view'){
         if(!state.showDualGraphCanvas&&!state.showRiemannSurfaceCanvas&&!state.showAlgebraicCurveCanvas)state.showDualGraphCanvas=true;
         syncDualGraphCanvasVisibility();if(state.dualGraphData)renderVisibleDualGraphVisualizations(state.dualGraphData);
@@ -291,6 +325,18 @@ __editor.setAssetAdapter({
   capture:()=>({}),
   result:()=>({text:__mosaicCard?.textContent||refs.statusLine?.textContent||'',hasResult:true}),
   io(action,value){
+    if(action==='boundary-action')return state.syncBoundaryAction();
+    if(action==='export'&&__mosaicConfig.operation==='dual-graph-divisors')return JSON.stringify(buildDualGraphDegenerationsExport(),null,2);
+    if(action==='graph-view'){
+      const keys=['showDualGraphCanvas','showRiemannSurfaceCanvas','showAlgebraicCurveCanvas','dualGraphLayoutMethod','showRiemannDebugCircles','showRiemannBezierCurve'];
+      if(!value)return Object.fromEntries(keys.map(k=>[k,state[k]]));
+      if(state.dualGraphLayoutMethod!==value.dualGraphLayoutMethod){state.dualGraphAnimating=false;state.dualGraphLayout=null;}
+      for(const k of keys)if(Object.hasOwn(value,k))state[k]=value[k];
+      for(const k of keys)if(refs[k]?.type==='checkbox')refs[k].checked=state[k];
+      syncDualGraphCanvasVisibility();
+      renderVisibleDualGraphVisualizations(state.dualGraphData);
+      return;
+    }
     if(action==='edge-focus'){state.focusedEdge=value;if(state.dualGraphData)renderDualGraphVisualization(state.dualGraphData);return;}
     if(action==='graph-geometry'&&state.dualGraphLayout?.paths){
       const {paths,points,vertices,width,height}=state.dualGraphLayout, ratio=p=>[p.x/width,p.y/height];

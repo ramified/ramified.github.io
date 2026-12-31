@@ -102,7 +102,8 @@ async function sceneBrowser(kind, review, test) {
     // The mask extends over the whole scene. The guide still protects the picture,
     // the cue and the step's required controls, even if other options scroll behind it.
     function protectedAreas(f) {
-      const holes = f.holes.filter(h => !f.surface || Object.keys(f.surface).some(k => Math.abs(h[k] - f.surface[k]) > 1));
+      const around = (h, r) => r && h.left <= r.left && h.top <= r.top && h.right >= r.right && h.bottom >= r.bottom;
+      const holes = f.holes.filter(h => !around(h, f.canvas) && (!f.surface || Object.keys(f.surface).some(k => Math.abs(h[k] - f.surface[k]) > 1)));
       return [...f.rings, ...holes, f.canvas].filter(Boolean);
     }
     function placement(f) {

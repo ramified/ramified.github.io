@@ -19,6 +19,10 @@ and persists subsequent local settings with its own panel. Existing saved view
 layouts take precedence over defaults. Complex displays expose a local Layout
 selector; comparisons and portable backups retain their independent choices.
 
+The Variety and Sheaf Overview keeps placed labels and the current view while everything fits. Clear followed by Collect arranges the objects again.
+An open reference list lets you choose by clicking a highlighted Assets card or Overview label.
+Import / Export lists only open properties with an export writer.
+
 Workspace migration also cleans input drafts and their conflict baselines, is
 idempotent, and runs before graph validation or replacement. Native collection
 and restoration do not reintroduce drawing fields into mathematical payloads.

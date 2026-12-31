@@ -1,6 +1,37 @@
 (function () {
   'use strict';
 
+  // A panel is identified by its visible bounds object, even if another panel has the same bounds.
+  function joinBrightAreas(pieces, frames = []) {
+    const areas = [...pieces.map(piece => piece.panel ? { ...piece, pad: 0 } : piece), ...frames];
+    for (let i = 0; i < areas.length; i++) {
+      const a = areas[i], panel = a.panel;
+      if (!panel || frames.includes(a)) continue;
+      const j = areas.findIndex((b, k) => i !== k && b.panel === panel &&
+        Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom)
+          < 44 + a.pad + (b.pad || 0));
+      if (j < 0) continue;
+      const b = areas[j];
+      // Reserve the border on every edge so a ring moving between rows leaves the mask still.
+      areas[i] = { panel, pad: frames.includes(b) ? 3 : Math.max(a.pad, b.pad),
+        left: Math.min(a.left, b.left), top: Math.min(a.top, b.top),
+        right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
+      areas.splice(j, 1);
+      i = -1; // The larger box may now reach a piece or a frame we already passed.
+    }
+    return areas.map(a => {
+      const { panel, pad } = a;
+      if (!panel || frames.includes(a)) return a;
+      return { panel, left: Math.max(panel.left, a.left - pad), top: Math.max(panel.top, a.top - pad),
+        right: Math.min(panel.right, a.right + pad), bottom: Math.min(panel.bottom, a.bottom + pad) };
+    });
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { joinBrightAreas };
+    return;
+  }
+
   const url = new URL(location.href);
   const { copy, tutorials, findTutorial, element, writeTutorialText } = window.MathWorkspaceTutorialCatalog;
   let stopWalkthrough, guardInput, skipStep, pendingRestore, launchNumber = 0;
@@ -78,23 +109,29 @@
     const restart = lesson => () => { launch(lesson.id, 'guide'); };
     const begin = lesson => lesson.startBlank && lesson !== definition ? restart(lesson) : () => {
       readWorkspace(state);
-      const hint = lesson.prepareWalkthrough(state);
+      const hint = lesson !== definition && lesson.prepare ? lesson.prepare(state) : lesson.prepareWalkthrough(state);
       if (hint) return hint;
       removeNote();
       stopWalkthrough = walkthrough(state, lesson, lesson === definition ? 'walkthrough' : 'guide');
     };
     if (!finished) actions.push([copy.showHow, begin(definition)]);
     else if (definition.restartTitle) actions.push([definition.restartTitle, restart(definition)]);
-    const postscripts = tutorials.filter(t => t.parent === definition.id);
+    // Independently prepared branches can share the user's workspace in any order.
+    const siblings = finished && definition.prepare;
+    if (siblings) (state.completed ??= new Set()).add(definition.id);
+    const postscripts = tutorials.filter(t => siblings
+      ? t.prepare && t.parent === definition.parent && !state.completed.has(t.id)
+      : t.parent === definition.id);
     if (postscripts.length) actions.push(['Postscripts:'], ...postscripts.map(lesson => [lesson.title, begin(lesson)]));
     if (!actions.length) return;
     const { output, equation, above } = definition.readResult(state);
     if (!output) throw new Error(copy.failed);
     const title = finished && definition.finishedTitle || definition.resultTitle;
-    const box = note(typeof title === 'function' ? title(state) : title, !finished && equation, actions, !finished && definition.resultInstruction,
+    const instruction = (!finished || definition.keepInstruction) && definition.resultInstruction;
+    const box = note(typeof title === 'function' ? title(state) : title, !finished && equation, actions, instruction,
       () => launch(definition.id, 'result'));
-    if (!finished && definition.mathInstruction) {
-      const write = () => writeTutorialText(box.querySelector(':scope > p'), definition.resultInstruction);
+    if (instruction && definition.mathInstruction) {
+      const write = () => writeTutorialText(box.querySelector(':scope > p'), instruction);
       write();
       window.addEventListener('workspace-mathjax-ready', write, { once: true });
     }
@@ -102,7 +139,7 @@
     if (!finished) scroll();
     const rect = output.getBoundingClientRect();
     if (!finished && (rect.bottom > innerHeight || rect.top < 0)) {
-      state.api.collapseImportExport();
+      if (!output.closest('#workspace-io-card')) state.api.collapseImportExport();
       scroll();
     }
     const result = output.getBoundingClientRect(), noteBounds = box.getBoundingClientRect();
@@ -163,6 +200,37 @@
     const above = top < screen.top;
     const touch = matchMedia('(pointer: coarse)').matches;
     return touch ? `Swipe ${above ? 'down' : 'up'} to ${place}.` : `Scroll ${above ? 'up' : 'down'} to ${place}.`;
+  }
+
+  function roomCue(target, needed, screen) {
+    const cards = document.getElementById('workspace-cards');
+    if (!cards || target.getBoundingClientRect().top < screen.top ||
+        document.querySelector('dialog[open], #workspace-assets-context-menu:not([hidden]), #workspace-card-picker:not([hidden]), .workspace-reference-picker')) return;
+    // A projected target is a rectangle on its parent canvas. A property card belongs to its shadow host.
+    const host = node => node.getRootNode?.().host || (node.contains ? node : node.parentElement);
+    const owner = host(target), panels = [...cards.children], index = panels.findIndex(panel => panel.contains(owner));
+    if (index < 0) return;
+    const head = panel => panel.shadowRoot ? [...panel.shadowRoot.querySelectorAll('.card-head')].find(isVisible)
+      : panel.querySelector('.card-head');
+    const inView = node => {
+      const r = visibleRect(node);
+      return r && r.top < screen.bottom && r.bottom > screen.top;
+    };
+    const keep = needed.map(host).filter(Boolean);
+    for (const panel of panels.slice(0, index)) {
+      if (panel.hidden || keep.some(node => panel.contains(node) || node.contains(panel))) continue;
+      const title = head(panel);
+      if (!title || panel.classList.contains('is-pinned') || title.closest('.is-pinned')) continue;
+      const close = title.querySelector('[data-workspace-card-action="hide"]');
+      if (inView(close)) {
+        const action = matchMedia('(pointer: coarse)').matches ? 'swipe up' : 'scroll down';
+        return { element: close, text: `Close this panel to make room, or ${action}.` };
+      }
+    }
+    const title = head(panels[index]);
+    const up = title?.querySelector('[data-workspace-card-action="move-up"]'), handle = title?.querySelector('.drag-handle');
+    if (inView(up) && !up.disabled && inView(handle)) return { element: handle, highlights: [up],
+      text: 'Drag this panel to the top, or press ↑.' };
   }
 
   function reachableCue(element) {
@@ -257,7 +325,7 @@
           } else shape.append(svg('polygon', { points: rect.points.join(' ') }));
           rings[i].append(shape);
         });
-        const holes = rects.map(rect => svg('rect', {
+        const holes = unmasked.map(rect => svg('rect', {
           x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top,
           rx: 4, fill: 'black'
         }));
@@ -463,7 +531,8 @@
 
     let frame, stopped = false, restoring = false, index = 0, target, instruction, nextCheck = 0;
     let anchor, placement, currentCue, completed, raisedMenu, surfaceTarget, allowedTargets = [], highlightedAreas = [];
-    let leaveStep;
+    let leaveStep, pageScrolled;
+    const onPageScroll = () => { pageScrolled = true; };
     const checkpoints = [];
     const reportedDeadEnds = new Set();
     let pulse, nextPulse, ringPulses = [], hintTimer, skipPending = false, press, releaseFrame, dismissingMenu = false, areaPress = false;
@@ -508,6 +577,8 @@
       }
     }
     function enterStep(restoredDone = false) {
+      pageScrolled = false;
+      highlightedAreas = [];
       readWorkspace(state);
       definition.refresh(state);
       const step = steps[index];
@@ -591,6 +662,7 @@
       window.removeEventListener('pointerup', releasePointer, true);
       window.removeEventListener('pointercancel', releasePointer, true);
       window.removeEventListener('blur', clearPress);
+      window.removeEventListener('scroll', onPageScroll);
       pulse?.cancel();
       nextPulse?.cancel();
       ringPulses.forEach(animation => animation.cancel());
@@ -641,7 +713,7 @@
           // Give an editor that owns Escape the first chance to cancel its draft.
           const field = steps[index].escapeTarget?.(state);
           if (field && event.composedPath().includes(field)) return;
-          if (document.querySelector('#workspace-card-picker:not([hidden])')) return;
+          if (document.querySelector('#workspace-card-picker:not([hidden]), .workspace-reference-picker')) return;
           block(event);
           if (event.repeat) return;
           clearPress();
@@ -657,6 +729,7 @@
         }
       }
       const path = event.composedPath();
+      const picking = path.some(node => node.classList?.contains('is-pick-candidate')) && document.querySelector('.workspace-reference-picker');
       if (event.type === 'pointerdown') areaPress = false;
       if (lockedMenu && path.includes(lockedMenu)) {
         block(event);
@@ -666,7 +739,7 @@
       if (event.type === 'pointerdown') {
         // Let the product dismiss the reference picker, then consume the rest of the press.
         const refs = document.querySelector('.workspace-reference-picker');
-        if (refs && !path.includes(refs) && !path.some(node => node.getAttribute?.('aria-expanded') === 'true' && node.dataset.assetsReference)) {
+        if (refs && !picking && !path.includes(refs) && !path.some(node => node.getAttribute?.('aria-expanded') === 'true' && node.dataset.assetsReference)) {
           dismissingMenu = true;
           clearPress();
           event.preventDefault();
@@ -730,7 +803,17 @@
       const targetAllowed = targets.some(target => path.includes(target)
         || tabId && target.dataset?.canvasTab === tabId
         || closeId && target.dataset?.canvasTabClose === closeId);
-      const allowed = !assetShortcut && (targetAllowed || drag || context || scroll || paneBackground);
+      // Original targets and read-only areas keep their rules. Only newly lit space grants input.
+      const pointer = Number.isFinite(event.clientX) && (event.type !== 'click' || event.detail !== 0);
+      const inside = highlightedAreas.find(({ node, rect, joined }) => {
+        if (!pointer && !joined) return path.includes(node);
+        if (joined && !path.includes(rect.panel.node)) return false;
+        const box = !pointer && path[0].getBoundingClientRect?.();
+        const x = box ? (box.left + box.right) / 2 : event.clientX;
+        const y = box ? (box.top + box.bottom) / 2 : event.clientY;
+        return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+      });
+      const allowed = !assetShortcut && (targetAllowed || inside?.joined || picking && !event.button || drag || context || scroll || paneBackground);
       if (event.type === 'click' && (!allowed || path.includes(cue?.element))) spotlight.flash();
       if (event.type === 'pointerdown' && event.isPrimary) {
         clearPress();
@@ -773,9 +856,6 @@
         return;
       }
       if (event.type === 'click' || event.type === 'pointerdown' && path.includes(cue?.menu)) {
-        const inside = highlightedAreas.find(({ node, rect }) => event.detail && Number.isFinite(event.clientX)
-          ? event.clientX >= rect.left && event.clientX < rect.right && event.clientY >= rect.top && event.clientY < rect.bottom
-          : path.includes(node));
         const action = completed && (steps[index].tip || !steps[index].workArea)
           ? copy.done(next.textContent) : inside?.extra ? 'Not used in this step.' : (typeof cue?.areaHint === 'string' && cue.areaHint) || instruction || cue?.text;
         showHint(inside ? action : copy.blocked);
@@ -886,14 +966,39 @@
       const areas = nodes => nodes.map(node => ({ node, rect: rect(node) })).filter(area => area.rect);
       const outlined = areas(outlinedNodes);
       const unmasked = areas([currentCue.dropPane, ...(steps[index].unmasked?.(state) || [])]).map(area => ({ ...area, extra: area.node !== currentCue.dropPane }));
-      highlightedAreas = [...outlined, ...unmasked];
+      const panels = new Map();
+      function panelOf(node) {
+        for (; node && node !== document.body; node = parentOf(node)) {
+          if (!node.matches?.('.workspace-card, #workspace-cards > *, .workspace-canvas-pane')) continue;
+          if (!panels.has(node)) {
+            const bounds = rect(node);
+            panels.set(node, bounds && { node, ...bounds });
+          }
+          return panels.get(node);
+        }
+      }
       // One padded frame reads better than a ring per row when a cue covers adjacent form rows.
       const frames = currentCue.frame && outlined.length ? [{
         left: Math.min(...outlined.map(area => area.rect.left)) - 8, top: Math.min(...outlined.map(area => area.rect.top)) - 4,
         right: Math.max(...outlined.map(area => area.rect.right)) + 8, bottom: Math.max(...outlined.map(area => area.rect.bottom)) + 4
       }].map(r => ({ ...r, width: r.right - r.left, height: r.bottom - r.top })) : outlined.map(({node, rect}) =>
         ({ ...rect, circle: node.circle, points: node.points?.(), band: node.band?.() }));
-      spotlight.update(frames, unmasked.map(area => area.rect));
+      if (unmasked.length) frames.forEach((frame, i) => { frame.panel = panelOf(outlined[i].node); });
+      const pieces = unmasked.map(area => ({ ...area.rect, panel: panelOf(area.node) }));
+      const bright = joinBrightAreas(pieces, frames);
+      // A completion cue can drop its outline altogether. Keep its clearance until the pieces change.
+      const prior = highlightedAreas.filter(area => area.extra !== undefined);
+      if (completed && prior.length === pieces.length && prior.every(({ rect }, i) => sameRect(rect, pieces[i]))) {
+        for (const { rect, joined } of highlightedAreas) {
+          if (!joined || !sameRect(rect.panel, panels.get(rect.panel.node))) continue;
+          const i = bright.findIndex(r => !frames.includes(r) && r.panel === panels.get(rect.panel.node)
+            && r.left >= rect.left && r.top >= rect.top && r.right <= rect.right && r.bottom <= rect.bottom);
+          if (i >= 0) bright[i] = rect;
+        }
+      }
+      highlightedAreas = [...outlined, ...unmasked];
+      for (const rect of bright) if (rect.panel && !frames.includes(rect)) highlightedAreas.push({ rect, joined: true });
+      spotlight.update(frames, bright);
     }
     function refresh() {
       readWorkspace(state);
@@ -911,7 +1016,7 @@
       if (next.textContent !== primaryLabel) next.textContent = primaryLabel;
       if (next.ariaDisabled !== ariaDisabled) next.ariaDisabled = ariaDisabled;
       next.classList.toggle('btn-ghost', !ready);
-      const cue = stepCue(step);
+      let cue = stepCue(step);
       back.hidden = index === 0 && !cue.retry;
       const lockedMenu = done && step.detour?.menu();
       const detourText = step.detour && cue.placementAnchor ? step.detour.text : '';
@@ -929,8 +1034,17 @@
       const doneText = typeof step.doneText === 'function' ? step.doneText(state) : step.doneText;
       const { text, emphasis } = lockedMenu ? step.detour : done && !cue.menu
         ? { text: doneText || copy.done(primaryLabel), emphasis: step.tip ? undefined : primaryLabel } : cue;
-      const scrollText = !cue.scrollArea && !(done && step.showDoneOffscreen)
-        && pageScrollInstruction(target, step.clearOnPhone ? phoneScreen() : viewport(), cue.place || step.place);
+      const screen = step.clearOnPhone ? phoneScreen() : viewport();
+      let scrollText = !cue.scrollArea && !(done && step.showDoneOffscreen)
+        && pageScrollInstruction(target, screen, cue.place || step.place);
+      const room = scrollText && !done && !pageScrolled && !cue.menu
+        && roomCue(target, [...workArea, ...(step.unmasked?.(state) || [])].filter(Boolean), screen);
+      if (room) {
+        cue = room;
+        target = room.element;
+        scrollText = room.text;
+        allowedTargets.push(target, ...(room.highlights || []));
+      }
       const docked = innerWidth <= 620;
       dockSize.hidden = !docked;
       if (docked) {
@@ -1000,6 +1114,7 @@
     window.addEventListener('pointerup', releasePointer, true);
     window.addEventListener('pointercancel', releasePointer, true);
     window.addEventListener('blur', clearPress);
+    window.addEventListener('scroll', onPageScroll);
     checkpoints[0] = checkpoint();
     enterStep();
     draw(0);
@@ -1050,7 +1165,7 @@
     const state = { api, keys: {} };
     readWorkspace(state);
     state.seen = new Set(state.assets.keys());
-    const example = mode === 'result' ? tutorial : !tutorial.startBlank && (tutorial.example || findTutorial(tutorial.parent));
+    const example = mode === 'result' ? tutorial : !tutorial.prepare && !tutorial.startBlank && (tutorial.example || findTutorial(tutorial.parent));
     if (example) {
       example.result(state);
       readWorkspace(state);
@@ -1062,6 +1177,7 @@
         return request === launchNumber && finishResult(state, tutorial);
       }
     }
+    tutorial.prepare?.(state);
     stopWalkthrough = walkthrough(state, tutorial, 'guide');
   }
 

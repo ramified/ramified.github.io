@@ -146,28 +146,123 @@ async function run(){
         return [closed,!!(chart.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING),!!details.querySelector('#class-bracket-display'),!root.querySelector('#further-simplify,#reset-simplify'),fits];
       }),[true,true,true,true,true]);
       await read(()=>{select(B);});
-      assert.equal(await read(()=>!!inputQuery('[data-assets-field="exact"]')),true,'OPS-001: expose ordinary/derived selection');
-      for(const value of ['true','false','true']){
-        await set('exact',value);await save();await save();
-        assert.equal(await read(()=>native(B).payload.construction.derived),value!=='true');
-        assert.equal(await read(()=>get(B).data.exact),value==='true');
-      }
+      assert.equal(await read(()=>!!inputQuery('[data-assets-field="exact"],.workspace-young-display-options')),false,'no tensor mode');
+      const options = async (letter, op, push = false) => {
+        assert.deepEqual(await read(() => {
+          const fields=inputQuery('[data-assets-fields]'), details=fields.lastElementChild;
+          const omit=details.querySelector('[data-assets-field="exact"]'), star=details.querySelector('[data-assets-field="proper"]');
+          const result=[details.querySelector('summary').textContent,details.open,omit.type,omit.checked,omit.closest('label').textContent,
+            omit.closest('label').title,star?.checked ?? null];
+          details.querySelector('summary').click();
+          return result;
+        }),['Display options',false,'checkbox',false,'Omit '+letter,'Write '+op+' instead of '+letter+op+'. The classes do not change.',push?true:null]);
+      };
+      const tick = async field => {
+        await read(field=>inputQuery('[data-assets-field="'+field+'"]').click(),field);
+        await save();
+      };
       await read(()=>{
-        window.Hom=api.createObjectAsset('sheaf',{name:'H',type:'internal-hom',data:{first:k(E),second:k(E)}});select(Hom);
-      });await set('exact','true');await save();
-      assert.equal(await read(()=>native(Hom).payload.construction.exact),true);
+        window.Hom=api.createObjectAsset('sheaf',{type:'internal-hom',data:{first:k(E),second:k(E)}});select(Hom);
+      });
+      await options('𝐑','Hom');
+      await tick('exact');
+      assert.deepEqual(await read(()=>[native(Hom).payload.construction.exact,get(Hom).name]),[true,'\\mathcal{H}om(E,E)']);
       await read(()=>{
-        window.i=api.createObjectAsset('map',{name:'i',data:{domain:k(L),codomain:k(P)}});
+        window.i=api.createObjectAsset('map',{name:'f_{2}',data:{domain:k(L),codomain:k(P)}});
         window.EL=api.createObjectAsset('sheaf',{name:'EL',type:'locally-free',data:{base:k(L),rank:'2'}});
-        window.op=api.createObjectAsset('sheaf',{name:'F',type:'map-operation',data:{map:k(i),parent:k(E),operation:'pullback'}});select(op);
-      });await set('exact','true');await save();
-      assert.equal(await read(()=>native(op).payload.construction.derived),false);
+        window.op=api.createObjectAsset('sheaf',{type:'map-operation',data:{map:k(i),parent:k(E),operation:'pullback'}});select(op);
+      });
+      await options('𝐋','f₂^*');
+      await tick('exact');
+      assert.deepEqual(await read(()=>[native(op).payload.construction.derived,get(op).name]),[false,'f_{2}^{*}E']);
       await set('operation','pushforward');
-      await read(()=>{inputQuery('[data-assets-field="proper"]').click();choose('parent',EL);});await save();
-      assert.deepEqual(await read(()=>[get(op).data.proper,native(op).payload.construction.proper,native(op).payload.construction.derived]),[false,false,false]);
-      await read(()=>inputQuery('[data-assets-field="proper"]').click());await save();
+      assert.equal(await read(()=>inputQuery('[data-pushforward-symbol]').dataset.map),'f_{2}');
+      await read(()=>choose('parent',EL));await save();
+      assert.equal(await read(()=>get(op).name),'(f_{2})_{*}EL');
+      await tick('proper');
+      assert.deepEqual(await read(()=>[get(op).data.proper,native(op).payload.construction.proper,native(op).payload.construction.derived,get(op).name]),[false,false,false,'(f_{2})_{!}EL']);
+      await tick('exact');
+      assert.equal(await read(()=>get(op).name),'\\mathbf{R}(f_{2})_{!}EL');
+      await tick('proper');
       assert.equal(await read(()=>native(op).payload.construction.proper),true);
-      console.log('PASS ordinary/derived modes and proper pushforward');
+      await read(()=>{
+        window.push=api.createObjectAsset('sheaf',{type:'map-operation',data:{map:k(i),parent:k(EL),operation:'pushforward'}});select(push);
+      });
+      await options('𝐑','f₂_*',true);
+      assert(await read(()=>!!inputQuery('[data-pushforward-symbol] mjx-msub mjx-msub')),'typeset the map subscript and the star');
+      await read(()=>{const name=inputQuery('[data-assets-name]');name.focus();name.select();});
+      await client.send('Input.insertText',{text:'F'});await blur();
+      await tick('exact');await tick('proper');
+      assert.deepEqual(await read(()=>[get(push).name,get(push).data.exact,get(push).data.proper]),['F',true,false]);
+      console.log('PASS folded notation options, defaults, generated and typed sheaf names');
+    }
+    if(!mode||mode==='--export-only'){
+      const classes='characteristic-classes',steps='characteristic-steps';
+      await read(async()=>{
+        await MathWorkspaceLoader.ensure(MathWorkspaceObjects.panelResources('strands-calculation'));
+        window.panels=MathWorkspaceObjectPanels;
+        window.bind=(type,a)=>api.bindAssetPropertySlot(type,a,{focus:false});
+        window.rootOf=type=>api.assetsCardState.slots.get(type).rendererSession.editor.inspectorShadow;
+        window.exporter=document.querySelector('#workspace-io-exporter');
+        window.format=document.querySelector('#workspace-io-format');
+        window.preview=document.querySelector('#workspace-io-output');
+        window.selectValue=(node,value)=>{node.value=value;node.dispatchEvent(new Event('change',{bubbles:true}));};
+        bind('characteristic-classes',Omega);
+        bind('characteristic-steps',Omega);
+        bind('hodge',P);
+      });
+      for(const type of [classes,steps,'hodge']){
+        const id='property:'+type;
+        const actual=await read((type,id)=>{
+          selectValue(exporter,id);
+          const root=rootOf(type), card=root.getElementById(api.ASSET_CARD_REGISTRY[type].nativeCardKey);
+          const visible=selector=>[...card.querySelectorAll(selector)].some(n=>n.checkVisibility());
+          return [exporter.value,format.value,[...format.options].map(o=>o.text),visible('[data-import-export-trigger],#class-actions'),
+            preview.value,panels.exportText(id)];
+        },type,id);
+        assert.deepEqual(actual.slice(0,4),[id,'latex',['LaTeX','Plain text'],false]);
+        assert(actual[4].trim() && actual[4]===actual[5] && !/^No /.test(actual[4]));
+        if(type==='hodge'){
+          await read(t=>rootOf(t).querySelector('#hodge-chart').click(),type);
+          await waitFor(()=>read(before=>preview.value!==before,actual[4]),4000,'expanded Hodge chart refreshes preview');
+        }
+        if(type===steps){
+          await read(t=>rootOf(t).querySelector('#workspace-step-next').click(),type);
+          await waitFor(()=>read(before=>preview.value!==before,actual[4]),4000,'advance refreshes preview');
+        }
+        if(type===classes){
+          await read(t=>{
+            const root=rootOf(t);
+            root.querySelector('#class-card details').open=true;
+            window.terms=root.querySelector('select[aria-label="Terms"]');
+            selectValue(terms,'One degree');
+          },type);
+          await waitFor(()=>read(before=>preview.value!==before,actual[4]),4000,'Terms refreshes LaTeX');
+          assert(await read(t=>rootOf(t).querySelector('#class-term-index').checkVisibility(),type));
+        }
+        const plain=await read(()=>{selectValue(format,'plain');return preview.value;});
+        assert(plain.trim() && plain!==actual[4] && !/^No /.test(plain));
+        if(type===classes){
+          await read(()=>selectValue(terms,'List by degree'));
+          await waitFor(()=>read(before=>preview.value!==before,plain),4000,'Terms refreshes plain text');
+          assert(!await read(t=>rootOf(t).querySelector('#class-term-index').checkVisibility(),type));
+          await read(t=>{bind(t,E);},type);
+          assert(await read(()=>exporter.selectedOptions[0].text.endsWith(' · E') && terms.value==='List by degree'));
+          await read(()=>selectValue(terms,'Sum'));
+        }
+        await read(t=>rootOf(t).getElementById(api.ASSET_CARD_REGISTRY[t].nativeCardKey).querySelector('[data-workspace-card-action="hide"]').click(),type);
+        await waitFor(()=>read(id=>!exporter.value&&!preview.value&&![...exporter.options].some(o=>o.value===id),id));
+      }
+      assert.deepEqual(await read(()=>{
+        const w=api.createObjectAsset('strands'),p=panels.open('strands-calculation',k(w),'side');
+        const root=p.propertyRenderer.editor.inspectorShadow;
+        const listed=()=>panels.ioEntries().some(entry=>entry.id==='property:'+p.computation.id);
+        const result=[listed(),root.querySelector('#strand-calculate').checkVisibility(),
+          [...root.querySelectorAll('#strand-copy-calculation-latex,#strand-copy-calculation-result')].some(n=>n.checkVisibility())];
+        panels.move(p,'hidden');
+        return [...result,listed()];
+      }),[true,true,false,false]);
+      console.log('PASS open property exports, preview updates, closed panels and Strands actions');
     }
     if(!mode){
       await read(()=>{

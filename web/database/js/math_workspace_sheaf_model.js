@@ -111,12 +111,13 @@
     if(a.type==='ses-term')return refs([d.first,d.second]);
     return [...new Set([...refs(d.construction),...refs(d.workspaceSheafComplex?.payload?.construction),...(d.parents||[])])].filter(k=>k!==key(a));
   }
-  function issues(a,assets){
+  function issues(a,assets,missingReference=false){
     if(!['variety','sheaf','map'].includes(a.kind))return [];
     const d=a.data||{},get=k=>assets.find(a=>key(a)===k);
     try{
-      if(a.kind==='variety'){dimension(a,assets);return [];}
+      if(a.kind==='variety'){if(!missingReference)dimension(a,assets);return [];}
       if(a.kind==='map'){
+        if(missingReference)return [];
         const e=endpoints(a,assets),from=get(e.domain),to=get(e.codomain),kind=a.type==='sheaf'?'sheaf':'variety';
         if(!from||!to||from.kind!==to.kind||!['variety','sheaf'].includes(from.kind)||a.type!=='composition'&&from.kind!==kind)throw new Error('Choose compatible map endpoints.');
         if(from.kind==='sheaf'&&base(from,assets)!==base(to,assets))throw new Error('The sheaves must have the same base variety.');
@@ -128,6 +129,11 @@
         return [];
       }
       if(a.type==='tensor')tensorExponents(d);
+      if(a.type==='schur'){const parts=String(d.partition??'2,1').replace(/[;|(){}\[\]]/g,',').split(/[,\s]+/).filter(Boolean).map(Number);if(!parts.length||parts.some((p,i)=>!Number.isInteger(p)||p<1||i&&p>parts[i-1])||parts.reduce((x,y)=>x+y,0)>(parts.every(p=>p===1)?15:12))throw new Error('Partition must be non-increasing positive integers with total at most 12 (exterior columns: at most 15).');}
+      if(['self-direct-sum','self-tensor-product'].includes(a.type)&&String(d.multiplicity??'2').trim()==='')throw new Error('Enter a multiplicity.');
+      if(a.type==='twist')integer(d.twist??1,-24,24,'Twist');
+      if(missingReference&&['tangent','cotangent'].includes(a.type)&&d.differentialWedge===true)integer(d.wedgeDegree??1,0,15,'Exterior degree');
+      if(missingReference)return [];
       if(a.type==='ses-term'){
         if(!sesRoles.includes(d.role??'middle'))throw new Error('Choose a term of the sequence.');
         if(!base(a,assets))throw new Error('Choose two sheaves on the same base variety.');
@@ -136,10 +142,8 @@
       if(!variety||variety.kind!=='variety')throw new Error('This construction must determine a compatible base variety.');
       if(['tangent','cotangent'].includes(a.type)&&d.differentialWedge===true)integer(d.wedgeDegree??1,0,dimension(variety,assets),'Exterior degree');
       if(a.type==='divisor-line')divisorCoefficients(d,assets);
-      if(a.type==='twist'){integer(d.twist??1,-24,24,'Twist');if(!['projective','complete-intersection','grassmannian'].includes(variety.type))throw new Error('O_X(r) requires projective space, a complete intersection or a Grassmannian.');}
+      if(a.type==='twist'&&!['projective','complete-intersection','grassmannian'].includes(variety.type))throw new Error('O_X(r) requires projective space, a complete intersection or a Grassmannian.');
       if(a.type==='universal-bundle'&&!['projective','grassmannian'].includes(variety.type))throw new Error('Universal bundles require projective space or a Grassmannian.');
-      if(a.type==='schur'){const parts=String(d.partition??'2,1').replace(/[;|(){}\[\]]/g,',').split(/[,\s]+/).filter(Boolean).map(Number);if(!parts.length||parts.some((p,i)=>!Number.isInteger(p)||p<1||i&&p>parts[i-1])||parts.reduce((x,y)=>x+y,0)>(parts.every(p=>p===1)?15:12))throw new Error('Partition must be non-increasing positive integers with total at most 12 (exterior columns: at most 15).');}
-      if(['self-direct-sum','self-tensor-product'].includes(a.type)&&String(d.multiplicity??'2').trim()==='')throw new Error('Enter a multiplicity.');
       if(['ideal-sheaf','normal-bundle','conormal-bundle','relative-tangent','relative-cotangent','map-operation'].includes(a.type)){
         const m=get(d.map),e=endpoints(m,assets),from=get(e.domain),to=get(e.codomain);
         if(from?.kind!=='variety'||to?.kind!=='variety')throw new Error('This construction requires a map of varieties.');

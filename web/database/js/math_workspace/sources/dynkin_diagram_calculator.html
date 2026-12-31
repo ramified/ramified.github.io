@@ -39,6 +39,7 @@
     }
 
     .dynkin-toolbar-group select,
+    .opt-row select,
     .dynkin-toolbar-group input {
       border: 1px solid var(--border);
       border-radius: 3px;
@@ -48,7 +49,8 @@
       font-size: var(--ws-text-sm, 0.74rem);
     }
 
-    .dynkin-toolbar-group select {
+    .dynkin-toolbar-group select,
+    .opt-row select {
       padding: 4px 7px;
       min-width: 154px;
       font-family: var(--ws-font-ui, 'EB Garamond', Georgia, serif);
@@ -73,7 +75,8 @@
       user-select: none;
     }
 
-    .dynkin-check-label[hidden] {
+    .dynkin-check-label[hidden],
+    .opt-row[hidden] {
       display: none !important;
     }
 
@@ -411,9 +414,7 @@
     }
 
     .starting-vertex-label.is-selected {
-      background: var(--ws-accent, #3d6b4f);
-      border-color: #263f31;
-      color: var(--ws-surface, #fffdf8);
+      background: #d3e5df;
     }
 
     .starting-vertex-label.is-dragging {
@@ -716,15 +717,27 @@
       <div class="card-head"><span class="drag-handle" title="drag card">&#8942;&#8942;</span><span class="card-head-label">Starting Function</span><em class="toggle-icon">&#9662;</em></div>
       <div class="card-body starting-card-body">
         <div class="starting-card-actions" id="dynkin-starting-actions">
-          <button class="btn btn-ghost" id="dynkin-starting-toggle-header" type="button" aria-pressed="true">hide header</button>
-          <button class="btn btn-ghost" id="dynkin-starting-transpose" type="button" aria-pressed="false">transpose</button>
-          <label class="dynkin-check-label" for="dynkin-starting-ar-mode" title="Show the Auslander-Reiten quiver; enables random quiver arrows if needed">
+          <label class="dynkin-check-label" for="dynkin-starting-ar-mode">
             <input id="dynkin-starting-ar-mode" type="checkbox">
             <span>AR quiver</span>
           </label>
-          <label class="dynkin-check-label" for="dynkin-ar-hide-unselected" title="Show only selected coordinates in AR dimension vectors" hidden>
-            <input id="dynkin-ar-hide-unselected" type="checkbox" disabled>
-            <span>hide non-selected vertices</span>
+          <label class="opt-row" for="dynkin-starting-header">
+            <input id="dynkin-starting-header" type="checkbox" checked> Dynkin diagram
+          </label>
+          <label class="opt-row" for="dynkin-starting-direction">
+            Direction
+            <select id="dynkin-starting-direction" class="calculator-control">
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </label>
+          <label class="opt-row" for="dynkin-ar-coordinates" hidden>
+            Coordinates
+            <select id="dynkin-ar-coordinates" class="calculator-control">
+              <option value="all">All</option>
+              <option value="one">One vertex</option>
+              <option value="several">Several vertices</option>
+            </select>
           </label>
           <button class="btn btn-ghost starting-wide-toggle" id="dynkin-starting-wide" type="button" aria-pressed="false">wide</button>
         </div>

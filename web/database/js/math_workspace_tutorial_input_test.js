@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { joinBrightAreas } = require('./math_workspace_tutorials.js');
 const settledRestore = () => new Promise(resolve => setImmediate(resolve));
 
 class Element extends EventTarget {
@@ -204,6 +205,71 @@ async function urlMode() {
   assert.equal(unknown.begins(), 0);
   assert.equal(unknown.note().children[0].children[0].textContent, 'This tutorial or mode is unavailable.');
   console.log('PASS tutorial links default to Guide me and reject unknown modes');
+}
+
+function brightRectangles() {
+  const panel = { left: 0, top: 0, right: 200, bottom: 200 };
+  const box = (left, top, right, bottom, owner = panel) => Object.freeze({ left, top, right, bottom, panel: owner });
+  const a = box(10, 10, 80, 30), b = box(20, 40, 90, 60), c = box(20, 100, 80, 120);
+  assert.deepEqual(joinBrightAreas([a, b]), [box(10, 10, 90, 60)], '10 px between rows');
+  assert.deepEqual(joinBrightAreas([a, c, b]), [box(10, 10, 90, 120)], 'a chain in any order');
+  assert.deepEqual(joinBrightAreas([a, box(90, 10, 120, 25)]), [box(10, 10, 120, 30)], 'side by side');
+  for (const gap of [44, 60]) {
+    const far = box(10, 30 + gap, 80, 120);
+    assert.deepEqual(joinBrightAreas([a, far]), [a, far]);
+  }
+  const other = box(20, 40, 90, 60, { ...panel });
+  assert.deepEqual(joinBrightAreas([a, other]), [a, other], 'distinct panels with the same bounds');
+  assert.deepEqual(joinBrightAreas([a], [box(65, 2, 96, 25)]), [box(7, 0, 99, 33)], 'hold the ring and clip its margin');
+  assert.deepEqual(joinBrightAreas([box(20, 15, 50, 25), a]), [a], 'drop a contained piece');
+  assert.deepEqual(joinBrightAreas([a, c], [box(60, 25, 94, 58)]), [box(7, 7, 97, 123)], 'a frame can bring the next row within reach');
+  assert.deepEqual(joinBrightAreas([], [a]), [a], 'a standalone frame retains its hole');
+  assert.deepEqual(joinBrightAreas([]), []);
+}
+
+async function brightControls() {
+  brightRectangles();
+  const view = fixture(), panel = new Element(), first = new Element(), second = new Element();
+  panel.matches = selector => selector.includes('.workspace-canvas-pane');
+  view.add(panel);
+  panel.append(first, second, view.opener);
+  first.append(view.choice);
+  const place = (node, top, bottom) => { node.getBoundingClientRect = () => ({ left: 40, right: 140, top, bottom }); };
+  place(panel, 80, 220);
+  place(first, 100, 130);
+  place(view.choice, 100, 130);
+  place(second, 140, 170);
+  place(view.opener, 130, 140);
+  let hideRing = false;
+  view.step.target = () => ({ element: view.choice, text: 'Choose Young.', outline: hideRing ? [] : undefined });
+  view.step.unmasked = () => [first, second];
+  view.step.doneSpotlight = () => second;
+  await view.start();
+  const holes = () => view.holes().map(({ attributes }) => [...attributes]);
+  const before = holes();
+  assert.equal(before.length, 1, 'one mask hole including the frame');
+  const point = { clientX: 75, clientY: 135, detail: 1 };
+  assert(view.input('pointerdown', view.opener, { ...point, pointerType: 'touch', detail: 0 }));
+  assert(view.input('click', view.opener, point));
+  assert.equal(view.opens(), 1);
+  view.frame();
+  assert.equal(view.action('Next').ariaDisabled, 'true', 'the gap is usable without completing the step');
+  assert(!view.input('click', view.outside, point), 'another panel cannot use the gap');
+  assert(!view.input('click', second, { ...point, clientY: 155 }), 'a read-only result keeps its guard');
+  view.click(view.choice);
+  view.frame();
+  assert.equal(view.action('Next').ariaDisabled, null);
+  assert.deepEqual(holes(), before, 'moving the ring between the same two rows keeps the bright rectangle still');
+  hideRing = true;
+  view.frame();
+  view.frame();
+  assert.deepEqual(holes(), before, 'removing the ring on completion also keeps the rectangle still');
+  place(panel, 100, 170);
+  view.frame();
+  assert.equal(view.holes()[0].attributes.get('height'), 70, 'a resized panel still clips the hole');
+  assert(view.input('keydown', view.opener, { key: 'Enter' }));
+  assert(view.input('click', view.opener, { detail: 0 }));
+  console.log('PASS tutorial bright rectangles, panel boundaries, input in gaps and stillness on completion');
 }
 
 async function triggeredClickHint() {
@@ -901,6 +967,82 @@ async function rebuiltTabActivation() {
   console.log('PASS tab activation across a workspace re-render');
 }
 
+async function panelScrollCues() {
+  for (const touch of [false, true]) {
+    const f = fixture('', { reducedMotion: touch });
+    const cards = Object.assign(new Element(), { id: 'workspace-cards' });
+    f.add(cards);
+    function panel(shadow = false) {
+      const node = new Element(), head = new Element(), close = new Element('×'), up = new Element('↑'), handle = new Element('⋮⋮');
+      cards.append(node);
+      node.append(head);
+      head.append(close, up, handle);
+      head.closest = () => null;
+      head.querySelector = sel => sel === '.drag-handle' ? handle : sel.includes('move-up') ? up : close;
+      if (shadow) node.shadowRoot = { host: node, querySelectorAll: () => [head] };
+      else node.querySelector = () => head;
+      return {node, close, up, handle};
+    }
+    const pinned = panel(), first = panel(true), second = panel(), own = panel(true);
+    pinned.node.classList.contains = name => name === 'is-pinned';
+    const target = new Element('Edit');
+    own.node.append(target);
+    target.getRootNode = () => own.node.shadowRoot;
+    target.getBoundingClientRect = () => ({ top: 620, bottom: 660, left: 20, right: 80 });
+    const cue = { element: target, text: 'Edit.' };
+    f.step.target = () => cue;
+    f.steps[1] = { ...f.step, done: () => false };
+    f.step.perform = () => { f.step.done = () => true; };
+    const line = () => f.guide().children[1].textContent;
+    const close = touch ? 'Close this panel to make room, or swipe up.' : 'Close this panel to make room, or scroll down.';
+    const scroll = touch ? 'Swipe up to continue.' : 'Scroll down to continue.';
+    await f.start();
+    assert.equal(line(), close);
+    assert.equal(f.rings().length, 1);
+    cue.scrollArea = own.node;
+    f.frame();
+    assert.equal(line(), 'Edit.', 'a list owns its scroll cues');
+    delete cue.scrollArea;
+    cue.menu = own.node;
+    f.frame();
+    assert.equal(line(), scroll, 'a menu keeps the existing page cue');
+    delete cue.menu;
+    f.frame();
+    assert(!f.input('click', pinned.close) && f.input('click', first.close) && !f.input('click', second.close));
+    first.close.getRootNode = () => first.node.shadowRoot;
+    f.step.unmasked = () => [first.close];
+    f.frame();
+    assert.equal(line(), close);
+    assert(f.input('click', second.close));
+    f.step.workArea = () => [second.node];
+    f.frame();
+    assert.equal(line(), 'Drag this panel to the top, or press ↑.');
+    assert.equal(f.rings().length, 2);
+    assert(f.input('click', own.up) && f.input('mousedown', own.handle));
+    own.up.disabled = true;
+    f.frame();
+    assert.equal(line(), scroll);
+    own.up.disabled = false;
+    f.step.unmasked = () => [cards];
+    f.frame();
+    assert.equal(line(), 'Drag this panel to the top, or press ↑.', 'a parent protects all cards');
+    f.window.dispatchEvent(new Event('scroll'));
+    f.frame();
+    assert.equal(line(), scroll);
+    f.step.unmasked = () => [];
+    f.frame();
+    assert.equal(line(), scroll, 'no more panel hints until the next step');
+    f.skip();
+    assert.equal(line(), close);
+    f.steps[1].done = () => true;
+    f.steps[1].doneSpotlight = () => target;
+    f.frame();
+    assert.equal(line(), scroll, 'never suggest closing a panel after completion');
+    assert.deepEqual(f.errors, []);
+  }
+  console.log('PASS side panel close, move and scroll cues, including shadow roots, touch and step reset');
+}
+
 async function pickerScrollGuard() {
   const view = fixture();
   const picker = new Element('Picker'), option = new Element('An unrelated option');
@@ -972,6 +1114,10 @@ function tutorialMath() {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'), { window, document });
   const { splitTutorialMath, writeTutorialText } = window.MathWorkspaceTutorialCatalog;
   const cases = [
+    ['𝓜̄₀,₅', '\\overline{\\mathcal{M}}_{0,5}'], ['g = 0', 'g = 0'], ['n = 5', 'n = 5'],
+    ['45 | 123', '45 \\mid 123'], ['10 · 3 / 2 = 15', '10 \\cdot  3 / 2 = 15'],
+    ['Δ', '\\Delta'], ['D₄', 'D_4'], ['τ', '\\tau'], ['P(i)', 'P(i)'],
+    ['dim Hom(P(3), M)', '\\dim\\operatorname{Hom}(P(3), M)'],
     ['s₁s₂s₁', 's_1s_2s_1'], ['v⁵ + v³', 'v^5 + v^3'], ['x', 'x'],
     ['ℓ(w)', '\\ell (w)'], ['v^{ℓ(x)−ℓ(w)}', 'v^{\\ell (x)-\\ell (w)}'],
     ['λ ⊗ μ', '\\lambda \\otimes \\mu'],
@@ -1361,6 +1507,291 @@ function tabClickLoop(step, state, touch, show) {
   check(0, 'Drag');
 }
 
+function arQuiverProgress() {
+  let touch = false;
+  const add = new Element(), window = {}, document = {
+    querySelector: sel => sel === '#workspace-add-card' ? add : null,
+    addEventListener(type, fn) { this[type] = fn; }, removeEventListener() {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'),
+    { window, document, Event, innerHeight: 900, matchMedia: () => ({ matches: touch }) });
+  const lesson = window.MathWorkspaceTutorialCatalog.findTutorial('ar-quiver');
+  const [make, open, tip, read, one, together, reverse] = lesson.steps;
+  assert(tip.tip && lesson.steps.filter(step => !step.tip).length === 6);
+  assert.deepEqual([...lesson.walkthroughSteps], [one, together, reverse]);
+  const data = { lie: 'lie:1', vertices: [2], quiver: { '0-1': 1, '1-2': 1 } }, lie = { family: 'A', rank: 3 };
+  const panel = id => ({ definition: { id }, node: new Element(), assetKey: id === 'lie-input' ? data.lie : 'dynkin:1' });
+  const type = { ...panel('lie-input'), rank: { valueAsNumber: 3 }, family: {} };
+  const state = { keys: { dynkin: 'dynkin:1' }, panels: [panel('dynkin-input'), type],
+    assets: new Map([['dynkin:1', { data }], [data.lie, { data: lie }]]) };
+  const leave = make.enter(state);
+  assert.deepEqual([...make.unmasked(state)], [type.node]);
+  assert(make.workArea(state).includes(type.node));
+  assert(!make.done(state), 'opening Edit alone does not choose the default');
+  document.input({ target: type.family });
+  for (const family of ['B', 'C', 'F4', 'G2']) {
+    lie.family = family;
+    assert(!make.done(state));
+    assert.equal(make.target(state).text, 'Choose A, D or E.');
+  }
+  for (const [family, rank, ok] of [['A',1,false],['D',2,false],['D',4,true],['E6',6,true],['E8',8,true],['A',9,false],['A',3,true]]) {
+    lie.family = family;
+    type.rank.valueAsNumber = lie.rank = rank;
+    assert.equal(make.done(state), ok);
+  }
+  assert.equal(make.doneText(state), 'Δ has type A₃.');
+  leave();
+  const summary = new Element(), details = { open: false, querySelector: () => summary };
+  function control(value) {
+    const label = new Element();
+    return Object.assign(new Element(), { value, closest: sel => sel === 'details' ? details : label });
+  }
+  const ar = control(), header = control(), mode = control('all'), direction = control('horizontal');
+  header.checked = true;
+  let bottom = 100, dashed = false;
+  const vertices = [1,2,3,4].map(i => {
+    const button = new Element(String(i));
+    button.classList.contains = name => name === 'is-selected' && data.vertices.includes(i);
+    return button;
+  });
+  const chart = {
+    querySelectorAll: () => vertices,
+    querySelector: sel => sel.includes('is-dashed') ? dashed : sel.includes('data-ar-vertex') ? { getBoundingClientRect: () => ({ bottom }) } : null
+  };
+  const boxes = { 'starting-ar-mode': ar, 'starting-header': header, 'ar-coordinates': mode, 'starting-direction': direction, 'starting-function': chart };
+  const editor = { inspectorShadow: { getElementById: id => boxes[id.slice(7)] }, collectAssets: () => ({ data: structuredClone(data) }) };
+  lie.rank = 4;
+  state.panels.push({ ...panel('dynkin-starting'), node: { closest() {} }, computation: { refs: { dynkin: 'dynkin:1' } }, propertyRenderer: { editor } });
+  assert(!open.done(state));
+  assert.equal(open.target(state).element, ar.closest('label'));
+  ar.checked = true;
+  assert(open.done(state));
+  assert.equal(open.doneSpotlight(state), ar.closest('label'));
+  assert(!open.doneText(state).includes('Dashed'));
+  dashed = true;
+  assert.equal(open.doneText(state), 'Each vector is an indecomposable representation. Dashed arrows are the Auslander–Reiten translation τ.');
+  const view = { ...panel('dynkin-view'), computation: { refs: { dynkin: 'dynkin:2' } } };
+  state.panels.push(view);
+  assert(read.when(state) && !read.done(state));
+  assert.equal(read.target(state).element, add, 'Add panel works without Assets');
+  assert.equal(read.target(state).text, 'Press Add panel and choose Marked Dynkin diagram.');
+  view.computation.refs.dynkin = 'dynkin:1';
+  assert(read.done(state) && !read.when(state) && read.skip(state));
+  assert.equal(read.doneText, 'Each number stands where its vertex stands in Δ.');
+  for (const step of [read, one, together, reverse]) {
+    assert(step.unmasked(state).includes(view.node) && step.workArea(state).includes(view.node));
+    assert(step.workArea(state).includes(details));
+  }
+  one.enter(state);
+  assert.equal(one.target(state).element, summary);
+  assert.equal(one.target(state).text, 'Open Display options.');
+  details.open = true;
+  assert.equal(one.target(state).text, 'Set Coordinates to One vertex.');
+  mode.value = 'one';
+  assert(!one.done(state), 'the focused vertex is only the first function');
+  assert.equal(one.target(state).text, 'Click another vertex.');
+  assert.deepEqual([...one.target(state).outline], [vertices[0],vertices[2],vertices[3]]);
+  data.vertices = [3];
+  assert(one.done(state));
+  assert.equal(one.target(state).outline.length, 0);
+  assert.equal(one.doneText(state), 'Coordinate 3 is dim Hom(P(3), M), the starting function of P(3), the first vector in row 3.');
+  data.vertices = [2];
+  assert(one.done(state), 'returning to the first vertex still counts');
+  bottom = 901;
+  assert.equal(one.doneText(state), 'Scroll down to see P(2).');
+  touch = true;
+  assert.equal(one.doneText(state), 'Swipe up to see P(2).');
+  bottom = 100;
+  direction.value = 'vertical';
+  assert.match(one.doneText(state), /first vector in column 2\.$/);
+  one.enter(state);
+  assert(!one.done(state), 'Back forgets the switch');
+  assert.equal(one.target(state).text, 'Tap another vertex.');
+  assert.equal(together.target(state).text, 'Set Coordinates to Several vertices.');
+  mode.value = 'several';
+  assert(!one.done(state));
+  assert.equal(together.target(state).text, 'Tap vertices 1, 3 and 4.');
+  touch = false;
+  for (const [marked, missing, text] of [
+    [[2,3], [1,4], 'Click vertices 1 and 4.'],
+    [[3], [1,2,4], 'Click vertices 1, 2 and 4.'],
+    [[1,2,3], [4], 'Click vertex 4.']
+  ]) {
+    data.vertices = marked;
+    assert(!together.done(state));
+    const target = together.target(state);
+    assert.equal(target.text, text);
+    assert.deepEqual([...target.outline], missing.map(i => vertices[i-1]));
+    assert(!target.frame, 'separate frames exclude the vertices between the missing ones');
+  }
+  data.vertices = [1,2,3,4];
+  assert(together.done(state));
+  assert.equal(together.target(state).outline.length, 0);
+  reverse.enter(state);
+  assert(!reverse.done(state));
+  header.checked = details.open = false;
+  assert.equal(reverse.target(state).element, summary);
+  details.open = true;
+  assert.equal(reverse.target(state).text, 'Tick Dynkin diagram.');
+  header.checked = true;
+  assert(reverse.target(state).frame);
+  assert.deepEqual([...reverse.target(state).outline], vertices);
+  data.quiver = { ...data.quiver, '1-2': -1 };
+  assert(reverse.done(state));
+  data.quiver = { ...data.quiver, '1-2': 1 };
+  assert(reverse.done(state), 'turning the same arrow back still counts');
+  assert(reverse.target(state).frame);
+  assert.deepEqual([...reverse.target(state).outline], vertices);
+  reverse.enter(state);
+  assert(!reverse.done(state), 'replay uses a fresh orientation');
+  state.api = { update: (_, patch) => Object.assign(data, patch.data) };
+  one.enter(state);
+  one.perform(state);
+  assert(one.done(state));
+  together.perform(state);
+  assert(together.done(state));
+  view.closed = true;
+  ar.checked = false;
+  ar.click = () => { ar.checked = !ar.checked; };
+  mode.value = 'all';
+  Object.assign(state.api, {
+    panels: () => state.panels, closePicker() {},
+    openPanel(id, key, location) {
+      assert.deepEqual([id, key, location], ['dynkin-view', 'dynkin:1', 'side']);
+      view.closed = false;
+      return view;
+    }
+  });
+  lesson.showResult(state);
+  assert(read.done(state) && together.done(state));
+  assert.equal(data.quiver['0-1'], -1);
+  console.log('PASS AR quiver type, diagram, vertex cues, coordinates and reversal history');
+}
+
+function stableCurveProgress() {
+  const topology = require('./math_workspace_topology');
+  const window = { MathWorkspaceTopology: topology }, document = {
+    querySelector: () => null, addEventListener(type, fn) { this[type] = fn; }, removeEventListener(type) { delete this[type]; }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'),
+    { window, document, Event, matchMedia: () => ({ matches: false }) });
+  const { findTutorial } = window.MathWorkspaceTutorialCatalog;
+  const main = findTutorial('stable-curves'), marked = findTutorial('marked-points');
+  assert.equal(marked.parent, main.id);
+  assert(marked.startBlank && main.steps.length === 6 && marked.steps.length === 4);
+  const [make, two, add] = main.steps, [five, ten, divisor, point] = marked.steps;
+  for (const lesson of [main, marked]) assert.deepEqual(Array.from(lesson.walkthroughSteps), [lesson.steps.at(-1)]);
+  const refs = {}, fields = [{ value: '2' }, { value: '0' }];
+  const buttons = ['dual','rs','algebraic'].map(mode => ({
+    mode, checkVisibility: () => true, closest: () => null, click() { this.pressed = !this.pressed; },
+    getAttribute() { return String(!!this.pressed); }
+  }));
+  const shadow = { querySelectorAll: () => buttons, querySelector: () => buttons[1] };
+  const action = { click() { assert(!this.disabled); visit(this.choice); } };
+  const menu = new Map(), grid = { querySelectorAll: () => (menu.get(refs.asset) || []).map(([k, textContent = '']) =>
+    ({ textContent, click() {
+      action.choice = k;
+      action.disabled = false;
+      action.textContent = s.assets.has(k) ? 'Open ' + s.assets.get(k).plainName : 'Add as ' + k;
+    } })) };
+  const editor = { inspectorShadow: { getElementById: () => grid, querySelector: () => action } };
+  const s = { keys: {}, seen: new Set(), assets: new Map(), api: {
+    panels: () => s.panels, closePicker() {}, openPanel() {}
+  }, panels: [
+    { definition: { id: 'dual-graph-input' }, assetKey: 'G', controls: { querySelectorAll: () => fields } },
+    { definition: { id: 'dual-graph-view' }, computation: { refs: { asset: 'G' } }, propertyRenderer: { editor: { shadow } } },
+    { definition: { id: 'dual-graph-divisors' }, computation: { refs }, propertyRenderer: { editor } }
+  ] };
+  for (const step of [two, add, ten, ...main.steps.slice(3), divisor, point])
+    for (const button of buttons) assert(step.workArea(s).includes(button));
+  function visit(k) {
+    refs.asset = k;
+    action.disabled = true;
+    if (!s.assets.has(k)) s.assets.set(k, { kind: 'dual-graph', data: graphs[k], plainName: k });
+    main.refresh(s);
+  }
+  const graph = (genera, legs, edges) => ({ genera, legs, edges });
+  const graphs = {
+    G: topology.moduliPreset(2, 0), loop: graph([1], [[1,2]], [[1,2]]), edge: graph([1,1], [[1],[2]], [[1,2]]),
+    twice: graph([0], [[1,2,3,4]], [[1,2],[3,4]]), tail: graph([1,0], [[1],[2,3,4]], [[1,2],[3,4]]),
+    theta: graph([0,0], [[1,3,5],[2,4,6]], [[1,2],[3,4],[5,6]]),
+    dumbbell: graph([0,0], [[1,2,5],[3,4,6]], [[1,2],[3,4],[5,6]])
+  };
+  menu.set('G', [['loop'],['edge']]); menu.set('loop', [['twice','×2'],['tail']]); menu.set('edge', [['tail']]);
+  menu.set('twice', [['dumbbell'],['theta','×3']]); menu.set('tail', [['dumbbell','×2']]);
+  visit('G');
+  assert(make.done(s));
+  fields[0].value = '0';
+  assert(!make.done(s), 'an unstable choice leaves the model alone but reopens the step');
+  for (const path of [['loop','twice','theta'],['edge','tail','dumbbell']]) {
+    s.assets.clear(); visit('G');
+    for (const [i, to] of path.entries()) {
+      const step = main.steps[3+i], from = refs.asset;
+      const leave = step.enter(s);
+      assert(!step.done(s));
+      assert.equal(step.target(s).text, 'Click a graph.');
+      assert.equal(step.target(s).element, grid);
+      if (i === 2) s.assets.set(to, { kind: 'dual-graph', plainName: 'H₇', data: graphs[to] });
+      grid.querySelectorAll()[menu.get(from).findIndex(([k]) => k === to)].click();
+      assert.equal(step.target(s).element, action);
+      assert.equal(step.waitingHint(s), i === 2 ? 'Press Open H₇.' : 'Press Add as ' + to + '.');
+      assert(!step.done(s));
+      step.perform(s);
+      assert(step.done(s) && refs.asset === to);
+      assert.equal(step.doneText(s), (i === 2 ? 'H₇' : to) + ' is a degeneration of ' + from +
+        '. Its moduli space is a divisor in that of ' + from + ': dimension ' + (3-i) + ' → ' + (2-i) + '.');
+      assert.equal(step.target(s).outline.length, 0);
+      if (i === 1) assert(!main.prepareWalkthrough(s));
+      leave();
+    }
+    assert.match(main.prepareWalkthrough(s), /Reset/);
+  }
+  s.assets.clear(); visit('G');
+  main.showResult(s);
+  assert.equal(refs.asset, 'twice');
+  fields[1].value = '5';
+  const smooth = topology.moduliPreset(0,5), marks = smooth.legs[0];
+  const pairs = marks.flatMap(i => marks.filter(j => i < j).map(j => [i,j]));
+  const complement = pair => marks.filter(i => !pair.includes(i));
+  graphs.G = smooth;
+  menu.set('G', [['B'],['A']]); menu.set('A', [['P']]);
+  const split = p => ({ ...smooth, genera: [0,0], legs: [[...p,6],[...complement(p),7]], edges: [[6,7]] });
+  for (const pair of pairs) for (const second of pairs.filter(p => p.every(i => !pair.includes(i)))) {
+    s.assets.clear(); visit('G');
+    assert(five.done(s));
+    graphs.A = split(pair); graphs.B = split(second);
+    graphs.P = { ...smooth, genera: [0,0,0], legs: [[...second,9],[7,8,...complement([...pair,...second])],[6,...pair]],
+      edges: [[6,7],[8,9]] };
+    const leave = ten.enter(s);
+    grid.querySelectorAll()[1].click();
+    assert(ten.done(s) && refs.asset === 'G', 'a choice before Next keeps the ten divisors');
+    leave();
+    const exit = divisor.enter(s);
+    assert.equal(divisor.target(s).text, 'Press Add as A.');
+    assert(!divisor.done(s));
+    divisor.perform(s);
+    assert(divisor.done(s));
+    assert.equal(divisor.doneText(s), 'A is a divisor: the points split into 2 + 3.');
+    assert(!marked.prepareWalkthrough(s));
+    exit();
+    const finish = point.enter(s);
+    assert.equal(point.target(s).text, 'This divisor has 3 boundary points. Click one.');
+    point.perform(s);
+    assert(point.done(s) && refs.asset === 'P');
+    assert.match(point.doneText, /lies on 2 of the 10 divisors/);
+    finish();
+  }
+  s.assets.clear(); visit('G');
+  graphs.A = split([1,2]); graphs.B = split([2,3]);
+  editor.objectIO = () => JSON.stringify({ decorations: smooth.decorations,
+    divisors: [graphs.B, graphs.A].map(d => ({ graph: 'Graph : [0, 0] ' + JSON.stringify(d.legs) + ' [(6, 7)]' })) });
+  buttons[1].pressed = false;
+  marked.showResult(s);
+  assert.equal(refs.asset, 'A', 'the example finds 12 | 345 even when it is not first');
+  assert(two.done(s));
+  console.log('PASS stable curves, one edge per step, both results and all 30 ordered paths through marked divisors');
+}
+
 function vermaProgress() {
   const window = { innerWidth: 620, innerHeight: 640 };
   const root = new Element(), controls = new Map(), tiles = new Map();
@@ -1387,10 +1818,16 @@ function vermaProgress() {
   const products = catalog.findTutorial('tensor-products'), plethysm = catalog.findTutorial('plethysm');
   assert.deepEqual(Array.from(catalog.tutorials.slice(catalog.tutorials.indexOf(main), catalog.tutorials.indexOf(kl) + 1)), [main, chambers, t, products, plethysm, weyl, kl]);
   assert.equal(catalog.findTutorial('zeros-and-poles').steps.length, 6);
-  for (const lesson of catalog.tutorials.filter(t => t.id !== 'knot-pd' && t.parent !== 'matrix' && !classIds.slice(1).includes(t.id))) {
-    for (const key of ['result', 'showResult', 'readResult', 'prepareWalkthrough']) assert.equal(typeof lesson[key], 'function');
+  for (const lesson of catalog.tutorials) {
+    assert.equal(typeof (lesson.result || lesson.example?.result), 'function', lesson.id + ' needs a result');
+    if (!lesson.result) continue;
+    for (const key of ['showResult', 'readResult', 'prepareWalkthrough']) assert.equal(typeof lesson[key], 'function', lesson.id + ' ' + key);
     assert(lesson.walkthroughSteps.length && lesson.steps.length);
-    assert.equal(lesson.parent, [chambers, t, products, plethysm].includes(lesson) ? main.id : lesson === kl ? weyl.id : ['dual-cones','affine-charts','gluing-charts'].includes(lesson.id) ? 'toric' : undefined);
+    if (classIds.slice(1).includes(lesson.id)) continue; // Checked by classProgress.
+    const parent = [chambers, t, products, plethysm].includes(lesson) ? main.id : lesson === kl ? weyl.id
+      : ['dual-cones','affine-charts','gluing-charts'].includes(lesson.id) ? 'toric'
+      : lesson.id.startsWith('matrix-') ? 'matrix' : { 'knot-pd': 'knots', 'marked-points': 'stable-curves' }[lesson.id];
+    assert.equal(lesson.parent, parent);
   }
   assert.equal(main.steps.length, 5);
   assert.equal(chambers.steps.length, 3);
@@ -2122,14 +2559,14 @@ async function knotProgress() {
   assert.deepEqual(Array.from(choice.choices, c => c.steps.length), [1,3,1]);
   assert.equal(pd.id, 'knot-pd');
   assert.equal(pd.parent, main.id);
-  assert(!pd.result && pd.startBlank);
+  assert(pd.result && pd.startBlank && pd.walkthroughSteps.length === 1);
   assert.deepEqual(Array.from(pd.steps.slice(3)), [name, change, tip]);
   for (const [i, lesson] of [main, pd].entries()) {
     assert.equal(lesson.title, i ? 'Enter a knot as text' : 'Knots and links');
     const modes = [...(lesson.result ? ['result'] : []), ...(lesson.steps ? ['guide'] : [])];
-    assert.deepEqual(modes.map(mode => copy[mode]), i ? ['Guide me'] : ['Show me the result', 'Guide me']);
+    assert.deepEqual(modes.map(mode => copy[mode]), ['Show me the result', 'Guide me']);
     assert.equal(tutorialURL(lesson.id, 'guide'), 'math_workspace.html?tutorial=' + lesson.id + '&mode=guide');
-    if (!i) assert.equal(tutorialURL(lesson.id, 'result'), 'math_workspace.html?tutorial=knots&mode=result');
+    assert.equal(tutorialURL(lesson.id, 'result'), 'math_workspace.html?tutorial=' + lesson.id + '&mode=result');
     const f = fixture();
     await f.window.MathWorkspaceTutorials.start(lesson.id);
     assert.deepEqual(f.errors, []);
@@ -2422,6 +2859,7 @@ async function knotProgress() {
     assetKey: a => a.id,
     create(kind, name, data) {
       if (kind === d.kind) { set(data); return d; }
+      if (!data.source) { identify(topology.normalize('knot', data)); return k; }
       assert.equal(data.source,'D'); sync(); return k;
     },
     openPanel(type, key, location) {
@@ -2431,6 +2869,10 @@ async function knotProgress() {
     focusPanels(list) { assert.deepEqual(Array.from(list),[view,info]); },
     revealPanel(p) { assert.equal(p,view); }, promoteSidePanel(p) { assert.equal(p,info); }
   });
+  pd.result(s); pd.showResult(s);
+  assert.deepEqual(opened.splice(0), [['knot-input','K','side'],['knot-view','K','main']]);
+  assert.match(result.identification, /trefoil knot/);
+  assert.equal(pd.walkthroughSteps[0].doneText(s), 'This is the trefoil knot.');
   main.result(s); main.showResult(s);
   assert.deepEqual(opened,[['mosaic-view','D','main'],['knot-info','K','side']]);
   assert.equal(action.value,'randomize');
@@ -3030,7 +3472,7 @@ function toricProgress() {
   assert(!weighted.done(state));
   console.log('PASS nine-step toric guide, paired views, distinct cones, touch, mode changes, Back and singularity');
   const dual=findTutorial('dual-cones'), affine=findTutorial('affine-charts'), glue=findTutorial('gluing-charts');
-  assert.equal(tutorials.length,27);
+  assert.equal(tutorials.length,30);
   assert.deepEqual(Array.from(tutorials.slice(tutorials.indexOf(t)+1,tutorials.indexOf(t)+4)),[dual,affine,glue]);
   assert.equal(dual.startBlank,true);
   assert.equal(dual.createKind,'cone');
@@ -3567,6 +4009,34 @@ function cubeProgress() {
 }
 
 const classIds = ['sheaf-classes', 'ideal-sheaf-classes', 'class-extra-information', 'new-sheaves'];
+async function arrowCrossing() {
+  const { overviewArrowPresentation } = await import('./math_workspace/build/editors/overview_arrows.mjs');
+  const native = fs.readFileSync(path.join(__dirname, 'math_workspace/sources/js/sheaf_complex_calculator.js'), 'utf8');
+  const functions = ['cubicBezierPoint', 'cubicBezierTangent', 'pointOnBezierPathByArcRatio', 'closestBezierPathRatio', 'clamp'];
+  const source = functions.map(name => {
+    const start = native.indexOf('  function ' + name + '(');
+    return native.slice(start, native.indexOf('\n  }', start) + 4);
+  }).join('\n');
+  const map = { id: 'g', domainKind: 'variety', domainId: 'C', curve: 'straight' };
+  const label = { dataset: { objectId: 'f', workspaceAssetKey: 'map:f' }, offsetLeft: 50, offsetTop: 0, offsetWidth: 18, offsetHeight: 16 };
+  const curve = y => ({ segments: [{ start:{x:0,y:0}, c1:{x:25,y}, c2:{x:75,y}, end:{x:100,y:0} }] });
+  const test = vm.runInNewContext(source + '\n' + overviewArrowPresentation + '\n__workspaceArrowCrossing', {
+    __workspaceSceneCanonical: { width: 100, height: 100 }, MAP_CURVE_SAMPLE_COUNT: 48,
+    canvasObjectLabels: () => [], visibleCanvasMaps: () => [map], mapEndpointLabels: () => ({}),
+    objectByKind: (kind,id) => ({ __workspaceAssetKey: kind + ':' + id }),
+    refs: { canvasLabels: { querySelectorAll: () => [label] } },
+    isStraightMapCurve: curve => curve === 'straight', clippedStraightPathFallback: () => curve(0), mapCurveGeometry: () => curve(40)
+  });
+  assert.deepEqual({...test()}, { domain: 'variety:C', map: 'map:f' });
+  map.curve = 'bent';
+  assert(!test(), 'the chord is not the arrow');
+  label.offsetTop = 30;
+  assert.equal(test().map, 'map:f');
+  label.dataset.objectId = map.id;
+  assert(!test(), 'ignore the arrow’s own label');
+  console.log('PASS straight and curved Overview arrow crossings');
+}
+
 async function classProgress() {
   const elements = new Map(), doc = new Element();
   const control = (key, parent = doc) => {
@@ -3575,20 +4045,25 @@ async function classProgress() {
     parent.append(node);
     return node;
   };
+  let touch = false;
   const window = { MathWorkspaceSheafModel: require('./math_workspace_sheaf_model.js') };
   const document = { querySelector: id => elements.get(id), querySelectorAll: () => [] };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'),
-    { window, document, Event, CSS: { escape: s => s }, matchMedia: () => ({ matches: false }) });
+    { window, document, Event, innerWidth: 1400, innerHeight: 900, CSS: { escape: s => s }, matchMedia: () => ({ matches: touch }) });
   const { tutorials, findTutorial } = window.MathWorkspaceTutorialCatalog;
   const start = tutorials.indexOf(findTutorial('hodge-ci')) + 1;
   const group = Array.from(tutorials.slice(start, start + 4));
   assert.deepEqual(group.map(t => t.id), classIds);
-  assert.deepEqual(group.map(t => t.title), ['Chern classes of a tangent sheaf', 'The ideal sheaf of a point',
-    'Tell it what you know', 'New sheaves from old ones']);
-  assert.deepEqual(group.map(t => t.parent), [undefined, ...classIds.slice(0, 3)]);
-  assert.deepEqual(group.map(t => t.steps.filter(step => !step.tip).length), [3, 6, 4, 5]);
-  assert.deepEqual(group.map(t => t.steps.filter(step => step.tip).length), [0, 0, 1, 1]);
+  assert.deepEqual(group.map(t => t.title), ['Characteristic classes of a sheaf', 'The ideal sheaf of a point',
+    'The ideal sheaf of a curve', 'New sheaves from old ones']);
+  assert.deepEqual(group.map(t => t.parent), [undefined, ...Array(3).fill(classIds[0])]);
+  assert.deepEqual(group.map(t => t.steps.filter(step => !step.tip).length), [4, 4, 2, 2]);
+  assert.deepEqual(group.map(t => t.steps.filter(step => step.tip).length), [0, 2, 0, 1]);
   const [main, point, extra, build] = group;
+  for (const lesson of group.slice(1)) {
+    assert.deepEqual([...lesson.walkthroughSteps], [lesson.steps.filter(step => !step.tip).at(-1)]);
+    for (const key of ['prepare', 'result', 'showResult', 'readResult', 'prepareWalkthrough']) assert.equal(typeof lesson[key], 'function');
+  }
   const split = window.MathWorkspaceTutorialCatalog.splitTutorialMath;
   const visible = text => split(text).map(part => part.text).join('');
   const slots = new Map(), s = { keys: {}, seen: new Set(), assets: new Map(), panels: [], api: {
@@ -3611,56 +4086,116 @@ async function classProgress() {
   e.name = e.plainName = 'T';
   X.name = X.plainName = 'S';
   assert.equal(visible(main.steps[1].doneText(s)), 'T is the tangent sheaf of S.');
-  const [open, createPoint, createMap, createIdeal, show] = point.steps;
-  assert(!open.done(s) && visible(open.target(s).text).includes('Double-click S'));
-  const nodesInView = [s.keys.variety, s.keys.tangent], select = control('select'), body = control('body');
-  let picking = null;
+  const [createPoint, createMap, tip, createIdeal, history, more] = point.steps;
+  const [curveClasses, number] = extra.steps;
+  const [fields, classes, both] = build.steps;
+  const select = control('select'), body = control('body');
+  let picking = null, crossing, placed;
+  const editor = { shadow: body, objectIO: (action, data) =>
+    action === 'layout' ? placed = data[0] : action === 'arrow-crossing' ? crossing : picking };
   const picturePanel = { definition: { id: 'sheaf-view' }, id: 'diagram', node: body, body, references: body,
-    propertyRenderer: {editor: {shadow: body, objectIO: () => picking}}, computation: {refs:{nodes:nodesInView}} };
-  s.panels.push(picturePanel);
+    propertyRenderer: {editor} };
   const label = role => control(`[data-workspace-asset-key="${s.keys[role]}"]`, body);
   label('variety');
-  assert(open.done(s));
-  assert.equal(open.doneText, 'A line joins a sheaf to its base.');
+  body.querySelectorAll = () => body.children;
+  const assetKey = a => a.kind + ':' + a.id;
+  function mockWorkspace(state) {
+    const create = (kind, _, data) => ({ kind, id: state.assets.size, type: kind === 'map' ? 'ordinary' : 'abstract', data });
+    Object.assign(state.api, { assetKey, create, panels: () => [picturePanel],
+      createVariety: (type, data) => ({ ...create('variety', '', data), type }),
+      update: (a, patch) => Object.assign(a, patch) });
+    window.MathWorkspaceObjectPanels = { openOverview(type, key) {
+      assert.equal(type, 'sheaf-view');
+      assert.equal(key, state.keys.variety);
+      return picturePanel;
+    } };
+    editor.captureAssetLayout = () => [{ key: state.keys.variety, point: { x: .5, y: .45 } },
+      ...state.keys.point ? [{ key: state.keys.point, point: { x: .6, y: .5 } }] : []];
+  }
+  for (const [lesson, count] of [[point, 2], [extra, 5], [build, 4]]) {
+    const start = { api: {}, assets: new Map(), keys: {}, seen: new Set() };
+    mockWorkspace(start);
+    lesson.prepare(start);
+    assert.equal(start.assets.size, count);
+    assert.equal(start.assets.get(start.keys.variety).data.degrees, '4');
+    assert.equal(start.assets.get(start.keys.tangent).data.base, start.keys.variety);
+    assert.deepEqual([...start.seen], [...start.assets.keys()]);
+    assert(!start.keys.point && !start.keys.pointIdeal);
+    if (lesson !== point) assert.equal(start.assets.get(start.keys.curveMap).data.domain, start.keys.curve);
+  }
+  mockWorkspace(s);
+  s.keys = {};
+  point.prepare(s);
+  assert.deepEqual([...s.assets.values()], [X,e], 'keep the renamed surface and its tangent sheaf');
   assert.equal(createPoint.target(s).text, 'Set Add object to New variety.');
   const diagramTab = control('[data-canvas-tab="diagram"]');
   select.hidden = body.hidden = true;
   assert.equal(createPoint.target(s).element, diagramTab);
   picturePanel.closed = true;
-  assert.match(visible(createPoint.target(s).text), /Double-click S/);
+  for (const step of [createPoint, fields]) assert.match(visible(step.target(s).text), /Double-click S/);
   picturePanel.closed = select.hidden = body.hidden = false;
   add('point', 'variety', 'p', 'point');
   assert.equal(visible(createMap.target(s).text), 'Set Add object to p.');
   const pointLabel = label('point');
+  pointLabel.getBoundingClientRect = () => ({left:180,right:200,top:40,bottom:80});
+  assert(tip.tip && tip.skip(s), 'a point on the right with clear labels needs no drag');
+  const obstacle = label('tangent');
+  obstacle.getBoundingClientRect = pointLabel.getBoundingClientRect;
+  assert(!tip.skip(s), 'an overlapping label offers the drag tip');
+  obstacle.remove();
+  crossing = { domain: s.keys.point, map: 'map:other' };
+  assert(!tip.skip(s) && !tip.done(s));
+  assert.equal(visible(tip.target(s).text), 'Drag p until the labels are clear.');
+  crossing = undefined;
+  assert(tip.done(s));
+  assert(!createMap.workArea(s).includes(diagramTab));
   assert.equal(createMap.target(s).text, 'Set Add object to New map.');
   picking = { kind: 'map' };
   assert.equal(createMap.target(s).element, pointLabel);
-  assert.equal(visible(createMap.target(s).text), 'Click p: the domain.');
+  assert.equal(visible(createMap.target(s).text), 'Click p as the domain.');
   picking.domain = s.keys.point;
-  assert.equal(visible(createMap.target(s).text), 'Click S: the codomain.');
+  assert.equal(visible(createMap.target(s).text), 'Click S as the codomain.');
   picking = null;
   assert.equal(createMap.target(s).element, select);
   assert(createMap.workArea(s).includes(body));
-  assert.equal(extra.steps[0].target(s).element, select);
-  assert.equal(build.steps[0].target(s).element, select);
+  assert.equal(fields.target(s).element, select);
   add('pointMap', 'map', 'f', 'ordinary', { domain: s.keys.point, codomain: s.keys.variety });
   assert.equal(createIdeal.target(s).text, 'Set Add object to New sheaf.');
   picking = {kind:'sheaf'};
   assert.equal(visible(createIdeal.target(s).text), 'Click S.');
+  picking = null;
   add('pointIdeal', 'sheaf', 'Iₚ', 'ideal-sheaf', { map: s.keys.pointMap, confirmed: true, base: s.keys.variety }).name = 'I_{p}';
   const idealLabel = label('pointIdeal');
-  assert.equal(show.target(s).element, idealLabel);
-  assert(show.workArea(s).includes(idealLabel));
-  s.panels.pop();
+  assert.equal(history.target(s).element, idealLabel);
+  assert(history.workArea(s).includes(idealLabel));
+  assert.equal(visible(history.target(s).text), 'Click Iₚ in the picture to select it.');
   assert.equal(split(point.resultTitle(s))[0].tex, '\\operatorname{ch}(I_{p})');
   assert.equal(visible(point.resultTitle(s)), 'ch(Iₚ) = 1 − [p].');
-  add('curve', 'variety', 'C', 'curve', { genus: { kind: 'literal', value: '2' } });
-  add('curveMap', 'map', 'f₂', 'ordinary', { domain: s.keys.curve, codomain: s.keys.variety });
-  add('curveIdeal', 'sheaf', 'I_C', 'ideal-sheaf', { map: s.keys.curveMap, confirmed: true, base: s.keys.variety }).name = 'I_{C}';
-  assert(extra.steps[0].done(s));
-  const [make, fields, overview, classes] = build.steps;
+  build.prepare(s);
+  assert.equal(placed.id, s.keys.curve);
+  assert(placed.y > .5, 'the curve is below both the point and the surface');
+  const curve = s.keys.curve, mapKey = s.keys.curveMap;
+  placed = undefined;
+  extra.prepare(s);
+  point.prepare(s);
+  assert(!placed && curve === s.keys.curve && mapKey === s.keys.curveMap, 'reuse the same curve and its placement');
+  assert.equal(s.assets.size, 8);
+  assert.equal(s.assets.get(s.keys.curveIdeal).data.map, mapKey);
+  for (const [role, plainName] of [['curve','C'],['curveMap','f₂'],['curveIdeal','I_C']]) {
+    s.assets.get(s.keys[role]).plainName = plainName;
+    control(`[data-asset-key="${s.keys[role]}"]`);
+  }
+  const f2 = label('curveMap'), ic = label('curveIdeal'), assetTile = role => elements.get(`[data-asset-key="${s.keys[role]}"]`);
+  assert.equal(visible(curveClasses.doneText(s)), 'c(I_C) still contains [C]².');
+  assert.equal(curveClasses.target(s).element, ic);
+  assert.equal(visible(curveClasses.target(s).text), 'Click I_C in the picture to select it.');
+  assert(curveClasses.target(s).highlights.includes(assetTile('curveIdeal')) && curveClasses.target(s).allow.includes(assetTile('curveIdeal')));
+  touch = true;
+  assert.equal(visible(curveClasses.target(s).text), 'Tap I_C in the picture to select it.');
+  touch = false;
+  s.panels.pop();
   build.refresh(s);
-  const leave = make.enter(s);
+  const leave = fields.enter(s);
   s.assets.set('sheaf:new', { kind: 'sheaf', id: 'new', name:'\\mathcal{E}', plainName: 'E', type: 'abstract', data: { base: s.keys.variety } });
   build.refresh(s);
   assert.equal(s.keys.new, 'sheaf:new');
@@ -3668,7 +4203,9 @@ async function classProgress() {
   leave();
   const a = s.assets.get(s.keys.new), draft = structuredClone(a), form = control('form');
   const instance = { draft, form, validation: {}, dirty: true };
-  s.panels.push({ definition: { id: 'sheaf-object-input' }, assetKey: s.keys.new, node: doc, assetInput: instance });
+  const formBody = control('sheaf-input-body');
+  formBody.append(form);
+  s.panels.push({ definition: { id: 'sheaf-object-input' }, assetKey: s.keys.new, node: doc, body: formBody, assetInput: instance });
   control('[data-assets-subtype]', form);
   const map = control('[data-assets-reference="map"]', form);
   control('[data-assets-reference="parent"]', form);
@@ -3680,7 +4217,9 @@ async function classProgress() {
   const count = control('[data-assets-ci-count]', ci), degree = control('degree', ci);
   ci.querySelectorAll = () => [degree];
   const edit = { draft: structuredClone(X), form: ci, validation: {} };
-  s.panels.push({ definition: { id: 'variety-input' }, assetKey: s.keys.variety, node: ci, assetInput: edit });
+  const ciBody = control('variety-input-body');
+  ciBody.append(ci);
+  s.panels.push({ definition: { id: 'variety-input' }, assetKey: s.keys.variety, node: ci, body: ciBody, assetInput: edit });
   edit.draft.type = 'abstract';
   assert.equal(instruction(surface), 'Set Type to Complete intersection.');
   edit.draft.type = X.type;
@@ -3693,7 +4232,7 @@ async function classProgress() {
   degree.value = '2';
   assert.equal(instruction(surface), 'Set Degree 1 to 4.');
   degree.value = '4';
-  assert(surface.done(s) && surface.workArea(s).includes(ci));
+  assert(surface.done(s) && surface.workArea(s).includes(ciBody));
   dimension.value = '';
   assert(!surface.done(s) && surface.target(s).element === dimension);
   dimension.value = '2';
@@ -3708,17 +4247,29 @@ async function classProgress() {
   assert(!createIdeal.done(s));
   ideal.data.confirmed = true;
   assert(createIdeal.done(s));
-  assert(!make.done(s));
-  assert.match(instruction(make), /Short exact sequence/);
+  assert(!fields.done(s));
+  assert.match(instruction(fields), /Short exact sequence/);
   draft.type = 'map-operation';
-  assert(make.done(s) && !fields.done(s));
-  assert.equal(instruction(fields), 'Choose the map f₂.');
+  assert(!fields.done(s));
+  const operation = control('[data-assets-field="operation"]', form);
+  assert.equal(instruction(fields), 'Choose Pullback or Pushforward and the map f₂.');
+  assert(fields.target(s).highlights.includes(operation));
   const picker = control('.workspace-reference-picker');
   map.getAttribute = () => 'true';
   const option = control(`.workspace-reference-option[data-asset-key="${s.keys.curveMap}"]`, picker);
   assert.equal(instruction(fields), 'Choose f₂.');
+  s.panels.push(picturePanel);
+  assert.equal(instruction(fields), 'Click f₂ in the picture.');
+  touch = true;
+  assert.equal(instruction(fields), 'Tap f₂ in the picture.');
+  touch = false;
+  for (const target of [f2,assetTile('curveMap')]) assert(fields.target(s).highlights.includes(target) && fields.target(s).allow.includes(target));
+  f2.getBoundingClientRect = () => ({left:0,right:10,top:901,bottom:925});
+  assert.equal(instruction(fields), 'Choose f₂.');
+  assert.deepEqual(Array.from(fields.target(s).highlights), [assetTile('curveMap')]);
+  s.panels.pop();
   assert.equal(fields.target(s).element, option);
-  assert(fields.workArea(s).includes(picker) && fields.workArea(s).includes(form));
+  assert(fields.workArea(s).includes(picker) && fields.workArea(s).includes(formBody));
   elements.delete('.workspace-reference-picker');
   draft.data.map = s.keys.curveMap;
   assert.equal(instruction(fields), 'Choose a sheaf on S.');
@@ -3734,24 +4285,21 @@ async function classProgress() {
   accept();
   assert.equal(visible(fields.doneText(s)), 'Lf₂^*T is on C.');
   assert.equal(split(fields.doneText(s))[0].tex,draft.name);
-  const nodes = [s.keys.variety, s.keys.pointIdeal];
-  s.panels.push({ definition: { id: 'sheaf-view' }, node: control('overview'), computation: { refs: { nodes } } });
-  assert(!overview.done(s) && instruction(overview).includes('Double-click C'));
-  nodes.push(s.keys.new, s.keys.curve);
-  assert(overview.done(s));
+  s.panels.push(picturePanel);
   assert.match(short(classes.doneText(s)), /pullback/);
+  assert.equal(visible(build.resultTitle(s)), 'c(Lf₂^*T) = 1, ch(Lf₂^*T) = 2.');
   draft.data.operation = 'pushforward';
-  assert(!fields.done(s) && !overview.done(s));
-  assert.match(instruction(classes), /on C, or press \+ New sheaf/);
+  assert(!fields.done(s) && !classes.done(s));
+  assert.match(instruction(classes), /on C or press \+ New sheaf/);
   add('source', 'sheaf', 'E', 'abstract', { base: s.keys.curve });
   draft.data.parent = s.keys.source;
   accept();
   assert.match(short(classes.doneText(s)), /GRR/);
   draft.data.map = s.keys.pointMap;
-  assert.match(instruction(fields), /on p,/);
+  assert.match(instruction(fields), /on p /);
   draft.type = 'ses-term';
   assert.match(instruction(fields), /two sheaves on S/);
-  Object.assign(draft.data, { first: s.keys.tangent, second: s.keys.pointIdeal });
+  Object.assign(draft.data, { first: s.keys.tangent, second: s.keys.tangent });
   Object.assign(draft,{name:'\\mathcal{E}_{2}',plainName:'E₂'});
   accept();
   assert.match(short(classes.doneText(s)), /exact sequence/);
@@ -3761,6 +4309,27 @@ async function classProgress() {
     slots.set(type + key, { editor: { inspectorShadow: { getElementById: () => card } } });
     return card;
   };
+  const display = main.steps.at(-1), panel = addCard('characteristic-classes', s.keys.tangent);
+  const details = control('details', panel), terms = control('select[aria-label="Terms"]', details);
+  const box = control('[data-class-family-toggle="mukai"]', details);
+  const change = target => panel.dispatchEvent(Object.defineProperty(new Event('change'), 'target', {value:target}));
+  box.checked = true;
+  for (const first of [true,false]) {
+    const leave = display.enter(s, false);
+    details.open = false;
+    assert.match(instruction(display), /Open Display options/);
+    details.open = true;
+    assert.equal(instruction(display), 'Change Terms.');
+    box.dataset.classFamilyToggle = first ? 'mukai' : 'segre';
+    change(first ? terms : box);
+    assert(!display.done(s));
+    assert.equal(instruction(display), first ? 'Tick another class.' : 'Change Terms.');
+    change(first ? box : terms);
+    change(terms);
+    assert(display.done(s) && display.workArea(s).includes(panel));
+    assert.equal(display.doneText(s), first ? 'v is the Mukai vector.' : 's is the Segre class.');
+    leave();
+  }
   const result = addCard('characteristic-classes', s.keys.curveIdeal);
   assert(!classes.done(s));
   assert.equal(instruction(classes), 'Click E₂ to select it.');
@@ -3768,49 +4337,42 @@ async function classProgress() {
   assert(classes.done(s));
   slots.delete('characteristic-classes' + s.keys.new);
   assert(!classes.done(s), 'a retargeted panel needs adding again');
-  const number = extra.steps[2], history = extra.steps[3], input = control('coefficient');
-  input.dataset.topProduct = '[C]^2';
+  const input = control('#workspace-products input[data-top-product="[C_2]^2"]');
+  const other = control('#workspace-products input[data-top-product="[C]^2"]');
+  other.value = '2';
   input.getRootNode = () => doc;
-  addCard('homology-variety', s.keys.variety).querySelectorAll = () => [input];
-  number.enter(s);
+  addCard('homology-variety', s.keys.variety);
   input.value = '3';
-  assert.equal(instruction(number), 'C² = 2g − 2, and C has genus 2.');
+  assert(!number.done(s) && !number.target(s).element, 'never use a different square');
+  const mapId = s.assets.get(mapKey).id;
+  control(`[data-homology-assign-monomial$="_ideal_workspace_asset_map_${mapId}_image:1"]`).title = '[C_2]';
+  s.assets.get(curve).plainName = 'C₂';
+  assert.equal(number.target(s).element, input);
+  assert.equal(instruction(number), 'Type 2 next to [C₂]².');
   assert(!number.done(s) && number.unmasked(s).includes(result));
   doc.activeElement = input;
   input.value = '2';
   assert(!number.done(s) && instruction(number).includes('Enter'));
   doc.activeElement = null;
   assert(number.done(s));
-  const steps = addCard('characteristic-steps', s.keys.curveIdeal), rows = [{}];
-  const rule = control('#workspace-steps button[data-user-rule]', steps), hint = control('reason',steps);
-  let pressed = false;
-  rule.getAttribute = key => key === 'aria-pressed' ? String(pressed) : null;
-  rule.click = () => { pressed = true; };
-  hint.textContent = '[C]² = 2[p] you';
-  steps.querySelectorAll = selector => selector === '#workspace-steps section' ? rows
-    : selector === '#workspace-step-reason .hint' && pressed ? [hint] : [];
+  assert.equal(visible(number.doneText(s)), 'c(I_C) = 1 − [C₂], ch(I_C) = 1 − [C₂] + [p].');
+  const steps = addCard('characteristic-steps', s.keys.pointIdeal), rows = [{}];
+  steps.querySelectorAll = () => rows;
   const family = control('#workspace-step-family', steps), next = control('#workspace-step-next', steps);
   history.enter(s);
-  family.value = 'character';
-  assert.equal(instruction(history), 'Set Class to c.');
   family.value = 'chern';
+  assert.equal(instruction(history), 'Set Class to ch.');
+  family.value = 'character';
   assert.equal(instruction(history), 'Press Next step until it stops.');
   next.disabled = true;
   assert(!history.done(s));
   rows.push({});
-  assert(!history.done(s));
-  assert.equal(instruction(history),'Click this = to see where your number was used.');
-  assert.equal(history.target(s).element,rule);
-  rule.click();
-  assert(history.done(s) && history.doneSpotlight(s) === hint);
-  history.enter(s);
-  assert(history.done(s),'already selected on the final step');
-  history.enter(s);
-  pressed = false;
-  history.perform(s);
-  assert(history.done(s) && pressed,'Show me the result reveals the rule');
+  assert(history.done(s));
+  assert.equal(visible(history.doneText(s)), 'ch(Iₚ) = 1 − [p].');
+  assert.equal(point.readResult(s).output, steps);
+  assert.equal(extra.readResult(s).output, result);
   next.disabled = false;
-  family.value = 'character';
+  family.value = 'chern';
   rows.pop();
   assert(history.done(s), 'Back and a different class are still available');
   for (const lesson of group) for (const step of lesson.steps) {
@@ -3818,13 +4380,12 @@ async function classProgress() {
     if (!step.tip) assert.equal(typeof step.perform, 'function');
   }
 
-  const more = extra.steps.at(-1), both = build.steps.at(-1);
   const side = control('.workspace-inspector'), panes = control('#workspace-canvas-panes');
   const slot = '#workspace-cards [data-asset-card-slot="characteristic-steps"]';
   const host = control(slot, side);
   host.shadowRoot = steps;
   const move = control('#class-step-card [data-workspace-card-action="move-area"]', steps);
-  const session = slots.get('characteristic-steps' + s.keys.curveIdeal);
+  const session = slots.get('characteristic-steps' + s.keys.pointIdeal);
   session.inspectorHost = host;
   assert(!more.when(s) && !both.when(s), 'stacked Panels have no layout tips');
   side.getBoundingClientRect = () => ({ left: panes.getBoundingClientRect().right + 10, right: 350, top: 10, bottom: 500 });
@@ -3835,33 +4396,26 @@ async function classProgress() {
   const tab = control('[data-canvas-tab="dock:steps"]');
   host.dataset.dockedPanel = 'dock:steps';
   elements.delete(slot);
-  assert(more.done(s) && more.skip(s) && !more.when(s), 'an earlier move skips the first tip');
+  assert(more.done(s) && more.skip(s), 'an earlier move skips the first tip');
   assert.equal(more.doneText, 'More room for long formulas.');
   steps.hidden = elements.get('.card-body').hidden = true;
   assert(!history.done(s) && history.target(s).element === tab && history.unmasked(s).includes(tab));
   steps.hidden = elements.get('.card-body').hidden = false;
   assert(history.done(s) && history.workArea(s).includes(steps));
-  slots.set('characteristic-steps' + s.keys.new, session);
-  const picture = s.panels.find(p => p.definition.id === 'sheaf-view');
-  picture.id = 'overview';
-  picture.location = 'main';
-  const pictureTab = control('[data-canvas-tab="overview"]');
+  addCard('characteristic-classes', s.keys.new);
+  picturePanel.location = 'main';
+  assert(both.done(s) && both.skip(s), 'no tip when both panels are visible');
+  body.hidden = true;
   assert.equal(instruction(both), 'Drag the Overview tab to Panels to see both.');
-  assert.equal(both.target(s).element, pictureTab);
+  assert.equal(both.target(s).element, diagramTab);
   assert.equal(both.target(s).dropPane, side);
-  assert(!both.skip(s) && !both.done(s) && both.workArea(s).includes(form));
+  assert(!both.skip(s) && !both.done(s) && both.workArea(s).includes(formBody));
   draft.data.second = '';
   assert.match(instruction(both), /two sheaves/);
-  draft.data.second = s.keys.pointIdeal;
-  picture.location = 'side';
-  elements.get('.card-body').hidden = true;
-  assert(!both.done(s) && both.target(s).element === tab);
-  elements.get('.card-body').hidden = false;
-  assert(both.done(s) && both.skip(s) && !both.when(s));
-  assert.equal(both.doneText, 'Nice — both at once!');
-  delete host.dataset.dockedPanel;
-  elements.set(slot, host);
-  assert(!both.done(s) && both.target(s).element === move);
+  draft.data.second = s.keys.tangent;
+  picturePanel.location = 'side';
+  body.hidden = false;
+  assert(both.done(s) && both.skip(s));
 
   const view = fixture(), tile = new Element();
   tile.dataset.assetKey = 'variety:curve';
@@ -3884,6 +4438,30 @@ async function classProgress() {
   assert(!view.input('workspace-tab-drop', view.outside, { detail: null }));
   assert(!view.input('workspace-tab-drop', view.opener, { detail: panes }));
   assert(view.input('workspace-tab-drop', view.opener, { detail: null }), 'only the indicated tab can move to Panels');
+  // Exercise the real finish buttons with one action per lesson and a fresh engine.
+  const flow = fixture(), catalog = flow.window.MathWorkspaceTutorialCatalog, calls = [];
+  const lessons = classIds.map(id => catalog.findTutorial(id));
+  catalog.tutorials.push(...lessons);
+  for (const lesson of lessons) {
+    Object.assign(lesson, { steps: [flow.step], refresh() {}, readResult: () => ({output: flow.opener}), resultTitle: lesson.title });
+    if (lesson.parent) lesson.prepare = state => { calls.push([lesson.id, state]); };
+  }
+  await flow.window.MathWorkspaceTutorials.start(classIds[0], 'guide');
+  for (const i of [3, 2, 1]) {
+    flow.skip();
+    const buttons = flow.note().children[1].children.slice(1);
+    assert.equal(buttons.length, i);
+    flow.click(buttons.find(b => b.textContent === lessons[i].title));
+    assert.equal(flow.guide().attributes.get('aria-label'), lessons[i].title);
+  }
+  flow.skip();
+  assert(!flow.note() && !flow.guide());
+  assert.deepEqual(calls.map(([id]) => id), classIds.slice(1).reverse());
+  assert(calls.every(([,state]) => state === calls[0][1]) && flow.begins() === 1);
+  await flow.window.MathWorkspaceTutorials.start(classIds[2], 'guide');
+  assert.equal(calls.at(-1)[0], classIds[2]);
+  assert.notEqual(calls.at(-1)[1], calls[0][1]);
+  assert.deepEqual(flow.errors, []);
   console.log('PASS characteristic class catalogue, drafts, picker and drops, panel targets, coefficient, history, branches and layout tips');
 }
 
@@ -3898,8 +4476,9 @@ async function matrixProgress() {
   const document = { querySelector: id => controls.get(id), createElement: tagName => Object.assign(new Element(), { tagName }) };
   const window = { MathWorkspaceIO: require('./math_workspace_io.js'), MathWorkspaceObjects: require('./math_workspace_objects.js'),
     MathWorkspaceRings: require('./math_workspace_rings.js') };
+  const math = Object.create(Math);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'math_workspace_tutorial_catalog.js'), 'utf8'),
-    { window, document, Event, queueMicrotask, CSS: { escape: s => s }, matchMedia: () => ({ matches: false }) });
+    { window, document, Event, Math: math, queueMicrotask, CSS: { escape: s => s }, matchMedia: () => ({ matches: false }) });
   const { tutorials, writeTutorialText } = window.MathWorkspaceTutorialCatalog;
   const [main, operations, lattice, send] = tutorials.slice(1, 5);
   assert.deepEqual([main.id, operations.id, lattice.id, send.id], ['matrix', 'matrix-operations', 'matrix-lattice', 'matrix-export']);
@@ -3908,7 +4487,7 @@ async function matrixProgress() {
   assert.deepEqual(Array.from(lattice.resources), ['matrix', 'slice']);
   for (const t of [operations, lattice, send]) {
     assert.equal(t.parent, 'matrix');
-    assert(!t.result);
+    assert(t.result && t.walkthroughSteps.length === 1);
     assert.equal(typeof t.prepareWalkthrough, 'function');
   }
   const a = { kind: 'matrix', name: 'A', data: { field: 'R' } }, r = { kind: 'field', data: { dataType: 'complex' } };
@@ -4129,6 +4708,7 @@ async function matrixProgress() {
   publish('bruhat');
   assert.match(computeAny.doneText(s), /at most one 1/);
   const [corner, again] = computeAny.branch(s);
+  assert.equal(operations.walkthroughSteps[0], again);
   checkArea(corner,computationBody);
   assert(!corner.done(s) && corner.target(s).element === pos);
   assert.equal(pos.selector, '[data-row="2"][data-col="0"]');
@@ -4157,6 +4737,7 @@ async function matrixProgress() {
   r.data.finiteFieldPrime = 11;
   assert.match(again.doneText(s), /𝔽₁₁ about 68%/);
   const [complex, small, make, pair, arrows, det] = lattice.steps;
+  assert.equal(lattice.walkthroughSteps[0], arrows);
   checkArea(complex,edit);
   field.closed = false;
   checkArea(complex,type,prime);
@@ -4275,7 +4856,39 @@ async function matrixProgress() {
   assert(exportPanel.hidden && !content.workArea(s).includes(importTab));
   card.classList.contains = name => name === 'collapsed';
   assert.equal(content.target(s).element, head);
-  console.log('PASS matrix lessons, bright blocks, rings, operations and recovery, lattice determinants and export branches');
+  const opened = [], panels = { 'matrix-input':input, 'matrix-view':view, 'matrix-computation':op, 'geometry-view':scene };
+  const prepared = { keys: {}, seen: new Set(), assets: new Map(), panels: [], api: {
+    assetKey: a => a.name, closePicker() {},
+    create(kind, name, data) {
+      const asset = { kind, name: name || 'A', data };
+      prepared.assets.set(asset.name, asset);
+      return asset;
+    },
+    openPanel(type) { opened.push(type); return panels[type]; },
+    panelsFit: () => true, showSplit(left, right) { assert.equal(left,view); assert.equal(right,scene); }
+  } };
+  // The first sample has determinant 7 and is singular over 𝔽₇. Only the identity may reach Assets.
+  const identity = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  const draws = [2,1,0,0, 1,4,0,0, 0,0,1,0, 0,0,0,1, ...identity];
+  math.random = () => { assert(draws.length); return draws.shift()/7; };
+  compute.click = () => publish(select.value);
+  operations.result(prepared);
+  assert.deepEqual(Array.from(prepared.assets.get('A').data.entries.flat(), Number),identity);
+  operations.showResult(prepared);
+  assert.deepEqual(opened.splice(0),['matrix-input','matrix-view','matrix-computation']);
+  assert.equal(result.operation,'bruhat');
+  lattice.result(prepared); lattice.showResult(prepared);
+  assert.deepEqual(opened.splice(0),['matrix-view','geometry-view']);
+  assert.equal(prepared.assets.get('A').data.dataType,'integer');
+  assert(make.done(prepared));
+  assert.equal(lattice.resultTitle(prepared),'det A = 4: L contains 1 in 4 integer points.');
+  head.click = () => { card.classList.contains = () => false; };
+  send.result(prepared); send.showResult(prepared);
+  assert.deepEqual(opened,['matrix-view']);
+  assert.equal(exporter.value,'A');
+  assert.equal(fmt.value,'sage');
+  assert.equal(send.walkthroughSteps[0],format.branch(prepared)[0]);
+  console.log('PASS matrix lessons, Bruhat, lattice and export results, bright blocks, rings and recovery');
 }
 
 function lrProgress() {
@@ -4487,6 +5100,6 @@ function lrProgress() {
   console.log('PASS LR tutorial size boundaries, missing-equation recovery and Stable (GL) recovery');
 }
 
-run().then(urlMode).then(triggeredClickHint).then(completedStep).then(backToCompletedStep).then(backToActionStep).then(deadEnd).then(backCue).then(fullInstructionHeight).then(dockedGuide).then(conditionalSteps).then(optionalWhy).then(optionalTip).then(finalTip).then(equivalentMenu).then(completedCreate).then(rebuiltTabActivation).then(pickerScrollGuard).then(nonRepeatingHints).then(lrProgress).then(tutorialMath).then(inlineOptionsAndStepEntry).then(cubeProgress)
-  .then(tallBlocks).then(stateBranches).then(matrixProgress).then(classProgress).then(tropicalProgress).then(toricProgress).then(vermaProgress).then(weylProgress).then(knotProgress)
+run().then(urlMode).then(brightControls).then(triggeredClickHint).then(completedStep).then(backToCompletedStep).then(backToActionStep).then(deadEnd).then(backCue).then(fullInstructionHeight).then(dockedGuide).then(conditionalSteps).then(optionalWhy).then(optionalTip).then(finalTip).then(equivalentMenu).then(completedCreate).then(rebuiltTabActivation).then(pickerScrollGuard).then(panelScrollCues).then(nonRepeatingHints).then(lrProgress).then(tutorialMath).then(inlineOptionsAndStepEntry).then(cubeProgress)
+  .then(tallBlocks).then(stateBranches).then(matrixProgress).then(arrowCrossing).then(classProgress).then(tropicalProgress).then(toricProgress).then(arQuiverProgress).then(stableCurveProgress).then(vermaProgress).then(weylProgress).then(knotProgress)
   .catch(error => { console.error(error); process.exitCode = 1; });

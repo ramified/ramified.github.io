@@ -1524,9 +1524,10 @@
 
   const verma = sceneLesson('verma', 'character', 'χ', 'Formal character', "Hold on — you'll click a weight in a moment.");
   const weyl = sceneLesson('weyl', 'weyl', 'W', 'Weyl chambers', 'Press Next to choose a chamber.');
+  const dynkin = sceneLesson('dynkin', 'dynkin', 'Δ', 'Dynkin');
   const bound = verma.control('[aria-label="Point bound"]'), range = verma.control('#box-radius-slider');
   const tickCharacter = state => verma.control(`[data-scene-asset="${verma.key(state)}"]`)(state);
-  const lieKey = state => weyl.record(state)?.data.lie || state.assets.get(verma.record(state)?.data.lattice)?.data.lie;
+  const lieKey = state => weyl.record(state)?.data.lie || dynkin.record(state)?.data.lie || state.assets.get(verma.record(state)?.data.lattice)?.data.lie;
   const lieType = state => state.assets.get(lieKey(state))?.data;
   const tickW = state => verma.control(`[data-scene-asset^="weyl:"][data-helper-lie="${lieKey(state)}"]`)(state);
   const shift = verma.control('[data-choice="wallsThrough"][value="−ρ"]');
@@ -1754,6 +1755,359 @@
     return lieType(state).family === family && lieType(state).rank !== rank ? cue(panel.rank, 'Set Rank to ' + rank + '.')
       : cue(panel.family, 'Choose type ' + family + '.');
   }
+  function assetPropertyCue(s, key, name, type, title) {
+    const tile = assetTile(key), menu = $(contextMenu);
+    const item = [...menu?.querySelectorAll('.workspace-assets-submenu button') || []].find(b => b.textContent === title);
+    if (item) {
+      const properties = item.parentElement.previousElementSibling;
+      return shown(item) ? menuCue(item, 'Choose ' + title + '.', properties) : menuCue(properties, 'Choose Properties.', item);
+    }
+    if (s.api.selected().join() !== key) return shown(tile) ? cue(tile, activate() + ' ' + name + ' to select it.') : assetsCue(name);
+    return { ...addPropertyCue(type, title, title, activate() + ' Add panel, then tick ' + title + '.'), context: path => path.includes(tile) };
+  }
+
+  function arQuiverLesson() {
+    const { record, key, refresh, input } = dynkin;
+    const type = 'dynkin-starting', title = 'Starting Function / AR Quiver';
+    const panel = (s, id = type) => s.panels.find(p => !p.closed && p.definition.id === id && p.computation.refs.dynkin === key(s));
+    const control = (s, id) => native(panel(s), 'dynkin-' + id);
+    const ar = s => control(s, 'starting-ar-mode'), coordinates = s => control(s, 'ar-coordinates');
+    const headerBox = s => control(s, 'starting-header'), options = s => headerBox(s)?.closest('details');
+    const diagram = s => panel(s, 'dynkin-view');
+    const chart = s => control(s, 'starting-function'), marked = s => record(s).data.vertices;
+    // The result runs several actions before the next tutorial snapshot.
+    const liveData = s => panel(s).propertyRenderer.editor.collectAssets().data;
+    const labels = s => [...chart(s).querySelectorAll('[data-starting-vertex]')];
+    const tick = (box, text) => cue(labelOf(box), text);
+    const edit = s => [lieEditor(s)?.family, lieEditor(s)?.rank].filter(Boolean);
+    const chooseType = 'Choose a type, such as D₄.', rankHint = 'Choose a larger rank, up to 8.';
+    function typeHint(s) {
+      if (!input(s)) return 'Create a Dynkin diagram first.';
+      if (!lieEditor(s)) return 'Press Edit in the Lie type row.';
+      const { family, rank } = lieType(s);
+      if (!['A','D','E6','E7','E8'].includes(family)) return 'Choose A, D or E.';
+      if (rank < (family === 'D' ? 3 : 2) || rank > 8 || lieEditor(s).rank.valueAsNumber !== rank) return rankHint;
+      return s.chosen ? '' : chooseType;
+    }
+    const make = {
+      enter(s) {
+        s.example = s.chosen = false;
+        const changed = e => { if (edit(s).includes(e.target)) s.chosen = true; };
+        document.addEventListener('input', changed, true);
+        return () => document.removeEventListener('input', changed, true);
+      },
+      done: s => !!record(s) && (s.example || !typeHint(s)),
+      target(s) {
+        if (!record(s)) return createObjectCue('dynkin', 'Dynkin', 'Dynkin', 'a Dynkin diagram', true, false);
+        if (!lieEditor(s)) return lieCue(s, dynkin);
+        const hint = typeHint(s);
+        return cue(hint === rankHint ? lieEditor(s).rank : lieEditor(s).family, hint || chooseType);
+      },
+      workArea: s => [lieEditor(s)?.node], doneSpotlight: s => lieEditor(s)?.family, keepFocus: true, showDoneOffscreen: true,
+      unmasked: s => [lieEditor(s)?.node || input(s)?.selectors.find(entry => entry.spec.id === 'lie')?.row],
+      protect: edit, avoid: s => record(s) ? [] : [assetsView()],
+      doneText(s) {
+        const t = lieType(s);
+        return t && t.rank <= 8 && 'Δ has type ' + t.family[0] + '₀₁₂₃₄₅₆₇₈'[t.rank] + '.';
+      },
+      waitingHint: typeHint,
+      perform(s) {
+        $('#workspace-create-dialog[open]')?.close();
+        const d = record(s) || s.api.create('dynkin');
+        s.keys.dynkin = s.api.assetKey(d);
+        const lie = s.api.snapshot().assets.find(a => s.api.assetKey(a) === d.data.lie);
+        s.api.update(lie, { data: { family: 'D', rank: 4 } });
+        s.example = true;
+      }
+    };
+    const area = s => [control(s, 'starting-actions'), chart(s), options(s), diagram(s)?.node].filter(Boolean);
+    const light = s => [panel(s)?.node, diagram(s)?.node].filter(Boolean);
+    const common = { clearOnPhone: true, keepFocus: true, unmasked: light, protect: light, workArea: area,
+      priority: area, placementAnchor: ar, showDoneOffscreen: true };
+    const on = s => !!ar(s)?.checked, enable = s => tick(ar(s), 'Tick AR quiver.');
+    const open = {
+      ...common, done: on, doneSpotlight: s => labelOf(ar(s)), growingOutput: () => $('#workspace-cards'),
+      unmasked: s => panel(s) ? light(s) : [assetsView()],
+      target: s => panel(s) ? enable(s) : assetPropertyCue(s, key(s), 'Δ', type, title),
+      doneText: s => 'Each vector is an indecomposable representation.' + ($('.ar-arrow-lines .is-dashed', chart(s)) ? ' Dashed arrows are the Auslander–Reiten translation τ.' : ''),
+      waitingHint: s => panel(s) ? 'Tick AR quiver.' : 'Add ' + title + ' first.',
+      perform(s) {
+        s.api.closePicker();
+        const p = panel(s) || s.api.openPanel(type, key(s), 'side');
+        native(p, 'dynkin-starting-ar-mode').click();
+      }
+    };
+    const beside = () => $('.workspace-inspector')?.getBoundingClientRect().left >= canvasPanes()?.getBoundingClientRect().right;
+    const expand = 'Press ↗ to give the picture more room.';
+    const alone = () => singleView().getAttribute('aria-pressed') === 'false';
+    const tip = {
+      ...common, tip: true, when: beside, done: s => panel(s).location === 'main' && alone(),
+      target(s) {
+        if (panel(s).location !== 'main') return cue(panel(s).moveButton, expand);
+        const controls = alone() ? [] : [singleView(), assetsClose()].filter(Boolean);
+        return { ...cue(alone() ? chart(s) : singleView(), activate() + ' Single view, or close Assets.', undefined, controls), outline: controls };
+      },
+      waitingHint: s => tip.target(s).text, doneText: 'More room for the quiver.',
+      perform(s) {
+        if (panel(s).location !== 'main') s.api.moveToMain(panel(s));
+        if (!alone()) singleView().click();
+      }
+    };
+    const viewTitle = 'Marked Dynkin diagram', hasDiagram = s => !!diagram(s);
+    const read = {
+      // when runs at launch, skip also checks for a diagram opened during the guide.
+      ...common, when: s => !diagram(s), skip: hasDiagram, done: hasDiagram, doneSpotlight: s => diagram(s).node,
+      target: s => diagram(s) ? { element: diagram(s).node, outline: [] }
+        : addPropertyCue('dynkin-view', viewTitle, viewTitle, 'Press Add panel and choose Marked Dynkin diagram.'),
+      waitingHint: s => read.target(s).text, doneText: 'Each number stands where its vertex stands in Δ.',
+      perform: s => s.api.openPanel('dynkin-view', key(s), 'side')
+    };
+    const option = (s, box, text) => options(s).open ? tick(box, text) : cue($('summary', options(s)), 'Open Display options.');
+    const header = s => !on(s) ? enable(s) : !headerBox(s).checked ? option(s, headerBox(s), 'Tick Dynkin diagram.') : null;
+    function verticesCue(s, mode) {
+      const restore = header(s);
+      if (restore) return restore;
+      const single = mode === 'one';
+      if (coordinates(s).value !== mode) return option(s, coordinates(s), single ? 'Set Coordinates to One vertex.' : 'Set Coordinates to Several vertices.');
+      const missing = labels(s).filter(b => !b.classList.contains('is-selected'));
+      if (!missing.length || single && s.switched) return { element: chart(s), outline: [] };
+      const numbers = missing.map(b => b.textContent);
+      const what = single ? 'another vertex' : numbers.length === 1 ? 'vertex ' + numbers[0]
+        : 'vertices ' + numbers.slice(0, -1).join(', ') + ' and ' + numbers.at(-1);
+      return { ...cue(missing[0], activate() + ' ' + what + '.'), outline: missing };
+    }
+    function showHeader(s) {
+      if (!on(s)) ar(s).click();
+      if (!headerBox(s).checked) headerBox(s).click();
+    }
+    const one = {
+      ...common,
+      enter(s) { s.firstVertex = null; s.switched = false; },
+      done(s) {
+        if (!on(s) || coordinates(s).value !== 'one' || marked(s).length !== 1) { s.firstVertex = null; return false; }
+        // Selecting One keeps the focused vertex. Wait for a second starting function.
+        s.firstVertex ??= marked(s)[0];
+        return headerBox(s).checked && (s.switched ||= marked(s)[0] !== s.firstVertex);
+      },
+      target: s => verticesCue(s, 'one'), waitingHint: s => one.target(s).text,
+      doneText(s) {
+        if (!on(s)) return '';
+        const i = marked(s)[0], areas = [$('.ar-chart-wrap', chart(s)), panel(s).node.closest('.workspace-canvas-pane')].filter(Boolean);
+        const start = $('[data-ar-vertex="' + i + '"] .ar-vector-label', chart(s));
+        if (start?.getBoundingClientRect().bottom > Math.min(innerHeight, ...areas.map(a => a.getBoundingClientRect().bottom)))
+          return (coarse() ? 'Swipe up' : 'Scroll down') + ' to see P(' + i + ').';
+        const axis = control(s, 'starting-direction').value === 'vertical' ? 'column' : 'row';
+        return `Coordinate ${i} is dim Hom(P(${i}), M), the starting function of P(${i}), the first vector in ${axis} ${i}.`;
+      },
+      perform(s) {
+        showHeader(s);
+        choose(coordinates(s), 'one');
+        const data = liveData(s);
+        s.firstVertex = data.vertices[0];
+        data.vertices = [s.firstVertex === 1 ? 2 : 1];
+        s.api.update(record(s), { data });
+      }
+    };
+    const together = {
+      ...common, done: s => on(s) && headerBox(s).checked && coordinates(s).value === 'several' && marked(s).length === lieType(s).rank,
+      target: s => verticesCue(s, 'several'), waitingHint: s => together.target(s).text, doneText: 'Every coordinate is one starting function.',
+      perform(s) {
+        showHeader(s);
+        choose(coordinates(s), 'several');
+        const vertices = Array.from({ length: lieType(s).rank }, (_, i) => i + 1);
+        s.api.update(record(s), { data: { ...liveData(s), vertices } });
+      }
+    };
+    const direction = s => record(s).data.quiver;
+    const reverse = {
+      ...common,
+      enter(s) { s.initial = { ...direction(s) }; s.reversed = false; },
+      done: s => on(s) && headerBox(s).checked && (s.reversed ||= Object.keys(s.initial).some(k => direction(s)[k] !== s.initial[k])),
+      target(s) {
+        const restore = header(s);
+        if (restore) return restore;
+        const vertices = labels(s);
+        return { ...cue(vertices[0], activate() + ' an arrow between two vertices.'), outline: vertices, frame: true };
+      },
+      doneSpotlight: s => labels(s)[0], waitingHint: s => reverse.target(s).text,
+      doneText: 'The starting functions keep their shape. Only their starts P(i) move.',
+      perform(s) {
+        showHeader(s);
+        const data = liveData(s), edge = Object.keys(data.quiver)[0];
+        data.quiver[edge] *= -1;
+        s.api.update(record(s), { data });
+      }
+    };
+    return {
+      id: 'ar-quiver', title: 'Auslander–Reiten quiver', createKind: 'dynkin', resources: ['dynkin'], refresh,
+      blurb: 'Build the Auslander–Reiten quiver of a Dynkin quiver and see where its dimension vectors come from.',
+      steps: [make, open, tip, read, one, together, reverse], walkthroughSteps: [one, together, reverse],
+      resultTitle: 'Every coordinate is one starting function.',
+      resultInstruction: 'Set Coordinates to One vertex and reverse an arrow again: one pattern, only moved.',
+      result: make.perform,
+      showResult(s) {
+        open.perform(s);
+        s.panels = s.api.panels();
+        together.perform(s);
+        reverse.perform(s);
+        if (beside()) tip.perform(s);
+        read.perform(s);
+      },
+      readResult: s => ({ output: chart(s) }), prepareWalkthrough: s => !on(s) && 'Tick AR quiver first.'
+    };
+  }
+
+  function stableCurveLessons() {
+    const kind = 'dual-graph', type = kind + '-divisors', title = 'Boundary Divisors';
+    const { key, record, input, refresh } = sceneLesson('G', kind, 'G', 'Graph');
+    const views = s => s.panels.filter(p => !p.closed && p.definition.id === kind + '-view');
+    const view = (s, k = key(s)) => views(s).find(p => p.computation.refs.asset === k);
+    const surface = p => p?.propertyRenderer?.editor.shadow.querySelector('[data-dual-graph-view="rs"]');
+    const panel = s => s.panels.findLast(p => !p.closed && p.definition.id === type);
+    const box = s => panel(s)?.references.querySelector('select');
+    const current = s => panel(s)?.computation.refs.asset;
+    const graph = s => s.assets.get(current(s));
+    const info = asset => window.MathWorkspaceTopology.graphInfo(asset.data);
+    const grid = s => native(panel(s), 'dual-graph-degenerations-grid');
+    const action = s => panel(s)?.propertyRenderer.editor.inspectorShadow.querySelector('[data-degeneration-add]');
+    const viewButtons = s => views(s).flatMap(p => [...p.propertyRenderer.editor.shadow.querySelectorAll('[data-dual-graph-view]')]).filter(shown);
+    const pictures = s => views(s).map(p => native(p, 'dual-graph-canvas-wrap')).filter(shown);
+    const picture = s => native(view(s, current(s)), 'dual-graph-canvas-wrap');
+    const displays = s => views(s).map(p => p.body).filter(shown);
+    const open = s => openDiagramCue(s, key(s), 'G');
+    const display = s => view(s) || s.api.openPanel(kind + '-view', key(s), 'main');
+    const parameters = s => [...input(s)?.controls.querySelectorAll('[data-topology-preset-g],[data-topology-preset-n]') || []];
+    const row = s => parameters(s)[0]?.parentElement;
+    function create(g, n, doneText) {
+      const text = 'Choose g = ' + g + ' and n = ' + n + '.';
+      return {
+        keepFocus: true, clearOnPhone: true, doneText, doneSpotlight: row, workArea: parameters,
+        protect: s => [row(s), input(s)?.message], unmasked: s => [assetTile(key(s)), input(s)?.message],
+        done(s) {
+          const d = record(s)?.data, [genus, marks] = parameters(s);
+          return d?.genera[0] === g && d.legs[0].length === n && +genus?.value === g && +marks?.value === n;
+        },
+        target(s) {
+          if (!record(s)) return createObjectCue(kind, 'Graph', 'Graph', 'a graph', true, false);
+          return editorCue(s, key(s), 'G', input(s), row(s), text);
+        },
+        waitingHint: s => record(s) ? text : 'Create a graph first.',
+        perform(s) {
+          $('#workspace-create-dialog[open]')?.close();
+          s.keys.G ||= s.api.assetKey(s.api.create(kind));
+          const form = input(s) || s.api.openPanel(kind + '-input', key(s), 'side');
+          choose($('[data-topology-preset-g]', form.controls), g);
+          choose($('[data-topology-preset-n]', form.controls), n);
+        }
+      };
+    }
+    const two = {
+      clearOnPhone: true, protect: pictures, workArea: viewButtons, unmasked: s => view(s) ? displays(s) : [assetsView()],
+      done: s => surface(view(s))?.getAttribute('aria-pressed') === 'true',
+      target: s => view(s) ? panelCue(view(s), surface(view(s)), 'Press Surface to see the curve too.', 'G') : open(s),
+      doneSpotlight: s => surface(view(s)), doneText: 'A vertex is a component, an edge is a node.',
+      waitingHint: s => two.target(s).text, perform: s => surface(display(s)).click()
+    };
+    const protect = s => [...pictures(s), box(s), grid(s), action(s), native(panel(s), 'dual-graph-degenerations-status')];
+    const common = {
+      clearOnPhone: true, keepFocus: true, protect, placementAnchor: box,
+      unmasked: s => [...displays(s), panel(s)?.node || assetsView()],
+      workArea: s => [grid(s), ...viewButtons(s)], doneSpotlight: picture,
+      enter(s) {
+        s.from = graph(s);
+        // An early choice is fine. The double-click shortcut must not add the next edge before Next.
+        const guard = e => { if (this.done(s) && e.composedPath().includes(grid(s))) e.stopPropagation(); };
+        document.addEventListener('dblclick', guard, true);
+        return () => document.removeEventListener('dblclick', guard, true);
+      }
+    };
+    function boundary(doneText) {
+      return {
+        ...common, doneText, done: s => !!panel(s), doneSpotlight: grid,
+        growingOutput: () => $('#workspace-cards'),
+        target: s => !view(s) ? open(s) : panel(s) ? { ...cue(grid(s), ''), outline: [], place: 'see the graphs' }
+          : assetPropertyCue(s, key(s), 'G', type, title),
+        waitingHint: s => view(s) ? 'Add Boundary Divisors first.' : 'Open G first.',
+        perform(s) {
+          s.api.closePicker();
+          display(s);
+          s.api.openPanel(type, key(s), 'side');
+        }
+      };
+    }
+    const tiles = s => [...grid(s).querySelectorAll('[data-degeneration-index]')];
+    function advance(s, tile) {
+      if (tile || action(s).disabled) (tile || tiles(s)[0]).click();
+      action(s).click();
+    }
+    function degeneration(doneText, point = false) {
+      const step = {
+        ...common, doneText,
+        done: s => graph(s).data.edges.length === s.from.data.edges.length + 1,
+        target(s) {
+          if (step.done(s)) return { ...cue(grid(s), ''), outline: [] };
+          const button = action(s);
+          if (!button.disabled) return cue(button, 'Press ' + button.textContent + '.');
+          return cue(grid(s), point ? 'This divisor has 3 boundary points. ' + activate() + ' one.' : activate() + ' a graph.');
+        },
+        waitingHint: s => step.target(s).text,
+        perform: s => advance(s)
+      };
+      return step;
+    }
+    const degenerate = degeneration(s => {
+      const from = nameOf(s.from), to = graph(s);
+      return `${nameOf(to)} is a degeneration of ${from}. Its moduli space is a divisor in that of ${from}: dimension ${info(s.from).dimension} → ${info(to).dimension}.`;
+    });
+    const divisor = degeneration(s => nameOf(graph(s)) + ' is a divisor: the points split into 2 + 3.');
+    const point = degeneration('Three spheres in a chain: a point of 𝓜̄₀,₅. It lies on 2 of the 10 divisors.', true);
+    const make = create(2, 0, 'G is a smooth curve of genus 2: one vertex, no edges.');
+    const add = boundary('One node can appear in two ways: a loop, or an edge between two parts.');
+    const five = create(0, 5, 'A sphere with five marked points.');
+    const ten = boundary('Ten graphs: one for each way to split 5 points into 2 + 3.');
+    const base = {
+      createKind: kind, resources: ['mosaic', 'knot', 'link'], refresh, keepInstruction: true,
+      readResult: s => ({ output: pictures(s)[0] || panel(s).node, above: true }),
+      prepareWalkthrough(s) {
+        const d = graph(s) && info(graph(s)), marked = this.id === 'marked-points';
+        if (!d?.stable || d.components !== 1 || d.dimension !== 1 || d.genus !== (marked ? 0 : 2) || d.markings !== (marked ? 5 : 0))
+          return 'Reset to bring back the example.';
+      }
+    };
+    return [{
+      ...base, id: 'stable-curves', title: 'Degenerations of stable curves',
+      blurb: 'Degenerate a curve of genus 2 one node at a time: each time a divisor in the moduli space before.',
+      steps: [make, two, add, degenerate, degenerate, degenerate], walkthroughSteps: [degenerate],
+      resultTitle: 'Genus 2 has 7 types: 1, 2, 2, 2 with 0, 1, 2, 3 nodes. ✨',
+      resultInstruction: 'Edit G to try your own g and n.', mathInstruction: true,
+      result: make.perform,
+      showResult(s) {
+        two.perform(s);
+        add.perform(s);
+        s.panels = s.api.panels();
+        advance(s);
+        advance(s, tiles(s).find(t => t.textContent === '×2'));
+      }
+    }, {
+      ...base, id: 'marked-points', parent: 'stable-curves', startBlank: true, title: 'Marked points',
+      blurb: 'The boundary of 𝓜̄₀,₅: ten divisors and fifteen points.',
+      steps: [five, ten, divisor, point], walkthroughSteps: [point],
+      resultTitle: '𝓜̄₀,₅ has 10 boundary divisors and 15 boundary points. ✨',
+      resultInstruction: 'Each divisor contains 3 of the points, each point lies on 2 divisors.',
+      result: five.perform,
+      showResult(s) {
+        two.perform(s);
+        ten.perform(s);
+        s.panels = s.api.panels();
+        // Locate 12 | 345 by its marked legs, independently of the tile order.
+        const { divisors, decorations } = JSON.parse(panel(s).propertyRenderer.editor.objectIO('export'));
+        const i = divisors.findIndex(({ graph }) => JSON.parse(graph.match(/\[\[.*?\]\]/)[0])
+          .some(row => row.map(h => decorations[h]).filter(Boolean).sort().join('') === '12'));
+        advance(s, tiles(s)[i]);
+      }
+    }];
+  }
+
   const typeB = {
     ...picture, protect: display, showDoneOffscreen: true, place: 'Lie type',
     done: state => lieType(state)?.family === 'B' && lieType(state).rank === 2,
@@ -2509,7 +2863,19 @@
     };
     const pd = {
       ...knotCommon, id: 'knot-pd', title: 'Enter a knot as text', parent: knots.id, startBlank: true, createKind: 'knot',
-      steps: [knotStart(false), openK, pdStep, nameStep, switchStep, simplifyTip]
+      steps: [knotStart(false), openK, pdStep, nameStep, switchStep, simplifyTip],
+      resultTitle: 'The trefoil knot in PD code.',
+      result(s) {
+        const pd = JSON.parse(pdCode.replace(/PD|X/g, ''));
+        s.keys.K = s.api.assetKey(s.api.create('knot', '', { pd, circles: 0 }));
+      },
+      showResult(s) {
+        s.api.openPanel('knot-input', s.keys.K, 'side');
+        openK.perform(s);
+      },
+      readResult: knots.readResult,
+      prepareWalkthrough: s => !knot(s) || !openK.done(s) ? 'Reset to bring back the example.' : undefined,
+      walkthroughSteps: [{ ...nameStep, doneText: s => knotName(s) ? `This is the ${knotName(s)}.` : 'This one is not in the table.' }]
     };
 
     const diagram = s => $('[data-mosaic-diagram-type]', dInput(s)?.controls);
@@ -2884,14 +3250,16 @@
     }];
   }
 
-  function editorCue(s, key, name, panel, control, text) {
+  function editorCue(s, key, name, panel, control, text, picture) {
     if (panel) return panelCue(panel, control, text, name + ' · Modify');
     const tile = assetTile(key);
-    if (!shown(tile)) return assetsCue(name);
+    if (!shown(tile) && !shown(picture)) return assetsCue(name);
     const action = s.api.selected().join() === key && menuItem('Modify', 'asset-item');
     if (action) return menuCue(action, 'Choose Modify.');
+    const context = path => path.includes(tile);
+    if (shown(picture)) return { ...cue(picture, (coarse() ? 'Double-tap ' : 'Double-click ') + name + ' in the picture to modify it.'), context };
     const hint = (coarse() ? 'Long-press ' : 'Right-click ') + name + ' and choose Modify.';
-    return { ...cue(tile, hint, undefined, []), context: path => path.includes(tile), areaHint: hint };
+    return { ...cue(tile, hint, undefined, []), context, areaHint: hint };
   }
   function choose(select, value) {
     select.value = value;
@@ -2902,6 +3270,12 @@
     const classes = 'characteristic-classes', history = 'characteristic-steps', homology = 'homology-variety';
     const inputs = { variety: 'variety-input', map: 'map-input', sheaf: 'sheaf-object-input' };
     const get = (s, role) => s.assets.get(s.keys[role]);
+    function remember(s, role, asset) {
+      const key = s.api.assetKey(asset);
+      s.keys[role] = key;
+      s.assets.set(key, asset);
+      s.seen.add(key);
+    }
     const formula = (asset, op = '') => {
       if (!asset) return '';
       const { plainName, name = plainName } = asset;
@@ -2912,6 +3286,7 @@
     const input = (s, role) => role === 'variety' ? ciInput(s) : s.panels.find(p =>
       !p.closed && p.definition.id === inputs[get(s, role)?.kind] && p.assetKey === s.keys[role]);
     const form = (s, role) => input(s, role)?.assetInput?.form;
+    const formArea = (s, role) => input(s, role)?.body;
     // Incomplete constructions are drafts. The asset still describes the last valid sheaf.
     const draft = (s, role) => input(s, role)?.assetInput?.draft || get(s, role);
     const data = (s, role) => draft(s, role)?.data || {};
@@ -2925,10 +3300,15 @@
       for (const [key, a] of s.assets) {
         if (s.seen.has(key)) continue;
         // Only a creation requested by this step can claim a role. A picker's + New is a dependency.
-        const part = s.creating?.find(item => !s.keys[item.role]);
-        if (part && !a.isDefault && part.kind === a.kind) s.keys[part.role] = key;
+        const part = s.creating;
+        if (part && !s.keys[part.role] && !a.isDefault && part.kind === a.kind) s.keys[part.role] = key;
         s.seen.add(key);
       }
+    }
+    function inWindow(node) {
+      if (!shown(node)) return false;
+      const r = node.getBoundingClientRect();
+      return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
     }
     function pickCue(control, key, text, s) {
       const list = options(), choice = list && control?.getAttribute('aria-expanded') === 'true' && key && option(key);
@@ -2936,8 +3316,12 @@
       if (!choice) return { ...cue(list, text), menu: list, scrollArea: list };
       const box = list.getBoundingClientRect(), row = choice.getBoundingClientRect(), label = formula(s.assets.get(key));
       const visible = row.top >= box.top && row.bottom <= box.bottom;
-      return { ...cue(visible ? choice : list, visible ? `Choose ${label}.` : `${coarse() ? 'Swipe' : 'Scroll'} to find ${label}.`),
-        menu: list, scrollArea: list };
+      const picture = drawnKey(s, key);
+      const highlights = [picture, assetTile(key)].filter(node => inWindow(node) && !list.contains(node));
+      const instruction = highlights.includes(picture) ? `${activate()} ${label} in the picture.`
+        : visible || highlights.length ? `Choose ${label}.` : `${coarse() ? 'Swipe' : 'Scroll'} to find ${label}.`;
+      return { ...cue(visible ? choice : list, instruction, undefined, [list, ...highlights]),
+        menu: list, scrollArea: list, highlights };
     }
     const subtype = (role, value, label) => ({
       control: type(role), ready: s => draft(s, role)?.type === value,
@@ -2954,30 +3338,31 @@
     });
     const diagram = s => s.panels.find(p => !p.closed && p.definition.id === 'sheaf-view');
     const drawing = s => diagram(s)?.propertyRenderer?.editor;
-    const drawn = (s, role) => $(`[data-workspace-asset-key="${CSS.escape(s.keys[role])}"]`, drawing(s)?.shadow || null);
+    const drawnKey = (s, key) => $(`[data-workspace-asset-key="${CSS.escape(key)}"]`, drawing(s)?.shadow || null);
+    const drawn = (s, role) => drawnKey(s, s.keys[role]);
     const row = s => diagram(s)?.references?.querySelector('select');
     const pictureArea = s => {
       const p = diagram(s);
-      return p ? [p.body, assetsContent(), canvasTab('assets'), canvasTab(p.id), $(`[data-canvas-tab-close="${CSS.escape(p.id)}"]`)] : [];
+      return p ? [p.body, assetsContent()] : [];
     };
-    const picturePriority = s => [row(s), ...(drawing(s)?.shadow.querySelectorAll('[data-workspace-asset-key]') || [])];
+    const pictureLabels = s => [...(drawing(s)?.shadow.querySelectorAll('[data-workspace-asset-key]') || [])];
+    const picturePriority = s => [row(s), ...pictureLabels(s)];
     const editing = { backTo: 'done', keepFocus: true, clearOnPhone: true, detour: createDetour,
       escapeTarget: options, unmasked(s) { return [assetsView(), ...this.workArea(s)]; },
       protect(s) { return this.unmasked(s); }, priority: picturePriority };
 
-    function objectStep(role, kind, label, fields, doneText, typeOnly = false) {
+    function objectStep(role, kind, label, fields, doneText) {
       const panel = s => input(s, role);
       const missing = s => fields.find(item => !item.ready(s));
       const active = s => (options() && fields.find(f => f.control(s)?.getAttribute('aria-expanded') === 'true'))
         || missing(s) || fields[s.lastField] || fields.at(-1);
-      const area = s => form(s, role);
-      const inPointLesson = role === 'point' || role === 'pointMap' || role === 'pointIdeal';
+      const area = s => formArea(s, role);
+      const usePicture = role !== 'variety' && role !== 'tangent';
       const source = kind === 'map' && fields[1].other;
       function addCue(s, start) {
         const view = diagram(s), select = row(s);
-        if (start.menu || $('#workspace-create-dialog[open]')) return start;
+        if (!usePicture || start.menu || $('#workspace-create-dialog[open]')) return start;
         if (!shown(select)) {
-          if (!inPointLesson) return start;
           const back = view ? panelCue(view, select, '', 'Variety and Sheaf Overview')
             : openDiagramCue(s, s.keys.variety, name(s, 'variety'), true);
           return back.menu ? back : { ...back, allow: [back.element, ...start.allow], context: start.context };
@@ -2990,17 +3375,17 @@
         else if (pick?.kind === kind) {
           const r = pick.domain ? 'variety' : required[0];
           target = drawn(s, r);
-          const end = source ? pick.domain ? ': the codomain' : ': the domain' : '';
+          const end = source ? pick.domain ? ' as the codomain' : ' as the domain' : '';
           text = `${activate()} ${name(s, r)}${end}.`;
         }
         return { ...cue(target, text, undefined, start.allow), context: start.context, placementAnchor: view.body };
       }
       const step = {
         ...editing, role, kind, doneText,
-        enter(s) { s.lastField = undefined; s.creating = [step]; return () => { delete s.creating; }; },
+        enter(s) { s.lastField = undefined; s.creating = step; return () => { delete s.creating; }; },
         done(s) {
           const edit = panel(s)?.assetInput;
-          return !!get(s, role) && !missing(s) && (typeOnly ? edit?.validation.field !== 'name' : !edit?.dirty);
+          return !!get(s, role) && !missing(s) && !edit?.dirty;
         },
         workArea: s => [area(s), options(), ...pictureArea(s)].filter(Boolean),
         priority: s => [area(s), ...picturePriority(s)],
@@ -3012,16 +3397,17 @@
           if (!get(s, role)) {
             const start = createObjectCue(kind, label, label, 'a ' + label, role === 'variety', false);
             if (start.element === addTab()) start.text = `${activate()} + next to the tabs to create a ${label}.`;
-            if (role === 'curve' && !start.menu && !$('#workspace-create-dialog[open]'))
-              start.text = 'Now the same for a curve: create a Variety.';
             return { ...addCue(s, start), createKind: kind };
           }
-          if (!shown(area(s))) return editorCue(s, key, name(s, role), p);
+          if (!shown(area(s))) return editorCue(s, key, name(s, role), p, undefined, undefined, usePicture ? drawn(s, role) : undefined);
+          if (kind === 'map' && s.lastField === undefined && this.done(s) && !options())
+            return { ...cue(drawn(s, role), ''), placementAnchor: diagram(s)?.body, outline: [] };
           const f = active(s), text = words(f.text, s), control = f.control(s);
           if (missing(s) || options()) s.lastField = fields.indexOf(f);
           if (p.assetInput.validation.field === 'name') return cue(p.name, 'Choose a unique name.');
           if (role === 'variety') return ciEditCue(s, control, text, [control]);
           const focus = pickCue(control, f.key?.(s), text, s);
+          if (f.also && !focus.menu && !f.ready(s)) focus.highlights = [f.also(s)];
           return { ...focus, dragFrom: area(s).querySelector('[data-assets-reference]') && assetsContent(),
             placementAnchor: focus.menu || p.node, preferLeft: true };
         },
@@ -3030,16 +3416,14 @@
           drawing(s)?.objectIO('pick', null);
           if (!get(s, role)) {
             const a = source ? s.api.create(kind, undefined, {domain: s.keys[source], codomain: s.keys.variety}) : s.api.create(kind);
-            s.keys[role] = s.api.assetKey(a);
-            s.seen.add(s.keys[role]);
-            s.assets.set(s.keys[role], a);
+            remember(s, role, a);
           }
           const p = s.api.openPanel(inputs[kind], s.keys[role], 'side');
           s.panels = s.api.panels();
           for (const item of fields) if (!item.ready(s)) item.set(s);
           s.api.commitInput(p);
           s.assets.set(s.keys[role], s.api.snapshot().assets.find(a => s.api.assetKey(a) === s.keys[role]));
-          if (inPointLesson || diagram(s)) {
+          if (usePicture) {
             const panels = window.MathWorkspaceObjectPanels, view = panels.openOverview('sheaf-view', s.keys[role]);
             if (!shown(view.node)) panels.reveal(view, 'main');
           }
@@ -3067,40 +3451,16 @@
       reference('tangent', 'base', 'variety', 'Base variety')
     ], s => `${name(s, 'tangent')} is the tangent sheaf of ${name(s, 'variety')}.`);
     const point = objectStep('point', 'variety', 'Variety', [subtype('point', 'point', 'Point')], s => `${name(s, 'point')} is a point.`);
-    const map = (role, source) => objectStep(role, 'map', 'Map', [
-      subtype(role, 'ordinary', 'Map of varieties'),
-      reference(role, 'domain', source, 'Domain'), reference(role, 'codomain', 'variety', 'Codomain')
-    ], s => `${name(s, role)} maps ${name(s, source)} into ${name(s, 'variety')}.`);
-    const ideal = (role, source, arrow) => {
-      const box = field(role, '[data-assets-field="confirmed"]');
-      return objectStep(role, 'sheaf', 'Sheaf', [
-        subtype(role, 'ideal-sheaf', 'Ideal sheaf'), reference(role, 'map', arrow, 'Source map'),
-        { control: box, ready: s => data(s, role).confirmed, set: s => box(s).click(),
-          text: s => `Tick the box: ${name(s, arrow)} is an embedding.` }
-      ], s => `${name(s, role)} is the ideal sheaf of ${name(s, source)}.`);
-    };
-    const genus = field('curve', '[data-scalar-value="genus"]');
-    const curve = objectStep('curve', 'variety', 'Variety', [
-      subtype('curve', 'curve', 'Curve'),
-      { control: s => genus(s) || field('curve', '[data-scalar-mode="genus"]')(s),
-        ready: s => Number(data(s, 'curve').genus?.value ?? data(s, 'curve').genus) === 2,
-        text: 'Set Genus to 2.', set(s) {
-          if (!genus(s)) choose(this.control(s), 'literal');
-          window.CalculatorInputSettings.syncEditableValue(genus(s), '2', { force: true });
-          genus(s).dispatchEvent(new Event('input', { bubbles: true }));
-        } }
-    ]);
-    const parts = [curve, map('curveMap', 'curve'), ideal('curveIdeal', 'curve', 'curveMap')];
-    const current = s => parts.find(step => !step.done(s)) || parts.at(-1);
-    const curveStep = {
-      ...editing, enter(s) { s.lastField = undefined; s.creating = parts; return () => { delete s.creating; }; },
-      done: s => parts.every(step => step.done(s)), doneText: parts.at(-1).doneText,
-      target: s => current(s).target(s), waitingHint: s => current(s).waitingHint(s),
-      doneSpotlight: s => current(s).doneSpotlight(s),
-      workArea: s => [...parts.map(part => form(s, part.role)), options(), ...pictureArea(s)].filter(Boolean),
-      priority: s => current(s).priority(s),
-      perform(s) { for (const step of parts) if (!step.done(s)) step.perform(s); }
-    };
+    const pointMap = objectStep('pointMap', 'map', 'Map', [
+      subtype('pointMap', 'ordinary', 'Map of varieties'),
+      reference('pointMap', 'domain', 'point', 'Domain'), reference('pointMap', 'codomain', 'variety', 'Codomain')
+    ], s => `${name(s, 'pointMap')} maps ${name(s, 'point')} into ${name(s, 'variety')}.`);
+    const confirmed = field('pointIdeal', '[data-assets-field="confirmed"]');
+    const pointIdeal = objectStep('pointIdeal', 'sheaf', 'Sheaf', [
+      subtype('pointIdeal', 'ideal-sheaf', 'Ideal sheaf'), reference('pointIdeal', 'map', 'pointMap', 'Source map'),
+      { control: confirmed, ready: s => data(s, 'pointIdeal').confirmed, set: s => confirmed(s).click(),
+        text: s => `Confirm that ${name(s, 'pointMap')} is a closed embedding.` }
+    ], s => `${name(s, 'pointIdeal')} is the ideal sheaf of ${name(s, 'point')}.`);
 
     const cardId = { [classes]: 'class-card', [history]: 'class-step-card', [homology]: 'homology-card' };
     const card = (s, role, type) => s.api.assetProperty(type, s.keys[role])?.editor.inspectorShadow.getElementById(cardId[type]);
@@ -3116,17 +3476,21 @@
       const result = s => card(s, role, type);
       return {
         ...lights, doneText, done: s => !!shown(body(result(s))),
-        unmasked: s => [assetsView(), result(s), cardTab(s, role, type)], growingOutput: () => $('#workspace-cards'),
-        workArea: s => [result(s)].filter(Boolean),
+        unmasked: s => [assetsView(), diagram(s)?.body, result(s), cardTab(s, role, type)], growingOutput: () => $('#workspace-cards'),
+        workArea: s => [result(s), drawn(s, role)].filter(Boolean),
         waitingHint: `Add ${label} first.`, doneSpotlight: result,
         target(s) {
           const panel = result(s);
           const tab = cardTab(s, role, type);
           if (tab && !shown(panel)) return cue(tab, `Select the ${label} tab to continue.`);
-          if (panel) return shown(body(panel)) ? cue(panel, '', undefined, []) : cue($('.card-head', panel), `Expand ${label}.`);
+          if (panel) return shown(body(panel)) ? { ...cue(panel, '', undefined, []), outline: [] } : cue($('.card-head', panel), `Expand ${label}.`);
           const key = s.keys[role], tile = assetTile(key), title = name(s, role);
-          if (s.api.selected().join() !== key)
+          if (s.api.selected().join() !== key) {
+            const picture = drawn(s, role);
+            if (shown(picture)) return { ...cue(picture, `${activate()} ${title} in the picture to select it.`, undefined, [picture, tile]),
+              highlights: [tile].filter(inWindow) };
             return shown(tile) ? cue(tile, `${activate()} ${title} to select it.`) : assetsCue(title);
+          }
           return addPropertyCue('asset:' + type, label, label, `${activate()} Add panel, then tick ${label}.`);
         },
         perform(s) {
@@ -3136,105 +3500,104 @@
         }
       };
     }
-    const showClasses = (role, doneText) => {
-      const step = propertyStep(role, classes, 'Characteristic Classes', doneText);
-      if (role !== 'pointIdeal') return step;
-      return { ...step,
-        workArea: s => [...step.workArea(s), drawn(s, role)].filter(Boolean),
-        unmasked: s => [...step.unmasked(s), diagram(s)?.body],
-        target: s => !card(s, role, classes) && s.api.selected().join() !== s.keys[role] && shown(drawn(s, role))
-          ? cue(drawn(s, role), `${activate()} ${name(s, role)} to select it.`, undefined, [assetTile(s.keys[role])])
-          : step.target(s) };
+    const showClasses = (role, doneText) => propertyStep(role, classes, 'Characteristic Classes', doneText);
+    const classCard = s => card(s, 'tangent', classes);
+    const terms = s => $('select[aria-label="Terms"]', classCard(s));
+    const display = {
+      ...lights, keepFocus: true, backTo: 'done', placementAnchor: classCard, showDoneOffscreen: true,
+      workArea: s => [classCard(s)], unmasked: s => [classCard(s)], growingOutput: classCard,
+      enter(s, restored) {
+        s.changedTerms = s.changedClass = restored;
+        s.displayFocus = null;
+        s.ticked = new Set();
+        const panel = classCard(s);
+        const change = ({target}) => {
+          const family = target.dataset.classFamilyToggle;
+          if (!display.done(s)) s.displayFocus = family ? $('.sheaf-class-family-picker', panel) : terms(s);
+          if (target === terms(s)) s.changedTerms = true;
+          if (family) {
+            s.changedClass = true;
+            if (target.checked) s.ticked.add(family); else s.ticked.delete(family);
+          }
+        };
+        panel.addEventListener('change', change);
+        return () => panel.removeEventListener('change', change);
+      },
+      done: s => s.changedTerms && s.changedClass,
+      doneText: s => s.ticked.has('mukai') ? 'v is the Mukai vector.' : s.ticked.has('segre') ? 's is the Segre class.' : 'The results follow your choice.',
+      doneSpotlight: s => s.displayFocus || classCard(s),
+      target(s) {
+        const panel = classCard(s), details = $('details', panel);
+        if (!shown(body(panel))) return propertyStep('tangent', classes, 'Characteristic Classes').target(s);
+        if (!details.open) return cue($('summary', details), 'Looking for another class? Open Display options.');
+        return !s.changedTerms ? cue(terms(s), 'Change Terms.') : cue($('.sheaf-class-family-picker', panel), 'Tick another class.');
+      },
+      waitingHint: s => display.target(s).text,
+      perform(s) {
+        const panel = classCard(s);
+        $('details', panel).open = true;
+        choose(terms(s), 'List by degree');
+        const v = $('[data-class-family-toggle="mukai"]', panel);
+        if (!v.checked) v.click();
+        s.changedClass = true;
+      }
     };
     function stepsStep(role, family, doneText) {
       const add = propertyStep(role, history, 'Step by Step');
       const panel = s => card(s, role, history);
       const select = s => $('#workspace-step-family', panel(s));
       const next = s => $('#workspace-step-next', panel(s));
-      const change = s => family && select(s)?.value !== family;
+      const change = s => select(s)?.value !== family;
       const instruction = 'Press Next step until it stops.';
-      const userRule = s => role === 'curveIdeal' && $('#workspace-steps button[data-user-rule]', panel(s));
-      const finished = s => !change(s) && next(s)?.disabled && panel(s).querySelectorAll('#workspace-steps section').length > 1;
-      const explain = () => activate() + ' this = to see where your number was used.';
       return {
         ...add, keepFocus: true, doneText, enter(s) { s.stepsFinished = false; },
         done(s) {
           if (!add.done(s)) return false;
-          return s.stepsFinished ||= !!finished(s) && (role !== 'curveIdeal' || userRule(s)?.getAttribute('aria-pressed') === 'true');
+          return s.stepsFinished ||= !change(s) && next(s)?.disabled && panel(s).querySelectorAll('#workspace-steps section').length > 1;
         },
         doneSpotlight: panel, priority: s => [select(s), next(s)],
         target(s) {
-          if (!add.done(s)) return add.target(s);
-          if (!s.stepsFinished && change(s)) return cue(select(s), family === 'chern' ? 'Set Class to c.' : 'Set Class to ch.');
-          if (!s.stepsFinished && finished(s) && userRule(s)) return cue(userRule(s), explain());
-          if (!s.stepsFinished && next(s)?.disabled) return cue(select(s), 'Choose another class to see its steps.');
+          if (s.stepsFinished || !add.done(s)) return add.target(s);
+          if (change(s)) return cue(select(s), family === 'chern' ? 'Set Class to c.' : 'Set Class to ch.');
           return cue(next(s), instruction);
         },
-        waitingHint: s => !add.done(s) ? add.waitingHint : finished(s) && userRule(s) ? explain() : instruction,
+        waitingHint: s => add.done(s) ? instruction : add.waitingHint,
         perform(s) {
           if (!add.done(s)) add.perform(s);
           if (change(s)) choose(select(s), family);
           for (let i = 0; i < 50 && !next(s).disabled; i++) next(s).click();
-          const button = userRule(s);
-          if (button && button.getAttribute('aria-pressed') !== 'true') button.click();
         }
       };
     }
-    const pictureFor = (s, role) => s.panels.find(p => !p.closed && p.definition.id === 'sheaf-view'
-      && p.computation.refs.nodes?.includes(s.keys[role]) && p.computation.refs.nodes.includes(get(s, role)?.data.base));
-    const overview = role => {
-      const base = s => get(s, role).data.base;
-      const picture = s => pictureFor(s, role);
-      return {
-        ...lights, done: s => !!shown(picture(s)?.node), doneSpotlight: s => picture(s)?.body,
-        unmasked: s => [assetsView(), picture(s)?.body], avoid: () => [canvasPanes()],
-        waitingHint: s => `Open ${formula(s.assets.get(base(s)))} first.`,
-        doneText: role === 'new' ? s => `${name(s, role)} and the objects it is made from.`
-          : 'A line joins a sheaf to its base.',
-        target(s) {
-          const p = picture(s);
-          if (p) return panelCue(p, p.body, '', 'Variety and Sheaf Overview');
-          return openDiagramCue(s, base(s), formula(s.assets.get(base(s))));
-        },
-        perform(s) {
-          const p = window.MathWorkspaceObjectPanels.openOverview('sheaf-view', base(s));
-          window.MathWorkspaceObjectPanels.reveal(p, 'main');
-        }
-      };
-    };
 
     const addHomology = propertyStep('variety', homology, 'Variety Homology Classes');
     const curveName = s => get(s, 'curve')?.plainName;
     const product = s => {
-      const fields = card(s, 'variety', homology)?.querySelectorAll('#workspace-products input[data-top-product]') || [];
-      return [...fields].find(el => el.dataset.topProduct === `[${curveName(s)}]^2`)
-        || [...fields].find(el => /^\[.+\]\^2$/.test(el.dataset.topProduct));
+      const panel = card(s, 'variety', homology), map = get(s, 'curveMap');
+      if (!panel || !map || map.data.domain !== s.keys.curve) return;
+      // The product inputs carry plain monomials. The expression table links them to the map's image class.
+      const id = map.data.workspaceSheafComplex?.payload?.id || 'workspace-asset-map-' + map.id;
+      const image = $('[data-homology-assign-monomial$="_ideal_' + id.replace(/\W/g, '_') + '_image:1"]', panel);
+      return image && $('#workspace-products input[data-top-product="' + CSS.escape(image.title + '^2') + '"]', panel);
     };
-    const reason = s => `${curveName(s)}² = 2g − 2, and ${curveName(s)} has genus 2.`;
+    const curveResult = s => `${name(s, 'curveIdeal', 'c')} = 1 − [${curveName(s)}], ${name(s, 'curveIdeal', 'ch')} = 1 − [${curveName(s)}] + [p].`;
     const number = {
       ...addHomology, backTo: 'done', keepFocus: true,
-      enter(s) { s.lastNumber = ''; s.hintUntil = 0; },
       done(s) {
         const box = product(s);
         return addHomology.done(s) && box?.value.trim() === '2' && box.getRootNode().activeElement !== box;
       },
-      doneText: s => `Now ${name(s, 'curveIdeal', 'c')} = 1 − [${curveName(s)}].`,
+      doneText: curveResult,
       workArea: s => [$('#workspace-products', card(s, 'variety', homology)), card(s, 'curveIdeal', classes)].filter(Boolean),
       doneSpotlight: product,
       unmasked: s => [...addHomology.unmasked(s), card(s, 'curveIdeal', classes)],
       priority: s => [product(s), card(s, 'curveIdeal', classes)?.querySelector('#class-chart')],
       target(s) {
         if (!addHomology.done(s)) return addHomology.target(s);
-        const box = product(s), value = box?.value.trim();
-        if (value !== s.lastNumber) {
-          s.lastNumber = value;
-          s.hintUntil = value && value !== '2' && /^[-+]?\d+(\/\d+)?$/.test(value) ? Date.now() + 2000 : 0;
-        }
-        const text = Date.now() < s.hintUntil ? reason(s) : value === '2' ? 'Press Enter or tap outside to save 2.'
-          : `Here ${curveName(s)}² = 2g − 2 = 2: type 2 next to [${curveName(s)}]².`;
-        return cue(box, text);
+        const box = product(s);
+        return cue(box, box?.value.trim() === '2' ? 'Press Enter or tap outside to save 2.' : `Type 2 next to [${curveName(s)}]².`);
       },
-      waitingHint: s => product(s)?.value.trim() === '2' ? 'Press Enter to save 2.' : product(s) ? reason(s) : addHomology.waitingHint,
+      waitingHint: s => number.target(s).text,
       perform(s) {
         if (!addHomology.done(s)) addHomology.perform(s);
         const box = product(s);
@@ -3247,9 +3610,6 @@
     const branch = s => draft(s, 'new')?.type === 'ses-term' ? 'sequence' : data(s, 'new').operation || 'pullback';
     const construction = { ...subtype('new', 'map-operation'), text: 'Set Type to Pullback / pushforward or Short exact sequence.',
       ready: s => ['map-operation', 'ses-term'].includes(draft(s, 'new')?.type) };
-    const build = { ...objectStep('new', 'sheaf', 'Sheaf', [construction], s => branch(s) === 'sequence'
-      ? 'Now choose the other two terms.' : 'Pick an Operation: Pullback or Pushforward.', true),
-      doneSpotlight: s => field('new', '[data-assets-field="operation"]')(s) || type('new')(s) };
     const valid = s => !window.MathWorkspaceSheafModel.issues(draft(s, 'new'), [...s.assets.values()]).length;
     const source = s => {
       const map = s.assets.get(data(s, 'new').map);
@@ -3260,7 +3620,7 @@
     const fields = objectStep('new', 'sheaf', 'Sheaf', [
       construction,
       { ...reference('new', 'map', 'curveMap'), ready: s => branch(s) === 'sequence' || !!data(s, 'new').map,
-        text: s => `Choose the map ${name(s, 'curveMap')}.` },
+        also: field('new', '[data-assets-field="operation"]'), text: s => `Choose Pullback or Pushforward and the map ${name(s, 'curveMap')}.` },
       { control(s) {
           const key = branch(s) === 'sequence' ? data(s, 'new').first ? 'second' : 'first' : 'parent';
           return ref('new', key)(s);
@@ -3269,12 +3629,12 @@
         text(s) {
           if (branch(s) === 'sequence') return `Choose two sheaves on ${name(s, 'variety')}.`;
           const base = formula(s.assets.get(source(s)));
-          return branch(s) === 'pullback' ? `Choose a sheaf on ${base}.` : `Choose a sheaf on ${base}, or press + New sheaf.`;
+          return branch(s) === 'pullback' ? `Choose a sheaf on ${base}.` : `Choose a sheaf on ${base} or press + New sheaf.`;
         },
         set(s) {
           if (branch(s) === 'sequence') {
             reference('new', 'first', 'tangent').set(s);
-            reference('new', 'second', 'pointIdeal').set(s);
+            reference('new', 'second', 'tangent').set(s);
           } else if (source(s) === s.keys.variety) reference('new', 'parent', 'tangent').set(s);
           else {
             this.control(s).click();
@@ -3301,79 +3661,120 @@
       };
     }
 
-    function layoutTip(role, both = false) {
-      const panel = s => card(s, role, history), tab = s => cardTab(s, role, history);
-      const side = () => $('.workspace-inspector');
-      const picture = s => both && pictureFor(s, role);
-      const done = s => !!tab(s) && (!both || shown(body(panel(s))) && picture(s)?.location === 'side');
-      const when = s => side()?.getBoundingClientRect().left >= canvasPanes()?.getBoundingClientRect().right && !done(s);
-      const expand = 'Press ↗ to give long formulas more room.';
-      const drag = 'Drag the Overview tab to Panels to see both.';
-      return {
-        ...lights, tip: true, when, skip: s => !when(s), done,
-        doneText: both ? 'Nice — both at once!' : 'More room for long formulas.',
-        waitingHint: s => tab(s) ? drag : expand,
-        workArea: s => [panel(s)].filter(Boolean),
-        unmasked: s => [panel(s), tab(s), picture(s)?.node],
-        target(s) {
-          if (!tab(s)) return cue(moveHistory(), expand);
-          if (both) {
-            const p = picture(s);
-            if (!p) return overview(role).target(s);
-            if (p.location !== 'side') return { ...cue(canvasTab(p.id), drag), dropPane: side(), areaHint: drag, avoid: [side()] };
-            if (!shown(body(panel(s)))) return cue(tab(s), 'Select the Step by Step tab to see both.');
-          }
-          return cue(tab(s), '');
-        }
-      };
-    }
+    const beside = () => $('.workspace-inspector')?.getBoundingClientRect().left >= canvasPanes()?.getBoundingClientRect().right;
+    const historyPanel = s => card(s, 'pointIdeal', history);
+    const historyTab = s => cardTab(s, 'pointIdeal', history);
+    const expand = 'Press ↗ to give long formulas more room.';
+    const more = {
+      ...lights, tip: true, when: beside, skip: historyTab, done: s => !!historyTab(s),
+      doneText: 'More room for long formulas.', waitingHint: expand,
+      workArea: s => [historyPanel(s)], unmasked: s => [historyPanel(s), historyTab(s)],
+      target: s => historyTab(s) ? { ...cue(historyTab(s), ''), outline: [] } : cue(moveHistory(), expand)
+    };
+    const drag = 'Drag the Overview tab to Panels to see both.';
+    const together = s => shown(diagram(s)?.body) && shown(body(card(s, 'new', classes)));
+    const both = compare({
+      ...lights, tip: true, when: beside, skip: s => together(s) || diagram(s)?.location !== 'main', done: together,
+      doneText: 'The Overview and the classes are visible together.', waitingHint: drag,
+      unmasked: s => [diagram(s)?.node, card(s, 'new', classes), cardTab(s, 'new', classes)],
+      target(s) {
+        const p = diagram(s);
+        if (together(s)) return { ...cue(p.body, ''), outline: [] };
+        if (p.location === 'side') return cue(cardTab(s, 'new', classes), 'Select the Characteristic Classes tab.');
+        const side = $('.workspace-inspector');
+        return { ...cue(canvasTab(p.id), drag), dropPane: side, areaHint: drag, avoid: [side] };
+      }
+    });
 
     const common = { resources: ['complex'], refresh, createKind: 'variety' };
-    const showAssets = s => s.api.focusPanels([]);
     const output = (role, type) => s => ({ output: card(s, role, type) });
     const main = {
-      ...common, id: 'sheaf-classes', title: 'Chern classes of a tangent sheaf',
-      blurb: 'Build a sheaf on a quartic surface and read off its Chern classes.',
-      steps: [surface, tangent, showClasses('tangent', 'c₁ = 0 and c₂ = 24[p], where [p] is the class of a point.')],
+      ...common, id: 'sheaf-classes', title: 'Characteristic classes of a sheaf',
+      blurb: 'Build a sheaf on a quartic surface and read off its characteristic classes.',
+      steps: [surface, tangent, showClasses('tangent', 'c₁ = 0 and c₂ = 24[p], where [p] is the class of a point.'), display],
       resultTitle: s => `${name(s, 'tangent', 'c')} = 1 + 24[p]. ✨`, readResult: output('tangent', classes),
       walkthroughSteps: [stepsStep('tangent', 'chern', 'c₁ = 0 and c₂ = 24[p].')],
       prepareWalkthrough: s => !tangent.done(s) ? 'Restore the tangent sheaf first.' : undefined,
-      result(s) { for (const step of this.steps) step.perform(s); }, showResult() {}
+      result(s) { for (const step of this.steps.slice(0, -1)) step.perform(s); }, showResult() {}
     };
-    const idealPoint = {
-      ...common, id: 'ideal-sheaf-classes', parent: main.id, title: 'The ideal sheaf of a point',
-      example: { result: s => main.result(s), showResult: showAssets },
-      prepareWalkthrough: main.prepareWalkthrough, readResult: output('pointIdeal', history),
-      resultTitle: s => `${name(s, 'pointIdeal', 'ch')} = 1 − [p].`,
-      steps: [overview('tangent'), point, map('pointMap', 'point'), ideal('pointIdeal', 'point', 'pointMap'),
-        showClasses('pointIdeal', s => `${name(s, 'pointIdeal', 'c')} = 1 + [p] and ${name(s, 'pointIdeal', 'ch')} = 1 − [p].`),
-        stepsStep('pointIdeal', 'character', 'An exact sequence and GRR give 1 − [p].')]
+    // Keep the live roles between branches. Only a new curve gets a position.
+    const prepare = through => s => {
+      const { api, keys } = s;
+      function ensure(role, create, matches) {
+        const current = get(s, role);
+        if (current && (!matches || matches(current))) return;
+        const existing = matches && [...s.assets.values()].find(a => !a.isDefault && matches(a));
+        remember(s, role, existing || create());
+      }
+      const sheaf = (type, data) => api.update(api.create('sheaf', '', { base: keys.variety }), { type, data });
+      ensure('variety', () => api.createVariety('complete-intersection', { ambientDimension: '3', degrees: '4' }),
+        a => a.type === 'complete-intersection' && Number(a.data.ambientDimension) === 3 && Number(a.data.degrees) === 4);
+      ensure('tangent', () => sheaf('tangent', { base: keys.variety }),
+        a => a.type === 'tangent' && a.data.base === keys.variety && !a.data.differentialWedge);
+      const place = through && !get(s, 'curve');
+      if (through) {
+        ensure('curve', () => api.createVariety('curve', { genus: '2' }));
+        ensure('curveMap', () => api.create('map', '', { domain: keys.curve, codomain: keys.variety }));
+        if (through === 'curveIdeal') ensure('curveIdeal', () => sheaf('ideal-sheaf', { map: keys.curveMap, confirmed: true }));
+      }
+      const view = window.MathWorkspaceObjectPanels.openOverview('sheaf-view', keys.variety);
+      if (!shown(view.body)) api.moveToMain(view);
+      s.panels = api.panels();
+      if (place) {
+        const editor = drawing(s), layout = editor.captureAssetLayout();
+        const base = layout.find(a => a.key === keys.variety).point;
+        const line = Math.max(base.y, ...layout.filter(a => s.assets.get(a.key)?.type === 'point').map(a => a.point.y));
+        editor.objectIO('layout', [{ id: keys.curve, x: base.x, y: Math.min(.92, line + 80 / 280) }]);
+      }
     };
-    // Standalone postscripts replay the same product controls as Skip, then show Assets alone.
-    // A continuation uses the live workspace.
-    const example = lesson => ({
+    const post = (steps, last, ...tips) => ({
+      ...common, parent: main.id, steps: [...steps, last, ...tips], walkthroughSteps: [last],
+      prepareWalkthrough(s) { if (!this.readResult(s).output) return 'Reset to bring back the example.'; },
       result(s) {
-        (lesson.example || main).result(s);
-        for (const step of lesson.steps) if (!step.tip) step.perform(s);
+        this.prepare(s);
+        for (const step of steps) if (!step.tip) step.perform(s);
       },
-      showResult: showAssets
+      showResult(s) { last.perform(s); }
     });
+    const labelsClear = s => {
+      const hit = drawing(s)?.objectIO('arrow-crossing');
+      if (hit && (hit.domain === s.keys.point || hit.map === s.keys.pointMap)) return false;
+      const labels = pictureLabels(s);
+      return ['point', 'pointMap'].every(role => {
+        const label = drawn(s, role);
+        if (!shown(label)) return true;
+        const a = label.getBoundingClientRect();
+        return labels.every(other => {
+          const b = other.getBoundingClientRect();
+          return label === other || a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
+        });
+      });
+    };
+    const movePoint = {
+      ...lights, tip: true, skip: s => !shown(drawn(s, 'point')) || labelsClear(s), done: labelsClear,
+      doneText: 'The arrow moves along.', waitingHint: 'Drag the point.',
+      workArea: pictureLabels, unmasked: s => [diagram(s).body], placementAnchor: s => diagram(s).body,
+      target: s => cue(drawn(s, 'point'), `Drag ${name(s, 'point')} until the labels are clear.`)
+    };
+    const pointResult = s => `${name(s, 'pointIdeal', 'ch')} = 1 − [p].`;
+    const pointSteps = stepsStep('pointIdeal', 'character', pointResult);
+    const idealPoint = {
+      ...post([point, pointMap, movePoint, pointIdeal], pointSteps, more),
+      id: 'ideal-sheaf-classes', title: 'The ideal sheaf of a point',
+      prepare: prepare(), readResult: output('pointIdeal', history), resultTitle: pointResult,
+      showResult(s) { s.api.focusPanels([diagram(s)]); pointSteps.perform(s); }
+    };
+    const curveClasses = showClasses('curveIdeal', s => `${name(s, 'curveIdeal', 'c')} still contains [${curveName(s)}]².`);
     const extra = {
-      ...common, id: 'class-extra-information', parent: idealPoint.id, title: 'Tell it what you know',
-      example: example(idealPoint), prepareWalkthrough() {}, readResult: output('curveIdeal', history),
-      resultTitle: s => `${name(s, 'curveIdeal', 'c')} = 1 − [${curveName(s)}].`,
-      steps: [curveStep, showClasses('curveIdeal', s => `${name(s, 'curveIdeal', 'c')} still contains [${curveName(s)}]²: its value is not known yet.`),
-        number, { ...stepsStep('curveIdeal', 'chern', s => `The line marked “you” is your [${curveName(s)}]² = 2[p].`),
-          doneSpotlight: s => [...card(s, 'curveIdeal', history).querySelectorAll('#workspace-step-reason .hint')]
-            .find(line => /you$/.test(line.textContent)) || card(s, 'curveIdeal', history) },
-        layoutTip('curveIdeal')]
+      ...post([curveClasses], number), id: 'class-extra-information', title: 'The ideal sheaf of a curve',
+      prepare: prepare('curveIdeal'), readResult: output('curveIdeal', classes), resultTitle: curveResult,
+      result(s) { this.prepare(s); s.api.focusPanels([]); curveClasses.perform(s); }
     };
     const constructions = {
-      ...common, id: 'new-sheaves', parent: extra.id, title: 'New sheaves from old ones', createKind: 'sheaf',
-      example: example(extra), prepareWalkthrough() {}, readResult: output('new', history),
-      finishedTitle: 'Now you can compute with your own sheaves. ✨', restartTitle: 'Try another construction',
-      steps: [build, fields, compare(overview('new')), compare(showClasses('new', s => explanation[branch(s)])),
-        compare({ ...stepsStep('new', null, 'Change Type or Operation and compare.'), showDoneOffscreen: true }), compare(layoutTip('new', true))]
+      ...post([fields], compare(showClasses('new', s => explanation[branch(s)])), both),
+      id: 'new-sheaves', title: 'New sheaves from old ones', createKind: 'sheaf',
+      prepare: prepare('curveMap'), readResult: output('new', classes),
+      resultTitle: s => `${name(s, 'new', 'c')} = 1, ${name(s, 'new', 'ch')} = 2.`, finishedTitle: s => explanation[branch(s)]
     };
     return [main, idealPoint, extra, constructions];
   }
@@ -3673,12 +4074,22 @@
     const operations = {
       ...post, id: 'matrix-operations', title: 'Common matrix operations',
       finishedTitle: 'Now you can compute with a matrix. ✨', restartTitle: 'Try another operation',
+      resultTitle: 'A = B₁ωB₂ is a Bruhat decomposition over 𝔽₇.',
+      result(s) { this.example.result(s, true); },
+      showResult(s) {
+        main.showResult(s);
+        calculationStep({ operation: 'bruhat' }).perform(s);
+      },
+      walkthroughSteps: [bruhatSteps[1]],
       readResult: s => ({ output: output(s), above: true }),
       example: {
-        result(s) {
+        result(s, invertible = false) {
           const row = () => Array.from({ length: 4 }, () => String(Math.floor(Math.random() * 7)));
-          s.keys.A = s.api.assetKey(s.api.create('matrix', '', { dataType: 'finite-field', finiteFieldPrime: 7,
-            entries: Array.from({ length: 4 }, row) }));
+          const det = a => a.length ? a[0].reduce((sum, x, i) =>
+            sum + (-1) ** i * x * det(a.slice(1).map(r => r.filter((_, j) => j !== i))), 0) : 1;
+          let entries;
+          do { entries = Array.from({ length: 4 }, row); } while (invertible && det(entries) % 7 === 0);
+          s.keys.A = s.api.assetKey(s.api.create('matrix', '', { dataType: 'finite-field', finiteFieldPrime: 7, entries }));
         },
         showResult: main.showResult
       },
@@ -3728,6 +4139,16 @@
     const pasteBasis = paste(basis);
     const latticeLesson = {
       ...post, id: 'matrix-lattice', title: 'Invertible matrices as lattices', createKind: 'lattice', resources: ['matrix', 'slice'],
+      resultTitle: density,
+      result(s) {
+        s.keys.A = s.api.assetKey(s.api.create('matrix', '', { dataType: 'integer', entries: rows('2 1; 0 2') }));
+        this.steps[2].perform(s);
+      },
+      showResult: pair.perform,
+      readResult: s => ({ output: lattice.canvas(s), above: true }),
+      // Without L the lesson starts from the matrix lesson.
+      prepareWalkthrough: s => !matrix(s) || lattice.record(s) && (!lattice.view(s) || !columns(s)) ? reset : undefined,
+      get walkthroughSteps() { return [this.steps[4]]; },
       steps: [
         latticeRing,
         {
@@ -3861,6 +4282,14 @@
     }];
     const exportLesson = {
       ...post, id: 'matrix-export', title: 'Compute with A in other software',
+      resultTitle: 'The Jordan block A in SageMath.',
+      result: main.result,
+      showResult(s) {
+        open(s);
+        for (const step of this.steps) step.perform(s);
+      },
+      readResult: () => ({ output: io('output'), above: true }),
+      walkthroughSteps: [sageSteps[0]],
       steps: [{
         ...exportArea, enter: enterExport('exporter'), done: selected, target: contentCue,
         doneText: 'Any object can be exported here.', doneSpotlight: () => io('exporter'), waitingHint: contentText,
@@ -3966,7 +4395,7 @@
       return { output, equation: outputEquation(output) };
     }
   }, ...matrixLessons(), ciTutorial, ...classLessons(), cubeTutorial, tropicalTutorial, jacobian, toric, dualCones, affineCharts, gluingCharts, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl,
-    ...meromorphicLessons(), knots, pd];
+    arQuiverLesson(), ...stableCurveLessons(), ...meromorphicLessons(), knots, pd];
 
   const findTutorial = id => tutorials.find(entry => entry.id === id);
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;
@@ -3980,7 +4409,9 @@
     const toricMath = String.raw`ℂ\[σ∨ ∩ N\*\]|σ∨ = \{ u ∈ ℝ² \||v ∈ σ \}|σ[₀-₉]*∨?|⟨u, v[₁₂]?⟩ ≥ 0|v[₁₂]|N\*(?: = ℤe₁\* ⊕ ℤe₂\*)?|\(ℂ\*\)[²ᵏ]|ℂ × ℂ\*|ℂ\*|ℂ\[x₁, x₂\]|5 \+ 2x₁ − x₁³x₂²|(?:1/|−?\d*)[exz][₀-₉][exz₀-₉⁰¹²³⁴-⁹*/]*(?: [·=+−≠] \(?(?:\d*[exz][₀-₉][exz₀-₉⁰¹²³⁴-⁹*/]*\)?|0))*|P¹|P²|ℂ²|P\(1,1,2\)|[ΣP][₀-₉]+|Σ|\bk\b`;
     const analytic = String.raw`ζ′/ζ|(?:ζ′\(s\)/)?ζ\(s\)|f′/f|[mρ]₁|s = 1\b`;
     const classes = String.raw`\\\((.+?)\\\|(.+?)\\\)|[Xf][₀-₉]+|c[₁₂]|\d*\[[pC]\]²?|C² = 2g − 2|ℙ³`;
-    const formulas = new RegExp(String.raw`p ↦ p − p₀|−?\d*p[₀-₉]+(?: [+−] \d*p[₀-₉]+)*|\b[DGJ]\b|${classes}|${analytic}|${toricMath}|□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[efgrvwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
+    const ar = String.raw`Δ|\bA(?=, D)|\bE(?=\.)|[ADE][₂-₈]|τ|dim Hom\(P\(\d\), M\)|P\([i\d]\)`;
+    const curves = String.raw`𝓜̄₀,₅|\b[gn] = \d|\bn\b|10 · 3 / 2 = 15|\d\d \| \d\d\d|2 \+ 3`;
+    const formulas = new RegExp(String.raw`p ↦ p − p₀|−?\d*p[₀-₉]+(?: [+−] \d*p[₀-₉]+)*|${curves}|${ar}|\b[DGJ]\b|${classes}|${analytic}|${toricMath}|□${partition}|(?:s[₁-₈])+|v[²³⁴⁵](?: \+ v[²³⁴⁵])?|v\^\{[^}]+\}|ℓ\(w\)|\b[efgrvwx]\b(?![₀-₉])|S_λ|χ|[MV](?:\(λ\)|${partition})|λ *⊗ *μ|[λμ](?: *= *${partition})?|${partition}|h\^\{2,1\}(?: *= *\d+)?|V?\(a, b\)|a, b ≥ 0|[ab\d]*ω[₁₂](?: \+ [ab\d]*ω[₁₂])?|ℙ⁵|\bP\b`, 'g');
     const segments = [];
     let start = 0;
     for (const match of text.matchAll(formulas)) {
@@ -3991,8 +4422,10 @@
         continue;
       }
       const plain = match[0].replace('□', '');
-      const tex = plain.replace(/([sσΣPuvexzpXfc])([₀-₉]+)/g, (_, letter, digits) =>
+      const tex = plain.replace('𝓜̄₀,₅','\\overline{\\mathcal{M}}_{0,5}').replace(' | ', ' \\mid ')
+        .replace(/([sσΣPuvexzpXfcADE])([₀-₉]+)/g, (_, letter, digits) =>
         letter + '_' + (digits.length > 1 ? '{' + digits.normalize('NFKC') + '}' : digits.normalize('NFKC')))
+        .replace('Δ', '\\Delta').replace('τ', '\\tau').replace('dim Hom', '\\dim\\operatorname{Hom}')
         .replace(/([C\]])²/g, '$1^2').replace('ℙ³', '\\mathbb{P}^{3}')
         .replace('↦', '\\mapsto')
         .replaceAll('ζ','\\zeta').replace('ψ','\\psi').replaceAll('ρ₁','\\rho_1')
@@ -4004,7 +4437,7 @@
         .replace(/([Ne](?:_\d)?)\*/g,'$1^{*}').replace(/([xz]_\d)([⁰¹²³⁴-⁹]+)/g,(_,v,p)=>v+'^{'+p.normalize('NFKC')+'}')
         .replaceAll('σ', '\\sigma').replaceAll('∨', '^\\vee')
         .replaceAll('⟨','\\langle ').replaceAll('⟩','\\rangle').replaceAll('ℂ[','\\mathbb{C}[').replaceAll('∩','\\cap')
-        .replaceAll('Σ', '\\Sigma').replaceAll('P¹', '\\mathbb{P}^{1}').replaceAll('P²', '\\mathbb{P}^{2}').replaceAll('ℂ²', '\\mathbb{C}^{2}').replaceAll('P(', '\\mathbb{P}(')
+        .replaceAll('Σ', '\\Sigma').replaceAll('P¹', '\\mathbb{P}^{1}').replaceAll('P²', '\\mathbb{P}^{2}').replaceAll('ℂ²', '\\mathbb{C}^{2}').replace('P(1,1,2)', '\\mathbb{P}(1,1,2)')
         .replaceAll('ℓ', '\\ell ').replaceAll('−', '-').replaceAll('χ', '\\chi').replaceAll('λ', '\\lambda').replaceAll('μ', '\\mu')
         .replaceAll('⊗', '\\otimes').replaceAll('ω₁', '\\omega_1').replaceAll('ω₂', '\\omega_2').replaceAll('≥', '\\ge').replaceAll('ℙ⁵', '\\mathbb{P}^{5}');
       segments.push({ text: plain, tex, ...(plain !== match[0] && { rows: plain.match(/\d+/g) }) });

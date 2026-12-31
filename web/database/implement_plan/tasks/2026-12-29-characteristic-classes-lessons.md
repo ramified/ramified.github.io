@@ -195,6 +195,89 @@ F2. **A sheaf gets its default name from its type**, as in `sheaf_complex_calcul
   for an extension that does not split.
 - Lessons: the bar recognises names by the letter ℰ (`splitTutorialMath`, `plain` in `classLessons`). It must typeset the TeX name of the asset instead.
 
+### Second round of the user's trial (since 2026-12-30; collected only, nothing built until the user says so)
+
+F3. **The bright area of an Input form is ragged** (lesson 1, step 1, "Set Dimension to 2."). The user: enlarge the white part.
+- Cause: the step lights only the `<form>` (`form(s, role)` in `classLessons`), which has no margin of its own. The labels touch the left edge, and the rings around
+  Type and Dimension stick out on both sides, the Dimension ring as a second white box.
+- Idea: light the whole body of the panel below its title bar, from border to border, so that every ring lies inside. The title bar stays dim.
+  Same helper, so all steps with an Input form in the four lessons change together. Check the bar's place again (820x1180, 1140x480, 390x740).
+
+F4. **Export in Characteristic Classes does nothing** (lesson 1, step 3). The user: should all exports not live in the Import / Export panel?
+- Cause (checked in the browser): the button is left over from the calculator. It writes the text into the calculator's own Export card, which the workspace never shows.
+  Same dead button: `Hodge Numbers`. The panels of the other engines hide these buttons by CSS (`[data-import-export-trigger]`), the variety and sheaf cards do not.
+- Worse: the eight variety and sheaf property cards (Hodge, Betti, three homology cards, Characteristic Classes, Step by Step, Sheaf Cohomology) are missing from the list
+  "Choose an asset or property..." of Import / Export, because `ioEntries` only lists `panels`. So these results cannot be exported at all.
+- Checked: 36 of the 69 other panel types, one object each. None shows a dead export button.
+- Idea: hide the two buttons, as in all other panels, and list the open property cards in Import / Export. The calculator already writes LaTeX and plain text for
+  Characteristic Classes, Step by Step and Hodge (`exportResult`); Betti, homology and cohomology have no writer, so they stay off the list for now.
+
+- The user, 2026-12-30: a property is on the list only while its panel is open, and Strands calculation joins too.
+  - `ioEntries` also lists closed panels today (`panel.closed`); leave them out for all properties, not only for the sheaf cards.
+  - Strands Calculation is already on the list and exports the same LaTeX and plain text (`root_system_panels.mjs`), so its two copy buttons only have to go.
+
+F5. **Title of lesson 1**: "Characteristic classes of a sheaf" instead of "Chern classes of a tangent sheaf" (the user). Blurb to match:
+  "Build a sheaf on a quartic surface and read off its characteristic classes." The id stays `sheaf-classes`.
+
+F6. **Display options of Characteristic Classes are untidy** (the user). Sketch: `ui_review_screens/2026-12-30-class-display-options/sketch.png`, accepted by the user with Terms above Classes.
+- Classes: the seven boxes stand in four equal columns, typeset as mathematics (`\sqrt{td}`, not "sqrt td").
+- Terms: "th term only" and "bracket display" already exclude each other. One select replaces both: Sum / One degree / List by degree. The degree field shows only for One degree.
+- Order: Terms, then basis and root form (abstract sheaves only), then Classes: the select boxes together, the check boxes last. One label column for all. No Export button (F4).
+
+F7. **Lesson 1 teaches the display options** (the user). Approved and done on 2026-12-30: a fourth step after the classes appear.
+- `Open Display options.` Then `Change Terms.`: any other entry counts. Then `Tick another class.`: any change of the seven boxes counts, the user chooses.
+  The order follows the panel from top to bottom.
+- Everything in the panel stays bright; Back returns to the state before the step. The result line names the class only if the user ticked one that needs a name
+  (s Segre class, v Mukai vector).
+
+F8. **A new object in the Overview moves the others** (lesson 2, step 2). The user: they should stay where they are.
+- Cause, measured: `__workspaceArrangeSheafOverview` arranges every object again that was never dragged, each time one is added. With X_4 and T: a new X goes to the left of
+  X_4 and X_4 moves right by 54 px; with a second new variety the first one jumps from the left of X_4 to its right. Only dragged objects stay.
+  On top of that the scene fit centres the whole picture again (`__workspaceUpdateSceneTransform`).
+- Idea: arrange everything once, when the Overview opens. From then on an object that has a place keeps it, also when maps, bases or types change.
+  - New varieties stand from left to right in the order they are made (the user): each goes to the right of the last one. A new sheaf goes above its base, beside the
+    sheaves already there. Never on top of another label.
+  - The view stays still while everything fits. It zooms out only when the new object would lie outside.
+  - Clear, then Collect gives a freshly arranged picture (check that Clear forgets the old places).
+- Lesson 2: p stands on the right of X_4, so f points to the left until the user drags p. The program does not correct it; the lesson teaches dragging (F11).
+
+F9. **The tabs are bright although most steps do not need them** (lesson 2, step 3; the user: this misleads people into clicking them).
+- Cause: `pictureArea` in `classLessons` lights the Assets tab, the Overview tab and its × in every step that uses the Overview, so that a phone user could go back and forth.
+  Lessons 1, 3 and 4 use the same helper while an Overview is open.
+- Idea: light no tab and no ×. Only if the Overview is out of view (another tab in front, as on a phone), the cue points at its tab, and only that tab is bright.
+
+F10. **Arrows go from left to right or from top to bottom** (the user). Downwards is usual for coverings and projections.
+- Today `__workspaceArrangeSheafOverview` puts the codomain in the upper row, so every arrow points up. That is wrong for both kinds.
+- Idea, for the arrangement made when the Overview opens: the workspace has no type "projection" or "covering", but it knows the dimensions.
+  - dim domain < dim codomain (point or curve in X_4): domain on the left, codomain on the right.
+  - dim domain >= dim codomain (projection, covering, blow-down): domain on top, codomain below. Its sheaves stand below the codomain, so that they do not lie on the arrow.
+  - Dimension unknown: left to right.
+- Only when the Overview opens. A map drawn later never moves its ends (the user: people can drag, the program need not bother).
+
+F11. **Lesson 2 teaches dragging** (the user). After step 3, when f is drawn and points to the left: `Drag p to the left of X_4.`
+- Idea: a `tip: true` step like the two layout tips (T1): not counted, Next is ready at once. Lesson 2 keeps its six steps.
+- Done when p stands on the left of X_4, also if the user drags X_4 to the right instead. Result line: `Arrows usually go from left to right.`
+- `when`: only if p is not on the left already. Bright: the picture. Cue on p. Works by touch; Back puts the labels back where they were.
+- Check that dragging p does not start a map-end drag: f is selected at that moment, and its end square lies next to p.
+
+F12. **Two kinds of dropdown arrow in one form** (lesson 2, step 4). Type is a native select. Source map is a button (`.workspace-reference-control`) whose arrow is the
+  letter-like character "⌄": smaller, lower and further left.
+- Idea: draw the arrow of the button in CSS with the shape, size and place of the native one. One rule, so every such field in the workspace changes.
+
+F13. **Choosing an object should work the same everywhere** (the user: highlight the choices in the Overview, then click or drag; the lesson never says that assets can be dragged).
+- Today: New map... lets the user click in the picture. A field such as Source map, Domain or Base variety takes the list or a drag from Assets, but not a click in the picture.
+- Idea, one rule: **while a field is choosing, everything that fits is highlighted, and a click chooses it.** Opening the list of a field highlights the matching objects in the
+  visible Overview, in the style of New map...; a click there equals the entry in the list. Esc, a click elsewhere or a second click on the field ends it.
+  - Reuse `setPick`: it takes the allowed keys and a callback instead of only "varieties". The list stays, for phones and the keyboard.
+  - The cards in Assets work the same way (the user agreed): highlighted while a list is open, a click chooses. Today a click there closes the list and selects the card.
+    A card that does not fit is not highlighted; a click on it ends the choosing, as a click elsewhere.
+  - No drag from the picture into a field: a drag there already moves a label or an arrow end. The drag from Assets stays as it is.
+- Lessons: with the list open the bar says `Choose f, or click it in the picture.` (`in Assets` when no Overview is visible) Drag from Assets still counts but is not mentioned (one alternative at most).
+
+F14. **An unfinished form looks like an error** (seen by the main session in the same picture; approved and done on 2026-12-30). Right after Type is set to Ideal sheaf there is a red border,
+  "Source map must reference an allowed map.", "Invalid draft" and a warning sign on the asset, before the user could choose anything.
+- Idea: an empty required field shows only "Choose map…". Red and the message only for a wrong value.
+
 ### Functions of the calculator that did not move to the workspace (survey 2026-12-30, unfinished, nothing decided)
 
 Starting point: items 28-33 of `2026-12-24-standalone-feature-gap.report.md`. Since then Step by Step and the terms of a short exact sequence were added.

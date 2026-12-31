@@ -29,6 +29,27 @@ function __workspaceSpreadMaps() {
     placed.push(map);
   }
 }
+function __workspaceArrowPath(map,ends,width,height) {
+  return isStraightMapCurve(map.curve) ? clippedStraightPathFallback(ends.from,ends.to)
+    : mapCurveGeometry(map,ends.from,ends.to,width,height);
+}
+function __workspaceArrowCrossing() {
+  const {width,height}=__workspaceSceneCanonical, labels=canvasObjectLabels(width,height);
+  const names=[...refs.canvasLabels.querySelectorAll('[data-object-kind="map"]')];
+  for (const map of visibleCanvasMaps()) {
+    const ends=mapEndpointLabels(map,labels);
+    if (!ends) continue;
+    const path=__workspaceArrowPath(map,ends,width,height);
+    if (!path) continue;
+    for (const label of names) {
+      if (label.dataset.objectId===map.id || !label.offsetWidth) continue;
+      const x=label.offsetLeft,y=label.offsetTop;
+      const {point}=pointOnBezierPathByArcRatio(path,closestBezierPathRatio(path,x,y));
+      if (Math.abs(point.x-x)<=label.offsetWidth/2 && Math.abs(point.y-y)<=label.offsetHeight/2)
+        return {domain:objectByKind(map.domainKind,map.domainId).__workspaceAssetKey, map:label.dataset.workspaceAssetKey};
+    }
+  }
+}
 function __workspaceConfigureArrowEnds() {
   const controls=mapCurveControlLabels, start=startMapControlDrag, draw=drawMapArrow;
   const clip=clippedArrowEndpoints, inside=pointInsideEstimatedLabel, offset=labelExitOffset;
@@ -42,22 +63,25 @@ function __workspaceConfigureArrowEnds() {
     const asset=item && __workspaceAssetsCurrent.find(a=>__workspaceAssetKey(a)===item.__workspaceAssetKey);
     const list=controls(labels,width,height).filter(c=>!c.disabled);
     if (!asset || item.hiddenOnCanvas) return list;
-    const add=(control,field,p)=>list.push({mapId:item.id,control,x:p.x,y:p.y,
-      className:'sheaf-map-control is-anchor is-endpoint',title:'Drag to change '+field,ariaLabel:'Change '+field});
+    const add=(control,field,p,label)=>{
+      // Move the square off the label, leaving its centre free to start a label drag.
+      const dx=p.x-label.x,dy=p.y-label.y,shift=9/Math.max(1,Math.hypot(dx,dy));
+      list.push({mapId:item.id,control,x:p.x+dx*shift,y:p.y+dy*shift,
+        className:'sheaf-map-control is-anchor is-endpoint',title:'Drag to change '+field,ariaLabel:'Change '+field});
+    };
     if (map && ['ordinary','sheaf'].includes(asset.type)) {
       const ends=mapEndpointLabels(map,labels);
       if (!ends) return list;
-      const path=isStraightMapCurve(map.curve) ? clippedStraightPathFallback(ends.from,ends.to)
-        : mapCurveGeometry(map,ends.from,ends.to,width,height);
+      const path=__workspaceArrowPath(map,ends,width,height);
       if (path) {
-        add('anchor:0','domain',path.segments[0].start);
-        add('anchor:'+(path.anchors.length-1),'codomain',path.segments.at(-1).end);
+        add('anchor:0','domain',path.segments[0].start,ends.from);
+        add('anchor:'+(path.anchors.length-1),'codomain',path.segments.at(-1).end,ends.to);
       }
     } else if (asset.kind==='sheaf' && (window.MathWorkspaceSheafModel.direct.has(asset.type) ||
         asset.type==='tensor' && !window.MathWorkspaceSheafModel.tensorParents(asset.data).length)) {
       const byId=canvasLabelMap(labels), from=byId.get('sheaf:'+item.id), to=byId.get('variety:'+item.baseVarietyId);
       const line=from && to && clip(from,to);
-      if (line) add('base','base variety',{x:line.x2,y:line.y2});
+      if (line) add('base','base variety',{x:line.x2,y:line.y2},to);
     }
     return list;
   };
@@ -88,7 +112,7 @@ function __workspaceConfigureArrowEnds() {
       node.classList.remove('is-map-domain','is-map-codomain');
       node.classList.add('is-pick-candidate');
     }
-    drag=state.mapControlDrag={item,field,point};
+    drag=state.mapControlDrag={item,field,point,target};
     target.setPointerCapture(event.pointerId);
     target.onpointermove=e=>{
       const p=drag.point=__workspaceScenePoint(e.clientX,e.clientY);
@@ -170,6 +194,7 @@ function __workspaceConfigureOverviewArrows() {
   scene.insertBefore(backgrounds,refs.canvas);
   const style=document.createElement('style');
   style.textContent='.workspace-overview-label-backgrounds{position:absolute;inset:0;z-index:0;pointer-events:none}.workspace-overview-label-backgrounds>*{pointer-events:none!important;box-sizing:border-box;padding:0}.workspace-sheaf-scene:has(>.workspace-overview-label-backgrounds)>#sheaf-canvas{position:absolute;left:0;top:0;z-index:1;background:transparent!important;pointer-events:none}.workspace-sheaf-scene:has(>.workspace-overview-label-backgrounds)>.sheaf-canvas-labels{z-index:2}.workspace-sheaf-scene:has(>.workspace-overview-label-backgrounds)>.sheaf-canvas-labels>.sheaf-canvas-label{background:transparent!important;border-color:transparent!important;box-shadow:none!important}';
+  style.textContent+='.workspace-sheaf-scene:has(.is-pick-candidate,.is-map-codomain-candidate) .workspace-overview-label-backgrounds .sheaf-canvas-label.is-active{background:transparent;box-shadow:none}.workspace-sheaf-scene:has(.is-pick-candidate,.is-map-codomain-candidate) .workspace-overview-label-backgrounds .is-active:not(.is-pick-candidate,.is-map-codomain-candidate){border-color:transparent}';
   document.head.append(style);
   // The stage supplies the paper color. A transparent canvas lets the label
   // backgrounds remain visible beneath its arrows without covering glyphs.

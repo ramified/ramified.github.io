@@ -926,7 +926,6 @@
     }
   ];
   const COMPACT_DUAL_GRAPH_LAYOUT_SCALE = 0.5;
-  const MINI_SPECTRAL_LAYOUT_SCALE = 2;
   const MINI_FORCE_EDGE_LENGTH = 12;
   const DEGENERATION_FORCE_LIMIT = 20;
   const DEGENERATION_FORCE_DURATION_MS = 5000;
@@ -1155,22 +1154,6 @@
     dualGraphDegenerationForceEnabled: true,
     emphasizeDegenerations: false,
     decorationHoverHit: null,
-    algebraicCurveModel: null,
-    algebraicCurveDragging: null,
-    algebraicPointOverrides: {},
-    algebraicUserPointLocks: {},
-    algebraicTangentOverrides: {},
-    algebraicOptimizationRunning: false,
-    algebraicOptimizationFrame: null,
-    algebraicOptimization: null,
-    showAlgebraicTangentHandles: false,
-    algebraicEnergyTerms: {
-      bend: true,
-      length: true,
-      crossing: true,
-      spacing: true,
-      boundary: true
-    },
     riemannSurfaceModel: null,
     selectedRiemannVertex: null,
     dualGraphInvariantsExpanded: true,
@@ -1517,10 +1500,6 @@
     refs.riemannSurfaceViewWrap = document.getElementById('riemann-surface-view-wrap');
     refs.algebraicCurveCanvas = document.getElementById('algebraic-curve-canvas');
     refs.algebraicCurveViewWrap = document.getElementById('algebraic-curve-view-wrap');
-    refs.optimizeAlgebraicCurve = document.getElementById('optimize-algebraic-curve');
-    refs.algebraicEnergyStatus = document.getElementById('algebraic-energy-status');
-    refs.showAlgebraicTangentHandles = document.getElementById('show-algebraic-tangent-handles');
-    refs.algebraicEnergyTermInputs = Array.from(document.querySelectorAll('[data-algebraic-energy-term]'));
     refs.dualGraphLayoutMethod = document.getElementById('dual-graph-layout-method');
     refs.dualGraphLayoutTime = document.getElementById('dual-graph-layout-time');
     refs.dualGraphLayoutControls = document.getElementById('dual-graph-layout-controls');
@@ -2282,26 +2261,11 @@
         refreshExport();
       });
     }
-    if (refs.optimizeAlgebraicCurve) {
-      refs.optimizeAlgebraicCurve.addEventListener('click', () => {
-        if (!state.dualGraphData || !state.showAlgebraicCurveCanvas) return;
-        if (state.algebraicOptimizationRunning) {
-          stopAlgebraicCurveOptimization();
-        } else {
-          startAlgebraicCurveOptimization(state.dualGraphData);
-        }
-      });
-    }
     if (refs.resetLayout) {
       refs.resetLayout.addEventListener('click', () => {
-        stopAlgebraicCurveOptimization();
         state.dualGraphAnimating = false;
         state.dualGraphDragging = null;
         state.dualGraphLayout = null;
-        state.algebraicCurveDragging = null;
-        state.algebraicPointOverrides = {};
-        state.algebraicUserPointLocks = {};
-        state.algebraicTangentOverrides = {};
         if (refs.computeLayout) refs.computeLayout.textContent = 'Compute layout';
         syncDualGraphLayoutControls();
         updateReport(false);
@@ -2341,24 +2305,6 @@
       refs.dualGraphViewButtons.forEach((button) => {
         button.addEventListener('click', () => {
           toggleDualGraphVisualizationView(button.dataset.dualGraphView);
-        });
-      });
-    }
-    if (refs.showAlgebraicTangentHandles) {
-      refs.showAlgebraicTangentHandles.addEventListener('change', () => {
-        state.showAlgebraicTangentHandles = refs.showAlgebraicTangentHandles.checked;
-        if (!state.showAlgebraicTangentHandles) state.algebraicCurveDragging = null;
-        if (state.dualGraphData && state.showAlgebraicCurveCanvas) renderAlgebraicCurveVisualization(state.dualGraphData);
-      });
-    }
-    if (refs.algebraicEnergyTermInputs) {
-      refs.algebraicEnergyTermInputs.forEach((input) => {
-        input.addEventListener('change', () => {
-          const term = input.dataset.algebraicEnergyTerm;
-          if (!Object.prototype.hasOwnProperty.call(state.algebraicEnergyTerms, term)) return;
-          state.algebraicEnergyTerms[term] = input.checked;
-          stopAlgebraicCurveOptimization();
-          if (state.dualGraphData && state.showAlgebraicCurveCanvas) renderAlgebraicCurveVisualization(state.dualGraphData);
         });
       });
     }
@@ -2411,19 +2357,6 @@
       bindTouchFallback(refs.riemannSurfaceCanvas, {
         touchstart: handleRiemannSurfacePointerDown
       });
-    }
-    if (refs.algebraicCurveCanvas) {
-      refs.algebraicCurveCanvas.addEventListener('pointerdown', handleAlgebraicCurvePointerDown);
-      refs.algebraicCurveCanvas.addEventListener('pointermove', handleAlgebraicCurvePointerMove);
-      refs.algebraicCurveCanvas.addEventListener('pointerup', handleAlgebraicCurvePointerUp);
-      refs.algebraicCurveCanvas.addEventListener('pointercancel', handleAlgebraicCurvePointerUp);
-      bindTouchFallback(refs.algebraicCurveCanvas, {
-        touchstart: handleAlgebraicCurvePointerDown,
-        touchmove: handleAlgebraicCurvePointerMove,
-        touchend: handleAlgebraicCurvePointerUp,
-        touchcancel: handleAlgebraicCurvePointerUp
-      });
-      refs.algebraicCurveCanvas.addEventListener('contextmenu', handleAlgebraicCurveContextMenu);
     }
     if (refs.dualGraphCanvas) {
       refs.dualGraphCanvas.addEventListener('pointerdown', handleDualGraphPointerDown);
@@ -13026,15 +12959,12 @@
     if (refs.showDualGraphCanvas) refs.showDualGraphCanvas.checked = state.showDualGraphCanvas;
     if (refs.showRiemannSurfaceCanvas) refs.showRiemannSurfaceCanvas.checked = state.showRiemannSurfaceCanvas;
     if (refs.showAlgebraicCurveCanvas) refs.showAlgebraicCurveCanvas.checked = state.showAlgebraicCurveCanvas;
-    if (refs.showAlgebraicTangentHandles) refs.showAlgebraicTangentHandles.checked = state.showAlgebraicTangentHandles;
-    syncAlgebraicEnergyTermControls();
     syncDualGraphVisualizationButtons();
     if (refs.dualGraphViewWrap) refs.dualGraphViewWrap.hidden = !state.showDualGraphCanvas;
     if (refs.riemannSurfaceViewWrap) refs.riemannSurfaceViewWrap.hidden = !state.showRiemannSurfaceCanvas;
     if (refs.algebraicCurveViewWrap) refs.algebraicCurveViewWrap.hidden = !state.showAlgebraicCurveCanvas;
     if (refs.dualGraphLayoutControls) refs.dualGraphLayoutControls.hidden = !hasLayoutView;
     syncDualGraphLayoutControls();
-    if (refs.optimizeAlgebraicCurve) refs.optimizeAlgebraicCurve.disabled = !state.showAlgebraicCurveCanvas || !state.dualGraphData;
 
     if (!hasLayoutView) {
       state.dualGraphAnimating = false;
@@ -13043,21 +12973,12 @@
       syncDualGraphLayoutControls();
     }
     if (!state.showDualGraphCanvas && refs.dualGraphCanvas) refs.dualGraphCanvas.style.cursor = 'default';
-    if (!state.showAlgebraicCurveCanvas && refs.algebraicCurveCanvas) refs.algebraicCurveCanvas.style.cursor = 'default';
     if (!state.showRiemannSurfaceCanvas) {
       state.riemannSurfaceModel = null;
       state.selectedRiemannVertex = null;
     }
-    if (!state.showAlgebraicCurveCanvas) {
-      stopAlgebraicCurveOptimization();
-      state.algebraicCurveModel = null;
-      state.algebraicCurveDragging = null;
-      if (refs.algebraicCurveCanvas) refs.algebraicCurveCanvas.style.cursor = 'default';
-    }
-
     if (refs.computeLayout) refs.computeLayout.disabled = !hasLayoutView || !state.dualGraphData;
     if (refs.resetLayout) refs.resetLayout.disabled = !hasLayoutView || !state.dualGraphData;
-    syncAlgebraicOptimizationControls();
   }
 
   function toggleDualGraphVisualizationView(view) {
@@ -13702,25 +13623,17 @@
     if (refs.dualGraphDegenerationForce) refs.dualGraphDegenerationForce.disabled = !(inv && inv.isStable);
     syncDualGraphDegenerationEmphasisControls();
     syncDualGraphDegenerationWidePlacement();
-    if (!inv) {
-      refs.dualGraphDegenerationsStatus.textContent = 'stable graph required';
-      return;
-    }
-    if (!inv.isStable) {
-      refs.dualGraphDegenerationsStatus.textContent = 'not stable';
-      return;
-    }
-    if (state.dualGraphDegenerations.length || state.dualGraphDegenerationSourceKey === dualGraphDegenerationSourceKey(graphData)) {
-      refs.dualGraphDegenerationsStatus.textContent = `${state.dualGraphDegenerations.length} divisor graph${state.dualGraphDegenerations.length === 1 ? '' : 's'}`;
-    } else {
-      refs.dualGraphDegenerationsStatus.textContent = 'ready';
-    }
+    const count = state.dualGraphDegenerations.length;
+    refs.dualGraphDegenerationsStatus.textContent = !inv?.isStable ? 'This graph is not stable.'
+      : count ? `${count} graph${count === 1 ? '' : 's'} of dimension ${inv.stackStratumDimension - 1}`
+      : 'Dimension 0: no further degeneration.';
   }
 
   function clearDualGraphDegenerationChart() {
     clearDualGraphDegenerationHoverTimer();
     clearDualGraphDegenerationAnimations();
     state.dualGraphDegenerations = [];
+    state.selectedDegeneration = null;
     state.dualGraphDegenerationLayouts = new Map();
     state.dualGraphDegenerationCurrentLayouts = new Map();
     state.dualGraphDegenerationSourceKey = '';
@@ -13808,20 +13721,11 @@
   }
 
   function conciseDualGraphDivisorExport(divisors) {
-    const records = divisors.map((degeneration) => exportStandardDualGraphRecord(degeneration.graphData));
-    const graphs = records.map((record) => record.text);
-    const decorationKeys = records.map((record) => stableDecorationKey(record.decorations));
-    const firstDecorationKey = decorationKeys[0] || '{}';
-    const hasDecorations = firstDecorationKey !== '{}';
-    const sharedDecorations = decorationKeys.every((key) => key === firstDecorationKey);
-    if (!hasDecorations) return graphs;
-    if (sharedDecorations) {
-      return {
-        decorations: { ...records[0].decorations },
-        divisors: graphs
-      };
-    }
-    return records.map((record) => conciseStandardDualGraphRecordExport(record));
+    const decorations = divisors[0]?.graphData.standardDecorations || {};
+    const entries = divisors.map(({ graphData, multiplicity }) => ({
+      graph: formatStandardDualGraphText(standardDualGraphFromGraphData(graphData)), multiplicity
+    }));
+    return Object.keys(decorations).length ? { decorations, divisors: entries } : entries;
   }
 
   function setDualGraphDegenerationsWide(enabled) {
@@ -13857,80 +13761,49 @@
   }
 
   function renderDualGraphDegenerationChart(options = {}) {
-    if (!refs.dualGraphDegenerationsGrid) return;
+    const grid = refs.dualGraphDegenerationsGrid;
+    if (!grid) return;
     clearDualGraphDegenerationHoverTimer();
     clearDualGraphDegenerationAnimations();
     state.dualGraphDegenerationCurrentLayouts = new Map();
-    refs.dualGraphDegenerationsGrid.textContent = '';
-    const initialLayout = normalizeDualGraphDegenerationInitialLayout(state.dualGraphDegenerationInitialLayout);
+    grid.textContent = '';
     state.dualGraphDegenerations.forEach((degeneration, index) => {
       const tile = document.createElement('button');
       tile.type = 'button';
       tile.className = 'dual-graph-degeneration-tile';
       tile.dataset.degenerationIndex = String(index);
-      const canvas = document.createElement('canvas');
-      canvas.width = 150;
-      canvas.height = 150;
-      const caption = document.createElement('span');
-      caption.className = 'dual-graph-degeneration-caption';
-      caption.textContent = formatDualGraphDegenerationMultiplicity(degeneration);
-      caption.title = degeneration.label;
-      tile.append(canvas, caption);
+      tile.setAttribute('aria-label', 'Graph ' + (index + 1));
+      tile.setAttribute('aria-pressed', String(state.selectedDegeneration === degeneration));
+      tile.append(document.createElement('canvas'));
+      const m = degeneration.multiplicity;
+      if (m > 1) {
+        const caption = document.createElement('span');
+        caption.className = 'dual-graph-degeneration-caption';
+        caption.textContent = '×' + m;
+        tile.title = `${m} edges contract to ${state.graphName}: its closure has ${m} branches here.`;
+        tile.append(caption);
+      }
       tile.addEventListener('mouseenter', () => scheduleDualGraphDegenerationForce(index, true));
       tile.addEventListener('mouseleave', () => stopDualGraphDegenerationForce(index));
-      tile.addEventListener('click', () => promoteDualGraphDegenerationLayout(index));
-      refs.dualGraphDegenerationsGrid.appendChild(tile);
-      renderDualGraphDegenerationCanvas(canvas, degeneration, initialLayout);
+      tile.addEventListener('click', () => {
+        if (state.selectedDegeneration === degeneration) return;
+        grid.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+        tile.setAttribute('aria-pressed', 'true');
+        state.selectedDegeneration = degeneration;
+        state.syncBoundaryAction?.();
+      });
+      tile.addEventListener('dblclick', () => state.openBoundaryGraph?.(degeneration.graphData));
+      grid.appendChild(tile);
+      state.dualGraphDegenerationCurrentLayouts.set(degeneration.id, initialDegenerationLayout(degeneration));
     });
+    repaintDualGraphDegenerationCanvases();
     if (state.dualGraphDegenerationForceEnabled && options.runInitialForce) {
       window.setTimeout(runInitialDualGraphDegenerationForce, 0);
     }
   }
 
-  function formatDualGraphDegenerationMultiplicity(degeneration) {
-    if (!degeneration || !degeneration.graphData) return '';
-    const value = Number.isFinite(Number(degeneration.multiplicity))
-      ? Number(degeneration.multiplicity)
-      : dualGraphDegenerationMultiplicity(degeneration);
-    return `mult ${value}`;
-  }
-
-  function dualGraphDegenerationMultiplicity(degeneration) {
-    const graphData = degeneration && degeneration.graphData;
-    if (!graphData || !Array.isArray(graphData.edges) || !graphData.edges.length) return 1;
-    if (degeneration.sourceGraphData) {
-      const structures = stableGraphContractionStructureCount(graphData, degeneration.sourceGraphData);
-      if (structures > 0) return structures;
-    }
-    const edgeIndex = dualGraphDegenerationNewEdgeIndex(degeneration);
-    if (edgeIndex < 0 || edgeIndex >= graphData.edges.length) return 1;
-    return stableGraphEdgeEndpointMultiplicity(graphData, edgeIndex);
-  }
-
-  function dualGraphDegenerationNewEdgeIndex(degeneration) {
-    const edges = degeneration && degeneration.emphasis && degeneration.emphasis.edges;
-    if (Array.isArray(edges) && Number.isInteger(Number(edges[0]))) return Number(edges[0]);
-    const graphData = degeneration && degeneration.graphData;
-    return graphData && Array.isArray(graphData.edges) ? graphData.edges.length - 1 : -1;
-  }
-
-  function stableGraphEdgeEndpointMultiplicity(graphData, edgeIndex) {
-    const edge = graphData.edges[edgeIndex];
-    if (!edge) return 1;
-    const key = stableEdgeMultiplicityKey(edge);
-    return graphData.edges.reduce((total, item) => (
-      total + (stableEdgeMultiplicityKey(item) === key ? 1 : 0)
-    ), 0);
-  }
-
-  function stableGraphContractionStructureCount(specialGraph, sourceGraph) {
-    if (!specialGraph || !sourceGraph || !Array.isArray(specialGraph.edges)) return 0;
-    let total = 0;
-    specialGraph.edges.forEach((edge, edgeIndex) => {
-      const contracted = contractStableGraphEdge(specialGraph, edgeIndex);
-      if (contracted) total += stableGraphIsomorphismCount(sourceGraph, contracted);
-    });
-    return total;
+  function contractionMultiplicity(graph, source) {
+    return graph.edges.filter((_, i) => stableGraphIsomorphismCount(source, contractStableGraphEdge(graph, i)) > 0).length;
   }
 
   function contractStableGraphEdge(graphData, edgeIndex) {
@@ -14162,38 +14035,30 @@
     animateDualGraphDegenerationForce(canvas, degeneration, animationOptions);
   }
 
-  function renderDualGraphDegenerationCanvas(canvas, degeneration, method) {
-    const graphData = degeneration.graphData;
-    const layoutMethod = normalizeDualGraphDegenerationInitialLayout(method);
-    const layoutKey = `${degeneration.id}:${layoutMethod}`;
-    let layout = state.dualGraphDegenerationLayouts.get(layoutKey);
+  function initialDegenerationLayout(degeneration) {
+    const method = normalizeDualGraphDegenerationInitialLayout(state.dualGraphDegenerationInitialLayout);
+    const key = `${degeneration.id}:${method}`;
+    let layout = state.dualGraphDegenerationLayouts.get(key);
     if (!layout) {
-      layout = calculateMiniInitialDegenerationLayout(graphData, canvas, degeneration, layoutMethod);
-      state.dualGraphDegenerationLayouts.set(layoutKey, layout);
+      // The force distances and margins use the original 150-unit square, independent of bitmap size.
+      layout = calculateGraphLayout(degeneration.graphData, 150, 150, method, true);
+      fitGraph(layout, layout.width, layout.height, 18);
+      state.dualGraphDegenerationLayouts.set(key, layout);
     }
-    drawMiniDualGraph(canvas, graphData, layout, degeneration);
-    state.dualGraphDegenerationCurrentLayouts.set(degeneration.id, cloneGraphLayout(layout));
+    return layout;
   }
 
   function repaintDualGraphDegenerationCanvases() {
-    if (!refs.dualGraphDegenerationsGrid) return;
-    state.dualGraphDegenerations.forEach((degeneration, index) => {
-      const tile = refs.dualGraphDegenerationsGrid.querySelector(`[data-degeneration-index="${index}"]`);
-      const canvas = tile ? tile.querySelector('canvas') : null;
+    const grid = refs.dualGraphDegenerationsGrid;
+    if (!grid) return;
+    // Measure the completed grid before any bitmap writes trigger layout again.
+    const canvases = grid.querySelectorAll('canvas');
+    const sizes = Array.from(canvases, canvas => canvas.getBoundingClientRect().width);
+    canvases.forEach((canvas, index) => {
+      const degeneration = state.dualGraphDegenerations[index];
       const layout = state.dualGraphDegenerationCurrentLayouts.get(degeneration.id);
-      if (!canvas || !layout) return;
-      drawMiniDualGraph(canvas, degeneration.graphData, layout, degeneration);
+      drawMiniDualGraph(canvas, degeneration.graphData, layout, sizes[index]);
     });
-  }
-
-  function calculateMiniInitialDegenerationLayout(graphData, canvas, degeneration, method) {
-    const layoutMethod = normalizeDualGraphDegenerationInitialLayout(method);
-    const layout = calculateGraphLayout(graphData, canvas.width, canvas.height, layoutMethod, true);
-    if (layoutMethod === 'shell') stretchMiniDegenerationShellLayout(layout, graphData);
-    if (layoutMethod === 'spectral' || layoutMethod === 'kamada-kawai') {
-      compactGraphLayout(layout, MINI_SPECTRAL_LAYOUT_SCALE);
-    }
-    return layout;
   }
 
   function animateDualGraphDegenerationForce(canvas, degeneration, options = {}) {
@@ -14210,14 +14075,11 @@
         return;
       }
     }
-    const initialMethod = normalizeDualGraphDegenerationInitialLayout(state.dualGraphDegenerationInitialLayout);
-    const initialLayout = state.dualGraphDegenerationLayouts.get(`${degeneration.id}:${initialMethod}`)
-      || calculateMiniInitialDegenerationLayout(graphData, canvas, degeneration, initialMethod);
-    state.dualGraphDegenerationLayouts.set(`${degeneration.id}:${initialMethod}`, initialLayout);
+    const initialLayout = initialDegenerationLayout(degeneration);
     const startLayout = cloneGraphLayout(initialLayout);
     let targetLayout = state.dualGraphDegenerationLayouts.get(`${degeneration.id}:force`);
     if (!targetLayout) {
-      targetLayout = calculateMiniForceDegenerationLayout(graphData, canvas, degeneration, initialLayout);
+      targetLayout = calculateMiniForceDegenerationLayout(graphData, initialLayout);
       state.dualGraphDegenerationLayouts.set(`${degeneration.id}:force`, targetLayout);
     }
 
@@ -14237,25 +14099,25 @@
       if (frame < maxFrames) {
         const t = easeInOutCubic(Math.min(1, frame / maxFrames));
         const layout = interpolateGraphLayout(startLayout, targetLayout, t);
-        drawMiniDualGraph(canvas, graphData, layout, degeneration);
+        drawMiniDualGraph(canvas, graphData, layout);
         state.dualGraphDegenerationCurrentLayouts.set(degeneration.id, cloneGraphLayout(layout));
       } else {
         applyMiniDegenerationForces(targetLayout, graphData, 0.12);
         shrinkMiniDegenerationLegs(targetLayout, graphData, 0.1);
         stepGraphLayout(targetLayout, 0.72, 20);
-        drawMiniDualGraph(canvas, graphData, targetLayout, degeneration);
+        drawMiniDualGraph(canvas, graphData, targetLayout);
         state.dualGraphDegenerationCurrentLayouts.set(degeneration.id, cloneGraphLayout(targetLayout));
         state.dualGraphDegenerationLayouts.set(`${degeneration.id}:force`, targetLayout);
       }
       frame += 1;
       if (animation.timed && endAt !== null && layoutNow() >= endAt) {
-        drawMiniDualGraph(canvas, graphData, targetLayout, degeneration);
+        drawMiniDualGraph(canvas, graphData, targetLayout);
         state.dualGraphDegenerationCurrentLayouts.set(degeneration.id, cloneGraphLayout(targetLayout));
         state.dualGraphDegenerationAnimations.delete(animationKey);
         return;
       }
       if (!animation.hover && !animation.timed && frame >= maxFrames) {
-        drawMiniDualGraph(canvas, graphData, targetLayout, degeneration);
+        drawMiniDualGraph(canvas, graphData, targetLayout);
         state.dualGraphDegenerationCurrentLayouts.set(degeneration.id, cloneGraphLayout(targetLayout));
         state.dualGraphDegenerationAnimations.delete(animationKey);
         return;
@@ -14291,12 +14153,8 @@
     state.dualGraphDegenerationAnimations.clear();
   }
 
-  function calculateMiniForceDegenerationLayout(graphData, canvas, degeneration, sourceLayout = null) {
-    const initialMethod = normalizeDualGraphDegenerationInitialLayout(state.dualGraphDegenerationInitialLayout);
-    const layout = cloneGraphLayout(
-      sourceLayout || state.dualGraphDegenerationLayouts.get(`${degeneration.id}:${initialMethod}`)
-      || calculateMiniInitialDegenerationLayout(graphData, canvas, degeneration, initialMethod)
-    );
+  function calculateMiniForceDegenerationLayout(graphData, initialLayout) {
+    const layout = cloneGraphLayout(initialLayout);
     shrinkMiniDegenerationLegs(layout, graphData, 0.58);
     for (let iteration = 0; iteration < 110; iteration += 1) {
       const alpha = 0.16 * (1 - (iteration / 140));
@@ -14306,33 +14164,6 @@
     }
     shrinkMiniDegenerationLegs(layout, graphData, 0.42);
     return layout;
-  }
-
-  function stretchMiniDegenerationShellLayout(layout, graphData) {
-    if (!layout || !graphData) return;
-    const cx = layout.width / 2;
-    const cy = layout.height / 2;
-    layout.nodes.forEach((node) => {
-      if (node.type === 'vertex') {
-        node.x = cx + ((node.x - cx) * 2.15);
-        node.y = cy + ((node.y - cy) * 2.15);
-      }
-    });
-    graphData.legs.forEach((leg, legIndex) => {
-      const legNode = layout.nodeMap.get(`l${legIndex}`);
-      const vertexNode = layout.nodeMap.get(`v${leg.vertex}`);
-      if (!legNode || !vertexNode) return;
-      const vector = normalizeVector(legNode.x - vertexNode.x, legNode.y - vertexNode.y, 1, 0);
-      const length = 38;
-      legNode.x = vertexNode.x + (vector.x * length);
-      legNode.y = vertexNode.y + (vector.y * length);
-    });
-    layout.nodes.forEach((node) => {
-      node.x = clamp(node.x, 10, layout.width - 10);
-      node.y = clamp(node.y, 10, layout.height - 10);
-      node.vx = 0;
-      node.vy = 0;
-    });
   }
 
   function shrinkMiniDegenerationLegs(layout, graphData, amount) {
@@ -14468,47 +14299,38 @@
     });
   }
 
-  function drawMiniDualGraph(canvas, graphData, layout, degeneration = null) {
+  function drawMiniDualGraph(canvas, graphData, layout, size = canvas.getBoundingClientRect().width) {
+    if (!size) return;
+    const pixels = Math.round(size * (window.devicePixelRatio || 1));
+    if (canvas.width !== pixels) canvas.width = pixels;
+    if (canvas.height !== pixels) canvas.height = pixels;
     const ctx = canvas.getContext('2d');
-    const emphasis = miniDegenerationEmphasis(degeneration);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(pixels / size, 0, 0, pixels / size, 0, 0);
     ctx.fillStyle = '#fffdf8';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, size, size);
 
     ctx.save();
+    const scale = size / layout.width;
+    ctx.scale(scale, scale);
     ctx.strokeStyle = GRAPH_COLOR;
     graphData.edges.forEach((edge, edgeIndex) => {
-      ctx.lineWidth = emphasis.edges.has(edgeIndex) ? 4.5 : 2.1;
+      ctx.lineWidth = (edgeIndex === graphData.edges.length - 1 ? 2.8 : 2) / scale;
       drawLayoutEdgePath(ctx, layout, edge, edgeIndex);
     });
     graphData.legs.forEach((leg, i) => drawDualGraphLeg(ctx, layout, leg, i, true));
     graphData.vertices.forEach((vertex) => {
       const node = layout.nodeMap.get(`v${vertex.index}`);
       if (!node) return;
-      drawDualGraphVertex(ctx, node.x, node.y, vertex.genus || 0, 12, emphasis.vertices.has(vertex.index));
+      drawDualGraphVertex(ctx, node.x, node.y, vertex.genus || 0, 12);
     });
     ctx.restore();
-  }
-
-  function stableEdgeMultiplicityKey(edge) {
-    return edge.from === edge.to
-      ? `loop:${edge.from}`
-      : (edge.from < edge.to ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`);
-  }
-
-  function miniDegenerationEmphasis(degeneration) {
-    const active = !!(state.emphasizeDegenerations && degeneration && degeneration.emphasis);
-    return {
-      vertices: new Set(active ? degeneration.emphasis.vertices || [] : []),
-      edges: new Set(active ? degeneration.emphasis.edges || [] : [])
-    };
   }
 
   function drawLayoutEdgePath(ctx, layout, edge, i, sample=false) {
     const a=layout.nodeMap.get('v'+edge.from), b=layout.nodeMap.get('v'+edge.to), key='e'+i;
     const path=[{x:a.x,y:a.y,s:0}];
     function arc(control,end) {
-      ctx.quadraticCurveTo(control.x,control.y,end.x,end.y);
+      ctx?.quadraticCurveTo(control.x,control.y,end.x,end.y);
       if (!sample) return;
       const start=path.at(-1);
       for (let j=1;j<=48;j++) {
@@ -14516,13 +14338,13 @@
         path.push({...p,s:prev.s+Math.hypot(p.x-prev.x,p.y-prev.y)});
       }
     }
-    ctx.beginPath();
-    ctx.moveTo(a.x,a.y);
+    ctx?.beginPath();
+    ctx?.moveTo(a.x,a.y);
     if (a===b) {
       const [u,v,w]=[0,1,2].map(n=>layout.nodeMap.get(key+'_'+n));
       arc(u,lerpPoint(u,v,.5));arc(v,lerpPoint(v,w,.5));arc(w,a);
     } else arc(layout.nodeMap.get(key)||lerpPoint(a,b,.5),b);
-    ctx.stroke();
+    ctx?.stroke();
     return path;
   }
 
@@ -14577,7 +14399,7 @@
   function enumerateDualGraphDivisorDegenerations(graphData) {
     const base = normalizedStableGraphFromDualGraph(graphData);
     const degenerations = [];
-    const seen = new Set();
+    const seen = new Map();
 
     base.vertices.forEach((vertex) => {
       if (vertex.genus > 0) {
@@ -14595,19 +14417,23 @@
     return stableGraphCanonicalKey(normalizedStableGraphFromDualGraph(graphData));
   }
 
-  function addDualGraphDegeneration(target, seen, degeneration, sourceGraphData = null) {
+  function addDualGraphDegeneration(target, seen, degeneration, source) {
     if (!degeneration) return;
-    const key = stableGraphCanonicalKey(degeneration.graphData);
-    if (seen.has(key)) return;
-    seen.add(key);
+    const graph = degeneration.graphData, legs = stableGraphExternalLegsByVertex(graph);
+    const key = graph.vertices.map(v => stableGraphVertexSignature(v, legs)).sort().join(';');
+    const candidates = seen.get(key) || [];
+    if (candidates.some(other => stableGraphIsomorphismCount(graph, other) > 0)) return;
+    candidates.push(graph);
+    seen.set(key, candidates);
+    graph.standardDecorations = source.standardDecorations;
     degeneration.id = `deg${target.length}`;
-    degeneration.sourceGraphData = sourceGraphData ? cloneStableGraph(sourceGraphData) : null;
-    degeneration.multiplicity = dualGraphDegenerationMultiplicity(degeneration);
+    degeneration.multiplicity = contractionMultiplicity(graph, source);
     target.push(degeneration);
   }
 
   function normalizedStableGraphFromDualGraph(graphData) {
     return {
+      standardDecorations: graphData.standardDecorations,
       vertices: graphData.vertices.map((vertex) => ({
         index: vertex.index,
         genus: Number.isInteger(Number(vertex.genus)) ? Number(vertex.genus) : 0
@@ -14631,18 +14457,8 @@
     const target = graphData.vertices.find((item) => item.index === vertex.index);
     if (!target || target.genus <= 0) return null;
     target.genus -= 1;
-    const edgeIndex = graphData.edges.length;
     graphData.edges.push({ from: target.index, to: target.index });
-    return {
-      kind: 'nonseparating',
-      label: `v${vertex.index + 1}: g ${vertex.genus}->${target.genus} + loop`,
-      emphasis: {
-        vertices: [target.index],
-        edges: [edgeIndex],
-        legs: []
-      },
-      graphData
-    };
+    return { graphData };
   }
 
   function separatingVertexDegenerations(base, vertex) {
@@ -14690,7 +14506,7 @@
       const to = edge.to === vertex.index
         ? splitTargetForFlag(flags, subset, `e:${edgeIndex}:to`, leftIndex, rightIndex)
         : edge.to;
-      graphData.edges.push({ from, to });
+      graphData.edges.push({ ...edge, from, to });
     });
 
     base.legs.forEach((leg, legIndex) => {
@@ -14703,18 +14519,8 @@
         vertex: splitTargetForFlag(flags, subset, `l:${legIndex}`, leftIndex, rightIndex)
       });
     });
-    const bridgeIndex = graphData.edges.length;
     graphData.edges.push({ from: leftIndex, to: rightIndex });
-    return {
-      kind: 'separating',
-      label: `v${vertex.index + 1}: sep g ${leftGenus}+${rightGenus}, ${subset.size}|${flags.length - subset.size} flags`,
-      emphasis: {
-        vertices: [leftIndex, rightIndex],
-        edges: [bridgeIndex],
-        legs: []
-      },
-      graphData
-    };
+    return { graphData };
   }
 
   function cloneStableGraph(graphData) {
@@ -14971,12 +14777,6 @@
     return JSON.stringify(payload, null, 2);
   }
 
-  function stableDecorationKey(decorations) {
-    const entries = Object.entries(decorations || {})
-      .sort(([left], [right]) => Number(left) - Number(right));
-    return JSON.stringify(Object.fromEntries(entries));
-  }
-
   function standardDualGraphFromGraphData(graphData) {
     const vertexOrder = graphData.vertices.map((vertex) => vertex.index);
     const vertexPosition = new Map(vertexOrder.map((index, position) => [index, position]));
@@ -14985,7 +14785,7 @@
     ));
     const legs = genera.map(() => []);
     const edges = [];
-    const decorations = {};
+    const decorations = { ...graphData.standardDecorations };
     let nextHalfEdge = 1;
     const usedHalfEdges = new Set();
     const reservedHalfEdges = new Set();
@@ -15000,6 +14800,7 @@
       const value = Number(leg.halfEdge);
       if (Number.isInteger(value)) reservedHalfEdges.add(value);
     });
+    nextHalfEdge = Math.max(0, ...reservedHalfEdges) + 1;
 
     const allocateHalfEdge = (preferred) => {
       const candidate = Number(preferred);
@@ -15126,996 +14927,163 @@
     ctx.restore();
   }
 
-  function renderAlgebraicCurveVisualization(graphData, updateEnergyStatus = true) {
-    if (!state.showAlgebraicCurveCanvas) return;
-    const canvas = refs.algebraicCurveCanvas;
-    if (!canvas) return;
+  function curvePicture(graph, layout, width, height) {
+    const pi = Math.PI, steps = 48, angle = (a,b) => Math.atan2(b.y-a.y,b.x-a.x);
+    const step = (p,a,d) => ({x:p.x+d*Math.cos(a), y:p.y+d*Math.sin(a)});
+    const routes = new Map(graph.vertices.map(v => [v.index, {center:layout.nodeMap.get('v'+v.index), visits:[], legs:[]}]));
+    graph.legs.forEach(({vertex,label},i) => routes.get(vertex).legs.push({vertex, leg:i, text:String(label || i+1)}));
+    const nodes = graph.edges.map((edge,i) => {
+      const {x,y} = graphPosition(drawLayoutEdgePath(null,layout,edge,i,true),.5);
+      const node = {x,y}, loop = edge.from===edge.to;
+      for (const v of loop ? [edge.from] : [edge.from,edge.to]) {
+        const {center,visits} = routes.get(v);
+        visits.push({x,y,edge:i,loop,ray:angle(center,node)});
+      }
+      return node;
+    });
 
-    const rect = canvas.getBoundingClientRect();
-    const displayWidth = Math.round(rect.width) || canvas.width || 300;
-    const displayHeight = Math.round(rect.height) || canvas.height || 280;
-    if (canvas.width !== displayWidth || canvas.height !== displayHeight) {
-      canvas.width = displayWidth;
-      canvas.height = displayHeight;
+    // Open the cyclic order in its widest gap. Each loop has two visits at the same point.
+    const pairs = nodes.map(()=>[]), spans = [];
+    for (const {visits} of routes.values()) {
+      visits.sort((a,b)=>a.ray-b.ray);
+      let gap = -1, start = 0;
+      visits.forEach(({ray},i)=>{
+        const size = (visits[i+1]?.ray ?? visits[0].ray+2*pi)-ray;
+        if (size>gap) { gap=size; start=i+1; }
+      });
+      visits.push(...visits.splice(0,start));
+      visits.forEach((p,i)=>{
+        const a = visits[i-1], b = visits[i+1];
+        if (a) spans.push(pointerDistance(a,p));
+        if (p.loop) return;
+        const bend = visits.length===2 ? .27 : -.24;
+        const u = angle(a||p,p), v = angle(p,b||p);
+        if (a && b) { p.middle=true; p.t=Math.atan2(Math.sin(u)+Math.sin(v),Math.cos(u)+Math.cos(v)); }
+        else if (a || b) p.t = a ? u-bend : v+bend;
+        else p.leaf = true;
+        pairs[p.edge].push(p);
+      });
+    }
+    // Alternate the bends along a bundle, so each lens closes at the next node.
+    for (const group of layout.parallel || []) {
+      const {from} = graph.edges[group[0]];
+      const order = routes.get(from).visits.filter(p=>group.includes(p.edge));
+      order.forEach((p,i)=>{
+        const t = angle(order[0],order.at(-1)), turn = i%2 ? -.68 : .68;
+        p.t = t+turn;
+        pairs[p.edge].find(q=>q!==p).t = t+pi-turn;
+      });
+    }
+    for (const [a,b] of pairs) {
+      if (!a) continue;
+      // A terminal component turns out toward its vertex, across the other tangent.
+      if (a.leaf && b.leaf) { a.t = a.ray+pi+.7; b.t = b.ray+pi-.7; }
+      else if (a.leaf || b.leaf) {
+        const [p,q] = a.leaf ? [a,b] : [b,a];
+        p.t = p.ray+pi+(q.middle ? .75 : .2)*Math.atan(Math.tan(q.t-p.ray+pi/2));
+      }
+      // Compare tangent lines modulo pi, splitting any missing crossing angle equally.
+      const delta = Math.atan(Math.tan(b.t-a.t));
+      const turn = (Math.sign(delta)||1)*Math.max(0,1.1-Math.abs(delta))/2;
+      a.t-=turn; b.t+=turn;
     }
 
+    const unit = spans.reduce((s,d)=>s+d,0)/(spans.length||1) || 100;
+    const marks = [], arcs = graph.vertices.map(({index})=>{
+      const {center,visits,legs} = routes.get(index), count = legs.length;
+      const anchors = visits.flatMap(p=>p.loop ? [{...p,t:p.ray+.88},{...p,t:p.ray+pi-.88}] : [p]);
+      const isolated = !anchors.length, leaf = anchors.length===1;
+      if (isolated) {
+        const r = unit*(count ? .22*(count-1) : .85);
+        if (count===1) anchors.push({x:center.x,y:center.y,t:0});
+        else anchors.push({...step(center,pi,r),t:-.42},{...step(center,0,r),t:.42});
+      } else if (leaf && count) {
+        const ray = anchors[0].ray+pi;
+        const bearing = ray+(anchors[0].t-ray)*.3;
+        anchors.push({...step(anchors[0],bearing,.44*unit*count),t:2*bearing-anchors[0].t});
+      }
+      const path = [{x:anchors[0].x,y:anchors[0].y}], pieces=Math.max(1,anchors.length-1);
+      for (let i=1;i<anchors.length;i++) {
+        const a=anchors[i-1], b=anchors[i], loop=a.loop && a.edge===b.edge;
+        const d = loop ? unit*1.35 : pointerDistance(a,b)*.4;
+        const u=step(a,a.t,d), v=step(b,b.t,-d);
+        for (let j=1;j<=steps;j++) path.push(cubicPoint(a,u,v,b,j/steps));
+      }
+      // Share the marks between spans, excluding both visits at every node.
+      legs.forEach((leg,i)=>{
+        const span = Math.floor(i*pieces/count);
+        const first = Math.ceil(span*count/pieces), last = Math.ceil((span+1)*count/pieces);
+        const at = isolated ? i/(count-1||1) : leaf ? (i+1)/count : span+(i-first+1)/(last-first+1);
+        marks.push({...leg,...path[Math.round(at*steps)]});
+      });
+      // An arc with one stop only shows by its two ends.
+      return {path, start:anchors[0].t, end:anchors.at(-1).t, reach:anchors.length===1 ? 2 : isolated && !count ? 0 : 1};
+    });
+
+    // Fit once, leaving room for the open ends and unscaled type.
+    const samples = arcs.flatMap(a=>a.path);
+    const {minX,maxX,minY,maxY} = pointBounds(samples);
+    const tail = Math.min(graph.edges.length>=3 ? 26 : 34,width/6,height/6);
+    const rx = width/2-16, ry = height/2-16, cx = (minX+maxX)/2, cy = (minY+maxY)/2;
+    let scale = Math.min(195/unit,2*rx/(maxX-minX||1),2*ry/(maxY-minY||1));
+    for (const {path,start,end,reach} of arcs) if (reach) {
+      for (const [p,t] of [[path[0],start+pi],[path.at(-1),end]]) {
+        const x=p.x-cx, y=p.y-cy;
+        if (x) scale=Math.min(scale,(rx-Math.sign(x)*reach*tail*Math.cos(t))/Math.abs(x));
+        if (y) scale=Math.min(scale,(ry-Math.sign(y)*reach*tail*Math.sin(t))/Math.abs(y));
+      }
+    }
+    for (const p of [...samples,...nodes,...marks]) {
+      p.x = width/2+(p.x-cx)*scale;
+      p.y = height/2+(p.y-cy)*scale;
+    }
+    for (const {path,start,end,reach} of arcs) if (reach) {
+      path.unshift(step(path[0],start,-reach*tail));
+      path.push(step(path.at(-1),end,reach*tail));
+    }
+    const labels = [], occupied = [...nodes,...marks];
+    function number(p,text,size,direction=0) {
+      const w = text.length*size*.3, h = size/2;
+      let best = -Infinity, position;
+      for (let i=0;i<16;i++) {
+        const {x,y} = step(p,direction+i*pi/8,11+Math.max(w,h));
+        let gap = Math.min(x-w,width-x-w,y-h,height-y-h)-14;
+        for (const {path} of arcs) for (let j=1;j<path.length;j++) {
+          gap = Math.min(gap,projectPointToSegment({x,y},path[j-1],path[j]).distance-Math.max(w,h));
+        }
+        for (const q of occupied) {
+          gap = Math.min(gap,Math.max(Math.abs(x-q.x)-w-(q.w||6.2),Math.abs(y-q.y)-h-(q.h||6.2)));
+        }
+        if (gap>best+.01) { best=gap; position={x,y,w,h,text,size}; }
+      }
+      labels.push(position);
+      occupied.push(position);
+    }
+    marks.forEach(p=>number(p,p.text,17));
+    graph.vertices.forEach(({genus},i)=>{if (genus) number(arcs[i].path[0],String(genus),19,arcs[i].start+pi);});
+    return {arcs:arcs.map(a=>a.path),nodes,marks,labels};
+  }
+
+  function renderAlgebraicCurveVisualization(graphData) {
+    const canvas = refs.algebraicCurveCanvas;
+    if (!canvas || !state.showAlgebraicCurveCanvas) return;
+    const rect = canvas.getBoundingClientRect(), ratio = window.devicePixelRatio || 1;
+    const width = Math.round(rect.width) || 300, height = Math.round(rect.height) || 280;
+    if (canvas.width!==Math.round(width*ratio)) canvas.width = Math.round(width*ratio);
+    if (canvas.height!==Math.round(height*ratio)) canvas.height = Math.round(height*ratio);
     const ctx = canvas.getContext('2d');
-    const width = canvas.width;
-    const height = canvas.height;
-    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
     ctx.fillStyle = '#fffdf8';
-    ctx.fillRect(0, 0, width, height);
-
-    ensureDualGraphLayout(graphData);
-    const model = calculateAlgebraicCurveModel(graphData, width, height);
-    state.algebraicCurveModel = model;
-    if (!model.curves.length) return;
-
-    model.curves.forEach((curve) => drawAlgebraicCurve(ctx, curve, true));
-    model.curves.forEach((curve) => drawAlgebraicCurve(ctx, curve, false));
-    drawAlgebraicUnexpectedCrossings(ctx, model);
-    drawAlgebraicCurveLabels(ctx, model);
-    drawAlgebraicIntersections(ctx, model);
-    if (state.showAlgebraicTangentHandles) drawAlgebraicTangentHandles(ctx, model);
-    drawAlgebraicMarkedPoints(ctx, model, width, height);
-    if (updateEnergyStatus && !state.algebraicOptimizationRunning) {
-      syncAlgebraicEnergyStatus(algebraicCurveEnergy(model, width, height), null, false);
-    }
-  }
-
-  function calculateAlgebraicCurveModel(graphData, width, height) {
-    const layout = curveGraphLayout(graphData);
-    const layoutMap = layout && layout.nodeMap ? layout.nodeMap : new Map();
-    const sourcePoints = [];
-    const vertexSources = new Map();
-
-    graphData.vertices.forEach((vertex) => {
-      const node = layoutMap.get(`v${vertex.index}`);
-      const point = node
-        ? { x: node.x, y: node.y }
-        : { x: vertex.col, y: vertex.row };
-      vertexSources.set(vertex.index, point);
-      sourcePoints.push(point);
-    });
-
-    const edgeSources = graphData.edges.map((edge, edgeIndex) => {
-      const source = algebraicEdgeSource(edge, edgeIndex, layoutMap, vertexSources);
-      sourcePoints.push(source);
-      return source;
-    });
-    const mapPoint = algebraicCanvasMapper(sourcePoints, width, height);
-    const radius = clamp(Math.min(width, height) * 0.16, 28, 52);
-    const curves = graphData.vertices.map((vertex, index) => {
-      const center = mapPoint(vertexSources.get(vertex.index) || { x: vertex.col, y: vertex.row });
-      return {
-        vertexIndex: vertex.index,
-        label: `C${index + 1}`,
-        center,
-        radius,
-        color: algebraicCurveColor(index),
-        decoration: Number.isInteger(Number(vertex.genus)) ? Number(vertex.genus) : 0,
-        incidences: [],
-        pathPoints: []
-      };
-    });
-    const curveMap = new Map(curves.map((curve) => [curve.vertexIndex, curve]));
-    const intersections = [];
-    const markedPoints = [];
-
-    const addIncidence = (vertexIndex, incidence) => {
-      const curve = curveMap.get(vertexIndex);
-      if (curve) curve.incidences.push(incidence);
-    };
-
-    graphData.edges.forEach((edge, edgeIndex) => {
-      const pointId = `edge:${edgeIndex}`;
-      const point = algebraicPointWithOverride(pointId, mapPoint(edgeSources[edgeIndex]), width, height);
-      const intersection = {
-        id: pointId,
-        x: point.x,
-        y: point.y,
-        edgeIndex,
-        kind: edge.from === edge.to ? 'self' : 'node',
-        vertexIndex: edge.from
-      };
-      intersections.push(intersection);
-
-      if (edge.from === edge.to) {
-        const curve = curveMap.get(edge.from);
-        const center = curve ? curve.center : intersection;
-        const tangentKey = algebraicTangentKey(pointId);
-        const primaryTangent = algebraicTangentWithOverride(tangentKey, normalizeVector(intersection.x - center.x, intersection.y - center.y, 1, 0));
-        const secondaryTangent = algebraicOrientedPerpendicular(primaryTangent, {
-          x: Math.cos(algebraicSpokeAngle(edge.toSpoke, 0)),
-          y: Math.sin(algebraicSpokeAngle(edge.toSpoke, Math.PI / 2))
-        });
-        intersection.tangentKey = tangentKey;
-        intersection.tangent = primaryTangent;
-        addIncidence(edge.from, {
-          kind: 'loop',
-          edgeIndex,
-          branch: 0,
-          tangentKey,
-          spoke: edge.fromSpoke,
-          point: intersection,
-          tangent: primaryTangent
-        });
-        addIncidence(edge.to, {
-          kind: 'loop',
-          edgeIndex,
-          branch: 1,
-          tangentKey,
-          spoke: edge.toSpoke,
-          point: intersection,
-          tangent: secondaryTangent
-        });
-        return;
-      }
-
-      const fromCurve = curveMap.get(edge.from);
-      const toCurve = curveMap.get(edge.to);
-      const tangentKey = algebraicTangentKey(pointId);
-      const edgeTangent = algebraicTangentWithOverride(tangentKey, normalizeVector(
-        (toCurve ? toCurve.center.x : intersection.x + 1) - (fromCurve ? fromCurve.center.x : intersection.x),
-        (toCurve ? toCurve.center.y : intersection.y) - (fromCurve ? fromCurve.center.y : intersection.y),
-        1,
-        0
-      ));
-      const toFallback = toCurve
-        ? normalizeVector(intersection.x - toCurve.center.x, intersection.y - toCurve.center.y, -edgeTangent.y, edgeTangent.x)
-        : { x: -edgeTangent.y, y: edgeTangent.x };
-      const normalTangent = algebraicOrientedPerpendicular(edgeTangent, toFallback);
-      intersection.tangentKey = tangentKey;
-      intersection.tangent = edgeTangent;
-      addIncidence(edge.from, {
-        kind: 'edge',
-        edgeIndex,
-        tangentKey,
-        spoke: edge.fromSpoke,
-        point: intersection,
-        tangent: edgeTangent
-      });
-      addIncidence(edge.to, {
-        kind: 'edge',
-        edgeIndex,
-        tangentKey,
-        spoke: edge.toSpoke,
-        point: intersection,
-        tangent: normalTangent
-      });
-    });
-
-    relaxAlgebraicPoints(curves, intersections, [], width, height);
-    curves.forEach((curve) => {
-      curve.pathPoints = algebraicCurvePathPoints(curve, width, height);
-    });
-    placeAlgebraicMarksOnCurves(graphData, curves, markedPoints, width, height);
-
-    const model = { curves, intersections, markedPoints, unexpectedCrossings: [] };
-    model.unexpectedCrossings = algebraicUnexpectedCrossings(model, width, height);
-    return model;
-  }
-
-  function placeAlgebraicMarksOnCurves(graphData, curves, markedPoints, width, height) {
-    const curveMap = new Map(curves.map((curve) => [curve.vertexIndex, curve]));
-    const legsByVertex = new Map();
-    graphData.legs.forEach((leg, legIndex) => {
-      if (!legsByVertex.has(leg.vertex)) legsByVertex.set(leg.vertex, []);
-      legsByVertex.get(leg.vertex).push({ leg, legIndex });
-    });
-
-    legsByVertex.forEach((entries, vertexIndex) => {
-      const curve = curveMap.get(vertexIndex);
-      const samples = curve ? algebraicCurveSamples(curve.pathPoints, 18) : [];
-      entries.forEach(({ leg, legIndex }, entryIndex) => {
-        const sampled = sampleAlgebraicMarkOnCurve(samples, vertexIndex, legIndex, entryIndex, entries.length)
-          || { x: curve ? curve.center.x : 0, y: curve ? curve.center.y : 0, tangent: { x: 1, y: 0 } };
-        const pointId = `leg:${legIndex}`;
-        const target = algebraicPointWithOverride(pointId, sampled, width, height);
-        const point = projectPointToSamples(target, samples) || sampled;
-        const tangentKey = algebraicTangentKey(pointId);
-        const overrideTangent = algebraicOptionalTangentOverride(tangentKey);
-        const tangent = overrideTangent || point.tangent || sampled.tangent || normalizeVector(
-          Math.cos(algebraicSpokeAngle(leg.spoke, 0)),
-          Math.sin(algebraicSpokeAngle(leg.spoke, 0)),
-          1,
-          0
-        );
-        markedPoints.push({
-          id: pointId,
-          x: point.x,
-          y: point.y,
-          legIndex,
-          label: leg.label || halfEdgeDecorationValue(halfEdgeDecorationKey(leg)) || `p${legIndex + 1}`,
-          vertexIndex,
-          tangentKey,
-          tangent
-        });
-      });
-    });
-  }
-
-  function sampleAlgebraicMarkOnCurve(samples, vertexIndex, legIndex, entryIndex, entryCount) {
-    if (!samples.length) return null;
-    if (samples.length === 1) {
-      return { x: samples[0].x, y: samples[0].y, tangent: { x: 1, y: 0 } };
-    }
-
-    const random = seededRandom((vertexIndex + 1) * 1009 + (legIndex + 1) * 9173);
-    const low = 0.14;
-    const high = 0.86;
-    const base = entryCount > 1 ? (entryIndex + 0.5) / entryCount : random();
-    const jitter = (random() - 0.5) * Math.min(0.22, 0.48 / Math.max(entryCount, 1));
-    const t = clamp(low + (high - low) * clamp(base + jitter, 0, 1), low, high);
-    const position = t * (samples.length - 1);
-    const index = clamp(Math.round(position), 0, samples.length - 1);
-    const previous = samples[Math.max(0, index - 1)];
-    const current = samples[index];
-    const next = samples[Math.min(samples.length - 1, index + 1)];
-    return {
-      x: current.x,
-      y: current.y,
-      tangent: normalizeVector(next.x - previous.x, next.y - previous.y, 1, 0)
-    };
-  }
-
-  function projectPointToSamples(point, samples) {
-    if (!point || !samples || !samples.length) return null;
-    if (samples.length === 1) {
-      return { x: samples[0].x, y: samples[0].y, tangent: { x: 1, y: 0 } };
-    }
-
-    let bestIndex = 0;
-    let bestDistance = Infinity;
-    samples.forEach((sample, index) => {
-      const distance = Math.hypot(point.x - sample.x, point.y - sample.y);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestIndex = index;
-      }
-    });
-
-    const previous = samples[Math.max(0, bestIndex - 1)];
-    const current = samples[bestIndex];
-    const next = samples[Math.min(samples.length - 1, bestIndex + 1)];
-    return {
-      x: current.x,
-      y: current.y,
-      tangent: normalizeVector(next.x - previous.x, next.y - previous.y, 1, 0)
-    };
-  }
-
-  function algebraicEdgeSource(edge, edgeIndex, layoutMap, vertexSources) {
-    if (edge.from === edge.to) {
-      const loopNode = layoutMap.get(`e${edgeIndex}_1`)
-        || layoutMap.get(`e${edgeIndex}_0`)
-        || layoutMap.get(`e${edgeIndex}_2`);
-      if (loopNode) return { x: loopNode.x, y: loopNode.y };
-      const center = vertexSources.get(edge.from) || { x: 0, y: 0 };
-      const angle = (edgeIndex * Math.PI * 0.72) - Math.PI / 2;
-      return {
-        x: center.x + Math.cos(angle) * 44,
-        y: center.y + Math.sin(angle) * 44
-      };
-    }
-
-    const edgeNode = layoutMap.get(`e${edgeIndex}`);
-    if (edgeNode) return { x: edgeNode.x, y: edgeNode.y };
-    const from = vertexSources.get(edge.from) || { x: 0, y: 0 };
-    const to = vertexSources.get(edge.to) || from;
-    return {
-      x: (from.x + to.x) / 2,
-      y: (from.y + to.y) / 2
-    };
-  }
-
-  function algebraicLegSource(leg, legIndex, layoutMap, vertexSources) {
-    const legNode = layoutMap.get(`l${legIndex}`);
-    if (legNode) return { x: legNode.x, y: legNode.y };
-    const center = vertexSources.get(leg.vertex) || { x: 0, y: 0 };
-    const angle = algebraicSpokeAngle(leg.spoke, legIndex * Math.PI * 0.5);
-    return {
-      x: center.x + Math.cos(angle) * 54,
-      y: center.y + Math.sin(angle) * 54
-    };
-  }
-
-  function algebraicCanvasMapper(points, width, height) {
-    const padding = clamp(Math.min(width, height) * 0.16, 34, 56);
-    const bounds = pointBounds(points);
-    const sourceWidth = Math.max(bounds.maxX - bounds.minX, 1);
-    const sourceHeight = Math.max(bounds.maxY - bounds.minY, 1);
-    const targetWidth = Math.max(width - (padding * 2), 1);
-    const targetHeight = Math.max(height - (padding * 2), 1);
-    const scale = points.length <= 1 ? 1 : Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight);
-    const sourceCenter = {
-      x: (bounds.minX + bounds.maxX) / 2,
-      y: (bounds.minY + bounds.maxY) / 2
-    };
-    const targetCenter = { x: width / 2, y: height / 2 };
-    return (point) => ({
-      x: targetCenter.x + ((point.x - sourceCenter.x) * scale),
-      y: targetCenter.y + ((point.y - sourceCenter.y) * scale)
-    });
-  }
-
-  function startAlgebraicCurveOptimization(graphData) {
-    const canvas = refs.algebraicCurveCanvas;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const width = Math.round(rect.width) || canvas.width || 300;
-    const height = Math.round(rect.height) || canvas.height || 280;
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-
-    const baseModel = calculateAlgebraicCurveModel(graphData, width, height);
-    const points = algebraicOptimizablePoints(baseModel);
-    if (!points.length) {
-      syncAlgebraicEnergyStatus(algebraicCurveEnergy(baseModel, width, height), null, false, 'no movable points', baseModel, width, height);
-      return;
-    }
-
-    stopAlgebraicCurveOptimization();
-    const bestEnergy = algebraicCurveEnergy(baseModel, width, height);
-    state.algebraicOptimizationRunning = true;
-    state.algebraicOptimization = {
-      graphData,
-      width,
-      height,
-      points,
-      bestOverrides: { ...state.algebraicPointOverrides },
-      bestTangentOverrides: { ...state.algebraicTangentOverrides },
-      bestEnergy,
-      currentEnergy: bestEnergy,
-      step: Math.max(8, Math.min(width, height) * 0.1),
-      angleStep: Math.PI / 9,
-      iteration: 0,
-      staleIterations: 0,
-      random: seededRandom(Math.round(bestEnergy * 1000) + points.length * 7919)
-    };
-    syncAlgebraicOptimizationControls();
-    animateAlgebraicCurveOptimization();
-  }
-
-  function stopAlgebraicCurveOptimization() {
-    if (state.algebraicOptimizationFrame != null) {
-      cancelAnimationFrame(state.algebraicOptimizationFrame);
-    }
-    state.algebraicOptimizationFrame = null;
-    state.algebraicOptimizationRunning = false;
-    state.algebraicOptimization = null;
-    syncAlgebraicOptimizationControls();
-  }
-
-  function animateAlgebraicCurveOptimization() {
-    const opt = state.algebraicOptimization;
-    if (!state.algebraicOptimizationRunning || !opt || !state.dualGraphData || !state.showAlgebraicCurveCanvas) {
-      stopAlgebraicCurveOptimization();
-      return;
-    }
-
-    const attemptsPerFrame = 5;
-    let accepted = false;
-    for (let attempt = 0; attempt < attemptsPerFrame; attempt += 1) {
-      const result = algebraicOptimizationStep(opt);
-      accepted = accepted || result.accepted;
-      if (result.done) {
-        state.algebraicPointOverrides = opt.bestOverrides;
-        state.algebraicTangentOverrides = opt.bestTangentOverrides;
-        renderAlgebraicCurveVisualization(opt.graphData, false);
-        syncAlgebraicEnergyStatus(opt.bestEnergy, null, false, '', state.algebraicCurveModel, opt.width, opt.height);
-        stopAlgebraicCurveOptimization();
-        return;
-      }
-    }
-
-    state.algebraicPointOverrides = opt.bestOverrides;
-    state.algebraicTangentOverrides = opt.bestTangentOverrides;
-    renderAlgebraicCurveVisualization(opt.graphData, false);
-    syncAlgebraicEnergyStatus(opt.currentEnergy, opt.bestEnergy, accepted, '', state.algebraicCurveModel, opt.width, opt.height);
-    state.algebraicOptimizationFrame = requestAnimationFrame(animateAlgebraicCurveOptimization);
-  }
-
-  function algebraicOptimizationStep(opt) {
-    opt.iteration += 1;
-    const candidateOverrides = { ...opt.bestOverrides };
-    const candidateTangentOverrides = { ...opt.bestTangentOverrides };
-    const count = opt.iteration < 120 ? Math.min(opt.points.length, 2) : 1;
-    for (let move = 0; move < count; move += 1) {
-      const point = opt.points[Math.floor(opt.random() * opt.points.length)];
-      const current = candidateOverrides[point.id] || { x: point.x, y: point.y };
-      const angle = opt.random() * Math.PI * 2;
-      const distance = opt.step * (0.2 + opt.random() * 0.85);
-      candidateOverrides[point.id] = {
-        x: clamp(current.x + Math.cos(angle) * distance, 10, opt.width - 10),
-        y: clamp(current.y + Math.sin(angle) * distance, 10, opt.height - 10)
-      };
-    }
-    const tangentMoveCount = Math.max(1, Math.min(3, Math.ceil(opt.points.length / 3)));
-    for (let move = 0; move < tangentMoveCount; move += 1) {
-      const point = opt.points[Math.floor(opt.random() * opt.points.length)];
-      const key = algebraicTangentKey(point.id);
-      const current = candidateTangentOverrides[key] || point.tangent || { x: 1, y: 0 };
-      const delta = (opt.random() - 0.5) * 2 * opt.angleStep;
-      candidateTangentOverrides[key] = rotateVector(current, delta);
-    }
-
-    const previousOverrides = state.algebraicPointOverrides;
-    const previousTangentOverrides = state.algebraicTangentOverrides;
-    state.algebraicPointOverrides = candidateOverrides;
-    state.algebraicTangentOverrides = candidateTangentOverrides;
-    const candidate = calculateAlgebraicCurveModel(opt.graphData, opt.width, opt.height);
-    const energy = algebraicCurveEnergy(candidate, opt.width, opt.height);
-    state.algebraicPointOverrides = previousOverrides;
-    state.algebraicTangentOverrides = previousTangentOverrides;
-    opt.currentEnergy = energy;
-
-    if (energy < opt.bestEnergy) {
-      opt.bestEnergy = energy;
-      opt.bestOverrides = candidateOverrides;
-      opt.bestTangentOverrides = candidateTangentOverrides;
-      opt.staleIterations = 0;
-      opt.step = Math.min(opt.step * 1.012, Math.min(opt.width, opt.height) * 0.13);
-      opt.angleStep = Math.min(opt.angleStep * 1.01, Math.PI / 5);
-      return { accepted: true, done: false };
-    }
-
-    opt.staleIterations += 1;
-    opt.step *= 0.985;
-    opt.angleStep *= 0.987;
-    const done = opt.iteration >= 420 || opt.step < 0.8 || opt.staleIterations > 160;
-    return { accepted: false, done };
-  }
-
-  function syncAlgebraicOptimizationControls() {
-    if (refs.optimizeAlgebraicCurve) {
-      refs.optimizeAlgebraicCurve.textContent = state.algebraicOptimizationRunning ? 'Stop optimization' : 'Timed optimization';
-      refs.optimizeAlgebraicCurve.disabled = !state.showAlgebraicCurveCanvas || !state.dualGraphData;
-    }
-    if (!state.algebraicOptimizationRunning && refs.algebraicEnergyStatus) {
-      const model = state.algebraicCurveModel;
-      if (!model || !refs.algebraicCurveCanvas) {
-        refs.algebraicEnergyStatus.textContent = '';
-      }
-    }
-  }
-
-  function syncAlgebraicEnergyStatus(currentEnergy, bestEnergy, accepted, suffix = '', modelForBreakdown = null, width = null, height = null) {
-    if (!refs.algebraicEnergyStatus) return;
-    const displayEnergy = Number.isFinite(bestEnergy) ? bestEnergy : currentEnergy;
-    const energyText = Number.isFinite(displayEnergy) ? displayEnergy.toFixed(1) : '-';
-    const hasTrial = Number.isFinite(bestEnergy) && Number.isFinite(currentEnergy) && Math.abs(currentEnergy - bestEnergy) > 0.05;
-    const trialText = Number.isFinite(currentEnergy) ? currentEnergy.toFixed(1) : '-';
-    const breakdownModel = modelForBreakdown || state.algebraicCurveModel;
-    const breakdownWidth = Number.isFinite(width) ? width : (refs.algebraicCurveCanvas ? refs.algebraicCurveCanvas.width : null);
-    const breakdownHeight = Number.isFinite(height) ? height : (refs.algebraicCurveCanvas ? refs.algebraicCurveCanvas.height : null);
-    const breakdown = breakdownModel && Number.isFinite(breakdownWidth) && Number.isFinite(breakdownHeight)
-      ? algebraicEnergyBreakdownText(breakdownModel, breakdownWidth, breakdownHeight)
-      : '';
-    const text = hasTrial && !accepted
-      ? `energy ${energyText} / trial ${trialText}`
-      : `energy ${energyText}`;
-    const parts = [text];
-    if (breakdown) parts.push(breakdown);
-    if (suffix) parts.push(suffix);
-    refs.algebraicEnergyStatus.textContent = parts.join(' - ');
-  }
-
-  function syncAlgebraicEnergyTermControls() {
-    if (!refs.algebraicEnergyTermInputs) return;
-    refs.algebraicEnergyTermInputs.forEach((input) => {
-      const term = input.dataset.algebraicEnergyTerm;
-      if (Object.prototype.hasOwnProperty.call(state.algebraicEnergyTerms, term)) {
-        input.checked = !!state.algebraicEnergyTerms[term];
-      }
-    });
-  }
-
-  function algebraicOptimizablePoints(model) {
-    const points = (model.intersections || []).concat(model.markedPoints || []);
-    return points
-      .filter((point) => point && point.id && !state.algebraicUserPointLocks[point.id]);
-  }
-
-  function algebraicCurveEnergy(model, width, height) {
-    const totals = algebraicCurveEnergyParts(model, width, height);
-    const terms = state.algebraicEnergyTerms || {};
-    return Object.entries(totals).reduce((sum, [term, value]) => (
-      terms[term] === false ? sum : sum + value
-    ), 0);
-  }
-
-  function algebraicEnergyBreakdownText(model, width, height) {
-    const totals = algebraicCurveEnergyParts(model, width, height);
-    const terms = state.algebraicEnergyTerms || {};
-    return ['bend', 'length', 'crossing', 'spacing', 'boundary']
-      .filter((term) => terms[term] !== false)
-      .map((term) => `${term} ${totals[term].toFixed(1)}`)
-      .join(', ');
-  }
-
-  function algebraicCurveEnergyParts(model, width, height) {
-    const energy = {
-      bend: 0,
-      length: 0,
-      crossing: 0,
-      spacing: 0,
-      boundary: 0
-    };
-    model.curves.forEach((curve) => {
-      const samples = algebraicCurveSamples(curve.pathPoints, 10);
-      for (let index = 1; index + 1 < samples.length; index += 1) {
-        const left = normalizeVector(samples[index].x - samples[index - 1].x, samples[index].y - samples[index - 1].y, 1, 0);
-        const right = normalizeVector(samples[index + 1].x - samples[index].x, samples[index + 1].y - samples[index].y, left.x, left.y);
-        const angle = Math.acos(clamp((left.x * right.x) + (left.y * right.y), -1, 1));
-        energy.bend += angle * angle * 120;
-      }
-      for (let index = 0; index + 1 < samples.length; index += 1) {
-        energy.length += Math.hypot(samples[index + 1].x - samples[index].x, samples[index + 1].y - samples[index].y) * 0.006;
-      }
-    });
-
-    (model.unexpectedCrossings || []).forEach(() => {
-      energy.crossing += 160;
-    });
-    const points = (model.intersections || []).concat(model.markedPoints || []);
-    for (let left = 0; left < points.length; left += 1) {
-      for (let right = left + 1; right < points.length; right += 1) {
-        const distance = Math.hypot(points[left].x - points[right].x, points[left].y - points[right].y);
-        if (distance < 24) energy.spacing += (24 - distance) * 8;
-      }
-    }
-    points.forEach((point) => {
-      const edgeDistance = Math.min(point.x, width - point.x, point.y, height - point.y);
-      if (edgeDistance < 16) energy.boundary += (16 - edgeDistance) * 10;
-    });
-    return energy;
-  }
-
-  function algebraicPointWithOverride(id, point, width, height) {
-    const override = state.algebraicPointOverrides ? state.algebraicPointOverrides[id] : null;
-    if (!override) return point;
-    return {
-      x: clamp(Number(override.x), 8, width - 8),
-      y: clamp(Number(override.y), 8, height - 8)
-    };
-  }
-
-  function algebraicTangentWithOverride(id, fallback) {
-    const override = state.algebraicTangentOverrides ? state.algebraicTangentOverrides[id] : null;
-    if (!override) return fallback;
-    return normalizeVector(Number(override.x), Number(override.y), fallback.x, fallback.y);
-  }
-
-  function algebraicOptionalTangentOverride(id) {
-    const override = state.algebraicTangentOverrides ? state.algebraicTangentOverrides[id] : null;
-    if (!override) return null;
-    return normalizeVector(Number(override.x), Number(override.y), 1, 0);
-  }
-
-  function rotateVector(vector, angle) {
-    const source = normalizeVector(Number(vector.x), Number(vector.y), 1, 0);
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    return normalizeVector(
-      source.x * cos - source.y * sin,
-      source.x * sin + source.y * cos,
-      source.x,
-      source.y
-    );
-  }
-
-  function algebraicOrientedPerpendicular(tangent, preferred) {
-    const normal = normalizeVector(-tangent.y, tangent.x, 0, 1);
-    const preferredDirection = preferred
-      ? normalizeVector(preferred.x, preferred.y, normal.x, normal.y)
-      : normal;
-    return ((normal.x * preferredDirection.x) + (normal.y * preferredDirection.y)) < 0
-      ? { x: -normal.x, y: -normal.y }
-      : normal;
-  }
-
-  function algebraicTangentKey(pointId) {
-    return `${pointId}:tangent`;
-  }
-
-  function relaxAlgebraicPoints(curves, intersections, markedPoints, width, height) {
-    const nodes = intersections.concat(markedPoints);
-    const movable = nodes.filter((node) => !state.algebraicPointOverrides[node.id]);
-    if (!movable.length) return;
-
-    for (let pass = 0; pass < 12; pass += 1) {
-      const deltas = new Map(movable.map((node) => [node.id, { x: 0, y: 0, count: 0 }]));
-      curves.forEach((curve) => {
-        const ordered = algebraicSimpleIncidenceOrder(curve.incidences, curve.center);
-        for (let index = 1; index + 1 < ordered.length; index += 1) {
-          const current = ordered[index];
-          if (!deltas.has(current.point.id)) continue;
-          const previous = ordered[index - 1].point;
-          const next = ordered[index + 1].point;
-          const target = {
-            x: (previous.x + next.x) / 2,
-            y: (previous.y + next.y) / 2
-          };
-          const delta = deltas.get(current.point.id);
-          delta.x += (target.x - current.point.x) * 0.14;
-          delta.y += (target.y - current.point.y) * 0.14;
-          delta.count += 1;
-        }
-      });
-
-      movable.forEach((node) => {
-        const delta = deltas.get(node.id);
-        if (!delta || !delta.count) return;
-        node.x = clamp(node.x + delta.x / delta.count, 10, width - 10);
-        node.y = clamp(node.y + delta.y / delta.count, 10, height - 10);
-      });
-    }
-  }
-
-  function algebraicIncidenceAngle(incidence, center) {
-    if (Number.isInteger(incidence.spoke)) {
-      return normalizeAngle(algebraicSpokeAngle(incidence.spoke, 0));
-    }
-    return normalizeAngle(Math.atan2(incidence.point.y - center.y, incidence.point.x - center.x));
-  }
-
-  function algebraicSpokeAngle(spoke, fallback) {
-    const lattice = getLattice();
-    const normalized = normalizeDir(spoke, lattice.sides);
-    return Number.isInteger(normalized) && Number.isFinite(lattice.angles[normalized])
-      ? lattice.angles[normalized]
-      : fallback;
-  }
-
-  function algebraicIncidenceTieBreak(incidence) {
-    if (incidence.kind === 'loop') return 10000 + (incidence.edgeIndex * 2) + (incidence.branch || 0);
-    if (incidence.kind === 'edge') return 20000 + incidence.edgeIndex;
-    if (incidence.kind === 'leg') return 30000 + incidence.legIndex;
-    return 40000;
-  }
-
-  function algebraicCurvePathPoints(curve, width, height) {
-    const ordered = algebraicSimpleIncidenceOrder(curve.incidences, curve.center);
-    const anchors = ordered.map((incidence, index) => {
-      const tangent = algebraicRouteTangent(ordered, index, curve.center);
-      incidence.renderTangent = tangent;
-      return {
-        x: incidence.point.x,
-        y: incidence.point.y,
-        tangent,
-        incidence
-      };
-    });
-    if (!anchors.length) {
-      const tangent = algebraicEscapeDirection(curve.center, null, width, height, -1);
-      const start = algebraicCanvasExitPoint(curve.center, { x: -tangent.x, y: -tangent.y }, width, height);
-      const end = algebraicCanvasExitPoint(curve.center, tangent, width, height);
-      return [
-        { ...start, tangent },
-        { x: curve.center.x, y: curve.center.y, tangent },
-        { ...end, tangent }
-      ];
-    }
-
-    const startDirection = algebraicEscapeDirection(anchors[0], anchors[1] || curve.center, width, height, -1);
-    const endDirection = algebraicEscapeDirection(anchors[anchors.length - 1], anchors[anchors.length - 2] || curve.center, width, height, 1);
-    const start = algebraicCanvasExitPoint(anchors[0], startDirection, width, height);
-    const end = algebraicCanvasExitPoint(anchors[anchors.length - 1], endDirection, width, height);
-    return [
-      { ...start, tangent: startDirection },
-      ...anchors,
-      { ...end, tangent: endDirection }
-    ];
-  }
-
-  function algebraicEscapeDirection(anchor, neighbor, width, height, side) {
-    const away = neighbor
-      ? normalizeVector(anchor.x - neighbor.x, anchor.y - neighbor.y, side, 0)
-      : normalizeVector(anchor.x - width / 2, anchor.y - height / 2, side, 0);
-    const boundary = normalizeVector(anchor.x - width / 2, anchor.y - height / 2, away.x, away.y);
-    const candidates = [];
-    for (let index = 0; index < 16; index += 1) {
-      const angle = (Math.PI * 2 * index) / 16;
-      candidates.push({ x: Math.cos(angle), y: Math.sin(angle) });
-    }
-    candidates.push(away, boundary);
-    let best = away;
-    let bestScore = Infinity;
-    candidates.forEach((candidate) => {
-      const direction = normalizeVector(candidate.x, candidate.y, away.x, away.y);
-      const exit = algebraicCanvasExitPoint(anchor, direction, width, height);
-      const exitDistance = Math.hypot(exit.x - anchor.x, exit.y - anchor.y);
-      const awayScore = 1 - ((direction.x * away.x) + (direction.y * away.y));
-      const boundaryScore = 1 - ((direction.x * boundary.x) + (direction.y * boundary.y));
-      const score = exitDistance * 0.018 + awayScore * 18 + boundaryScore * 7;
-      if (score < bestScore) {
-        bestScore = score;
-        best = direction;
-      }
-    });
-    return best;
-  }
-
-  function algebraicSimpleIncidenceOrder(incidences, center) {
-    if (incidences.length <= 2) return incidences.slice();
-    const ordered = incidences.slice().sort((left, right) => (
-      algebraicIncidenceAngle(left, center) - algebraicIncidenceAngle(right, center)
-      || algebraicIncidenceTieBreak(left) - algebraicIncidenceTieBreak(right)
-    ));
-    if (ordered.length > 6) return algebraicNearestRoute(ordered);
-
-    const candidates = algebraicPermutations(ordered);
-    let best = ordered;
-    let bestScore = Infinity;
-    candidates.forEach((candidate) => {
-      const score = algebraicRouteScore(candidate);
-      if (score < bestScore) {
-        bestScore = score;
-        best = candidate;
-      }
-    });
-    return best;
-  }
-
-  function algebraicNearestRoute(items) {
-    const remaining = items.slice();
-    const route = [remaining.shift()];
-    while (remaining.length) {
-      const last = route[route.length - 1];
-      let bestIndex = 0;
-      let bestDistance = Infinity;
-      remaining.forEach((candidate, index) => {
-        const distance = Math.hypot(candidate.point.x - last.point.x, candidate.point.y - last.point.y);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          bestIndex = index;
-        }
-      });
-      route.push(remaining.splice(bestIndex, 1)[0]);
-    }
-    return route;
-  }
-
-  function algebraicPermutations(items) {
-    const result = [];
-    const used = new Array(items.length).fill(false);
-    const current = [];
-    const build = () => {
-      if (current.length === items.length) {
-        result.push(current.slice());
-        return;
-      }
-      for (let index = 0; index < items.length; index += 1) {
-        if (used[index]) continue;
-        used[index] = true;
-        current.push(items[index]);
-        build();
-        current.pop();
-        used[index] = false;
-      }
-    };
-    build();
-    return result;
-  }
-
-  function algebraicRouteScore(route) {
-    let length = 0;
-    let turn = 0;
-    let duplicatePenalty = 0;
-    for (let index = 0; index + 1 < route.length; index += 1) {
-      const current = route[index].point;
-      const next = route[index + 1].point;
-      const distance = Math.hypot(next.x - current.x, next.y - current.y);
-      length += distance;
-      if (distance < 1.2) duplicatePenalty += 2000;
-    }
-    for (let index = 1; index + 1 < route.length; index += 1) {
-      const previous = route[index - 1].point;
-      const current = route[index].point;
-      const next = route[index + 1].point;
-      const left = normalizeVector(current.x - previous.x, current.y - previous.y, 1, 0);
-      const right = normalizeVector(next.x - current.x, next.y - current.y, left.x, left.y);
-      turn += Math.acos(clamp((left.x * right.x) + (left.y * right.y), -1, 1));
-    }
-    return length + (turn * 30) + duplicatePenalty;
-  }
-
-  function algebraicRouteTangent(route, index, center) {
-    const current = route[index];
-    if (current.tangent) {
-      return normalizeVector(current.tangent.x, current.tangent.y, 1, 0);
-    }
-    const previous = route[index - 1];
-    const next = route[index + 1];
-    let tangent = null;
-
-    if (previous && next) {
-      tangent = normalizeVector(
-        next.point.x - previous.point.x,
-        next.point.y - previous.point.y,
-        current.point.x - center.x,
-        current.point.y - center.y
-      );
-    } else if (next) {
-      tangent = normalizeVector(
-        next.point.x - current.point.x,
-        next.point.y - current.point.y,
-        current.point.x - center.x,
-        current.point.y - center.y
-      );
-    } else if (previous) {
-      tangent = normalizeVector(
-        current.point.x - previous.point.x,
-        current.point.y - previous.point.y,
-        current.point.x - center.x,
-        current.point.y - center.y
-      );
-    }
-
-    const intended = algebraicIncidenceTangent(current, center, index);
-    if (!tangent || Math.hypot(tangent.x, tangent.y) < 0.001) return intended;
-    if (((tangent.x * intended.x) + (tangent.y * intended.y)) < 0) {
-      tangent = { x: -tangent.x, y: -tangent.y };
-    }
-    return normalizeVector(
-      tangent.x + intended.x * 0.22,
-      tangent.y + intended.y * 0.22,
-      intended.x,
-      intended.y
-    );
-  }
-
-  function algebraicIncidenceTangent(incidence, center, fallbackIndex) {
-    if (incidence.tangent) return normalizeVector(incidence.tangent.x, incidence.tangent.y, 1, 0);
-    const angle = algebraicSpokeAngle(incidence.spoke, Math.atan2(incidence.point.y - center.y, incidence.point.x - center.x) + fallbackIndex * 0.47);
-    return normalizeVector(Math.cos(angle), Math.sin(angle), 1, 0);
-  }
-
-  function algebraicCanvasExitPoint(point, direction, width, height) {
-    const margin = Math.max(width, height) * 0.24;
-    const dx = Math.abs(direction.x) < 0.001 ? 0.001 * Math.sign(direction.x || 1) : direction.x;
-    const dy = Math.abs(direction.y) < 0.001 ? 0.001 * Math.sign(direction.y || 1) : direction.y;
-    const candidates = [
-      ((-margin) - point.x) / dx,
-      ((width + margin) - point.x) / dx,
-      ((-margin) - point.y) / dy,
-      ((height + margin) - point.y) / dy
-    ].filter((value) => value > 0);
-    const distance = candidates.length ? Math.min(...candidates) : Math.max(width, height);
-    return {
-      x: point.x + direction.x * distance,
-      y: point.y + direction.y * distance
-    };
-  }
-
-  function drawAlgebraicCurve(ctx, curve, outline) {
-    if (!curve.pathPoints || curve.pathPoints.length < 2) return;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = outline ? 'rgba(255, 253, 248, 0.94)' : curve.color;
-    ctx.lineWidth = outline ? 7 : 2.8;
-    if (!outline) ctx.globalAlpha = 0.92;
-    drawAlgebraicClosedSpline(ctx, curve.pathPoints);
-    ctx.restore();
-  }
-
-  function drawAlgebraicClosedSpline(ctx, points) {
-    const count = points.length;
-    if (count < 2) return;
-    ctx.beginPath();
-    ctx.moveTo(points[0].x, points[0].y);
-    for (let index = 0; index + 1 < count; index += 1) {
-      const current = points[index];
-      const next = points[index + 1];
-      const distance = Math.hypot(next.x - current.x, next.y - current.y);
-      const handle = clamp(distance * 0.34, 18, 92);
-      const currentTangent = current.tangent || normalizeVector(next.x - current.x, next.y - current.y, 1, 0);
-      const nextTangent = next.tangent || currentTangent;
-      ctx.bezierCurveTo(
-        current.x + currentTangent.x * handle,
-        current.y + currentTangent.y * handle,
-        next.x - nextTangent.x * handle,
-        next.y - nextTangent.y * handle,
-        next.x,
-        next.y
-      );
-    }
-    ctx.stroke();
-  }
-
-  function algebraicUnexpectedCrossings(model, width, height) {
-    const segments = [];
-    model.curves.forEach((curve, curveIndex) => {
-      const samples = algebraicCurveSamples(curve.pathPoints, 16);
-      for (let index = 0; index + 1 < samples.length; index += 1) {
-        const start = samples[index];
-        const end = samples[index + 1];
-        if (Math.hypot(end.x - start.x, end.y - start.y) < 0.1) continue;
-        segments.push({
-          curveIndex,
-          segmentIndex: index,
-          start,
-          end
-        });
-      }
-    });
-
-    const expected = (model.intersections || []).concat(model.markedPoints || []);
-    const crossings = [];
-    for (let left = 0; left < segments.length; left += 1) {
-      for (let right = left + 1; right < segments.length; right += 1) {
-        const a = segments[left];
-        const b = segments[right];
-        if (a.curveIndex === b.curveIndex && Math.abs(a.segmentIndex - b.segmentIndex) <= 1) continue;
-        const hit = segmentIntersection(a.start, a.end, b.start, b.end);
-        if (!hit) continue;
-        if (hit.x < 0 || hit.x > width || hit.y < 0 || hit.y > height) continue;
-        if (expected.some((point) => Math.hypot(point.x - hit.x, point.y - hit.y) < 8)) continue;
-        if (crossings.some((point) => Math.hypot(point.x - hit.x, point.y - hit.y) < 9)) continue;
-        const over = algebraicCrossingOverSegment(model, a, b);
-        crossings.push({
-          x: hit.x,
-          y: hit.y,
-          underTangent: normalizeVector((over === a ? b : a).end.x - (over === a ? b : a).start.x, (over === a ? b : a).end.y - (over === a ? b : a).start.y, 1, 0),
-          overTangent: normalizeVector(over.end.x - over.start.x, over.end.y - over.start.y, 1, 0),
-          overColor: model.curves[over.curveIndex] ? model.curves[over.curveIndex].color : GRAPH_COLOR
-        });
-      }
-    }
-    return crossings;
-  }
-
-  function algebraicCrossingOverSegment(model, a, b) {
-    const leftCurve = model.curves[a.curveIndex];
-    const rightCurve = model.curves[b.curveIndex];
-    const leftWeight = (leftCurve ? leftCurve.vertexIndex : 0) + a.segmentIndex;
-    const rightWeight = (rightCurve ? rightCurve.vertexIndex : 0) + b.segmentIndex;
-    return leftWeight % 2 <= rightWeight % 2 ? a : b;
-  }
-
-  function algebraicCurveSamples(points, stepsPerSegment) {
-    const samples = [];
-    for (let index = 0; index + 1 < points.length; index += 1) {
-      const current = points[index];
-      const next = points[index + 1];
-      const distance = Math.hypot(next.x - current.x, next.y - current.y);
-      const handle = clamp(distance * 0.34, 18, 92);
-      const currentTangent = current.tangent || normalizeVector(next.x - current.x, next.y - current.y, 1, 0);
-      const nextTangent = next.tangent || currentTangent;
-      const controlA = {
-        x: current.x + currentTangent.x * handle,
-        y: current.y + currentTangent.y * handle
-      };
-      const controlB = {
-        x: next.x - nextTangent.x * handle,
-        y: next.y - nextTangent.y * handle
-      };
-      for (let step = 0; step <= stepsPerSegment; step += 1) {
-        if (index > 0 && step === 0) continue;
-        samples.push(cubicPoint(current, controlA, controlB, next, step / stepsPerSegment));
-      }
-    }
-    return samples;
-  }
-
-  function segmentIntersection(a, b, c, d) {
-    const r = { x: b.x - a.x, y: b.y - a.y };
-    const s = { x: d.x - c.x, y: d.y - c.y };
-    const denominator = (r.x * s.y) - (r.y * s.x);
-    if (Math.abs(denominator) < 0.0001) return null;
-    const dx = c.x - a.x;
-    const dy = c.y - a.y;
-    const t = ((dx * s.y) - (dy * s.x)) / denominator;
-    const u = ((dx * r.y) - (dy * r.x)) / denominator;
-    if (t <= 0.02 || t >= 0.98 || u <= 0.02 || u >= 0.98) return null;
-    return {
-      x: a.x + r.x * t,
-      y: a.y + r.y * t
-    };
+    ctx.fillRect(0,0,width,height);
+    const {arcs,nodes,marks,labels} = curvePicture(graphData,ensureDualGraphLayout(graphData),width,height);
+    ctx.strokeStyle = GRAPH_COLOR;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    arcs.forEach(path=>strokeSeifertSurfacePolyline(ctx,path));
+    nodes.forEach(p=>{circle(ctx,p.x,p.y,5); ctx.stroke();});
+    ctx.fillStyle = GRAPH_COLOR;
+    marks.forEach(p=>circle(ctx,p.x,p.y,4));
+    labels.forEach(p=>drawPlainTextLabel(ctx,p.x,p.y,p.text,GRAPH_COLOR,p.size,'center',GRAPH_FONT));
   }
 
   function projectPointToSegment(point, start, end) {
@@ -16140,178 +15108,6 @@
       t,
       distance: Math.hypot(point.x - projected.x, point.y - projected.y)
     };
-  }
-
-  function drawAlgebraicUnexpectedCrossings(ctx, model) {
-    if (!model.unexpectedCrossings || !model.unexpectedCrossings.length) return;
-    ctx.save();
-    ctx.strokeStyle = '#fffdf8';
-    ctx.lineWidth = 9;
-    ctx.lineCap = 'round';
-    model.unexpectedCrossings.forEach((crossing) => {
-      const tangent = crossing.underTangent || { x: 1, y: 0 };
-      const gap = 8;
-      ctx.beginPath();
-      ctx.moveTo(crossing.x - tangent.x * gap, crossing.y - tangent.y * gap);
-      ctx.lineTo(crossing.x + tangent.x * gap, crossing.y + tangent.y * gap);
-      ctx.stroke();
-    });
-    ctx.restore();
-
-    ctx.save();
-    ctx.lineWidth = 2.8;
-    ctx.lineCap = 'round';
-    model.unexpectedCrossings.forEach((crossing) => {
-      const tangent = crossing.overTangent || { x: 1, y: 0 };
-      const length = 10;
-      ctx.strokeStyle = crossing.overColor || GRAPH_COLOR;
-      ctx.beginPath();
-      ctx.moveTo(crossing.x - tangent.x * length, crossing.y - tangent.y * length);
-      ctx.lineTo(crossing.x + tangent.x * length, crossing.y + tangent.y * length);
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  function drawAlgebraicCurveLabels(ctx, model) {
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `17px ${GRAPH_FONT}`;
-    model.curves.forEach((curve) => {
-      const text = String(Math.max(0, curve.decoration || 0));
-      const position = algebraicCurveLabelPosition(curve);
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = '#fffdf8';
-      ctx.strokeText(text, position.x, position.y);
-      ctx.fillStyle = curve.color;
-      ctx.fillText(text, position.x, position.y);
-    });
-    ctx.restore();
-  }
-
-  function algebraicCurveLabelPosition(curve) {
-    const points = (curve.pathPoints || []).filter((point) => point && point.incidence);
-    if (!points.length) return curve.center;
-    let best = points[0];
-    let bestDistance = -Infinity;
-    points.forEach((point) => {
-      const distance = Math.hypot(point.x - curve.center.x, point.y - curve.center.y);
-      if (distance > bestDistance) {
-        bestDistance = distance;
-        best = point;
-      }
-    });
-    const tangent = best.tangent || { x: 1, y: 0 };
-    const normal = normalizeVector(-tangent.y, tangent.x, 0, 1);
-    const away = normalizeVector(best.x - curve.center.x, best.y - curve.center.y, normal.x, normal.y);
-    const side = ((normal.x * away.x) + (normal.y * away.y)) < 0 ? -1 : 1;
-    return {
-      x: best.x + normal.x * side * 11,
-      y: best.y + normal.y * side * 11
-    };
-  }
-
-  function drawAlgebraicTangentHandles(ctx, model) {
-    const handles = algebraicTangentHandles(model);
-    if (!handles.length) return;
-    ctx.save();
-    ctx.strokeStyle = 'rgba(17, 17, 17, 0.62)';
-    ctx.fillStyle = '#111111';
-    ctx.lineWidth = 1.4;
-    handles.forEach((handleInfo) => {
-      const mark = handleInfo.mark;
-      const tangent = handleInfo.tangent;
-      const handle = {
-        x: mark.x + tangent.x * 22,
-        y: mark.y + tangent.y * 22
-      };
-      handleInfo.handle = handle;
-      ctx.beginPath();
-      ctx.moveTo(mark.x, mark.y);
-      ctx.lineTo(handle.x, handle.y);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(handle.x, handle.y, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    ctx.restore();
-  }
-
-  function algebraicTangentHandles(model) {
-    const handlesByKey = new Map();
-    (model.intersections || []).concat(model.markedPoints || []).forEach((point) => {
-      if (!point.tangentKey || !point.tangent) return;
-      if (!point.kind) return;
-      handlesByKey.set(point.tangentKey, {
-        mark: point,
-        tangentKey: point.tangentKey,
-        tangent: point.tangent,
-        curveIndex: point.vertexIndex
-      });
-    });
-    (model.curves || []).forEach((curve) => {
-      (curve.incidences || []).forEach((incidence) => {
-        if (!incidence.tangentKey || !incidence.point) return;
-        if (handlesByKey.has(incidence.tangentKey)) return;
-        handlesByKey.set(incidence.tangentKey, {
-          mark: incidence.point,
-          tangentKey: incidence.tangentKey,
-          tangent: incidence.tangent || incidence.renderTangent || algebraicIntersectionFallbackTangent(curve, incidence.point),
-          curveIndex: curve.vertexIndex
-        });
-      });
-    });
-    return Array.from(handlesByKey.values());
-  }
-
-  function algebraicIntersectionFallbackTangent(curve, mark) {
-    if (!curve) return { x: 1, y: 0 };
-    return normalizeVector(mark.x - curve.center.x, mark.y - curve.center.y, 1, 0);
-  }
-
-  function drawAlgebraicIntersections(ctx, model) {
-    ctx.save();
-    ctx.lineWidth = 1.6;
-    ctx.fillStyle = '#fffdf8';
-    ctx.strokeStyle = '#55606b';
-    model.intersections.forEach((mark) => {
-      const radius = mark.kind === 'self' ? 5.4 : 4.6;
-      circle(ctx, mark.x, mark.y, radius);
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  function drawAlgebraicMarkedPoints(ctx, model, width, height) {
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    model.markedPoints.forEach((mark) => {
-      const curve = model.curves.find((item) => item.vertexIndex === mark.vertexIndex);
-      const center = curve ? curve.center : { x: width / 2, y: height / 2 };
-      const direction = normalizeVector(mark.x - center.x, mark.y - center.y, 1, 0);
-      const labelX = clamp(mark.x + direction.x * 14, 12, width - 12);
-      const labelY = clamp(mark.y + direction.y * 14, 12, height - 12);
-      ctx.fillStyle = curve ? curve.color : GRAPH_COLOR;
-      circle(ctx, mark.x, mark.y, 4.2);
-      ctx.font = `${/^\d+$/.test(mark.label) ? '' : 'italic '}17px ${GRAPH_FONT}`;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#fffdf8';
-      ctx.strokeText(mark.label, labelX, labelY);
-      ctx.fillText(mark.label, labelX, labelY);
-    });
-    ctx.restore();
-  }
-
-  function algebraicCurveColor(index) {
-    const colors = [GRAPH_COLOR, '#a0673b', '#7b5cb8', '#c95f93', '#6f7f3d', '#4f73c6', '#b8862b', '#5f6b76'];
-    return colors[index % colors.length];
-  }
-
-  function normalizeAngle(angle) {
-    const full = Math.PI * 2;
-    return ((angle % full) + full) % full;
   }
 
   function renderRiemannSurfaceVisualization(graphData) {
@@ -16350,31 +15146,14 @@
 
   function calculateRiemannSurfaceModel(graphData, width, height) {
     const layoutMap = curveGraphLayout(graphData).nodeMap;
-    const sources = graphData.vertices.map((vertex) => {
-      const node = layoutMap ? layoutMap.get(`v${vertex.index}`) : null;
-      return {
-        index: vertex.index,
-        genus: Number.isInteger(Number(vertex.genus)) ? Number(vertex.genus) : 0,
-        x: node ? node.x : vertex.col,
-        y: node ? node.y : vertex.row
-      };
-    });
-    const padding = 38;
-    const boundsSources = sources.slice();
-    if (layoutMap) {
-      graphData.edges.forEach((edge, edgeIndex) => {
-        const node = edge.from === edge.to
-          ? layoutMap.get(`e${edgeIndex}_1`)
-          : layoutMap.get(`e${edgeIndex}`);
-        if (node) boundsSources.push({ x: node.x, y: node.y });
-      });
-    }
-    const bounds = pointBounds(boundsSources);
+    const sources = graphData.vertices.map(v=>({...layoutMap.get('v'+v.index),index:v.index,genus:v.genus}));
+    const padding = Math.min(sources.length===1 ? 84 : 44, Math.min(width,height)*0.16);
+    // Include both sides of each loop when fitting the surface to a shallow canvas.
+    const bounds = pointBounds([...layoutMap.values()].filter(node=>node.type!=='leg'));
     const sourceWidth = Math.max(bounds.maxX - bounds.minX, 1);
     const sourceHeight = Math.max(bounds.maxY - bounds.minY, 1);
-    const scale = sources.length <= 1
-      ? 1
-      : Math.min((width - padding * 2) / sourceWidth, (height - padding * 2) / sourceHeight);
+    // A flat chain would fill a wide canvas with long tubes.
+    const scale = Math.min((width-2*padding)/sourceWidth, (height-2*padding)/sourceHeight, 160/(nearestSurfaceDistance(sources)||1));
     const sourceCenter = {
       x: (bounds.minX + bounds.maxX) / 2,
       y: (bounds.minY + bounds.maxY) / 2
@@ -16398,11 +15177,21 @@
       });
     });
 
+    const nodeMarks = graphData.edges.map(({from,to},i)=>mapPoint(layoutMap.get('e'+i+(from===to?'_1':''))));
     const centers = Array.from(surfaces.values());
     const minDistance = nearestSurfaceDistance(centers);
-    const defaultRadius = Math.min(36, Math.min(width, height) * 0.16);
-    const radius = clamp(minDistance ? Math.min(defaultRadius, minDistance * 0.3) : defaultRadius, 16, 42);
-    const tubeWidth = clamp(radius * 0.72, 13, 24);
+    // Leave room between the component disks and the nodes, especially inside a loop.
+    let radius = Math.min(centers.length===1 ? 72 : 36, Math.min(width,height)*0.4);
+    if (minDistance) radius = Math.min(radius,minDistance*0.36);
+    for (const c of centers) {
+      radius=Math.min(radius,(Math.min(c.x,width-c.x,c.y,height-c.y)-3)/1.1);
+      nodeMarks.forEach((p,i)=>{
+        const {from,to}=graphData.edges[i];
+        radius=Math.min(radius,Math.hypot(p.x-c.x,p.y-c.y)*(from===to?0.34:0.6));
+      });
+    }
+    radius = Math.max(6,radius);
+    const tubeWidth = clamp(radius * 0.72, 6, 24);
     centers.forEach((surface) => {
       surface.radius = radius;
       surface.tubeWidth = tubeWidth;
@@ -16414,29 +15203,15 @@
       };
     });
 
-    const nodeMarks = [];
     const debugNodes = [];
     centers.forEach((surface) => addRiemannDebugNodes(debugNodes, [surface.coreNode]));
-    const pairTotals = new Map();
-    graphData.edges.forEach((edge) => {
-      const key = edgePairKey(edge);
-      pairTotals.set(key, (pairTotals.get(key) || 0) + 1);
-    });
-    const pairSeen = new Map();
-
     graphData.edges.forEach((edge, edgeIndex) => {
       const from = surfaces.get(edge.from);
       const to = surfaces.get(edge.to);
       if (!from || !to) return;
 
+      const node = nodeMarks[edgeIndex];
       if (edge.from === edge.to) {
-        const loopNode = layoutMap ? layoutMap.get(`e${edgeIndex}_1`) : null;
-        const node = loopNode
-          ? mapPoint(loopNode)
-          : {
-            x: from.x + Math.cos(edgeIndex * Math.PI * 0.7) * radius * 2.6,
-            y: from.y - radius * 2.2
-          };
         const vector = normalizeVector(node.x - from.x, node.y - from.y, 0, -1);
         const normal = { x: -vector.y, y: vector.x };
         const leftArm = createSurfaceLoopArm(from, node, vector, normal, 1, edgeIndex);
@@ -16444,61 +15219,19 @@
         from.arms.push(leftArm, rightArm);
         addRiemannDebugNodes(debugNodes, leftArm.controlNodes.slice(1));
         addRiemannDebugNodes(debugNodes, rightArm.controlNodes.slice(1));
-        nodeMarks.push({ type: 'regular', x: node.x, y: node.y });
         return;
       }
 
-      const key = edgePairKey(edge);
-      const seen = pairSeen.get(key) || 0;
-      pairSeen.set(key, seen + 1);
-      const total = pairTotals.get(key) || 1;
-      const edgeNode = layoutMap ? layoutMap.get(`e${edgeIndex}`) : null;
-      let node = edgeNode ? mapPoint(edgeNode) : {
-        x: (from.x + to.x) / 2,
-        y: (from.y + to.y) / 2
-      };
-      if (!edgeNode && total > 1) {
-        const vector = normalizeVector(to.x - from.x, to.y - from.y, 1, 0);
-        const normal = { x: -vector.y, y: vector.x };
-        const offset = (seen - (total - 1) / 2) * Math.min(18, radius * 0.9);
-        node = {
-          x: node.x + normal.x * offset,
-          y: node.y + normal.y * offset
-        };
-      }
       const edgeVector = normalizeVector(to.x - from.x, to.y - from.y, 1, 0);
       const edgeArms = createSurfaceEdgeArms(from, to, node, edgeVector, edgeIndex);
       from.arms.push(edgeArms.from);
       to.arms.push(edgeArms.to);
       addRiemannDebugNodes(debugNodes, edgeArms.controlNodes);
-      nodeMarks.push({ type: 'regular', x: node.x, y: node.y });
     });
 
-    const legsByVertex = new Map();
     graphData.legs.forEach((leg, index) => {
-      if (!legsByVertex.has(leg.vertex)) legsByVertex.set(leg.vertex, []);
-      legsByVertex.get(leg.vertex).push({
-        leg,
-        label: leg.label || halfEdgeDecorationValue(halfEdgeDecorationKey(leg)) || String(index + 1)
-      });
-    });
-    legsByVertex.forEach((entries, vertexIndex) => {
-      const surface = surfaces.get(vertexIndex);
-      if (!surface) return;
-      const samples = sampleRiemannSurfaceInterior(surface, entries.length + surface.genus + 5);
-      entries.forEach((entry, index) => {
-        const point = samples.marked[index] || sampleRiemannSurfacePoint(surface, index + 17, 0.46);
-        surface.marks.push({
-          label: entry.label,
-          x: point.x,
-          y: point.y
-        });
-      });
-      surface.handlePoints = samples.handles.slice(0, Math.max(surface.genus, 0));
-    });
-    centers.forEach((surface) => {
-      if (surface.handlePoints) return;
-      surface.handlePoints = sampleRiemannSurfaceInterior(surface, surface.genus + 3).handles.slice(0, Math.max(surface.genus, 0));
+      const label = leg.label || halfEdgeDecorationValue(halfEdgeDecorationKey(leg)) || String(index + 1);
+      surfaces.get(leg.vertex).marks.push(label);
     });
 
     return { surfaces, nodeMarks, debugNodes, radius, tubeWidth };
@@ -16531,28 +15264,25 @@
   function drawRiemannSurfaceGenusForSurface(ctx, surface) {
     ctx.save();
     const coreRadius = surfaceCoreRadius(surface);
-    const handles = Math.min(surface.genus, 3);
-    for (let index = 0; index < handles; index += 1) {
-      const point = surface.handlePoints && surface.handlePoints[index]
-        ? surface.handlePoints[index]
-        : sampleRiemannSurfacePoint(surface, 101 + index, 0.38);
-      drawRiemannSurfaceHole(ctx, point.x, point.y, coreRadius);
-    }
-    if (surface.genus > 3) {
-      ctx.font = `14px ${GRAPH_FONT}`;
+    const handles = surface.genus;
+    if (handles<=3) {
+      for(let i=0;i<handles;i++)
+        drawRiemannSurfaceHole(ctx, surface.x+(i-(handles-1)/2)*coreRadius*0.55, surface.y, coreRadius);
+    } else {
+      ctx.font = `${Math.min(14,coreRadius*0.42)}px ${GRAPH_FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = GRAPH_COLOR;
-      ctx.fillText(`g=${surface.genus}`, surface.x, surface.y + coreRadius * 0.58);
+      ctx.fillText(`g=${surface.genus}`, surface.x, surface.y);
     }
     ctx.restore();
   }
 
   function drawRiemannSurfaceHole(ctx, x, y, coreRadius) {
-    const halfWidth = clamp(coreRadius * 0.22, 6, 11);
-    const extension = clamp(coreRadius * 0.08, 2.5, 4.5);
-    const upperDepth = clamp(coreRadius * 0.1, 3.2, 5.5);
-    const lowerDepth = clamp(coreRadius * 0.2, 5, 10);
+    const halfWidth = Math.min(coreRadius * 0.16, 11);
+    const extension = Math.min(coreRadius * 0.05, 4.5);
+    const upperDepth = Math.min(coreRadius * 0.1, 5.5);
+    const lowerDepth = Math.min(coreRadius * 0.2, 10);
     const upperLeft = { x: x - halfWidth, y };
     const upperRight = { x: x + halfWidth, y };
     const lowerLeft = { x: x - halfWidth - extension, y: y + upperDepth * 0.12 };
@@ -16571,7 +15301,7 @@
     ctx.fillStyle = '#fffdf8';
     ctx.fill();
     ctx.strokeStyle = GRAPH_COLOR;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = Math.min(2,coreRadius*0.09);
     ctx.stroke();
     ctx.restore();
   }
@@ -16677,21 +15407,8 @@
     ctx.fillStyle = '#fffdf8';
     ctx.lineWidth = 1.8;
     model.nodeMarks.forEach((mark) => {
-      if (mark.type === 'self') {
-        const left = mark.points[0];
-        const right = mark.points[1];
-        ctx.beginPath();
-        ctx.moveTo(left.x, left.y);
-        ctx.quadraticCurveTo((left.x + right.x) / 2, Math.min(left.y, right.y) - model.radius * 0.7, right.x, right.y);
-        ctx.stroke();
-        circle(ctx, left.x, left.y, 4.4);
-        ctx.stroke();
-        circle(ctx, right.x, right.y, 4.4);
-        ctx.stroke();
-      } else {
-        circle(ctx, mark.x, mark.y, 5);
-        ctx.stroke();
-      }
+      circle(ctx, mark.x, mark.y, Math.min(5,model.radius*0.35));
+      ctx.stroke();
     });
     ctx.restore();
   }
@@ -16699,9 +15416,16 @@
   function drawRiemannSurfaceMarkedPointsForSurface(ctx, surface) {
     ctx.save();
     ctx.fillStyle = GRAPH_COLOR;
-    surface.marks.forEach((mark) => {
-      drawSurfacePoint(ctx, mark.x, mark.y, 4.2);
-      if (mark.label) drawPlainTextLabel(ctx, mark.x + 8, mark.y - 8, mark.label, GRAPH_COLOR, 17, 'left', GRAPH_FONT);
+    // Place point/number pairs in two rows, leaving the middle strip for handles.
+    const n=surface.marks.length, r=surfaceCoreRadius(surface);
+    const columns=Math.ceil(n/2), size=Math.min(1,r/Math.max(32,14*columns));
+    surface.marks.forEach((label,i)=>{
+      const count=i<columns?columns:n-columns;
+      const x=surface.x+((i%columns)-(count-1)/2)*r*1.8/columns;
+      const y=surface.y+(n===1&&!surface.genus?0:i<columns?-0.46:0.46)*r;
+      const inward = x > surface.x ? -size : size;
+      drawSurfacePoint(ctx,x-6*inward,y,4.2*size);
+      drawPlainTextLabel(ctx,x+7*inward,y,label,GRAPH_COLOR,17*size,'center',GRAPH_FONT);
     });
     ctx.restore();
   }
@@ -16741,137 +15465,6 @@
       }
     }
     return null;
-  }
-
-  function handleAlgebraicCurvePointerDown(event) {
-    if (!state.showAlgebraicCurveCanvas || !state.algebraicCurveModel || !refs.algebraicCurveCanvas) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    const hit = algebraicCurvePointerHit(event);
-    if (!hit) return;
-    stopAlgebraicCurveOptimization();
-    state.algebraicCurveDragging = hit;
-    try { refs.algebraicCurveCanvas.setPointerCapture(event.pointerId); } catch (_) {}
-    refs.algebraicCurveCanvas.style.cursor = hit.kind === 'tangent' ? 'crosshair' : 'grabbing';
-    event.preventDefault();
-  }
-
-  function handleAlgebraicCurvePointerMove(event) {
-    if (!state.showAlgebraicCurveCanvas || !refs.algebraicCurveCanvas) return;
-    const point = algebraicCanvasPointFromEvent(event);
-    if (!point) return;
-
-    if (state.algebraicCurveDragging) {
-      const drag = state.algebraicCurveDragging;
-      if (drag.kind === 'point') {
-        state.algebraicPointOverrides[drag.id] = {
-          x: point.x,
-          y: point.y
-        };
-      } else if (drag.kind === 'mark') {
-        const projected = projectPointToAlgebraicCurve(point, drag.vertexIndex);
-        if (projected) {
-          state.algebraicPointOverrides[drag.id] = {
-            x: projected.x,
-            y: projected.y
-          };
-        }
-      } else if (drag.kind === 'tangent') {
-        const anchor = drag.anchor;
-        state.algebraicTangentOverrides[drag.id] = normalizeVector(point.x - anchor.x, point.y - anchor.y, drag.tangent.x, drag.tangent.y);
-      }
-      if (state.dualGraphData) renderAlgebraicCurveVisualization(state.dualGraphData);
-      event.preventDefault();
-      return;
-    }
-
-    const hit = algebraicCurvePointerHit(event);
-    refs.algebraicCurveCanvas.style.cursor = hit
-      ? (hit.kind === 'tangent' ? 'crosshair' : 'grab')
-      : 'default';
-  }
-
-  function handleAlgebraicCurvePointerUp(event) {
-    if (state.algebraicCurveDragging) {
-      state.algebraicCurveDragging = null;
-      if (event && event.pointerId != null && refs.algebraicCurveCanvas) {
-        try { refs.algebraicCurveCanvas.releasePointerCapture(event.pointerId); } catch (_) {}
-      }
-      if (refs.algebraicCurveCanvas) refs.algebraicCurveCanvas.style.cursor = 'default';
-    }
-  }
-
-  function handleAlgebraicCurveContextMenu(event) {
-    if (!state.showAlgebraicCurveCanvas || !state.showAlgebraicTangentHandles || !state.algebraicCurveModel) return;
-    const hit = algebraicCurvePointerHit(event);
-    if (!hit || hit.kind !== 'tangent') return;
-    event.preventDefault();
-    const current = algebraicTangentWithOverride(hit.id, hit.tangent || { x: 1, y: 0 });
-    state.algebraicTangentOverrides[hit.id] = {
-      x: -current.x,
-      y: -current.y
-    };
-    if (state.dualGraphData) renderAlgebraicCurveVisualization(state.dualGraphData);
-  }
-
-  function algebraicCurvePointerHit(event) {
-    const point = algebraicCanvasPointFromEvent(event);
-    const model = state.algebraicCurveModel;
-    if (!point || !model) return null;
-    if (state.showAlgebraicTangentHandles) {
-      for (const handleInfo of algebraicTangentHandles(model)) {
-        const mark = handleInfo.mark;
-        const handle = {
-          x: mark.x + handleInfo.tangent.x * 22,
-          y: mark.y + handleInfo.tangent.y * 22
-        };
-        if (Math.hypot(point.x - handle.x, point.y - handle.y) <= pointerHitRadius(event, 8, 24)) {
-          return {
-            kind: 'tangent',
-            id: handleInfo.tangentKey,
-            anchor: { x: mark.x, y: mark.y },
-            tangent: handleInfo.tangent
-          };
-        }
-      }
-    }
-    for (const mark of model.markedPoints || []) {
-      if (Math.hypot(point.x - mark.x, point.y - mark.y) <= pointerHitRadius(event, 8, 22)) {
-        return {
-          kind: 'mark',
-          id: mark.id,
-          tangentKey: mark.tangentKey,
-          vertexIndex: mark.vertexIndex
-        };
-      }
-    }
-    for (const mark of model.intersections || []) {
-      if (Math.hypot(point.x - mark.x, point.y - mark.y) <= pointerHitRadius(event, 8, 22)) {
-        return {
-          kind: 'point',
-          id: mark.id
-        };
-      }
-    }
-    return null;
-  }
-
-  function projectPointToAlgebraicCurve(point, vertexIndex) {
-    const model = state.algebraicCurveModel;
-    if (!model || !point) return null;
-    const curve = (model.curves || []).find((item) => item.vertexIndex === vertexIndex);
-    if (!curve || !curve.pathPoints || curve.pathPoints.length < 2) return null;
-    const samples = algebraicCurveSamples(curve.pathPoints, 22);
-    return projectPointToSamples(point, samples);
-  }
-
-  function algebraicCanvasPointFromEvent(event) {
-    const canvas = refs.algebraicCurveCanvas;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (event.clientX - rect.left) * canvas.width / rect.width,
-      y: (event.clientY - rect.top) * canvas.height / rect.height
-    };
   }
 
   function createSurfaceArm(surface, target, tangentVector = null) {
@@ -17219,135 +15812,6 @@
     ctx.fill();
   }
 
-  function sampleRiemannSurfaceInterior(surface, count) {
-    const marked = [];
-    const handles = [];
-    const used = [];
-    const target = Math.max(count, 1);
-    const gap = clamp(surfaceCoreRadius(surface) * 0.26, 7, 13);
-    const attempts = Math.max(target * 18, 36);
-
-    for (let index = 0; index < attempts && (handles.length < target || marked.length < target); index += 1) {
-      if (handles.length < target) {
-        const point = sampleRiemannSurfacePoint(surface, 2000 + index, 0.82, { shrink: 0.42 });
-        if (hasSampleClearance(point, used, gap)) {
-          handles.push(point);
-          used.push(point);
-        }
-      }
-      if (marked.length < target) {
-        const point = sampleRiemannSurfacePoint(surface, 5000 + index, 0.58, { shrink: 0.48 });
-        if (hasSampleClearance(point, used, gap * 0.72)) {
-          marked.push(point);
-          used.push(point);
-        }
-      }
-    }
-
-    while (handles.length < target) {
-      handles.push(sampleRiemannSurfacePoint(surface, 8000 + handles.length, 0.9, { shrink: 0.36 }));
-    }
-    while (marked.length < target) {
-      marked.push(sampleRiemannSurfacePoint(surface, 9000 + marked.length, 0.7, { shrink: 0.44 }));
-    }
-    return { marked, handles };
-  }
-
-  function hasSampleClearance(point, used, gap) {
-    return used.every((other) => Math.hypot(point.x - other.x, point.y - other.y) >= gap);
-  }
-
-  function sampleRiemannSurfacePoint(surface, seed, middleBias, options = {}) {
-    const pieces = riemannSurfaceSamplePieces(surface);
-    if (!pieces.length) return { x: surface.x, y: surface.y };
-    const random = seededRandom((surface.vertexIndex + 1) * 4099 + seed * 9173);
-    const circleShrink = Number.isFinite(options.shrink) ? options.shrink : 0.72;
-    const hullShrink = Number.isFinite(options.shrink) ? options.shrink : 0.56;
-    const middleRoll = random();
-    if (middleRoll < middleBias) {
-      return sampleInCircle({
-        x: surface.x,
-        y: surface.y,
-        radius: surfaceCoreRadius(surface) * 0.62
-      }, random, circleShrink);
-    }
-    const piece = weightedChoice(pieces, random);
-    if (piece.type === 'circle') return sampleInCircle(piece, random, circleShrink);
-    return sampleInHull(piece.left, piece.right, random, hullShrink);
-  }
-
-  function riemannSurfaceSamplePieces(surface) {
-    const pieces = [{
-      type: 'circle',
-      x: surface.x,
-      y: surface.y,
-      radius: surfaceCoreRadius(surface)
-    }];
-    surface.arms.forEach((arm) => {
-      const nodes = arm.nodes || [];
-      nodes.forEach((node) => {
-        pieces.push({
-          type: 'circle',
-          x: node.x,
-          y: node.y,
-          radius: node.radius
-        });
-      });
-      for (let index = 0; index + 1 < nodes.length; index += 1) {
-        pieces.push({
-          type: 'hull',
-          left: nodes[index],
-          right: nodes[index + 1],
-          area: circleHullAreaEstimate(nodes[index], nodes[index + 1])
-        });
-      }
-    });
-    pieces.forEach((piece) => {
-      if (piece.area == null) piece.area = Math.PI * piece.radius * piece.radius;
-    });
-    return pieces;
-  }
-
-  function weightedChoice(items, random) {
-    const total = items.reduce((sum, item) => sum + Math.max(item.area || 0, 0.001), 0);
-    let target = random() * total;
-    for (const item of items) {
-      target -= Math.max(item.area || 0, 0.001);
-      if (target <= 0) return item;
-    }
-    return items[items.length - 1];
-  }
-
-  function sampleInCircle(circle, random, shrink = 0.72) {
-    const angle = random() * Math.PI * 2;
-    const radius = Math.sqrt(random()) * circle.radius * shrink;
-    return {
-      x: circle.x + Math.cos(angle) * radius,
-      y: circle.y + Math.sin(angle) * radius
-    };
-  }
-
-  function sampleInHull(left, right, random, shrink = 0.56) {
-    const t = random();
-    const base = {
-      x: left.x + ((right.x - left.x) * t),
-      y: left.y + ((right.y - left.y) * t)
-    };
-    const radius = (left.radius + ((right.radius - left.radius) * t)) * shrink;
-    const direction = normalizeVector(right.x - left.x, right.y - left.y, 1, 0);
-    const normal = { x: -direction.y, y: direction.x };
-    const offset = (random() - 0.5) * 2 * radius;
-    return {
-      x: base.x + normal.x * offset,
-      y: base.y + normal.y * offset
-    };
-  }
-
-  function circleHullAreaEstimate(left, right) {
-    const distance = Math.hypot(right.x - left.x, right.y - left.y);
-    return Math.max(0.001, distance * (left.radius + right.radius));
-  }
-
   function seededRandom(seed) {
     let value = seed >>> 0;
     return () => {
@@ -17402,12 +15866,6 @@
     return Number.isFinite(best) ? best : 0;
   }
 
-  function edgePairKey(edge) {
-    return edge.from === edge.to
-      ? `loop:${edge.from}`
-      : (edge.from < edge.to ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`);
-  }
-
   function normalizeVector(dx, dy, fallbackX, fallbackY) {
     const length = Math.hypot(dx, dy);
     if (length < 0.001) return { x: fallbackX, y: fallbackY };
@@ -17430,11 +15888,11 @@
     const nodes = [];
     const nodeMap = new Map();
     const layoutMethod = normalizeDualGraphLayoutMethod(method);
-    const vertexPositions = initialDualGraphVertexPositions(graphData, width, height, padding, layoutMethod);
+    const vertexPositions = initialDualGraphVertexPositions(graphData, width, height, mini ? 0 : padding, layoutMethod);
 
     // Add vertex nodes
     graphData.vertices.forEach((vertex, i) => {
-      const angle = (2 * Math.PI * i) / graphData.vertices.length - Math.PI / 2;
+      const angle = (2 * Math.PI * i) / graphData.vertices.length - (graphData.vertices.length === 2 ? 0 : Math.PI / 2);
       const initial = vertexPositions.get(vertex.index) || {
         x: centerX + radius * Math.cos(angle),
         y: centerY + radius * Math.sin(angle)
@@ -17453,6 +15911,28 @@
       nodeMap.set(node.id, node);
     });
 
+    // Share the largest free sector at each vertex between its loops and marked legs.
+    const freeAngle = new Map(), turn = 2 * Math.PI, totals=stableGraphVertexPairCounts(graphData);
+    const counts = new Map();
+    for (const {vertex} of graphData.legs) counts.set(vertex,(counts.get(vertex)||0)+1);
+    for (const [index,neighbors] of dualGraphVertexAdjacency(graphData)) {
+      const count=(counts.get(index)||0)+(totals.get(stableGraphVertexPairKey(index,index))||0);
+      if (!count) continue;
+      const v=nodeMap.get('v'+index);
+      const rays=Array.from(neighbors,j=>{
+        const u=nodeMap.get('v'+j);
+        return Math.atan2(u.y-v.y,u.x-v.x);
+      }).sort((a,b)=>a-b);
+      let start=0, gap=rays.length?0:turn;
+      rays.forEach((angle,i)=>{
+        const size=(rays[i+1]??rays[0]+turn)-angle;
+        if(size>gap){start=angle;gap=size;}
+      });
+      const step=gap/(count+(rays.length?1:0));
+      let i=rays.length?1:0;
+      freeAngle.set(index,()=>start+step*i++);
+    }
+
     // Add virtual nodes for edges with offset for multiple edges
     const parallel = new Map();
     graphData.edges.forEach((edge, i) => {
@@ -17461,13 +15941,12 @@
       if (!fromNode || !toNode) return;
 
       // Track multiple edges between same vertices
-      const key = stableEdgeMultiplicityKey(edge);
+      const key = stableGraphVertexPairKey(edge.from,edge.to);
       if (!parallel.has(key)) parallel.set(key, []);
       const count = parallel.get(key).push(i) - 1;
 
       if (edge.from === edge.to) {
-        // Loop: vertex + 3 handles start as a 60-degree parallelogram.
-        const loopHandles = initialLoopHandlePositions(fromNode, count);
+        const loopHandles = initialLoopHandlePositions(fromNode, freeAngle.get(edge.from)());
         loopHandles.forEach((position, j) => {
           const node = {
             id: `e${i}_${j}`,
@@ -17495,7 +15974,8 @@
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
         const perpX = -dy / dist;
         const perpY = dx / dist;
-        const offset = (count - 0.5) * 25 * (!mini && edge.from>edge.to ? -1 : 1);
+        const total = totals.get(key);
+        const offset = (count - (total-1)/2) * 25 * (edge.from>edge.to ? -1 : 1);
 
         const node = {
           id: `e${i}`,
@@ -17514,16 +15994,11 @@
       }
     });
 
-    // Add virtual nodes for legs with even distribution
-    const legCountMap = new Map();
     graphData.legs.forEach((leg, i) => {
       const fromNode = nodeMap.get(`v${leg.vertex}`);
       if (!fromNode) return;
 
-      const count = legCountMap.get(leg.vertex) || 0;
-      legCountMap.set(leg.vertex, count + 1);
-
-      const angle = (count * Math.PI * 2 / Math.max(graphData.legs.filter(l => l.vertex === leg.vertex).length, 1));
+      const angle = freeAngle.get(leg.vertex)();
       const dist = 50;
       const node = {
         id: `l${i}`,
@@ -17542,16 +16017,17 @@
 
     const layout = { nodes, nodeMap, width, height, scale: 1, parallel:[...parallel.values()].filter(g=>g.length>1 && graphData.edges[g[0]].from!==graphData.edges[g[0]].to), method: layoutMethod };
     if (!mini && layoutMethod === 'force') settleGraph(layout, graphData, options);
+    if (!mini && layoutMethod === 'shell') fitGraph(layout,width,height);
     if (layoutMethod === 'spectral' || layoutMethod === 'kamada-kawai') {
       compactGraphLayout(layout, COMPACT_DUAL_GRAPH_LAYOUT_SCALE);
     }
     return layout;
   }
 
-  function initialLoopHandlePositions(vertexNode, loopIndex) {
+  function initialLoopHandlePositions(vertexNode, angle) {
     const sideLength = 46;
-    const baseAngle = (loopIndex * Math.PI * 2 / 3) + Math.PI / 6;
-    const nextAngle = baseAngle + (Math.PI / 3);
+    const baseAngle = angle - Math.PI / 6;
+    const nextAngle = angle + Math.PI / 6;
     const a = {
       x: Math.cos(baseAngle) * sideLength,
       y: Math.sin(baseAngle) * sideLength
@@ -17570,6 +16046,8 @@
 
   function initialDualGraphVertexPositions(graphData, width, height, padding, method = 'force') {
     const layoutMethod = normalizeDualGraphLayoutMethod(method);
+    // Three collinear shell vertices can put the closing edge through the middle vertex.
+    if (layoutMethod === 'shell' && graphData.vertices.length===3) return new Map();
     if (layoutMethod === 'shell') return shellDualGraphVertexPositions(graphData, width, height, padding);
     if (layoutMethod === 'spectral') return spectralDualGraphVertexPositions(graphData, width, height, padding);
     if (layoutMethod === 'kamada-kawai') return kamadaKawaiDualGraphVertexPositions(graphData, width, height, padding);
@@ -17923,9 +16401,10 @@
     return layout;
   }
 
-  function fitGraph(layout, width, height) {
+  function fitGraph(layout, width, height, margin=44) {
+    margin=Math.min(margin,width*0.24,height*0.24);
     const {minX:left,minY:top,maxX,maxY}=pointBounds(layout.nodes), w=maxX-left, h=maxY-top;
-    const k=Math.min(2.5/layout.scale, Math.max(1,width-88)/(w||1), Math.max(1,height-88)/(h||1));
+    const k=Math.min(2.5/layout.scale, Math.max(1,width-2*margin)/(w||1), Math.max(1,height-2*margin)/(h||1));
     for (const n of layout.nodes) {
       n.x=width/2+(n.x-left-w/2)*k;
       n.y=height/2+(n.y-top-h/2)*k;
@@ -31217,7 +29696,6 @@
     syncDualGraphDegenerationEmphasisControls();
     if (refs.showRiemannDebugCircles) refs.showRiemannDebugCircles.checked = state.showRiemannDebugCircles;
     if (refs.showRiemannBezierCurve) refs.showRiemannBezierCurve.checked = state.showRiemannBezierCurve;
-    syncAlgebraicEnergyTermControls();
     syncDualGraphCanvasVisibility();
     syncRiemannNodeControls();
     refs.wrappedViewMode.value = state.wrappedViewMode;
@@ -33520,6 +31998,7 @@
     classifySelectedBackgroundKnot,
     loadCatalogPreset: loadSelectedImportPreset,
     __test: {
+      curvePicture, renderAlgebraicCurveVisualization, projectPointToSegment,
       calculateGraphLayout, fitGraph, settleGraph, drawLayoutEdgePath, graphPosition, nearestGraphEdge, dualGraphDataFromStandardGraph,
       renderDualGraphVisualization, handleDualGraphPointerDown, handleDualGraphPointerMove, handleDualGraphPointerUp,
       reconnectTile,

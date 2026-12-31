@@ -390,10 +390,21 @@ const makeAutosaveFixture = () => {
     fixture.edit(instance,{name,type:'ideal-sheaf',data:{map,confirmed}},{immediate:true});
     return fields.map(field=>field.invalid);
   }
-  assert.deepStrictEqual(invalidFields('',false),[false,true,false]);
-  assert.deepStrictEqual(invalidFields('',true),[false,true,false]);
-  assert.deepStrictEqual(invalidFields('map:M3',false),[false,false,true]);
+  assert.deepStrictEqual(invalidFields('',false),[false,false,false]);
+  assert.deepStrictEqual(invalidFields('',true),[false,false,false]);
+  assert.deepStrictEqual(invalidFields('map:M3',false),[false,false,false]);
+  assert.strictEqual(instance.autosaveStatus,'Unfinished');
+  assert.strictEqual(instance.validation.message,'');
+  assert.strictEqual(asset.type,'structure');
+  assert.deepStrictEqual(invalidFields('map:missing',false),[false,true,false]);
+  assert.strictEqual(instance.autosaveStatus,'Invalid draft');
   assert.deepStrictEqual(invalidFields('map:M3',false,''),[true,false,false]);
+  fixture.edit(instance,{name:'I',type:'schur',data:{parent:'',partition:'1,2'}},{immediate:true});
+  assert.strictEqual(instance.autosaveStatus,'Invalid draft');
+  assert.match(instance.validation.message,/Partition/);
+  fixture.edit(instance,{type:'direct-sum',data:{first:'',second:'sheaf:missing'}},{immediate:true});
+  assert.strictEqual(instance.autosaveStatus,'Invalid draft');
+  assert.strictEqual(instance.validation.field,'second');
 }
 
 {

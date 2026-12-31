@@ -270,3 +270,7 @@ are unchanged.
 
 - 2026-12-29. Workspace sheaf and category calculators share teal relation diagrams. The sheaf engine also identifies point images with [p] and supports previews of individual class steps.
 - 2026-12-29. Workspace steps track the substitutions and simplifications used in the displayed formula. Exact sequence arrows omit generated names.
+- Mosaic · Stable curves (2026-12-30). Boundary graphs identify isomorphic splits, preserve half-edges and count contracting edges. Graph and Surface share outward loops and spaced markings.
+- Sheaf, category and slice calculators (2026-12-30). The line of an arrow ends inside its head, so that no block sticks out at the tip.
+- Mosaic · Curve (2026-12-31). The curve of a dual graph is drawn once from the Graph layout: smooth arcs, hollow nodes, numbered marks and genera. The optimization, its controls and the dragging are gone.
+- Dynkin · Starting function (2026-12-31). Diagram, direction and coordinates are fields of Display options instead of toolbar buttons. Unselected short roots are white like the other unselected vertices.

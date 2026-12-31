@@ -11073,8 +11073,7 @@
       const circle=numberRadius(ctx,String(value||1).replace("-","−"),ratio);
       if (length<2*circle+numberOutline*ratio) return;
       const radius=value?circle:o.style.pointSize*ratio, tip={x:p.x-x*radius/length,y:p.y-y*radius/length};
-      line(ctx,origin.x,origin.y,tip.x,tip.y);
-      drawArrowHead(ctx,origin,tip,Math.min(11*ratio,length-radius));
+      drawArrow(ctx,origin,tip,Math.min(11*ratio,length-radius));
       const symbol=(kind==="simple-roots"?"α":"ω")+String.fromCharCode(0x2081+i);
       const offsetX=(x < -1e-8 ? -1 : 1)*(radius/ratio+11.5+22*group.indexOf(p));
       // Move the name up or down when it would touch a number next to it.
@@ -11105,8 +11104,7 @@
         const length=Math.hypot(dx,dy)||1, u=dx/length, v=dy/length, end=view.circle(q);
         const tip={x:q.x-end*u,y:q.y-end*v}, mid=(length-end+view.circle(p))/2;
         ctx.fillStyle=ctx.strokeStyle=color(i); ctx.lineWidth=2*r;
-        line(ctx,p.x,p.y,tip.x,tip.y);
-        if (length>end) drawArrowHead(ctx,p,tip,Math.min(10*r,length-end));
+        if (length>end) drawArrow(ctx,p,tip,Math.min(10*r,length-end));
         // Letters stand outside their path, so two paths to one weight do not share the middle.
         const x=p.x+u*mid, y=p.y+v*mid, side=(y-cy)*u<(x-cx)*v?-10*r:10*r, label=[letter,x-v*side,y+u*side];
         ctx.strokeStyle="#fffdf8"; ctx.lineWidth=3*r;
@@ -11829,9 +11827,8 @@
       const rayLength = finiteNumber(ray.length, frameRadius());
       const tipAmbient = add(ray.origin, scale(normalize(resizeVector(ray.direction, state.ambientDim)), rayLength));
       const tip = projectAmbient(tipAmbient, view);
-      line(ctx, origin.x, origin.y, tip.x, tip.y);
       const headSize = Math.max(7 * view.ratio, lineWidth * 2.4);
-      drawArrowHead(ctx, origin, tip, headSize);
+      drawArrow(ctx, origin, tip, headSize);
       if (rawData.objectType === "workspace-frame") {
         view.hasFrame = true;
       }
@@ -12057,8 +12054,7 @@
       ctx.fillStyle = ctx.strokeStyle = statusColors[entry.status] || baseColor;
       ctx.lineWidth = baseLineWidth;
       if (entry.status === "redundant" || entry.status === "duplicate") ctx.setLineDash([5 * view.ratio, 4 * view.ratio]);
-      line(ctx, origin.x, origin.y, tip.x, tip.y);
-      drawArrowHead(ctx, origin, tip, arrowSize);
+      drawArrow(ctx, origin, tip, arrowSize);
       if (mark) marked.push({tip, mark});
       ctx.restore();
       if (registerPick && analysis?.valid) recordToricConeCandidate(object, {faceKey: key}, [origin, tip], view);
@@ -12075,7 +12071,7 @@
     ctx.globalAlpha = 1;
     ctx.lineWidth = baseLineWidth;
     for (const {tip, mark} of marked) {
-      toricLine(ctx, view, origin, tip, mark);
+      toricLine(ctx, view, origin, insideHead(origin, tip, arrowSize), mark);
       drawArrowHead(ctx, origin, tip, arrowSize);
     }
     if (!object.data.dual) drawToricBox(ctx, view, choice.face, analysis?.rays || analysis?.extremeRays);
@@ -15829,6 +15825,18 @@
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // The line ends inside the head; at the tip it would be wider than the head.
+  function insideHead(start, end, size) {
+    const t = Math.max(0, 1 - 0.8 * size / (Math.hypot(end.x - start.x, end.y - start.y) || 1));
+    return { x: start.x + t * (end.x - start.x), y: start.y + t * (end.y - start.y) };
+  }
+
+  function drawArrow(ctx, start, end, size) {
+    const stop = insideHead(start, end, size);
+    line(ctx, start.x, start.y, stop.x, stop.y);
+    drawArrowHead(ctx, start, end, size);
   }
 
   function drawArrowHead(ctx, start, end, size) {

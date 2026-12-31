@@ -62,21 +62,21 @@ async function run(){
     assert.equal(await read(()=>mainAr.querySelector('[aria-label="Property vertex"]')),null);
     assert(await read(()=>api.localAssetSnapshot().assets.find(asset=>asset.id===d.id).data.quiver!==null),'AR mode adds directions without requiring another panel');
     const clickArVertex=async (transposed,index=1)=>{
-      if(transposed)await read(()=>mainAr.querySelector('#dynkin-starting-transpose').click());
+      if(transposed)await read(()=>{const menu=mainAr.querySelector('#dynkin-starting-direction');menu.selectedIndex=1-menu.selectedIndex;menu.dispatchEvent(new Event('change',{bubbles:true}));});
       const point=await read(async index=>{const node=mainAr.querySelector('[data-starting-vertex="'+index+'"]');node.scrollIntoView({block:'center'});await new Promise(requestAnimationFrame);const rect=node.getBoundingClientRect();return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};},index);
       await mouse(client,'mousePressed',point.x,point.y,1);await mouse(client,'mouseReleased',point.x,point.y,0);
     };
     const arSelection=()=>read(()=>({vertices:api.localAssetSnapshot().assets.find(asset=>asset.id===d.id).data.vertices,header:[...mainAr.querySelectorAll('.starting-vertex-label.is-selected')].map(node=>Number(node.dataset.startingVertex)+1),hidden:mainAr.querySelectorAll('.is-hidden-coordinate').length,parabolic:p.propertyRenderer.editor.readObjectResult().vertices}));
-    await read(()=>mainAr.querySelector('#dynkin-ar-hide-unselected').click());
+    await read(()=>{const menu=mainAr.querySelector('#dynkin-ar-coordinates');menu.selectedIndex=2;menu.dispatchEvent(new Event('change',{bubbles:true}));});
     const baseline=await arSelection();
     await clickArVertex(false);assert.equal(await read(()=>vertex.propertyRenderer.editor.readObjectResult().vertex),2,'AR follows the clicked vertex');
     assert.deepEqual((await arSelection()).vertices,[1,2,3],'AR multi-selection marks an unmarked vertex');
     assert.deepEqual((await arSelection()).header,[1,2,3],'AR header highlights follow the shared markings');
     assert.deepEqual((await arSelection()).parabolic,[1,2,3],'AR selection refreshes Parabolic');
     assert((await arSelection()).hidden<baseline.hidden,'AR selection updates hidden coordinates');
-    const edge=await read(async()=>{const grid=mainAr.querySelector('.starting-vertex-grid');grid.scrollIntoView({block:'center'});await document.fonts.ready;await new Promise(resolve=>setTimeout(resolve,100));await new Promise(requestAnimationFrame);const a=grid.querySelector('[data-starting-vertex="0"]').getBoundingClientRect(),b=grid.querySelector('[data-starting-vertex="1"]').getBoundingClientRect();return {x:(a.left+a.right+b.left+b.right)/4,y:(a.top+a.bottom+b.top+b.bottom)/4};});
+    const edge=await read(async()=>{const grid=mainAr.querySelector('[data-starting-columns]');grid.scrollIntoView({block:'center'});await document.fonts.ready;await new Promise(resolve=>setTimeout(resolve,100));await new Promise(requestAnimationFrame);const a=grid.querySelector('[data-starting-vertex="0"]').getBoundingClientRect(),b=grid.querySelector('[data-starting-vertex="1"]').getBoundingClientRect();return {x:(a.left+a.right+b.left+b.right)/4,y:(a.top+a.bottom+b.top+b.bottom)/4};});
     const beforeDirection=await read(()=>api.localAssetSnapshot().assets.find(asset=>asset.id===d.id).data.quiver);
-    const hitInfo=await read(point=>{window.arEdgeEvents=[];mainAr.addEventListener('click',event=>arEdgeEvents.push({tag:event.target.tagName,cls:event.target.getAttribute('class'),x:event.clientX,y:event.clientY}),true);const node=mainAr.elementFromPoint(point.x,point.y),grid=mainAr.querySelector('.starting-vertex-grid'),rect=grid.getBoundingClientRect();return {tag:node?.tagName,cls:node?.getAttribute('class'),grid:{x:rect.x,y:rect.y,width:rect.width,height:rect.height,columns:grid.dataset.startingColumns}};},edge);
+    const hitInfo=await read(point=>{window.arEdgeEvents=[];mainAr.addEventListener('click',event=>arEdgeEvents.push({tag:event.target.tagName,cls:event.target.getAttribute('class'),x:event.clientX,y:event.clientY}),true);const node=mainAr.elementFromPoint(point.x,point.y),grid=mainAr.querySelector('[data-starting-columns]'),rect=grid.getBoundingClientRect();return {tag:node?.tagName,cls:node?.getAttribute('class'),grid:{x:rect.x,y:rect.y,width:rect.width,height:rect.height,columns:grid.dataset.startingColumns}};},edge);
     await mouse(client,'mousePressed',edge.x,edge.y,1);await mouse(client,'mouseReleased',edge.x,edge.y,0);
     const afterDirection=await read(()=>api.localAssetSnapshot().assets.find(asset=>asset.id===d.id).data.quiver);
     assert.equal(Object.keys(beforeDirection).filter(key=>afterDirection[key]===-beforeDirection[key]).length,1,'AR header edges edit one shared quiver direction: '+JSON.stringify({beforeDirection,afterDirection,edge,hitInfo,events:await read(()=>arEdgeEvents)}));

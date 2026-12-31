@@ -38,6 +38,14 @@ async function run(){
     assert.deepEqual(await read(()=>shape(d).nodes.map(n=>[n.x,n.y])),await read(()=>native.propertyRenderer.editor.objectIO('geometry').vertices.map(n=>[n.x,n.y])),'icon uses the native display geometry');
     await read(()=>api.updateObjectAsset({kind:'dynkin',id:d.id},{data:{lie:key(g),vertices:[1,4],quiver:null}}));
     assert.deepEqual(await read(()=>shape(d).nodes.map(n=>n.marked)),[true,false,false,true,false]);
+    await read(()=>api.updateObjectAsset({kind:'lie',id:g.id},{data:{family:'B',rank:5}}));
+    const fills=await read(()=>{
+      const editor=native.propertyRenderer.editor,canvas=editor.shadow.querySelector('#dynkin-canvas'),ctx=canvas.getContext('2d');
+      return editor.objectIO('geometry').vertices.map(({x,y})=>
+        [...ctx.getImageData(Math.round(x*canvas.width/900),Math.round((y+11)*canvas.height/360),1,1).data]);
+    });
+    const marked=[211,229,223,255],unmarked=[255,253,248,255];
+    assert.deepEqual(fills,[marked,unmarked,unmarked,marked,unmarked],'B5 marks alone have a teal fill, including beside the short root');
     await read(()=>api.updateObjectAsset({kind:'lie',id:g.id},{data:{family:'A',rank:5}}));
     assert.equal(await read(()=>new Set(shape(d).nodes.map(n=>n.y)).size),1,'a parent type change refreshes the icon');
     await read(()=>api.updateObjectAsset({kind:'lie',id:g.id},{data:{family:'A',rank:13}}));

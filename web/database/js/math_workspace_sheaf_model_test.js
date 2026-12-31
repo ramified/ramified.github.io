@@ -76,7 +76,7 @@ model.setDivisorBasisProvider(undefined);
   const overview=read('build/editors/object_panels.mjs'),build=read('build/build.mjs');
   const engine=source.slice(0,source.lastIndexOf('})();'))+
     build.slice(build.indexOf('function __workspaceProjectionLayout'),build.indexOf('function __workspaceSetProjectionReadOnly'))+
-    overview.slice(overview.indexOf('function __workspaceArrangeSheafOverview'),overview.indexOf('__editor.setAssetAdapter'))+
+    overview.slice(overview.indexOf('const __workspaceAutoPlaced'),overview.indexOf('__editor.setAssetAdapter'))+
     input.slice(input.indexOf('function __workspaceMaterializeSheaves'),input.indexOf('let __workspaceFullInput'))+
     panels.slice(panels.indexOf('function workspaceNextStep'),panels.indexOf('function workspaceStepCard'))+
     panels.slice(panels.indexOf('function workspaceTopProducts'),panels.indexOf('function workspaceProductFields'))+
@@ -151,7 +151,21 @@ model.setDivisorBasisProvider(undefined);
     assert.equal(classes('B'),'1 - [C] + 1/2*[C]^2 | 2 - [C]');
     assert.equal(classes('A'),classes('IC'));
     assert.equal(classes('D'),classes('Ix'));
+    workspaceExportScope='classes';
+    refs.classBracketDisplay={checked:false};refs.classTermOnly={checked:false};refs.classTermIndex={value:'2'};
+    for (const [mode,pattern] of [['total',/total/],['term',/i=2/],['bracket',/bracket/]]) {
+      refs.classTermOnly.checked=mode==='term';
+      refs.classBracketDisplay.checked=mode==='bracket';
+      result('TS');
+      for (const format of ['latex','plain']) assert.match(adapter.io('export',format),pattern);
+    }
+    refs.classBracketDisplay.checked=false;
+    workspaceExportScope='hodge';
+    state.lastResult.hodge=buildHodgeNumbers(state.lastResult.geometry);
+    for (const format of ['latex','plain']) assert.match(adapter.io('export',format),/Sheaf Calculator: Hodge numbers/);
+    workspaceExportScope='step-classes';
     const tangent=steps('TS','chern').at(-1);
+    for (const format of ['latex','plain']) assert.match(adapter.io('export',format),/step-by-step formula/);
     assert.equal(tangent.value,'1 + 24\\,[p]');
     assert(tangent.rules.some(([latex,label])=>latex==='{H}^{2}=4\\,[p]' && !label));
     const todd=steps('TS','todd');
@@ -192,8 +206,12 @@ model.setDivisorBasisProvider(undefined);
     }
     assert(!rules.some(([latex])=>latex.includes('{H}^{2}')),'omit unused top-degree relations');
 
-    // The two incoming arrows start in one row. Only the explicit sequence is visible.
+    // Both embeddings come from the left. Only the explicit sequence is visible.
     for(const id of ['A','D','L','T'])assets.splice(assets.findIndex(a=>a.id===id),1);
+    // The browser supplies scene-pixel widths, independent of the current zoom.
+    refs.canvasLabels={querySelectorAll:()=>[],append(){}};
+    document.createElement=()=>({style:{},append(){},replaceChildren(){},remove(){},offsetWidth:42});
+    options.inlineAssetMath=name=>name;
     function layout(){
       project();
       __workspaceArrangeSheafOverview(assets);
@@ -201,9 +219,9 @@ model.setDivisorBasisProvider(undefined);
     }
     const view=layout();
     assert(view.IC.labelX<view.B.labelX && view.B.labelX<view.Ix.labelX);
-    assert(view.B.labelY<view.S.labelY && view.S.labelY<view.C.labelY);
-    assert.equal(view.x.labelY,view.C.labelY);
-    assert.notEqual(view.x.labelX,view.C.labelX);
+    assert(view.B.labelY<view.S.labelY && view.x.labelY===view.S.labelY);
+    assert(view.x.labelY<view.C.labelY && view.x.labelX<view.S.labelX);
+    assert.equal(view.x.labelX,view.C.labelX);
     assert.equal(visibleCanvasMaps().length,4);
     assert.equal(canvasOverviewLabels(880,280).filter(l=>l.objectKind==='map').length,2);
     for(const a of assets)if(view[a.id])a.viewPosition={x:view[a.id].labelX,y:view[a.id].labelY,auto:true};
@@ -213,12 +231,43 @@ model.setDivisorBasisProvider(undefined);
     add('variety','z','point',{dimension:0});
     add('map','k','ordinary',{domain:'variety:z',codomain:'variety:C'});
     const more=layout();
-    assert(more.TC.labelY>more.C.labelY && more.z.labelY>more.C.labelY);
-    assert.notEqual(more.C.labelY,view.C.labelY);
+    assert.equal(more.TC.labelY,more.C.labelY,'the point above C is occupied');
+    assert.equal(more.TC.labelX,more.C.labelX+90/880,'choose the neighbour on the right before a diagonal');
+    assert(more.z.labelX>more.S.labelX);
+    for (const id of ['C','x','B','IC']) assert.deepEqual([more[id].labelX,more[id].labelY],[view[id].labelX,view[id].labelY]);
     assert.deepEqual([more.Ix.labelX,more.Ix.labelY,more.S.labelX,more.S.labelY],[.85,.23,.45,.39]);
+    assets.length=0;
+    for(const id of ['X','Y'])add('variety',id,'projective',{dimension:2});
+    const pair=layout();
+    assert(pair.X.labelX<pair.Y.labelX && pair.X.labelY===pair.Y.labelY);
+    add('variety','Z','product',{first:'variety:X',second:'variety:Y'});
+    add('map','q','ordinary',{domain:'variety:Z',codomain:'variety:X'});
+    for(const id of ['X','Z'])add('sheaf','T'+id,'tangent',{base:'variety:'+id});
+    const projection=layout();
+    assert(projection.Z.labelX===projection.X.labelX && projection.Z.labelY<projection.X.labelY);
+    assert(projection.TZ.labelY<projection.Z.labelY && projection.TX.labelY>projection.X.labelY);
+    add('map','r','ordinary',{domain:'variety:X',codomain:'variety:Z'});
+    const cycle=layout();
+    assert.notEqual(cycle.X.labelY,cycle.Z.labelY);
+
+    assets.length=0;
+    const dx=90/880, dy=80/280;
+    add('variety','X','projective',{dimension:2});
+    assets.at(-1).viewPosition={x:.5,y:.5};
+    for (const id of ['A','R','L','B']) add('sheaf',id,'structure',{base:'variety:X'});
+    const neighbours=layout();
+    assert.deepEqual(['A','R','L','B'].map(id=>[neighbours[id].labelX,neighbours[id].labelY]),
+      [[.5,.5-dy],[.5+dx,.5],[.5-dx,.5],[.5,.5+dy]]);
+    // A wide label two steps away can obstruct the immediate neighbour.
+    assets[2].viewPosition={x:.5+2*dx,y:.5};
+    const drawn={dataset:{workspaceAssetKey:'sheaf:R'},offsetWidth:140,querySelector:()=>true};
+    refs.canvasLabels.querySelectorAll=selector=>selector==='[data-workspace-asset-key]'?[drawn]:[];
+    assert.equal(layout().L.labelX,.5-dx);
+    drawn.offsetWidth=77;
+    assert.equal(layout().L.labelX,.5+dx);
   };
   vm.runInNewContext(engine+'('+check.toString()+')();\n})();',{
-    model,assert,performance,__editor:{extendAssetAdapter(wrap){this.wrap=wrap;}},__workspaceAssetKey:a=>a.kind+':'+a.id,window:{MathWorkspaceSheafModel:model},document:{addEventListener(){},getElementById(){return null;}}
+    model,assert,performance,__workspaceSceneCanonical:{width:880,height:280},options:{},__editor:{extendAssetAdapter(wrap){this.wrap=wrap;}},__workspaceAssetKey:a=>a.kind+':'+a.id,window:{MathWorkspaceSheafModel:model},document:{addEventListener(){},getElementById(){return null;}}
   });
 }
 console.log('Sheaf model: characteristic classes, step history, top products, exact sequences, CI parsing, range boundaries, composition endpoints, dependent bases and saved construction invalidation passed.');

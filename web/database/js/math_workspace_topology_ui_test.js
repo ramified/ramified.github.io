@@ -122,7 +122,7 @@ async function run(){const server=await startServer();let session;
     await waitFor(()=>read(()=>{const canvas=gview.propertyRenderer.editor.environment.document.getElementById('dual-graph-canvas');return canvas.width>0&&canvas.height>0&&canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>0);}),5000,'visible graph pixels');
     for(const mode of ['rs','algebraic']){await read(mode=>gview.propertyRenderer.editor.environment.document.querySelector('[data-dual-graph-view="'+mode+'"]').click(),mode);await waitFor(()=>read(mode=>{const id=mode==='rs'?'riemann-surface-canvas':'algebraic-curve-canvas',canvas=gview.propertyRenderer.editor.environment.document.getElementById(id);return canvas.width>0&&canvas.height>0&&canvas.getBoundingClientRect().height>0;},mode),5000,'graph visualization '+mode);}
     await read(()=>{const doc=gview.propertyRenderer.editor.environment.document;for(const mode of ['rs','algebraic'])doc.querySelector('[data-dual-graph-view="'+mode+'"]').click();});
-    await read(()=>divisors.propertyRenderer.editor.environment.document.getElementById('compute-degenerations').click());assert(await read(()=>divisors.propertyRenderer.editor.environment.document.getElementById('dual-graph-degenerations-grid').children.length>0),await read(()=>divisors.propertyRenderer.editor.environment.document.getElementById('dual-graph-degenerations-status').textContent));
+    assert(await read(()=>divisors.propertyRenderer.editor.environment.document.getElementById('dual-graph-degenerations-grid').children.length>0),await read(()=>divisors.propertyRenderer.editor.environment.document.getElementById('dual-graph-degenerations-status').textContent));
     await read(()=>{
       const input=panels.open('dual-graph-input',key(g),'side'), find=s=>input.controls.querySelector(s);
       api.updateObjectAsset(g,{data:{dual:false,metric:true,genera:[0,0],legs:[[1],[2]],edges:[[1,2]],base:1,lengths:[2],points:[{edge:0,at:.4,coefficient:2}]}});
@@ -134,7 +134,6 @@ async function run(){const server=await startServer();let session;
       const {dual,metric,genera,base,lengths,points}=get(g).data;
       if(dual||!metric||genera[0]!==1||base!==1||lengths[0]!==2||points[0].coefficient!==2)throw Error('Apply lost graph data');
       const preset=find('[data-topology-preset]');preset.value='0';preset.dispatchEvent(new Event('change'));
-      find('[data-topology-load-preset]').click();
     });
     assert.deepEqual(await read(()=>{const {dual,metric,base,lengths,points}=get(g).data;return [dual,metric,base,lengths,points];}),[true,true,0,[],[]]);
     const screenshot=await client.send('Page.captureScreenshot',{format:'png'});const filename=path.join(os.tmpdir(),'math-workspace-topology.png');fs.writeFileSync(filename,Buffer.from(screenshot.data,'base64'));console.log('Screenshot: '+filename);

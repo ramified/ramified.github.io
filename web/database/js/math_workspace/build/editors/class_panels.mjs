@@ -2,13 +2,15 @@
 export const classPanelStyles = `
 #class-step-card, #class-card, #homology-card { min-width:0 }
 #class-card details, #class-step-card .card-body, #workspace-steps, #workspace-products { min-width:0; max-width:100% }
-#class-card .sheaf-term-only-control { flex-wrap:wrap }
+#class-actions, #hodge-card [data-import-export-trigger] { display:none!important }
+#class-card .sheaf-class-family-picker { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px 0 }
+#class-card .sheaf-class-family-picker .opt-row { gap:5px }
 #class-card .sheaf-inline-row { grid-template-columns:74px minmax(0,1fr) }
 #class-card .sheaf-select { min-width:0; max-width:100% }
-#class-term-row .opt-row { flex-basis:100% }
+#class-term-index[hidden] { display:none }
 #class-step-card .sheaf-chart-actions { margin-top:8px }
 #workspace-steps, #workspace-products { margin:8px 0 }
-#workspace-steps, #workspace-step-reason, #workspace-products .homology-coefficient-term { overflow-x:auto; overflow-y:hidden; white-space:nowrap; padding:3px 0 }
+#workspace-steps, #workspace-step-reason .hint>:first-child, #workspace-products .homology-coefficient-term { overflow-x:auto; overflow-y:hidden; white-space:nowrap; padding:3px 0 }
 #workspace-products .homology-coefficient-term { display:flex }
 #workspace-steps { display:grid; grid-template-columns:32px minmax(0,max-content); column-gap:4px; justify-content:start; align-items:baseline }
 #workspace-steps section { display:contents }
@@ -16,7 +18,7 @@ export const classPanelStyles = `
 #workspace-steps section>span, #workspace-steps button { text-align:center; min-width:32px; min-height:32px; padding:3px 6px; font:inherit }
 #workspace-steps button { color:var(--accent); background:none; border:none; cursor:pointer }
 #workspace-steps button[aria-pressed=true] { background:var(--ws-accent-tint-08) }
-#workspace-step-reason .hint { color:var(--muted); font-size:var(--ws-text-sm,0.78rem) }
+#workspace-step-reason .hint { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:16px; align-items:baseline; max-width:480px; color:var(--muted); font-size:var(--ws-text-sm,0.78rem) }
 `;
 
 export const classPanels = String.raw`
@@ -99,7 +101,7 @@ function workspaceStepCard() {
     for(const [formula,label] of state.classStepSession?.stepHistory[index]?.rules||[]){
       const line=document.createElement('div');
       line.className='hint';
-      line.textContent='\\('+formula+'\\) '+label;
+      for(const text of ['\\('+formula+'\\)',label])line.append(Object.assign(document.createElement('span'),{textContent:text}));
       reason.append(line);
     }
     if(reason.childElementCount)typeset(reason);
@@ -232,9 +234,47 @@ function workspaceProductFields(){
   };
 }
 
-let workspaceShowSteps,workspaceHomologyTarget;
+function workspaceClassDisplay() {
+  const display=workspaceDisclosure('Display options');
+  const {classTermRow:row,classTermIndex:index,classTermOnly:only,classBracketDisplay:list}=refs;
+  const terms=document.createElement('select');
+  terms.className=refs.basis.className;
+  terms.setAttribute('aria-label','Terms');
+  for(const label of ['Sum','One degree','List by degree'])terms.add(new Option(label));
+  only.hidden=list.hidden=true;
+  index.parentElement.replaceChildren(terms,index,only,list);
+  terms.addEventListener('change',()=>{
+    only.checked=terms.selectedIndex===1;
+    list.checked=terms.selectedIndex===2;
+    syncClassDisplayControls();
+    refreshClassDisplayOnly();
+  });
+  const rows=[row,refs.basisRow,refs.rootFormRow,refs.classFamilyRow];
+  rows.forEach((node,i)=>node.firstElementChild.textContent=['Terms','Basis','Root form','Classes'][i]);
+  for(const box of refs.classFamilyToggles){
+    box.id='class-family-'+box.dataset.classFamilyToggle;
+    box.parentElement.replaceChildren(box,'\\('+classStepTargetSymbolLatex(box.dataset.classFamilyToggle)+'\\)');
+  }
+  refs.furtherSimplify.remove();refs.resetSimplify.remove();
+  display.append(...rows);
+  refs.classMessage.after(display);
+  typeset(refs.classFamilyRow);
+  const sync=syncClassDisplayControls;
+  syncClassDisplayControls=function(result){
+    sync(result);
+    terms.selectedIndex=list.checked?2:only.checked?1:0;
+    index.hidden=terms.selectedIndex!==1;
+  };
+  syncClassDisplayControls();
+}
+
+let workspaceShowSteps,workspaceHomologyTarget,workspaceExportScope;
 syncClassStepPlacement=()=>{};
 __editor.extendAssetAdapter(previous=>({...previous,
+  io(action,value){
+    if(action==='export' && workspaceExportScope)return exportResult(state.lastResult,value,workspaceExportScope);
+    return previous.io?.(action,value);
+  },
   apply(snapshot,ref,properties,binding){
     // Rebuild sequence helpers with stable IDs. The materializer reserves all imported IDs first.
     if(binding?.cardType==='characteristic-steps')state.nextObjectId=1;
@@ -247,17 +287,15 @@ __editor.extendAssetAdapter(previous=>({...previous,
     return ok;
   },
   reveal(key){
+    workspaceExportScope={'class-card':'classes','class-step-card':'step-classes','hodge-card':'hodge'}[key];
+    // Display changes can finish after the control's change event.
+    if(workspaceExportScope && options.onResultChange)refreshExport=options.onResultChange;
     const ok=previous.reveal(key);
     if(key==='class-step-card'){
       workspaceShowSteps??=workspaceStepCard();
       workspaceShowSteps();
     }
-    if(key==='class-card' && !refs.classCard.querySelector('details')){
-      refs.furtherSimplify.remove();refs.resetSimplify.remove();
-      const display=workspaceDisclosure('Display options');
-      display.append(refs.classFamilyRow,refs.basisRow,refs.rootFormRow,refs.classTermRow);
-      refs.classMessage.after(display);
-    }
+    if(key==='class-card' && !refs.classCard.querySelector('details'))workspaceClassDisplay();
     return ok;
   },
   afterRestore(saved){
@@ -271,6 +309,7 @@ __editor.extendAssetAdapter(previous=>({...previous,
       state.homologyRulePasses=MAX_HOMOLOGY_RULE_PASSES;
       refreshClassDisplayOnly('simplification');
     }
+    if(workspaceExportScope==='classes')syncClassDisplayControls();
     workspaceShowSteps?.();
   }
 }));

@@ -88,6 +88,10 @@ for(let code=0;code<64;code++){
 const split={...t,circles:1};
 assert.deepEqual(identify(split),global.MosaicKnotEngine.identifyPlanar(t.pd,info.components,1),'keep the original result if simplification cannot help');
 for(const preset of model.presets.knot){const data=model.normalize('knot',preset.data);assert(data.pd.length||data.circles);assert.equal(data.tiles,undefined);}
+const fresh=require('./math_workspace_defaults.js').assetData('dual-graph','dual-graph',{});
+assert.deepEqual(model.normalize('dual-graph',fresh),model.moduliPreset(2,0));
+assert.deepEqual(model.moduliPreset(0,5).decorations,{1:'1',2:'2',3:'3',4:'4',5:'5'});
+assert.deepEqual(model.normalize('dual-graph',{genera:[0]}).genera,[0]);
 assert.deepEqual(model.moduliPreset(2,5).legs,[[1,2,3,4,5]]);assert(model.graphInfo(model.moduliPreset(0,3)).stable);assert.throws(()=>model.moduliPreset(0,2),/2g - 2/);assert.throws(()=>model.moduliPreset(2.5,3),/integer/);
 for(const kind of model.kinds){const d=model.normalize(kind,{rows:99,tiles:[1],boundary:'wrapped',view:{zoom:5}});assert.equal(d.rows,undefined);assert.equal(d.tiles,undefined);assert.equal(d.view,undefined);assert.equal(objects.capabilities[kind].open,kind+'-view');}
 assert(!objects.capabilities['mosaic-diagram'].properties.includes('mosaic-knot'));assert(!objects.capabilities.knot.properties.includes('mosaic-seifert'));assert(objects.definitions.find(d=>d.id==='mosaic-seifert').assetView);

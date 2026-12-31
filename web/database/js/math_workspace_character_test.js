@@ -341,7 +341,7 @@ assert.deepEqual(slicing.characterTerms(copy,imported).terms,compute().terms);
 assert(!('terms' in copy.data));
 console.log('PASS dependency export and fresh-id import');
 
-const change=extract(objectSource,'function formulaChange(','function mount(api)',{slicing});
+const change=extract(objectSource,'function formulaChange(','function displayOptions(',{slicing});
 function edit(value,at,token,pick,diagram,end=at) {
   const {a,b,text,from,to}=change(value,at,end,token,parse(value),pick,diagram);
   const formula=value.slice(0,a)+text+value.slice(b);

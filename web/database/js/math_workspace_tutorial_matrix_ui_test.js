@@ -770,6 +770,57 @@ async function run({lesson, seeds = [], viewports = sizes} = {}) {
           assert.equal(await read(s=>sceneProbe.find(s).value,format),'');
         }
       }
+      async function example(id) {
+        await visit(id,true);
+        const title = await read(s=>document.querySelector(s+' h2').textContent,note);
+        const lattice = id==='matrix-lattice', bruhat = id==='matrix-operations';
+        if (bruhat) {
+          assert.equal(title,'A = B₁ωB₂ is a Bruhat decomposition over 𝔽₇.');
+          assert.equal(await ringName(),'𝔽₇');
+          assert.match(await entries(),/^[0-6]( [0-6]){3}(; [0-6]( [0-6]){3}){3}$/);
+          const result = await read(()=>{
+            const p=card('matrix-computation');
+            return p.computation.status==='current' && p.propertyRenderer.editor.objectIO('blocks');
+          });
+          assert.equal(result.operation,'bruhat');
+          const [left,w,right]=result.blocks.map(b=>b.entries);
+          for (const b of [left,right]) assert(b.every((row,i)=>row.every((x,j)=>j>=i || x==='0')));
+          assert(w.every(row=>row.filter(x=>x==='1').length===1) && new Set(w.map(row=>row.indexOf('1'))).size===4,'A has full rank');
+          assert(await read(()=> {
+            const out=sceneProbe.find('#operation-output'), blocks=out.querySelectorAll('.matrix-result-block');
+            return blocks.length===3 && [...blocks].every(b=>b.checkVisibility() && b.getBoundingClientRect().height>0);
+          }),'both triangular factors and the permutation are shown');
+        } else if (lattice) {
+          assert.equal(title,'det A = 4: L contains 1 in 4 integer points.');
+          assert.equal(await entries(),'2 1; 0 2');
+          assert.match(await ringName(),/ℤ$/);
+          assert(await visible('#slice-viewport'));
+          if (await read(()=>MathWorkspaceTutorialAPI.panelsFit('matrix-view','geometry-view'))) assert(await visible(grid));
+          assert.equal(await read(()=>MathWorkspaceTutorialAPI.snapshot().assets.find(a=>a.kind==='lattice' && !a.isDefault).data.matrix),await matrixKey());
+        } else {
+          assert.equal(title,'The Jordan block A in SageMath.');
+          assert.equal(await entries(),jordan);
+          assert.deepEqual(await read((a,b)=>[a,b].map(s=>document.querySelector(s).value),exporter,format),[await matrixKey(),'sage']);
+          assert.match(await read(()=>document.querySelector('#workspace-io-output').value),/A = Matrix\(.*\[[\s\S]*0, 1, 0, 0/);
+          assert(await visible(link));
+        }
+        await shot('result');
+        await click(actions);
+        await expect(1,false);
+        assert.equal(await counter(),'1/1');
+        if (bruhat) {
+          await use(random);
+          await calculate('bruhat');
+        } else if (lattice) {
+          const sel='[data-scene-asset="'+await matrixKey()+'"][data-layer-control="visible"]';
+          if (!await visible(sel)) await use('.workspace-young-display-options > summary');
+          await use(sel);
+        } else await use(link);
+        await expect(1,true);
+        assert.equal(await label(),'Done');
+        await click(next);
+        await waitFor(async()=>!await frame());
+      }
       // A seeded run mixes premature Next, blocked presses and Back with the real Skip shortcut.
       async function monkey(id, seed) {
         await visit(id);
@@ -795,7 +846,10 @@ async function run({lesson, seeds = [], viewports = sizes} = {}) {
       try {
         if (seeds.length) for (const seed of seeds) await monkey(lesson,seed);
         else for (const [id,test] of Object.entries({matrix:main,'matrix-operations':operations,'matrix-lattice':lattice,'matrix-export':send}))
-          if(!lesson || lesson===id) await test();
+          if(!lesson || lesson===id) {
+            if (id!=='matrix') await example(id);
+            await test();
+          }
         console.log('PASS',size,lesson||'matrix tutorials',seeds);
       } catch (error) {
         await shot('failure');

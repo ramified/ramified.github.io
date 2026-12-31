@@ -164,14 +164,14 @@
     return {vertices:d.genera.length,edges:d.edges.length,markings:d.legs.flat().length-2*d.edges.length,components,betti,genus:d.genera.reduce((a,b)=>a+b,0)+betti,dimension:d.genera.reduce((total,g,i)=>total+3*g-3+d.legs[i].length,0),stable:d.genera.every((g,i)=>2*g-2+d.legs[i].length>0)};
   }
   const presets={knot:[{label:'Unknot',data:{pd:[],circles:1}},{label:'Trefoil',data:{pd:[[1,4,2,5],[3,6,4,1],[5,2,6,3]],circles:0}},{label:'Two-component unlink',data:{pd:[],circles:2}}],
-    'dual-graph':[{id:'moduli',label:'M_g,n stable graph',generator:'moduli'},{id:'random-stable-curve',label:'Random stable curve',generator:'random-stable-curve'}]};
+    'dual-graph':[{id:'moduli',label:'Smooth curve',generator:'moduli'},{id:'random-stable-curve',label:'Random stable curve',generator:'random-stable-curve'}]};
   const importedPresets=root.MathWorkspaceTopologyPresetData||(typeof require==='function'?require('./math_workspace_topology_preset_data.js'):[]);
   for(const preset of importedPresets){if(preset.id==='trefoil')presets.knot[1]=preset;else presets.knot.push(preset);}
   function moduliPreset(genus,markings){
     if(!integer(genus)||genus>12||!integer(markings)||markings>6)fail('Choose integer g from 0 to 12 and n from 0 to 6.');
     if(2*genus-2+markings<=0)fail('A stable M_g,n graph requires 2g - 2 + n > 0.');
     const halfEdges=Array.from({length:markings},(_,i)=>i+1);
-    return normalize('dual-graph',{genera:[genus],legs:[halfEdges],edges:[],decorations:{}});
+    return normalize('dual-graph',{genera:[genus],legs:[halfEdges],edges:[],decorations:Object.fromEntries(halfEdges.map(i=>[i,String(i)]))});
   }
   function migrateWorkspace(value){
     const removed=new Set(['tropical-curve','divisor']);

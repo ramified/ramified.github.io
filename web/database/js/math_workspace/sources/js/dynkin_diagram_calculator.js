@@ -467,20 +467,16 @@
     }
     ctx.restore();
 
-    const sym = cartanSymmetrizer(C);
-    const maxD = Math.max(...sym);
     const selectedLookup = new Set(state.highlightSelection === false ? [] : selectedIndices());
     nodes.forEach((node, index) => {
-      const selected = selectedLookup.has(index);
-      const longRoot = Math.abs(sym[index] - maxD) < 1e-8;
       ctx.beginPath();
       ctx.arc(node.x, node.y, 17, 0, Math.PI * 2);
-      ctx.fillStyle = selected ? DYNKIN_COLOR : longRoot ? '#fffdf8' : '#d3e5df';
+      ctx.fillStyle = selectedLookup.has(index) ? '#d3e5df' : '#fffdf8';
       ctx.fill();
       ctx.lineWidth = 1.6;
       ctx.strokeStyle = DYNKIN_COLOR;
       ctx.stroke();
-      ctx.fillStyle = selected ? '#fffdf8' : DYNKIN_COLOR;
+      ctx.fillStyle = DYNKIN_COLOR;
       ctx.font = '19px "Cambria Math","STIX Two Math","Times New Roman",serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1631,12 +1627,8 @@
 
   function setMultiSelect(enabled) {
     state.multiSelect = Boolean(enabled);
-    if (state.multiSelect) {
-      state.selectedSet = selectedIndices();
-    } else {
-      state.selected = selectedIndices()[0];
-      state.selectedSet = [state.selected];
-    }
+    // Keep the focused vertex, even if the last click unmarked it.
+    if (!state.multiSelect) state.selectedSet = [state.selected];
     render();
   }
 
@@ -1664,8 +1656,9 @@
     queueMathTypeset();
   }
 
-  function setArHideUnselected(enabled) {
-    state.arHideUnselected = Boolean(enabled);
+  function setArCoordinates(value) {
+    state.arHideUnselected = value !== 'all';
+    if (state.arHideUnselected) return setMultiSelect(value === 'several');
     renderStartingFunction();
     queueMathTypeset();
   }
@@ -1766,7 +1759,7 @@
     $('dynkin-multi-select').addEventListener('change', (event) => setMultiSelect(event.target.checked));
     $('dynkin-quiver-mode')?.addEventListener('change', (event) => setQuiverMode(event.target.checked));
     $('dynkin-starting-ar-mode')?.addEventListener('change', (event) => setStartingFunctionARMode(event.target.checked));
-    $('dynkin-ar-hide-unselected')?.addEventListener('change', (event) => setArHideUnselected(event.target.checked));
+    $('dynkin-ar-coordinates').addEventListener('change', (event) => setArCoordinates(event.target.value));
     $('dynkin-refresh-export').addEventListener('click', renderExport);
     $('dynkin-select-export').addEventListener('click', () => {
       const out = $('dynkin-export-out');
@@ -1777,11 +1770,10 @@
     window.addEventListener('resize', drawDynkin);
     window.addEventListener('resize', syncStartingFunctionWidePlacement);
     window.addEventListener('resize', queueArScrollControlSync);
-    $('dynkin-starting-toggle-header')?.addEventListener('click', () => {
-      setStartingFunctionHeaderVisible(!state.startingFunctionHeaderVisible);
-    });
-    $('dynkin-starting-transpose')?.addEventListener('click', () => {
-      setStartingFunctionTransposed(!state.startingFunctionTransposed);
+    $('dynkin-starting-header').addEventListener('change', (event) => setStartingFunctionHeaderVisible(event.target.checked));
+    $('dynkin-starting-direction').addEventListener('change', (event) => {
+      state.manualTranspose = true;
+      setStartingFunctionTransposed(event.target.value === 'horizontal');
     });
     $('dynkin-starting-wide')?.addEventListener('click', () => {
       setStartingFunctionWide(!state.startingFunctionWide);
@@ -1805,45 +1797,24 @@
   }
 
   function syncStartingFunctionControls(available = supportsStartingFunction(state.type)) {
-    const headerButton = $('dynkin-starting-toggle-header');
-    const transposeButton = $('dynkin-starting-transpose');
+    const header = $('dynkin-starting-header');
+    const direction = $('dynkin-starting-direction');
     const arModeCheckbox = $('dynkin-starting-ar-mode');
-    const hideUnselectedCheckbox = $('dynkin-ar-hide-unselected');
+    const coordinates = $('dynkin-ar-coordinates');
     const wideButton = $('dynkin-starting-wide');
     const canUseAR = canUseStartingFunctionAR(available);
-    const canShowAR = canShowStartingFunctionAR();
-    if (!canShowAR) state.startingFunctionARMode = false;
-    if (headerButton) {
-      headerButton.textContent = state.startingFunctionHeaderVisible ? 'hide header' : 'show header';
-      headerButton.setAttribute('aria-pressed', state.startingFunctionHeaderVisible ? 'true' : 'false');
-      headerButton.disabled = !available;
-    }
-    if (transposeButton) {
-      transposeButton.setAttribute('aria-pressed', state.startingFunctionTransposed ? 'true' : 'false');
-      transposeButton.disabled = !available;
-    }
-    if (arModeCheckbox) {
-      arModeCheckbox.checked = state.startingFunctionARMode;
-      arModeCheckbox.disabled = !canUseAR;
-      const label = arModeCheckbox.closest('label');
-      if (label) {
-        label.title = canUseAR
-          ? 'Show the Auslander-Reiten quiver; enables random quiver arrows if needed'
-          : 'Available for simply-laced ADE types';
-      }
-    }
-    if (hideUnselectedCheckbox) {
-      const canHide = canShowAR && state.startingFunctionARMode;
-      hideUnselectedCheckbox.checked = canHide && state.arHideUnselected;
-      hideUnselectedCheckbox.disabled = !canHide;
-      const label = hideUnselectedCheckbox.closest('label');
-      if (label) {
-        label.hidden = !canHide;
-        label.title = canHide
-          ? 'Hide coordinates for vertices that are not selected'
-          : 'Available in AR quiver mode';
-      }
-    }
+    if (!canShowStartingFunctionAR()) state.startingFunctionARMode = false;
+    header.checked = state.startingFunctionHeaderVisible;
+    header.disabled = !available;
+    direction.value = state.startingFunctionTransposed ? 'horizontal' : 'vertical';
+    direction.disabled = !available;
+    coordinates.value = !state.arHideUnselected ? 'all' : state.multiSelect ? 'several' : 'one';
+    coordinates.closest('label').hidden = !state.startingFunctionARMode;
+    arModeCheckbox.checked = state.startingFunctionARMode;
+    arModeCheckbox.disabled = !canUseAR;
+    arModeCheckbox.closest('label').title = canUseAR
+      ? 'Adds quiver directions if needed'
+      : 'Available for simply-laced ADE types';
     if (wideButton) {
       const canUseWide = window.matchMedia('(min-width: 960px)').matches;
       wideButton.textContent = state.startingFunctionWide ? 'side' : 'wide';
@@ -2039,9 +2010,9 @@
     queueMathTypeset();
   }
 
-  function selectDynkinVertex(index) {
+  function selectDynkinVertex(index, multiSelect = state.multiSelect) {
     if (!Number.isInteger(index) || index < 0 || index >= state.rank) return;
-    if (state.multiSelect) {
+    if (multiSelect) {
       const set = new Set(state.selectedSet);
       if (set.has(index) && set.size > 1) set.delete(index);
       else set.add(index);

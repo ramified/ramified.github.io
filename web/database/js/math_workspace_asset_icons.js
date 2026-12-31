@@ -304,7 +304,11 @@
   function render(asset, resolve) {
     const description = describe(asset, resolve), model=description.representative || description, host = document.createElement('span');
     host.className = 'workspace-asset-icon'; host.dataset.iconSource = description.source; host.dataset.iconKind=asset.kind; host.setAttribute('aria-hidden', 'true');
-    if(topologyOptions[asset.kind]&&topologyChoices[asset.kind]!=='current'){host.dataset.iconVariant=topologyChoices[asset.kind];host.append(topologyIcon(asset.kind,topologyChoices[asset.kind]));}
+    const graph = asset.kind === 'dual-graph' && asset.data;
+    if (graph?.genera?.length && graph.genera.length <= 8 && (graph.legs?.flat().length || 0) - (graph.edges?.length || 0) <= 12) {
+      host.dataset.iconSource = 'diagram'; host.append(topologyIcon(asset.kind, 'graph', graph));
+    }
+    else if(topologyOptions[asset.kind]&&topologyChoices[asset.kind]!=='current'){host.dataset.iconVariant=topologyChoices[asset.kind];host.append(topologyIcon(asset.kind,topologyChoices[asset.kind]));}
     else if (model.variant) { host.dataset.iconVariant=model.variant;host.append(objectTypeIcon(model)); }
     else if (model.kind === 'mosaic-space' || model.kind === 'mosaic-diagram') host.append(mosaicIcon(model.kind));
     else if (model.kind === 'matrix') host.append(matrixIcon(model));
@@ -399,7 +403,7 @@
     }
     return { ...settings };
   }
-  function topologyIcon(kind,choice){
+  function topologyIcon(kind,choice,graph){
     const svg=svgNode('svg',{viewBox:'0 0 40 40',fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','data-topology-shape':choice});
     const path=d=>svg.append(svgNode('path',{d})),dot=(x,y,r=2.5)=>svg.append(svgNode('circle',{cx:x,cy:y,r,fill:'currentColor',stroke:'none'}));
     function sampled(point,gaps=[]){let d='',drawing=false;for(let i=0;i<=360;i++){const t=2*Math.PI*i/360,skip=gaps.some(g=>Math.abs(Math.atan2(Math.sin(t-g),Math.cos(t-g)))<.09);if(skip){drawing=false;continue;}const p=point(t);d+=(drawing?'L':'M')+p[0].toFixed(2)+','+p[1].toFixed(2);drawing=true;}path(d);}
@@ -434,7 +438,42 @@
       }
       dot(12,34,1.4);dot(34,28,1.4);svg.dataset.weightStyle=style;
     }
-    if(kind==='knot'){
+    if (graph) {
+      const {genera,legs=[],edges=[]}=graph, n=genera.length, owner=new Map(), paired=new Set(edges.flat());
+      const vertices=genera.map((g,i)=>{
+        const angle=n===2 ? Math.PI*(1-i) : 2*Math.PI*i/n-Math.PI/2, r=n===1?0:n===2?9:11;
+        const ends=(legs[i]||[]).filter(h=>!paired.has(h)).map(()=>false);
+        for (const h of legs[i]||[]) owner.set(h,i);
+        return {x:20+r*Math.cos(angle),y:20+r*Math.sin(angle),angle,ends};
+      });
+      // Group parallel edges even when their half-edge pairs have opposite orders.
+      const pairs=new Map();
+      for (const edge of edges) {
+        const [i,j]=edge.map(h=>owner.get(h)).sort((a,b)=>a-b), key=i*n+j;
+        if (i===j) vertices[i].ends.push(true);
+        else pairs.set(key,(pairs.get(key)||0)+1);
+      }
+      for (const [key,count] of pairs) {
+        const a=vertices[Math.floor(key/n)], b=vertices[key%n], dx=b.x-a.x,dy=b.y-a.y;
+        for (let k=0;k<count;k++) {
+          const bend=(k-(count-1)/2)*Math.min(11,28/count)/Math.hypot(dx,dy);
+          path(`M${a.x} ${a.y}q${dx/2-dy*bend} ${dy/2+dx*bend} ${dx} ${dy}`);
+        }
+      }
+      vertices.forEach(({x,y,angle,ends})=>ends.forEach((loop,k)=>{
+        const turn=n===1 ? 2*Math.PI*k/ends.length : (k-(ends.length-1)/2)*Math.min(1.3,Math.PI/ends.length);
+        const length=n===1?16:n===2?9:7;
+        svg.append(svgNode('path',{transform:`translate(${x} ${y}) rotate(${(angle+turn)*180/Math.PI})`,
+          d:loop?`M0 0C${length*1.35} -10 ${length*1.35} 10 0 0`:`M0 0H${length}`}));
+      }));
+      vertices.forEach(({x,y},i)=>{
+        const g=genera[i], r=n===1?7:n<=4?5:3.7;
+        dot(x,y,g?r:2.6);
+        if (!g) return;
+        const text=svgNode('text',{x,y,fill:'var(--surface, white)',stroke:'none','font-size':r*1.6/Math.sqrt(String(g).length),'text-anchor':'middle','dominant-baseline':'central'});
+        text.textContent=g;svg.append(text);
+      });
+    }else if(kind==='knot'){
       if(choice==='trefoil-smooth')smoothTrefoil(2);
       else if(choice==='trefoil-rounded')smoothTrefoil(1.6);
       else if(choice==='trefoil-open')smoothTrefoil(2.5);

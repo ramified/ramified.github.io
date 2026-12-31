@@ -1046,18 +1046,6 @@
       white-space: nowrap;
     }
 
-    .algebraic-energy-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 6px;
-      flex-wrap: wrap;
-    }
-
-    .algebraic-energy-row .opt-row {
-      margin: 0;
-    }
-
     .slice-invariant-list dt {
       color: var(--muted);
     }
@@ -1968,21 +1956,7 @@
             </div>
           </div>
           <div id="algebraic-curve-view-wrap">
-            <div style="margin-top: 8px;">
-              <button class="btn btn-ghost" id="optimize-algebraic-curve" type="button">Timed optimization</button>
-            </div>
-            <canvas id="algebraic-curve-canvas" width="300" height="280" aria-label="Algebraic curve visualization" style="width: 100%; margin-top: 12px; border: 1px solid var(--border); border-radius: 3px; background: #fffdf8; cursor: default; touch-action: none;"></canvas>
-            <div class="algebraic-energy-row">
-              <label class="opt-row"><input type="checkbox" id="show-algebraic-tangent-handles"> toggles</label>
-              <span class="hint" id="algebraic-energy-status"></span>
-            </div>
-            <div class="algebraic-energy-row" aria-label="Algebraic curve energy terms">
-              <label class="opt-row"><input type="checkbox" data-algebraic-energy-term="bend" checked> bend</label>
-              <label class="opt-row"><input type="checkbox" data-algebraic-energy-term="length" checked> length</label>
-              <label class="opt-row"><input type="checkbox" data-algebraic-energy-term="crossing" checked> crossings</label>
-              <label class="opt-row"><input type="checkbox" data-algebraic-energy-term="spacing" checked> spacing</label>
-              <label class="opt-row"><input type="checkbox" data-algebraic-energy-term="boundary" checked> boundary</label>
-            </div>
+            <canvas id="algebraic-curve-canvas" width="300" height="280" aria-label="Algebraic curve visualization" style="width: 100%; margin-top: 12px; border: 1px solid var(--border); border-radius: 3px; background: #fffdf8;"></canvas>
           </div>
         </div>
         <div id="dual-graph-placeholder" style="margin-top: 8px; color: var(--muted); font-size: var(--ws-text-sm, 0.86rem);">

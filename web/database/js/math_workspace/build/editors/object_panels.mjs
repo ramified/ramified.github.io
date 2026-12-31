@@ -1,34 +1,107 @@
 // Use the existing sheaf scene and its authoritative Assets projection. The
 // full calculator and the object display share drawing, geometry and hit tests.
 export const sheafDiagramPanel = String.raw`
+const __workspaceAutoPlaced=new Map();
 function __workspaceArrangeSheafOverview(assets) {
-  // Constructors can reposition their inputs. Reapply dragged and restored positions last.
-  const views=new Map(assets.map(a=>[__workspaceAssetKey(a),a]));
-  for (const item of [...state.varieties,...state.sheaves]) {
-    const asset=views.get(item.__workspaceAssetKey);
-    if (asset?.viewPosition?.auto) item.labelPositionDirty=false;
-    else if (asset?.viewPosition) __workspaceProjectionLayout(item,asset);
-  }
+  const views=new Map(assets.map(a=>[__workspaceAssetKey(a),a])), varieties=visibleCanvasVarieties();
   const order=state.sequences.filter(s=>s.workspaceTerm).flatMap(s=>s.sheafIds);
   const sheaves=visibleCanvasSheaves().sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
-  const pending=new Map(visibleCanvasVarieties().map(v=>[v.id,v])), rows=[[]];
-  const maps=visibleCanvasMaps().filter(m=>m.domainKind==='variety' && m.domainId!==m.codomainId);
-  // Remove targets first. Put a cycle together if it has no final target.
-  for (let level=1;pending.size;level++) {
-    const layer=[...pending.values()].filter(v=>!maps.some(m=>m.domainId===v.id && pending.has(m.codomainId)));
-    if (!layer.length) layer.push(...pending.values());
-    (rows[level]??=[]).push(...layer);
-    for (const v of layer) {
-      pending.delete(v.id);
-      (rows[level===1?0:level+1]??=[]).push(...sheaves.filter(s=>s.baseVarietyId===v.id));
-    }
+  const items=[...varieties,...sheaves], placed=new Set(), dx=90/880, dy=80/280;
+  function place(item,x,y) {
+    Object.assign(item,{labelX:x,labelY:y,labelPositionDirty:true});
+    placed.add(item);
   }
-  rows.filter(row=>row.length).forEach((row,y,all)=>row.forEach((item,x)=>{
-    if (item.labelPositionDirty) return;
-    // Close together, so that the picture is not scaled down more than needed.
-    item.labelX=.5+(x-(row.length-1)/2)*Math.min(90/880,.9/row.length);
-    item.labelY=.5+(y-(all.length-1)/2)*Math.min(80/280,1/all.length);
-  }));
+  // Constructors can reposition their inputs. Restore even old "auto" positions last.
+  for (const item of items) {
+    const {viewPosition:p,data}=views.get(item.__workspaceAssetKey) || {}, auto=__workspaceAutoPlaced.get(item.__workspaceAssetKey);
+    // A sheaf that nobody moved follows its map to a new base.
+    if (auto && data?.map && auto.base!==data.base && auto.x===p?.x && auto.y===p?.y) continue;
+    if (Number.isFinite(p?.x) && Number.isFinite(p.y)) place(item,p.x,p.y);
+  }
+  if (placed.size) {
+    if (placed.size===items.length) return;
+    const {width,height}=__workspaceSceneCanonical;
+    const drawn=new Map([...refs.canvasLabels.querySelectorAll('[data-workspace-asset-key]')].map(node=>[node.dataset.workspaceAssetKey,node]));
+    // offsetWidth is in scene pixels even when the overview is zoomed.
+    const probe=document.createElement('div'), content=document.createElement('span');
+    probe.style.cssText='visibility:hidden;left:0;top:0';
+    probe.append(content);
+    refs.canvasLabels.append(probe);
+    function radius(item) {
+      const key=item.__workspaceAssetKey, node=drawn.get(key), asset=views.get(key);
+      if (node?.offsetWidth && node.querySelector('mjx-container')) return node.offsetWidth/(2*width);
+      probe.className='sheaf-canvas-label is-'+asset.kind;
+      content.replaceChildren(options.inlineAssetMath(sanitizeMathLabel(item.name,asset.kind==='variety'?'X':'\\mathcal{E}'),asset.plainName || item.name));
+      return probe.offsetWidth/(2*width);
+    }
+    const occupied=[...placed].map(v=>[v.labelX,v.labelY,radius(v)]);
+    for (const label of refs.canvasLabels.querySelectorAll('.is-map')) occupied.push([label.offsetLeft/width,label.offsetTop/height,label.offsetWidth/(2*width)]);
+    for (const item of items) if (!placed.has(item)) {
+      const known=varieties.filter(v=>placed.has(v)), base=known.find(v=>v.id===item.baseVarietyId);
+      const r=radius(item), margin=Math.max(r,24/width);
+      const free=(x,y)=>!occupied.some(([a,b,w])=>Math.abs(a-x)<r+w+.01 && Math.abs(b-y)<.15);
+      const candidates=[];
+      if (base) {
+        for (let j=-Math.floor(1/dy);j<=1/dy;j++) for (let i=-Math.floor(1/dx);i<=1/dx;i++) {
+          const x=base.labelX+i*dx, y=base.labelY+j*dy;
+          if (x<margin || x>1-margin || y<24/height || y>1-24/height || !free(x,y)) continue;
+          candidates.push({x,y,distance:i*i+j*j});
+        }
+        // Grid distance, then above, right, left, below.
+        candidates.sort((a,b)=>a.distance-b.distance || a.y-b.y || b.x-a.x);
+      }
+      if (candidates.length) place(item,candidates[0].x,candidates[0].y);
+      else {
+        // Keep the old scan for independent objects and a completely full grid.
+        const last=known.sort((a,b)=>b.labelX-a.labelX)[0];
+        let x=base?.labelX??(last?last.labelX+dx:.5), y=Math.max(.09,base?base.labelY-dy:last?.labelY??.5);
+        for (let i=0;i<Math.ceil(1/dx)*Math.ceil(1/dy);i++) {
+          if (x>.96) { x=.05; y+=dy; if (y>.92) y=.09; }
+          if (free(x,y)) break;
+          x+=dx;
+        }
+        place(item,Math.min(x,.96),y);
+      }
+      occupied.push([item.labelX,item.labelY,r]);
+      const key=item.__workspaceAssetKey;
+      __workspaceAutoPlaced.set(key,{base:views.get(key)?.data?.base,x:item.labelX,y:item.labelY});
+    }
+    probe.remove();
+    return;
+  }
+  // Work backwards from targets. A second source uses the next free row or column.
+  const pending=new Map(varieties.map(v=>[v.id,v])), grid=new Map(), targets=new Map();
+  for (const v of varieties) targets.set(v.id,[]);
+  for (const {domainKind,domainId:a,codomainId:b} of visibleCanvasMaps()) if (domainKind==='variety' && a!==b && pending.has(a) && pending.has(b)) targets.get(a).push(b);
+  const dim=v=>{try{return window.MathWorkspaceSheafModel.dimension(views.get(v.__workspaceAssetKey),assets);}catch{return NaN;}};
+  while (pending.size) {
+    // Break a cycle by treating its first remaining vertex as a target.
+    const id=[...pending.keys()].find(id=>targets.get(id).every(t=>grid.has(t)))??pending.keys().next().value;
+    const ends=targets.get(id).filter(t=>grid.has(t));
+    let x=ends.length?Infinity:Math.max(-1,...[...grid.values()].map(p=>p.x))+1, y=ends.length?Infinity:0, vertical=false;
+    for (const t of ends) {
+      const p=grid.get(t), down=dim(pending.get(id))>=dim(p.base);
+      x=Math.min(x,p.x-(down?0:1)); y=Math.min(y,p.y-(down?1:0)); vertical||=down;
+    }
+    while ([...grid.values()].some(p=>p.x===x && p.y===y)) { if (vertical) x--; else y++; }
+    grid.set(id,{x,y,base:pending.get(id),row:sheaves.filter(s=>s.baseVarietyId===id)});
+    pending.delete(id);
+  }
+  const cells=[...grid.values()], top=Math.min(...cells.map(p=>p.y)), points=[];
+  let col=0;
+  for (const x of [...new Set(cells.map(p=>p.x))].sort((a,b)=>a-b)) {
+    const column=cells.filter(p=>p.x===x).sort((a,b)=>a.y-b.y);
+    let free=top;
+    for (const {y,base,row} of column) {
+      const line=Math.max(free,y);
+      points.push([base,col,line]);
+      row.forEach((s,i)=>points.push([s,col+i,line+(y===top?-1:1)]));
+      free=line+(row.length && y!==top?2:1);
+    }
+    col+=Math.max(1,...column.map(p=>p.row.length));
+  }
+  const ys=points.map(p=>p[2]), min=Math.min(...ys), max=Math.max(...ys);
+  for (const [item,x,y] of points) place(item,.5+(x-(col-1)/2)*Math.min(dx,.9/col),.5+(y-(min+max)/2)*Math.min(dy,1/(max-min+1)));
 }
 __editor.setAssetAdapter({panel(config) {
   const categoryOverview = config.operation === 'category-diagram';
@@ -49,15 +122,25 @@ __editor.setAssetAdapter({panel(config) {
   const stage=refs.canvas.closest('.sheaf-stage');
   let pick=null, lastTap=null;
   const hint=document.createElement('span');
-  function setPick(kind,domain) {
+  function setPick(kind,keys,choose,create,domain) {
     if (!kind && !pick) return;
-    pick=kind ? {kind,domain} : null;
+    const wasCreating=pick?.create;
+    pick=kind ? {kind:create||kind,domain,keys,choose,create} : null;
+    if (create || wasCreating) options.onOverviewCandidates(create ? {...pick,stage} : null);
     lastTap=null;
     state.suppressLabelClickUntil=0;
     hint.hidden=!pick;
-    const what=kind==='sheaf'?'a variety':domain?'the codomain':'the domain';
+    const what=create==='map'?(domain?'the codomain':'the domain'):'a '+kind;
     hint.textContent=pick?(window.matchMedia('(pointer: coarse)').matches?'Tap ':'Click ')+what+'.':'';
     renderCanvas(state.lastResult);
+  }
+  function pickForCreation(type,domain) {
+    const keys=new Set(visibleCanvasVarieties().map(v=>v.__workspaceAssetKey));
+    setPick('variety',keys,key=>{
+      if (type==='map' && !domain) return pickForCreation(type,key);
+      setPick(null);
+      options.onOverviewPick(type,domain?{domain,codomain:key}:{base:key});
+    },type,domain);
   }
   if (!categoryOverview) {
     __workspaceConfigureArrowEnds();
@@ -77,15 +160,10 @@ __editor.setAssetAdapter({panel(config) {
     };
     activeMapEndpointRole=(kind,id)=>pick?null:role(kind,id);
     activePickFlow=()=>pick && ({
-      allowedObjectKinds:['variety'], available:()=>true, candidate:()=>true,
+      available:()=>true, candidate:(kind,id)=>pick.keys.has(objectByKind(kind,id)?.__workspaceAssetKey),
       selectedState:(kind,id)=>pick.domain && objectByKind(kind,id)?.__workspaceAssetKey===pick.domain?'domain':null,
       candidateClass:pick.domain?'is-map-codomain-candidate':'is-pick-candidate',
-      handle(kind,id) {
-        const key=objectByKind(kind,id).__workspaceAssetKey, {kind:type,domain}=pick;
-        if (type==='map' && !domain) return setPick(type,key);
-        setPick(null);
-        options.onOverviewPick(type,domain?{domain,codomain:key}:{base:key});
-      }
+      handle:(kind,id)=>pick.choose(objectByKind(kind,id).__workspaceAssetKey)
     });
   }
   refs.clearCanvas.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();options.onOverviewAction?.('clear');},{capture:true});
@@ -98,7 +176,17 @@ __editor.setAssetAdapter({panel(config) {
   collect.textContent = 'collect';
   collect.title = categoryOverview ? 'Show all category and functor Assets on this overview' : 'Show all variety, sheaf and map Assets on this overview';
   collect.addEventListener('click', () => options.onOverviewAction?.('collect'));
-  refs.clearCanvas.parentElement.append(collect);
+  const fit=document.createElement('button');
+  fit.type='button';
+  fit.className=refs.clearCanvas.className;
+  fit.dataset.workspaceFit='';
+  fit.textContent='Fit';
+  fit.hidden=true;
+  fit.addEventListener('click',event=>{
+    event.stopPropagation();
+    if (fitted) applyView(fitted);
+  });
+  refs.clearCanvas.parentElement.append(collect,fit);
   // Dragging out removes membership in this overview, preserving Assets.
   removeCanvasObject = (kind,id) => {
     const item = objectByKind(kind,id);
@@ -151,6 +239,30 @@ __editor.setAssetAdapter({panel(config) {
     if (state.labelDrag) selectObject(target.dataset.objectKind,target.dataset.objectId,false);
     return result;
   };
+  let fitted=null, holdView=false;
+  function applyView({scale,offsetX,offsetY}) {
+    const view=__workspaceSceneView;
+    Object.assign(view,{width:fitted.width,height:fitted.height,scale,offsetX,offsetY});
+    view.scene.style.transform='translate('+offsetX+'px,'+offsetY+'px) scale('+scale+')';
+    fit.hidden=Math.abs(scale-fitted.scale)<1e-6 && Math.abs(offsetX-fitted.offsetX)<.01 && Math.abs(offsetY-fitted.offsetY)<.01;
+    if (fit.hidden) holdView=false;
+  }
+  // Keep the scene point under the cursor (or the moving midpoint) fixed.
+  function moveView(from,to,factor=1) {
+    if (!fitted || state.labelDrag || state.mapControlDrag) return;
+    const view=__workspaceSceneView, rect=view.scene.getBoundingClientRect();
+    const scale=factor===1?view.scale:clamp(view.scale*factor,fitted.scale/2,fitted.scale*4);
+    const change=1-scale/view.scale;
+    applyView({scale,offsetX:view.offsetX+to.x-from.x+(from.x-rect.left)*change,
+      offsetY:view.offsetY+to.y-from.y+(from.y-rect.top)*change});
+    holdView=!fit.hidden;
+  }
+  stage.addEventListener('wheel',event=>{
+    if (!event.ctrlKey || !fitted) return;
+    event.preventDefault();
+    const unit=event.deltaMode===1?16:event.deltaMode===2?stage.clientHeight:1;
+    moveView(event,event,Math.exp(-event.deltaY*unit*.002));
+  },{passive:false});
   let blankPress=null;
   const isBlank = event => {
     if (event.target.closest('[data-object-kind],[data-map-control],button,input,select,textarea,a')) return false;
@@ -159,16 +271,64 @@ __editor.setAssetAdapter({panel(config) {
     // Painted arrows are not blank, even though their canvas ignores hits.
     return x<0 || y<0 || x>=refs.canvas.width || y>=refs.canvas.height || refs.canvas.getContext('2d').getImageData(x,y,1,1).data[3]===0;
   };
+  const touches=new Map();
+  function midpoint() {
+    const [a,b]=touches.values();
+    return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+  }
+  stage.style.touchAction='none';
   stage.addEventListener('pointerdown',event=>{
-    blankPress=event.button===0 && isBlank(event) ? {id:event.pointerId,x:event.clientX,y:event.clientY,moved:false} : null;
+    blankPress=null;
+    if (event.button!==0 || event.target.closest('.canvas-corner-actions')) return;
+    if (event.pointerType==='touch') {
+      touches.set(event.pointerId,event);
+      if (touches.size>1) {
+        // The first finger may already have grabbed a label or a curve handle.
+        const first=touches.values().next().value;
+        const cancel={type:'pointercancel',pointerId:first.pointerId};
+        if (state.labelDrag) finishCanvasLabelDrag(cancel);
+        if (state.mapControlDrag?.field) state.mapControlDrag.target.onpointercancel(cancel);
+        else if (state.mapControlDrag) finishMapControlDrag(cancel);
+        for (const id of touches.keys()) stage.setPointerCapture(id);
+        event.stopPropagation();
+        return;
+      }
+    }
+    if (isBlank(event)) {
+      blankPress={start:event,last:event,moved:false};
+      stage.setPointerCapture(event.pointerId);
+    }
   },{capture:true});
   stage.addEventListener('pointermove',event=>{
-    if (blankPress?.id===event.pointerId && Math.hypot(event.clientX-blankPress.x,event.clientY-blankPress.y)>4) blankPress.moved=true;
+    if (touches.has(event.pointerId)) {
+      const before=touches.size===2 && midpoint();
+      touches.set(event.pointerId,event);
+      if (before) {
+        const after=midpoint();
+        moveView(before,after,after.span/before.span);
+        return;
+      }
+    }
+    if (blankPress?.start.pointerId!==event.pointerId || !event.buttons) return;
+    const {start,last,moved}=blankPress;
+    if (!moved && Math.hypot(event.x-start.x,event.y-start.y)<=4) return;
+    blankPress.moved=true;
+    blankPress.last=event;
+    moveView(last,event);
   });
-  stage.addEventListener('pointercancel',()=>{blankPress=null;});
+  function endPointer(event) {
+    touches.delete(event.pointerId);
+    if (event.type==='pointercancel') blankPress=null;
+    if (state.labelDrag?.moved || state.mapControlDrag?.moved || state.mapControlDrag?.field) holdView=true;
+    // Keep view gestures out of the editor's bubbling change notifications.
+    if (blankPress?.moved || event.target===fit || (event.target===stage && !blankPress)) event.stopPropagation();
+  }
+  stage.addEventListener('pointerup',endPointer,true);
+  stage.addEventListener('pointercancel',endPointer,true);
   stage.addEventListener('click',event=>{
     const press=blankPress;blankPress=null;
-    if (!press || press.moved || !isBlank(event) || state.labelDrag || state.mapControlDrag) return;
+    if (press?.moved) { event.stopPropagation(); return; }
+    if (!press || !isBlank(event) || state.labelDrag || state.mapControlDrag) return;
     if (pick) return setPick(null);
     lastTap=null;
     state.activeVarietyId=null;state.activeSheafId=null;state.activeMapId=null;
@@ -198,14 +358,18 @@ __editor.setAssetAdapter({panel(config) {
       for (const segment of path?.segments || []) points.push(segment.start,segment.c1,segment.c2,segment.end);
     }
     const valid = points.filter(point=>Number.isFinite(point?.x)&&Number.isFinite(point?.y));
-    if (!valid.length) return fitWholeScene();
+    if (!labels.length || !valid.length) { fitted=null; holdView=false; fit.hidden=true; return fitWholeScene(); }
     const left = Math.min(...valid.map(p=>p.x)), right = Math.max(...valid.map(p=>p.x));
     const top = Math.min(...valid.map(p=>p.y)), bottom = Math.max(...valid.map(p=>p.y));
     const width = stage.clientWidth, height = stage.clientHeight - (categoryOverview ? 0 : refs.clearCanvas.parentElement.offsetHeight + 10);
+    const view=__workspaceSceneView;
+    const keep=fitted && width===view.width && height===view.height && (holdView || !categoryOverview &&
+        left*view.scale+view.offsetX>=0 && right*view.scale+view.offsetX<=width &&
+        top*view.scale+view.offsetY>=0 && bottom*view.scale+view.offsetY<=height);
     const scale = Math.min(1.25,Math.max(1,width-48)/Math.max(1,right-left),Math.max(1,height-48)/Math.max(1,bottom-top));
     const offsetX = width/2-(left+right)*scale/2, offsetY = height/2-(top+bottom)*scale/2;
-    scene.style.transform = 'translate('+offsetX+'px,'+offsetY+'px) scale('+scale+')';
-    __workspaceSceneView = {...__workspaceSceneView,width,height,scale,offsetX,offsetY};
+    fitted={width,height,scale,offsetX,offsetY};
+    applyView(keep?view:fitted);
     return true;
   };
   let fitQueued = false;
@@ -219,13 +383,14 @@ __editor.setAssetAdapter({panel(config) {
       key:item.__workspaceAssetKey,active:item.__workspaceAssetKey===__workspaceAppearanceTargetKey,
       point:__workspaceRecordKind(item)==='map'
         ? {x:Number(item.labelT),y:Number(item.labelOffset),mode:'map-curve',curve:__workspaceClone(item.curve),defaultBendPx:Number(item.defaultBendPx),modified:item.modified===true,hidden:item.hiddenOnCanvas===true}
-        : {x:Number(item.labelX),y:Number(item.labelY),hidden:item.hiddenOnCanvas===true,...(!categoryOverview&&!item.labelPositionDirty?{auto:true}:{})}
+        : {x:Number(item.labelX),y:Number(item.labelY),hidden:item.hiddenOnCanvas===true}
     })),
     capture: () => ({layout:__editor.captureAssetLayout()}),
     result: () => ({text:__workspaceAssetsCurrent.map(asset=>asset.name).join('\n')}),
     io(action,ref) {
-      if (!categoryOverview && action==='pick') return setPick(ref);
+      if (!categoryOverview && action==='pick') return typeof ref==='string'?pickForCreation(ref):setPick(ref?.kind,ref?.keys,ref?.choose);
       if (action==='picking') return pick;
+      if (action==='arrow-crossing') return __workspaceArrowCrossing();
       if (action === 'selection') {
         const item = __workspaceAppearanceObject();
         return assetRef(item);
@@ -240,8 +405,10 @@ __editor.setAssetAdapter({panel(config) {
       if (action === 'layout') {
         for (const point of ref) {
           const item=allCanvasObjects().find(item=>item.__workspaceAssetKey===(point.id||point.key));
-          if (item) __workspaceProjectionLayout(item,{viewPosition:point.point||point});
-          if (item && point.point?.auto) item.labelPositionDirty=false;
+          const pos=point.point||point;
+          if (item) __workspaceProjectionLayout(item,{viewPosition:pos});
+          if (item && !categoryOverview && __workspaceRecordKind(item)!=='map' && Number.isFinite(pos.x) && Number.isFinite(pos.y))
+            Object.assign(item,{labelX:pos.x,labelY:pos.y});
         }
         renderCanvas(state.lastResult); return true;
       }
@@ -308,19 +475,15 @@ __editor.setAssetAdapter({
 });
 `;
 export const displayOptions = String.raw`
-function __mountDisplayOptions(shell,options,reset,label='Display options') {
-  const details=document.createElement('details'),summary=document.createElement('summary'),controls=document.createElement('div');
-  details.className='workspace-young-display-options';summary.textContent=label;
-  controls.className='workspace-young-display-options-controls';
-  controls.setAttribute('role','group');controls.setAttribute('aria-label',label);controls.append(...options);
-  details.append(summary,controls);
+function __mountDisplayOptions(shell,options,reset,label) {
+  const {details,controls}=window.MathWorkspaceObjects.displayOptions(options,label);
   if(reset) {
     const row=document.createElement('div');row.className='workspace-display-row';
     row.append(details,reset);shell.append(row);
   } else shell.append(details);
   const style=document.createElement('style');
   style.textContent='.workspace-young-display-options{flex:none;container-type:inline-size;padding:6px 0}.workspace-young-display-options>summary{cursor:pointer;color:var(--muted);font-size:.85rem;line-height:28px}.workspace-young-display-options:not([open]) .workspace-young-display-options-controls{display:none}.workspace-young-display-options-controls{display:grid;align-items:start;gap:6px;padding-top:6px}.workspace-young-display-options-controls .opt-row{margin:0}.workspace-display-row{display:grid;flex:none}.workspace-display-row>*{grid-area:1/1;min-width:0}.workspace-display-row #reset-screen{place-self:start end;margin-top:6px;z-index:1}.workspace-young-display-options>summary{width:max-content}';
-  document.head.append(style);
+  shell.append(style);
   // Only the folded-out content adds height. ResizeObserver also tracks wrapping and row changes.
   const measure=()=>optionsHeight(details.open?controls.getBoundingClientRect().height:0);
   // Apply the height before the canvas observes a shorter frame on opening.

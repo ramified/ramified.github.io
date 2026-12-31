@@ -7,6 +7,7 @@
   // remains editable, and importing/restoring never runs this constructor.
   function assetData(kind, type, source, ensure) {
     const data = JSON.parse(JSON.stringify(source));
+    if(kind==='dual-graph'&&!Object.keys(data).length)data.genera=[2];
     const put = (field, parentKind, options = {}) => {
       if (!Object.hasOwn(data, field)) data[field] = keyOf(ensure(parentKind, options));
     };

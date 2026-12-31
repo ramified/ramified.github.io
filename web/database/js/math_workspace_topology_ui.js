@@ -9,7 +9,9 @@
   // Definitions stay readable: nested structure is indented, but arrays of plain values stay on one line
   // ("pd": [[1, 5, 2, 4], ...] instead of one number per line). JSON strings cannot contain raw newlines.
   const compactJson=value=>JSON.stringify(value,null,2).replace(/\[\s*\n\s*([^\[\]{}]*?)\s*\n\s*\]/g,(_,inner)=>'['+inner.replace(/\s*\n\s*/g,' ')+']');
-  function mountInput(host,{read,assets,update,feedback,open,generatePreset}){
+  function mountInput(host,{read,assets,update,feedback,open,generatePreset,inlineMath,kind}){
+    const graph=kind==='dual-graph',definition=el('details','','workspace-existing-panels');
+    let shownDefinition='';
     const source=el('select','','workspace-control'),preset=el('select','','workspace-control'),code=el('textarea','','workspace-control workspace-code-control'),hint=el('p','','workspace-card-context');
     source.setAttribute('aria-label','Mosaic Diagram source');source.dataset.topologySource='';preset.setAttribute('aria-label','Topology preset');preset.dataset.topologyPreset='';
     code.rows=9;code.spellcheck=false;code.setAttribute('aria-label','Independent topology definition');code.dataset.topologyDefinition='';
@@ -27,13 +29,22 @@
       open('mosaic-diagram-input',keyOf(a),'side',{beside:knot});
       if(knot)open('mosaic-view',keyOf(a),'main',{beside:true});
     });
-    source.addEventListener('change',()=>{const a=read();if(!a)return;try{if(source.value){const next=model.resolve({...a,data:{...a.data,source:source.value}},assets());save(next);}else if(a.data.source)save(model.detach(a,assets()));}catch(error){source.value=a.data.source;feedback(error.message,true);}});
+    source.addEventListener('change',()=>{const a=read();if(!a)return;
+      if(graph&&dirty&&code.value!==baseline){source.value=a.data.source;definition.open=true;return feedback('Apply or reset your draft before changing the source.');}
+      try{if(source.value){const next=model.resolve({...a,data:{...a.data,source:source.value}},assets());save(next);}else if(a.data.source)save(model.detach(a,assets()));}catch(error){source.value=a.data.source;feedback(error.message,true);}});
     const parameters=el('div','','workspace-topology-preset-parameters workspace-object-reference'),genus=el('select','','workspace-control'),markings=el('select','','workspace-control');
     genus.setAttribute('aria-label','Preset genus g');markings.setAttribute('aria-label','Preset markings n');genus.dataset.topologyPresetG='';markings.dataset.topologyPresetN='';
-    for(let i=0;i<=12;i++)genus.append(new Option(String(i),String(i)));for(let i=0;i<=6;i++)markings.append(new Option(String(i),String(i)));genus.value='2';markings.value='5';
-    parameters.append(field('g',genus),field('n',markings));parameters.hidden=true;
+    for(let i=0;i<=12;i++)genus.append(new Option(String(i),String(i)));for(let i=0;i<=6;i++)markings.append(new Option(String(i),String(i)));genus.value='2';
+    if(graph){
+      const label=inlineMath('\\overline{\\mathcal{M}}_{g,n}','𝓜̄');
+      label.firstChild.append(el('sub','g,n'));
+      parameters.append(label,el('span','g','input-label'),genus,el('span','n','input-label'),markings);
+    }
+    parameters.hidden=true;
     const load=button('Load preset',()=>loadPreset());load.dataset.topologyLoadPreset='';
     function loadPreset(){const a=read(),choice=preset.value!==''&&model.presets[a?.kind]?.[Number(preset.value)];if(!a||a.data.source||!choice)return;
+      if(choice.generator==='moduli'&&2*Number(genus.value)-2+Number(markings.value)<=0)
+        return feedback('Choose more marked points: 2g − 2 + n must be positive.');
       const loader=root.MathWorkspaceLoader,resources=loader?.editorResources('mosaic');
       if(choice.generator&&choice.generator!=='moduli'&&loader?.needs(resources)){
         const destination=keyOf(a),selection=preset.value;
@@ -42,14 +53,39 @@
         },error=>feedback(error.message,true));
         return;
       }
-      try{const data=choice.generator==='moduli'?model.moduliPreset(Number(genus.value),Number(markings.value)):choice.generator?generatePreset(choice.generator):model.normalize(a.kind,choice.data);save(a.kind==='dual-graph'?{...data,dual:true,metric:a.data.metric}:data);}catch(error){feedback(error.message,true);}
+      try{
+        const data=choice.generator==='moduli'?model.moduliPreset(Number(genus.value),Number(markings.value)):choice.generator?generatePreset(choice.generator):model.normalize(a.kind,choice.data);
+        if(!graph)return save(data);
+        const next={...data,dual:true,metric:a.data.metric};
+        if(dirty&&code.value!==baseline){definition.open=true;update(next);}
+        else save(next);
+      }catch(error){feedback(error.message,true);}
     }
-    preset.addEventListener('change',()=>{const a=read(),choice=preset.value!==''&&model.presets[a?.kind]?.[Number(preset.value)];parameters.hidden=choice?.generator!=='moduli';load.disabled=!choice?.generator||!!a?.data.source;if(choice&&!choice.generator)loadPreset();});
+    function showPreset(choice){
+      parameters.hidden=choice?.generator!=='moduli';
+      load.hidden=!!read()?.data.source||graph&&choice?.generator!=='random-stable-curve';
+      load.disabled=load.hidden||!choice?.generator;
+    }
+    genus.onchange=markings.onchange=loadPreset;
+    preset.addEventListener('change',()=>{
+      const choice=model.presets[read().kind][preset.value];
+      showPreset(choice);
+      if(graph)feedback('');
+      if(choice&&(!choice.generator||choice.generator==='moduli'))loadPreset();
+    });
     root.CalculatorInputSettings.listenEditable(code,'input',()=>{dirty=true;},{commitHandled:true});
-    const actions=el('div','','workspace-object-reference');actions.append(load,apply,reset,detach,edit);
-    // Same left label column as Name, so the whole panel reads in one direction.
+    const actions=el('div','','workspace-object-reference'),menu=field('Preset',preset,'workspace-field-inline');
     hint.classList.add('workspace-field-aligned');
-    host.append(field('Source',source,'workspace-field-inline'),hint,field('Preset',preset,'workspace-field-inline'),parameters,field('Definition',code,'workspace-field-inline workspace-field-top'),actions);
+    host.append(field('Source',source,'workspace-field-inline'),hint,menu,parameters);
+    if(graph){
+      const buttons=el('div','','workspace-object-reference');
+      buttons.append(apply,reset);
+      definition.append(el('summary','Definition'),el('p','List weights in genera, half-edges in legs and pairs in edges, leaving marked points unpaired.','workspace-card-context'),code,buttons);
+      actions.append(detach,edit);host.append(load,actions,definition);
+    }else{
+      actions.append(load,apply,reset,detach,edit);
+      host.append(field('Definition',code,'workspace-field-inline workspace-field-top'),actions);
+    }
     function refresh(force=false){
       const a=read();if(!a)return;
       const key=keyOf(a),linked=!!a.data.source,changedTarget=key!==lastKey||a.data.source!==lastSource;
@@ -59,19 +95,34 @@
       if(preset.dataset.kind!==a.kind){preset.replaceChildren(new Option('Choose a preset…',''),...model.presets[a.kind].map((p,i)=>new Option(p.label,String(i))));preset.dataset.kind=a.kind;}
       if(force||changedTarget)dirty=false;
       const value=text(a),presets=model.presets[a.kind];
-      // Name the preset that the object is now; a generator stays chosen.
-      if(!presets[preset.value]?.generator){const i=linked?-1:presets.findIndex(p=>!p.generator&&compactJson(model.definition(a.kind,model.normalize(a.kind,p.data)))===value);preset.value=i<0?'':String(i);}
+      if(graph){
+        if(force||changedTarget||value!==shownDefinition){
+          feedback('');
+          const {genera,edges,legs,decorations}=a.data,n=legs[0].length;
+          const labels=legs[0].map(h=>decorations[h]).sort((a,b)=>a-b);
+          const smooth=genera.length===1&&!edges.length&&labels.every((v,i)=>v===String(i+1));
+          preset.value=smooth?'0':'';
+          if(smooth){
+            for(const [box,count] of [[genus,genera[0]],[markings,n]]){
+              if(!box.querySelector('[value="'+count+'"]'))box.append(new Option(count,count));
+              box.value=String(count);
+            }
+          }
+          shownDefinition=value;
+        }
+        actions.hidden=hint.hidden=!linked;
+      }else if(!presets[preset.value]?.generator){const i=linked?-1:presets.findIndex(p=>!p.generator&&compactJson(model.definition(a.kind,model.normalize(a.kind,p.data)))===value);preset.value=i<0?'':String(i);}
       if(!dirty||force||changedTarget){root.CalculatorInputSettings.syncEditableValue(code,value,{force:force||changedTarget});baseline=value;}
-      code.readOnly=linked;apply.disabled=reset.disabled=preset.disabled=genus.disabled=markings.disabled=linked;load.disabled=linked||!presets[preset.value]?.generator;detach.hidden=edit.hidden=!linked;edit.disabled=!assets().some(item=>keyOf(item)===a.data.source);
-      load.hidden=apply.hidden=reset.hidden=linked;
-      parameters.hidden=presets[preset.value]?.generator!=='moduli';
+      code.readOnly=linked;apply.disabled=reset.disabled=preset.disabled=genus.disabled=markings.disabled=linked;detach.hidden=edit.hidden=!linked;edit.disabled=!assets().some(item=>keyOf(item)===a.data.source);
+      apply.hidden=reset.hidden=linked;
+      showPreset(presets[preset.value]);
       const errors=model.issues(a,assets());detach.disabled=!a.data.hasSnapshot&&errors.length>0;detach.textContent=errors.length?'Use last valid result as independent':'Make independent';
       source.options[0].textContent=linked&&errors.length?'Independent (use last valid result)':'Independent';
-      hint.textContent=linked?'Follows the Mosaic Diagram. Make independent to edit this object.':a.kind==='knot'?'A planar diagram (PD) code lists four arc labels in cyclic order per crossing; positions 1 and 3 pass under. Each label occurs twice. circles counts crossing-free components.':'genera lists vertex weights; legs lists their half-edges; edges pairs internal half-edges. Unpaired half-edges are marked legs.';
+      hint.textContent=linked?'Follows the Mosaic Diagram. Make independent to edit this object.':graph?'':'A planar diagram (PD) code lists four arc labels in cyclic order per crossing; positions 1 and 3 pass under. Each label occurs twice. circles counts crossing-free components.';
       if(errors.length)feedback(errors.join(' '),true);else if(dirty&&baseline!==value)feedback('The saved object changed. Your draft is preserved; Apply definition replaces it, or Reset draft loads the saved version.');
       lastKey=key;lastSource=a.data.source;
     }
-    return {refresh,get edited(){return dirty&&code.value!==baseline;},restoreDraft(){dirty=code.value!==text(read());}};
+    return {refresh,get edited(){return dirty&&code.value!==baseline;},restoreDraft(){dirty=code.value!==text(read());if(graph&&dirty)definition.open=true;}};
   }
   function row(host,label,value){const line=el('div','','stat-row');line.append(el('span',label,'stat-label'),el('span',String(value),'stat-value'));host.append(line);}
   function knotDrawing(data,style){return root.MathWorkspaceKnotDrawing.render(data,style);}

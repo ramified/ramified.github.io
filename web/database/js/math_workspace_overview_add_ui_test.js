@@ -4,7 +4,7 @@ const path = require('node:path');
 const { waitFor, delay } = require('./math_workspace_drag_regression_test');
 const { sceneBrowser } = require('./math_workspace_tutorial_scene_ui');
 
-const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-30-overview-add-and-arrows');
+const review = path.join(__dirname, '../implement_plan/ui_review_screens/2026-12-30-classes-round2');
 const row = '[data-panel-type="sheaf-view"] [data-object-reference="asset"]';
 const label = k => '[data-workspace-asset-key="' + k + '"]';
 const end = '.is-endpoint[data-map-control]', from = end + '[data-map-control="anchor:0"]';
@@ -52,6 +52,25 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
       return {x:r.right-16,y:r.top+16};
     });
     const count = () => read(() => assets().length);
+    const positions = async () => {
+      await delay(180);
+      return read(() => {
+        const {scale} = editor.captureSceneGeometry().view;
+        const labels = Object.fromEntries([...editor.shadow.querySelectorAll('[data-workspace-asset-key]')].map(node => {
+          const r = node.getBoundingClientRect();
+          return [node.dataset.workspaceAssetKey, [(r.left+r.right)/2, (r.top+r.bottom)/2]];
+        }));
+        return {scale,labels};
+      });
+    };
+    const still = async (before, except) => {
+      const after = await positions();
+      assert.equal(after.scale,before.scale);
+      for (const [k,p] of Object.entries(before.labels)) if (k !== except) {
+        assert(p.every((v,i)=>Math.abs(v-after.labels[k][i])<=1),k+' stayed put');
+      }
+      return after;
+    };
     const data = k => read(k => assets().find(a => api.assetKey(a) === k).data, k);
     const hint = what => read(() => editor.shadow.querySelector('.sheaf-stage > .hint:not([hidden])')?.textContent || '')
       .then(text => assert.equal(text, what ? (touch ? 'Tap ' : 'Click ') + what + '.' : ''));
@@ -83,12 +102,20 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
     await drag(await point(label(x)), {...outside,x:outside.x+22});
     await checkRow(true);
     await choose(x);
+    const initial = await positions();
     const y = await create('variety');
+    let scene = await still(initial);
+    assert(scene.labels[y][0]>scene.labels[x][0]);
+    assert(Math.abs(scene.labels[y][1]-scene.labels[x][1])<=1);
     const e = await create('sheaf', y);
+    scene = await still(scene);
+    assert(scene.labels[e][1]<scene.labels[y][1]);
     assert.equal((await data(e)).base, y);
     await drag(await point(base), await point(label(x)));
     assert.equal((await data(e)).base, x);
+    await still(scene);
     const f = await create('map', y, x);
+    scene = await still(scene);
     assert.deepEqual(await read(() => assets().slice(1).map(a => [a.type,a.name])),
       [['abstract','X'],['abstract','\\mathcal{E}'],['ordinary','f']]);
     const ends = async (a,b) => {
@@ -99,6 +126,8 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
       assert(await read(k => !modify(k).conflictState, f));
     };
     await ends(y,x);
+    await read(k => { api.updateObjectAsset(assets().find(a=>api.assetKey(a)===k),{type:'point',data:{}}); }, y);
+    await still(scene);
     await screenshot(width+'-selected-map');
     await drag(await point(to), await blank());
     await ends(y,x);
@@ -112,6 +141,7 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
     }
     await drag(await point(from), await point(label(x)));
     await ends(x,x);
+    await still(scene,f);
     const start = await point(from), finish = await point(to);
     assert(Math.hypot(start.x-finish.x,start.y-finish.y)>16,'self-map squares are separate');
     await drag(await point(to), await point(label(y)));
@@ -143,6 +173,7 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
       await hint('');
       assert.equal(await count(), before);
       assert(!await read(() => !!editor.shadow.querySelector('.is-pick-candidate,.is-map-codomain-candidate')));
+      assert(!await read(() => !!document.querySelector('.workspace-asset-item.is-pick-candidate')));
       const old = await read(k => layout(k), x), a = await point(label(x));
       await drag(a, {x:a.x+12,y:a.y+3});
       assert.notDeepEqual(await read(k => layout(k), x), old, cancel + ' restores dragging');
@@ -162,7 +193,7 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
     const h = await create('map', y,x);
     assert.deepEqual(await bends(), oldBends, 'a new arrow does not reshape the others');
     await distinct(f,h); await distinct(g,h);
-    // The new arrow rearranged the picture. The older arc must follow: equal handles at both ends.
+    // Both handles on an automatically curved arrow keep equal lengths.
     for (const k of [f,g,h]) if (await read(k => layout(k).defaultBendPx, k)) {
       const [p,q] = await read(k => {
         const {anchors, handles} = layout(k).curve;
@@ -194,6 +225,119 @@ sceneBrowser('variety', review, async ({client, read, navigate, viewport, click,
     await drag(await point(to),await point(label(b)));
     assert.equal((await data(m)).codomain,b);
     assert.equal(await read(() => view.message.textContent),'');
+
+    await read(() => api.setSplitView(true));
+    const card = k => '.workspace-asset-item[data-asset-key="'+k+'"]';
+    const candidates = () => read(() => [...document.querySelectorAll('.workspace-asset-item.is-pick-candidate')].map(n=>n.dataset.assetKey).sort());
+    await choose(':map');
+    await hint('the domain');
+    assert.deepEqual(await candidates(),[x,y].sort());
+    await click(card(y),true);
+    await hint('the codomain');
+    assert.deepEqual(await candidates(),[x,y].sort());
+    await click(card(x),true);
+    await hint('');
+    assert.deepEqual(await candidates(),[]);
+    assert.deepEqual(await read(()=>{const {kind,data}=assets().at(-1);return [kind,data.domain,data.codomain];}),['map',y,x]);
+    await choose(':sheaf');
+    await click(card(x),true);
+    await hint('');
+    assert.deepEqual(await candidates(),[]);
+    assert.deepEqual(await read(()=>{const {kind,data}=assets().at(-1);return [kind,data.base];}),['sheaf',x]);
   }
-  console.log('PASS Overview creation, pick cancellation, arrow and base edits, validation, parallel arrows, double activation and touch');
+  await viewport(1400,900,false);
+  await navigate();
+  await read(async () => {
+    await MathWorkspaceLoader.ensure(['complex']);
+    const api = MathWorkspaceTutorialAPI;
+    const x = api.assetKey(api.createVariety('projective',{dimension:2}));
+    window.y = api.assetKey(api.createVariety('point',{}));
+    window.e = api.assetKey(api.create('sheaf',undefined,{base:x}));
+    window.input = api.openPanel('variety-input',x,'side');
+    api.openAssetProperty('characteristic-classes', e);
+    window.classes = api.assetProperty('characteristic-classes',e).inspectorHost;
+    const find = sceneProbe.find.bind(sceneProbe);
+    sceneProbe.find = selector => selector.startsWith('#class-') ? classes.shadowRoot.querySelector(selector) : find(selector);
+  });
+  const button = action => '#class-card [data-workspace-card-action="'+action+'"]';
+  const upDisabled = () => read(s => sceneProbe.find(s).disabled,button('move-up'));
+  assert(await upDisabled());
+  await read(() => { MathWorkspaceTutorialAPI.openAssetProperty('characteristic-steps',e); });
+  assert(!await upDisabled(), 'opening another card enables ↑');
+  await click(button('move-up'),true);
+  assert(await upDisabled() && await read(() => classes === document.getElementById('workspace-cards').firstElementChild),
+    '↑ moves the host to the top');
+  await click(button('move-down'),true);
+  assert(!await upDisabled(), '↓ moves it back');
+  await click(button('hide'),true);
+  assert(await read(() => classes.hidden && MathWorkspaceTutorialAPI.assetProperty('characteristic-steps',e)
+    .editor.inspectorShadow.querySelector('#class-step-card [data-workspace-card-action="move-up"]').disabled));
+  assert.deepEqual(await read(() => {
+    const steps = MathWorkspaceTutorialAPI.assetProperty('characteristic-steps',e).inspectorHost;
+    steps.style.minHeight = '110vh';
+    window.scrollTo(0,0);
+    const below = input.head.getBoundingClientRect().top >= innerHeight;
+    const next = MathWorkspaceTutorialAPI.openPanel('variety-input',y,'side');
+    return [below,input.closed,next.head.getBoundingClientRect().bottom < innerHeight,window.scrollY];
+  }),[true,true,true,0],'replace a buried input above the long result without scrolling');
+
+  await navigate();
+  const [x,p,c,product,a,b] = await read(async () => {
+    await MathWorkspaceLoader.ensure(['complex']);
+    const api = MathWorkspaceAssetsTest;
+    const make = (kind,type,data,name) => api.assetKey(api.createObjectAsset(kind,{type,data,...(name && {name})}));
+    const x = make('variety','complete-intersection',{ambientDimension:3,degrees:'4'},'X_4');
+    const p = make('variety','point',{}), c = make('variety','curve',{genus:2});
+    const product = make('variety','product',{first:x,second:c},'Y');
+    for (const domain of [p,c,product]) make('map','ordinary',{domain,codomain:x});
+    for (const base of [product,x,x]) make('sheaf','structure',{base});
+    const a = make('variety','abstract',{}), b = make('variety','abstract',{});
+    const view = MathWorkspaceObjectPanels.open('sheaf-view',x,'main');
+    sceneProbe.view = () => view;
+    window.editor = view.propertyRenderer.editor;
+    return [x,p,c,product,a,b];
+  });
+  await click(clear);
+  await click(collect);
+  await delay(300);
+  const boxes = () => read(() => Object.fromEntries([...editor.shadow.querySelectorAll('[data-workspace-asset-key]')]
+    .map(node=>[node.dataset.workspaceAssetKey,node.getBoundingClientRect().toJSON()])));
+  const r = await boxes();
+  assert(r[p].right<r[x].left && r[c].right<r[x].left && r[product].bottom<r[x].top);
+  const center = k => (r[k].left+r[k].right)/2;
+  assert(Math.abs(center(p)-center(c))<1 && Math.abs(center(product)-center(x))<1);
+  assert(r[a].right<r[b].left && Math.abs(r[a].top-r[b].top)<1);
+  for (const [i,u] of Object.values(r).entries()) for (const v of Object.values(r).slice(i+1))
+    assert(u.right<=v.left || u.left>=v.right || u.bottom<=v.top || u.top>=v.bottom,'no overlapping labels');
+  await screenshot('overview-collected');
+  const scale = await read(()=>editor.captureSceneGeometry().view.scale);
+  await viewport(390,740,true);
+  await waitFor(()=>read(s=>editor.captureSceneGeometry().view.scale<s,scale));
+  const stage = await read(()=>editor.shadow.querySelector('.sheaf-stage').getBoundingClientRect().toJSON());
+  for (const b of Object.values(await boxes())) assert(b.left>=stage.left && b.right<=stage.right && b.top>=stage.top && b.bottom<=stage.bottom);
+  await viewport(1400,900,false);
+  await navigate();
+  const crowded = await read(async () => {
+    await MathWorkspaceLoader.ensure(['complex']);
+    const api=MathWorkspaceAssetsTest;
+    const make=(kind,type,data,name)=>api.assetKey(api.createObjectAsset(kind,{type,data,...(name && {name})}));
+    const x=make('variety','complete-intersection',{ambientDimension:3,degrees:'4'},'X_4');
+    const c=make('variety','curve',{genus:2},'C'), map=make('map','ordinary',{domain:c,codomain:x},'f_{2}');
+    const parent=make('sheaf','locally-free',{base:c,rank:'1'},'\\mathcal{E}_{2}');
+    const above=make('sheaf','tangent',{base:x}), other=make('sheaf','structure',{base:x});
+    const view=MathWorkspaceObjectPanels.open('sheaf-view',x,'main');
+    const editor=view.propertyRenderer.editor, dx=90/880, dy=80/280, bx=.5+3*dx;
+    const positions=[[x,bx,.5],[above,bx,.5-dy],[other,bx+dx,.5-dy],[c,.5,.5],[parent,.5,.5-dy]];
+    const add=view.references.querySelector('select');
+    const show=k=>{add.value=k;add.dispatchEvent(new Event('change'));};
+    show(parent);
+    editor.objectIO('layout',positions.map(([key,x,y])=>({key,x,y})));
+    const push=make('sheaf','map-operation',{map,parent,operation:'pushforward'});
+    show(push);
+    const point=k=>editor.captureAssetLayout().find(e=>e.key===k).point;
+    return [point(push).x,point(push).y,bx+dx,positions.every(([k,x,y])=>point(k).x===x && point(k).y===y)];
+  });
+  assert(Math.abs(crowded[0]-crowded[2])<1e-6 && crowded[1]===.5 && crowded[3],
+    'a pushforward to X₄ takes the adjacent right column when the row above is occupied, without moving any label');
+  console.log('PASS Overview placement, fitting, pick cancellation, arrow and base edits, validation, parallel arrows, double activation and touch');
 }).catch(error => { console.error(error.stack || error); process.exitCode = 1; });

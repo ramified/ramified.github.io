@@ -28,6 +28,7 @@ async function checkLayout(read, tutorials, viewport, isMap, fitsHeight = isMap)
         visible: button.checkVisibility({ visibilityProperty: true }),
         placed: !!button.closest('.tutorial-map-region'),
         pictured: !!button.querySelector('.tutorial-map-mark svg:not([data-fallback])'),
+        mark: button.querySelector('.tutorial-map-mark').getBoundingClientRect().toJSON(),
         parts: Array.from(button.children, child => child.getBoundingClientRect().toJSON())
       }))
     };
@@ -40,6 +41,11 @@ async function checkLayout(read, tutorials, viewport, isMap, fitsHeight = isMap)
   assert.equal(new Set(layout.ids).size, layout.ids.length, 'all element IDs are unique');
   assert.equal(layout.viewportWidth, viewport.width, 'viewport width');
   assert.equal(layout.width, layout.clientWidth, 'no horizontal scrolling');
+  assert(await read(selector => {
+    const title = document.querySelector(selector+' .tutorial-map-title');
+    return title.textContent === 'Characteristic classes of a sheaf' &&
+      title.scrollWidth <= title.clientWidth+1 && title.scrollHeight <= title.clientHeight+1;
+  },selectorFor('sheaf-classes')), 'the full sheaf lesson title fits in map and list layouts');
   if (fitsHeight) assert.equal(layout.height, viewport.height, 'no vertical scrolling on the map');
   if (!isMap) return;
 
@@ -49,6 +55,10 @@ async function checkLayout(read, tutorials, viewport, isMap, fitsHeight = isMap)
     assert(node.placed, tutorial.id + ' needs an entry in PLACES');
     assert(node.pictured, tutorial.id + ' needs an entry in PICTURES');
   }
+  const middle = id => { const { mark } = layout.nodes.find(node => node.id === id); return mark.left + mark.width / 2; };
+  const steps = new Set(tutorials.filter(tutorial => knownIds.has(tutorial.parent))
+    .map(tutorial => Math.round(middle(tutorial.id) - middle(tutorial.parent))));
+  assert(steps.size === 1 && [...steps][0] > 0, 'every postscript stands the same step to the right of its parent');
   for (const [index, node] of layout.nodes.entries()) {
     for (const part of node.parts) {
       assert(part.left >= 0 && part.top >= 0 && part.right <= viewport.width && (!fitsHeight || part.bottom <= viewport.height),
@@ -171,6 +181,8 @@ async function main() {
       }));
     });
 
+    assert.deepEqual(tutorials.filter(t => t.parent === 'sheaf-classes').map(t => t.id),
+      ['ideal-sheaf-classes', 'class-extra-information', 'new-sheaves']);
     await checkLayout(read, tutorials, desktop, true);
     await checkCards(read, tutorials, desktop, { press, key });
 
@@ -207,6 +219,12 @@ async function main() {
     }
     const tropical = ['cube', 'toric', 'tropical', 'tropical-jacobian'];
     const sheaves = ['class-extra-information', 'hodge-ci', 'ideal-sheaf-classes', 'new-sheaves', 'sheaf-classes'];
+    await hover('ar-quiver');
+    assert.deepEqual(await trace(), { active: true, near: ['ar-quiver', 'irreducible'] }, 'the AR quiver is related to irreducibles');
+    await hover('marked-points');
+    assert.deepEqual(await trace(), { active: true, near: ['marked-points', 'stable-curves', 'tropical-jacobian'] });
+    assert.equal(await read(s => document.querySelector(s).closest('section').querySelector('h2').textContent,
+      selectorFor('stable-curves')), 'Algebraic geometry');
     await hover('tropical');
     assert.deepEqual(await trace(), { active: true, near: tropical }, 'tropical keeps its related tutorials');
     await hover('new-sheaves');

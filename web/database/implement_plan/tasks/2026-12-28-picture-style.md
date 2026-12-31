@@ -59,6 +59,7 @@
 | 坐标系的箭头（u₁、ω₁ 等） | 现在是橙红 `#b05835`，建议改成棕 `#7f5b3b`，和 Σ 的射线一致（没有画草图） |
 
 已经符合、不改：toric、cube、tropical、Weyl chambers、KL、knots（分支颜色）、Place Ramification。
+2026-12-30 补：AR quiver、小箭图和 starting function 图原先漏掉，用户指出后按 Dynkin 图的画法改：米白底，青绿线 1.4px，τ 是同色虚线（更淡），维数向量用青绿数学字体，顶点青绿描边、选中为实心，隐藏坐标时的 0 用同色浅字。
 2026-12-29 更正：Category / Sheaf overview 原先算作符合，用户指出红褐色的线不对，按规则 8 改。
 不在这批：标着 experimental 的 Homology、Poincaré disk、Universal cover、Hyperbolic metric 等。
 

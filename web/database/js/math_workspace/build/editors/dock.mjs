@@ -70,6 +70,7 @@ export function createCardDock(body,{changed,resize,inspectorLayout=null,onCardA
 }
 
 export const dockStyles=`
+:is(input:not([type=checkbox],[type=radio],[type=range]),select,textarea):focus{outline:none!important;border-color:var(--accent)!important}
 :is(.btn,.slice-btn,.slice-segment,.slice-icon-btn,.canvas-view-btn):is(:disabled,[aria-disabled="true"]){border-color:transparent!important;background:var(--ws-btn-off-fill)!important;color:var(--ws-btn-off-text)!important;opacity:1;cursor:not-allowed}
 .editor-body>.workspace-editor-layout{display:block!important;height:100%!important;min-height:0!important;margin:0!important;padding:0!important;max-width:none!important;overflow:hidden!important}
 .workspace-editor-layout>.canvas-stack,.workspace-editor-layout>.sheaf-main-column,.workspace-editor-layout>.strand-main-column,.workspace-editor-layout>.category-main-column{min-width:0;width:100%;height:100%;min-height:0;overflow:hidden}

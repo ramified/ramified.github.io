@@ -7,7 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const REGIONS = {
     rep: {
       title: 'Representation theory', x: 60, y: 52, fill: '#E8EFE8',
-      land: 'M35 88C55 31 189 24 285 40S493 20 547 70 550 175 589 234 500 342 397 341 289 370 171 356 44 322 42 261 9 153 35 88Z',
+      land: 'M35 88C55 31 189 24 285 40S493 20 547 70 585 185 650 276 540 366 410 352 289 370 171 356 44 322 42 261 9 153 35 88Z',
       terrain: 'M56 270l34-29 17 12 26-28 15 14m-88 42 18-12 9 5 20-16m358-186 24-19 28 25 14-9 24 24m-66-36 5 11 8-2'
     },
     poly: {
@@ -17,20 +17,22 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     ag: {
       title: 'Algebraic geometry', x: 420, y: 412, fill: '#EBEEE7',
-      land: 'M377 470C406 417 458 388 541 400S678 401 759 410 928 413 952 472 916 584 881 618 861 709 793 732 641 732 576 740 452 747 416 712 380 620 369 583 358 509 377 470Z',
-      terrain: 'M676 655c0-16 32-16 32 0s-32 16-32 0m94-48c-22 14-40 28-40 48s18 34 40 48'
+      land: 'M377 470C406 417 458 388 541 400S678 401 759 410 928 413 952 472 970 560 962 640 880 715 793 732 641 732 576 740 452 747 416 712 380 620 369 583 358 509 377 470Z',
+      terrain: 'M600 542c0-10 21-10 21 0s-21 10-21 0m61-31c-14 9-26 18-26 31s12 22 26 31'
     },
     isles: { title: 'More topics', fill: '#E9EFE9' }
   };
   const PLACES = {
     'young-lr': { region: 'rep', x: 110, y: 150 },
     irreducible: { region: 'rep', x: 400, y: 120 },
-    'weyl-chambers': { region: 'rep', x: 180, y: 290 },
+    'weyl-chambers': { region: 'rep', x: 160, y: 290 },
+    'ar-quiver': { region: 'rep', x: 425, y: 312 },
     cube: { region: 'poly', x: 800, y: 130 },
     tropical: { region: 'poly', x: 1050, y: 192 },
     'tropical-jacobian': { region: 'poly', x: 830, y: 285 },
     'hodge-ci': { region: 'ag', x: 460, y: 480 },
     'sheaf-classes': { region: 'ag', x: 480, y: 605 },
+    'stable-curves': { region: 'ag', x: 755, y: 640 },
     toric: { region: 'ag', x: 750, y: 470 },
     matrix: { region: 'isles', x: 110, y: 490, island: [296, 250, 54, 52] },
     'zeros-and-poles': { region: 'isles', x: 1030, y: 450, island: [257, 108, 54, 48] },
@@ -40,8 +42,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const RELATED = [
     ['young-lr', 'irreducible', [105, -98], [-104, -42]],
     ['irreducible', 'weyl-chambers', [-18, 100], [120, -69]],
+    ['irreducible', 'ar-quiver', [-62, 88], [-75, -32]],
     ['cube', 'tropical', [74, 72], [-104, 33]],
     ['tropical', 'tropical-jacobian', [-43, 120], [115, -79]],
+    ['tropical-jacobian', 'stable-curves', [-130, 106], [-96, -108]],
     ['tropical', 'toric', [87, 155], [103, -112]],
     ['hodge-ci', 'sheaf-classes', [-55, 80], [-65, -28]]
   ];
@@ -49,19 +53,19 @@ document.addEventListener('DOMContentLoaded', () => {
   const PICTURES = {
     'young-lr': `<path d="M17 25h42v14H31v14H17Zm14 0v14m14-14v14M17 39h14"
       fill="var(--map-green)" stroke="var(--accent)" stroke-width="1.5"/>`,
-    matrix: `<path d="M19 19h-5v38h5m38-38h5v38h-5" fill="none" stroke="var(--accent)" stroke-width="1.6"/>
-      <text fill="var(--map-blue)" font-family="monospace" font-size="10" text-anchor="middle">
-        <tspan x="25 38 51" y="28">110</tspan><tspan x="25 38 51" y="42">011</tspan><tspan x="25 38 51" y="56">001</tspan>
+    matrix: `<path d="M22 19h-5v38h5m32-38h5v38h-5" fill="none" stroke="var(--accent)" stroke-width="1.6"/>
+      <text fill="var(--accent)" font-family="STIX Two Text, Georgia, serif" font-size="18" text-anchor="middle">
+        <tspan x="29.5 46.5" y="35">11</tspan><tspan x="29.5 46.5" y="53">01</tspan>
       </text>`,
     'hodge-ci': `<g fill="var(--accent)" opacity=".5">
         <circle cx="38" cy="17" r="2"/><circle cx="31" cy="27.5" r="2"/><circle cx="45" cy="27.5" r="2"/>
         <circle cx="31" cy="48.5" r="2"/><circle cx="45" cy="48.5" r="2"/><circle cx="38" cy="59" r="2"/>
-      </g><g fill="var(--map-blue)">
+      </g><g fill="var(--accent)">
         <circle cx="24" cy="38" r="3"/><circle cx="38" cy="38" r="3.5"/><circle cx="52" cy="38" r="3"/>
       </g>`,
     'sheaf-classes': `<text x="23" y="49" fill="var(--accent)" font-family="Cambria Math, STIX Two Text, serif" font-size="35">𝒯</text>
       <text x="41" y="55" fill="var(--accent)" font-family="STIX Two Text, Georgia, serif" font-size="15" font-style="italic">X</text>`,
-    cube: `<g stroke="var(--map-blue)" stroke-width="1.5" stroke-linejoin="round">
+    cube: `<g stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round">
         <path d="M19 29l26 7v25l-26-8Z" fill="var(--map-green)"/>
         <path d="M19 29l12-13 26 7v25L45 61m0-25 12-13" fill="none"/>
         <path d="m31 16v25l26 7m-26-7L19 53" fill="none" stroke-dasharray="2 2" opacity=".5"/>
@@ -74,11 +78,24 @@ document.addEventListener('DOMContentLoaded', () => {
     'tropical-jacobian': `<path d="M18 38c8-20 32-20 40 0-8 20-32 20-40 0h40" fill="none"
         stroke="var(--accent)" stroke-width="1.8"/>
       <g fill="var(--accent)"><circle cx="18" cy="38" r="3"/><circle cx="58" cy="38" r="3"/></g>`,
+    'stable-curves': `<g stroke="var(--accent)" stroke-width="1.6" fill="var(--map-green)">
+        <path d="M20 22c8-14 28-14 36 0-8 14-28 14-36 0h36" fill="none"/>
+        <circle cx="20" cy="22" r="2.8"/><circle cx="56" cy="22" r="2.8"/>
+        <path d="M38 40C23 31 16 42 16 50s7 19 22 10l-6-6 6-4-6-4Z M38 40C53 31 60 42 60 50s-7 19-22 10l6-6-6-4 6-4Z"/>
+        <g fill="#F8FAF7"><circle cx="38" cy="40" r="2.2"/><circle cx="38" cy="50" r="2.2"/><circle cx="38" cy="60" r="2.2"/></g>
+      </g>`,
     toric: `<path d="M37 39V0h39v39Z" fill="var(--map-green)"/><path d="M37 39 0 76h76V39Z" fill="var(--map-sand)"/>
       <path d="M37 39 0 76V0h37Z" fill="var(--map-lilac)"/>
       <path d="M37 0v39h39M37 39 0 76" fill="none" stroke="var(--accent)" stroke-width="1.5"/>
       <circle cx="37" cy="39" r="2" fill="var(--accent)"/>`,
-    irreducible: `<g fill="var(--map-blue)">
+    'ar-quiver': `<g fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round">
+        <path d="M16 38 38 17 60 38 38 59Z M26 23h6v6M26 53h6v-6M48 32h6v-6M48 44h6v6"/>
+        <path d="M55 38H21" stroke-dasharray="3 3"/><path d="m26 34-5 4 5 4"/>
+      </g><g fill="var(--accent)">
+        <circle cx="16" cy="38" r="3"/><circle cx="38" cy="17" r="3"/>
+        <circle cx="60" cy="38" r="3"/><circle cx="38" cy="59" r="3"/>
+      </g>`,
+    irreducible: `<g fill="var(--accent)" opacity=".6">
         <circle cx="38" cy="15" r="2"/><circle cx="58" cy="26.5" r="2"/><circle cx="58" cy="49.5" r="2"/>
         <circle cx="38" cy="61" r="2"/><circle cx="18" cy="49.5" r="2"/><circle cx="18" cy="26.5" r="2"/>
         <circle cx="48" cy="20.75" r="2"/><circle cx="58" cy="38" r="2"/><circle cx="48" cy="55.25" r="2"/>
@@ -89,9 +106,9 @@ document.addEventListener('DOMContentLoaded', () => {
     'weyl-chambers': `<path d="M38 38 16 0h44ZM38 38h38v38H60ZM38 38 16 76H0V38Z" fill="var(--map-green)"/>
       <path d="M38 38 60 0h16v38ZM38 38l22 38H16ZM38 38H0V0h16Z" fill="var(--map-lilac)"/>
       <path d="M0 38h76M16 0l44 76M60 0 16 76" stroke="var(--accent)" stroke-width="1.35"/>`,
-    'zeros-and-poles': `<path d="M8 41h60" stroke="var(--map-blue)" stroke-width="1.4"/>
+    'zeros-and-poles': `<path d="M8 41h60" stroke="var(--accent)" stroke-width="1.4"/>
       <path d="M39 11v60" stroke="var(--accent)" stroke-width="1.25" stroke-dasharray="3 3"/>
-      <g fill="#F8FAF7" stroke="var(--map-blue)" stroke-width="1.5">
+      <g fill="#F8FAF7" stroke="var(--accent)" stroke-width="1.5">
         <circle cx="15" cy="41" r="3.2"/><circle cx="26" cy="41" r="3.2"/><circle cx="39" cy="22" r="3.2"/><circle cx="39" cy="60" r="3.2"/>
       </g><path d="m53 36 10 10m0-10L53 46" stroke="var(--map-brown)" stroke-width="1.8"/>`,
     // Red crosses over teal, teal crosses over purple, and purple crosses over red.
@@ -228,15 +245,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const start = y + (depth ? 5 : MAP.radius);
     let next = y + (depth ? MAP.row : MAP.firstDot);
     let last = next;
-    const branching = postscripts.length > 1;
     for (const child of postscripts) {
       last = next;
-      const childX = x + (branching ? MAP.branch : 0);
-      if (branching) path(parents, `M${x} ${last}H${childX}`, { 'data-ends': root });
-      else if (depth) {
-        const middle = (start + last - 5) / 2;
-        path(parents, `M${x - 3} ${middle - 3}h6l-3 5Z`, { class: 'tutorial-map-arrow', 'data-ends': root });
-      }
+      const childX = x + MAP.branch;
+      path(parents, `M${x} ${last}H${childX}`, { 'data-ends': root });
       next = appendTree(group, child, depth + 1, { x: childX, y: last }, root);
     }
     path(parents, `M${x} ${start}V${last}`, { 'data-ends': root });

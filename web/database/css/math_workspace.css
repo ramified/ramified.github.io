@@ -178,6 +178,8 @@ html { scrollbar-gutter: stable; }
  */
 .workspace-card-form { display: grid; gap: 12px; }
 .workspace-form-fields { display: grid; gap: 12px; }
+.workspace-card-form .workspace-young-display-options > summary { cursor: pointer; color: var(--muted); font-size: .85rem; line-height: 28px; }
+.workspace-card-form .workspace-young-display-options-controls { display: grid; gap: 6px; padding-top: 6px; }
 .workspace-graph-lengths { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,94px),1fr)); gap: 6px 12px; margin: -6px; padding: 6px; }
 .workspace-graph-lengths .workspace-field-inline { grid-template-columns: auto minmax(0,1fr); }
 .workspace-character-terms { min-width: 0; margin: -8px; padding: 8px; }
@@ -267,7 +269,8 @@ html { scrollbar-gutter: stable; }
   [data-form-grammar='slicing'] .workspace-object-reference > .btn:has(~ .btn) { grid-column: -3; }
   [data-form-grammar='slicing'] .workspace-object-native-inspector { --ws-slice-stack-columns: 1fr; --ws-slice-stack-column: auto; --ws-slice-stack-row: 2; }
 }
-.workspace-control:focus, .workspace-character-terms:has(> .workspace-form-actions:not([hidden])) .workspace-field input { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+/* A focused field shows a coloured border only. dock.mjs has the same rule for the panels with their own root. */
+body :is(input:not([type=checkbox], [type=radio], [type=range]), select, textarea, .workspace-control):focus, .workspace-character-terms:has(> .workspace-form-actions:not([hidden])) .workspace-field input { outline: none !important; border-color: var(--accent) !important; }
 .workspace-control:disabled { cursor: not-allowed; color: var(--muted); background: color-mix(in srgb, var(--bg) 75%, var(--surface)); }
 .workspace-reference-control { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--border); text-align: left; cursor: pointer; }
 .workspace-reference-control:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
@@ -278,7 +281,9 @@ html { scrollbar-gutter: stable; }
 .workspace-reference-value { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .workspace-reference-math { color: var(--text); }
 .workspace-reference-math mjx-container { margin: 0 !important; }
-.workspace-reference-arrow { flex: 0 0 auto; color: var(--muted); font-size: 1rem; line-height: 1; }
+/* The arrow, height and text margin of a native select. */
+button.workspace-reference-control { min-height: 35px; padding: 5px 4px 5px 12px; }
+.workspace-reference-arrow { position: relative; top: -2.5px; flex: 0 0 auto; width: 6.7px; height: 6.7px; box-sizing: border-box; border: solid var(--text); border-width: 0 2px 2px 0; transform: rotate(45deg); font-size: 0; }
 .workspace-reference-picker { position: fixed; z-index: 10016; display: grid; min-width: min(245px, calc(100vw - 12px)); max-width: min(360px, calc(100vw - 12px)); max-height: min(320px, calc(100vh - 12px)); overflow: auto; padding: 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); box-shadow: 0 9px 30px rgba(0, 0, 0, .2); }
 .workspace-reference-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; min-width: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text); padding: 7px 8px; text-align: left; cursor: pointer; }
 .workspace-reference-option:hover, .workspace-reference-option:focus-visible, .workspace-reference-option[aria-selected='true'] { outline: none; background: color-mix(in srgb, var(--accent) 11%, var(--surface)); }
@@ -290,6 +295,7 @@ html { scrollbar-gutter: stable; }
 @keyframes workspace-reference-reject { 50% { transform: translateX(2px); } }
 .workspace-check { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text); cursor: pointer; user-select: none; }
 .workspace-check input[type='checkbox'] { flex: 0 0 auto; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.workspace-field input[type='checkbox'] { accent-color: var(--accent); }
 .workspace-check:has(input:disabled) { cursor: not-allowed; color: var(--muted); }
 .workspace-tensor-factor { border: 1px solid var(--border); border-radius: 7px; padding: 10px; }
 .workspace-tensor-factor > button { justify-self: end; }
@@ -323,7 +329,7 @@ html { scrollbar-gutter: stable; }
 .workspace-asset-item[draggable='true'] { cursor: grab; }
 .workspace-asset-item[draggable='true']:active { cursor: grabbing; }
 .workspace-asset-item:hover { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
-.workspace-asset-item[aria-selected='true'] { border-color: color-mix(in srgb, var(--accent) 62%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.workspace-assets-content:where(:not(:has(.is-pick-candidate))) .workspace-asset-item[aria-selected='true'] { border-color: color-mix(in srgb, var(--accent) 62%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .workspace-asset-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* Long formulae must not enlarge the implicit grid track beyond the icon box.
  * Scaling the formula changes its paint size, not that intrinsic track size. */
@@ -557,6 +563,7 @@ html { scrollbar-gutter: stable; }
 .workspace-asset-item { touch-action: manipulation; }
 .workspace-assets-view[data-touch-multiselect='true'] .workspace-asset-item::after { content: '○'; position: absolute; top: 2px; right: 4px; color: var(--accent); }
 .workspace-assets-view[data-touch-multiselect='true'] .workspace-asset-item[aria-selected='true']::after { content: '✓'; }
+.workspace-assets-content[data-layout] .workspace-asset-item.is-pick-candidate { border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--border)); cursor: pointer; }
 [data-touch-held='true'] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .workspace-touch-drag-ghost { position: fixed; z-index: 10030; pointer-events: none; max-width: 180px; max-height: 100px; overflow: hidden; background: var(--surface); opacity: .8; }
 .math-workspace-layout .drag-handle { touch-action: none; }

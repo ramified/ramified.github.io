@@ -48,7 +48,7 @@ const {startServer,launchBrowser,stopBrowser,waitFor,evaluate}=require('./math_w
    return {label,both,map,missing,selected};
   });
   assert.equal(created.label,'+ New map');assert.match(created.map,/^map:/);assert(created.both);
-  assert.deepEqual(created.missing,['map']);assert.deepEqual(created.selected,['confirmed']);
+  assert.deepEqual([created.missing,created.selected],[[],[]],'an unfinished form is not an error');
   await read(()=>{const api=MathWorkspaceAssetsTest;window.selfAsset=api.createObjectAsset('sheaf',{type:'self-direct-sum',data:{parent:api.assetKey(inputSeeds.E),multiplicity:'3'}});auditInput.computation.refs.asset=api.assetKey(selfAsset);MathWorkspaceObjectPanels.refresh();const count=auditInput.propertyRenderer.editor.shadow.querySelector('#sheaf-self-sum-count');count.focus();count.select();});
   await session.client.send('Input.insertText',{text:'1'});await session.client.send('Input.insertText',{text:'2'});
   const saved=await read(()=>{const editor=auditInput.propertyRenderer.editor;editor.shadow.querySelector('#add-object').click();const a=MathWorkspaceAssetsTest.localAssetSnapshot().assets.find(a=>a.id===selfAsset.id&&a.kind==='sheaf');return {data:a.data,message:auditInput.message.textContent};});

@@ -98,12 +98,22 @@
     const id = 'assets-properties-' + cardType;
     inspectorHost.className = 'workspace-native-inspector';
     inspectorHost.hidden = true;
+    const onResultChange = () => {
+      if (session && !session.applyingAssets && $('#workspace-io-exporter').value === 'property:' + cardType) previewExport();
+    };
     const editor = window.MathWorkspaceNativeEditors.factories.complex.mount(host, {
       id: 'workspace-' + id, inspectorHost, createAssetPropertyCommand,
-      validateAssetCardBinding: cardSupportsAsset,
-      onCardAction: ({ action }) => { if (action === 'move-area') moveSideCardToMain(inspectorHost); },
+      validateAssetCardBinding: cardSupportsAsset, onResultChange,
+      getCardActionState: () => workspaceOwnedCardActionState(inspectorHost),
+      onCardAction: ({ action, delta }) => {
+        if (action === 'move') return moveWorkspaceOwnedCard(inspectorHost, delta);
+        if (action === 'move-area') moveSideCardToMain(inspectorHost);
+      },
       onChange: change => {
-        try { handleAssetPropertySessionChange(session, change); }
+        try {
+          handleAssetPropertySessionChange(session, change);
+          if (cardType === 'hodge' || cardType === 'characteristic-steps') onResultChange();
+        }
         catch (error) { status(error.message, 'error'); }
       },
       onError: error => status(error.message || String(error), 'error')
@@ -231,6 +241,7 @@
     }
     $('#workspace-add-card').setAttribute('aria-expanded', String(!$('#workspace-card-picker').hidden));
     refreshWorkspaceOwnedCardChrome();
+    if (objectWorkspace) updateImportExport();
   }
 
   function openCanvas(id) {
@@ -709,7 +720,6 @@
     if (!other) return false;
     card.parentElement.insertBefore(card, delta < 0 ? other : other.nextSibling);
     syncWorkspaceOwnedCardOrder();
-    refreshWorkspaceOwnedCardChrome();
     return true;
   }
   function applyWorkspaceOwnedSlotPresentation(card, key) {
@@ -993,7 +1003,10 @@
         renderAssetInputStatus(instance);
       } else if (event.target.matches('select[data-assets-field],input[type="checkbox"][data-assets-field],input[type="radio"][data-assets-field]')) {
         capture({ immediate: true });
-        if (['operation','differentialWedge','role'].includes(event.target.dataset.assetsField)) renderAssetInputFields(instance);
+        if (['operation','differentialWedge','role'].includes(event.target.dataset.assetsField)) {
+          renderAssetInputFields(instance);
+          renderAssetInputStatus(instance);
+        }
       }
     });
     form.addEventListener('focusout', event => {
@@ -1132,7 +1145,7 @@
   }
   // Definitions name the assets they reference (e.g. "Knot / link on S"); refresh them after a referenced asset is renamed.
   // Definitions are not part of fingerprints, so this never invalidates computed properties.
-  const NAMED_REFERENCE_DEFINITION_KINDS=new Set(['mosaic-diagram','knot','dual-graph','field-extension','number','matrix','place']);
+  const NAMED_REFERENCE_DEFINITION_KINDS=new Set(['mosaic-diagram','knot','dual-graph','field-extension','number','matrix','place','dynkin','strands']);
   NAMED_REFERENCE_DEFINITION_KINDS.add('meromorphic');
   function synchronizeReferenceDefinitions(){
     let changed=false;
@@ -1190,11 +1203,11 @@
   const DIRECT_SHEAF_TYPES = new Set(['abstract', 'locally-free', 'structure', 'tangent', 'cotangent', 'canonical', 'twist', 'divisor-line', 'universal-bundle']);
   const MAP_BASE_ENDPOINT = { 'ideal-sheaf': 'codomain', 'normal-bundle': 'domain', 'conormal-bundle': 'domain', 'relative-tangent': 'domain', 'relative-cotangent': 'domain' };
   const GEOMETRIC_HYPOTHESES = {
-    'ideal-sheaf': 'The map is an embedding and is not an isomorphism.',
-    'normal-bundle': 'The map is a regular/lci closed embedding, and its source and target are smooth.',
-    'conormal-bundle': 'The map is a regular/lci closed embedding, and its source and target are smooth.',
-    'relative-tangent': 'The map is smooth/submersive, and its source and target are smooth.',
-    'relative-cotangent': 'The map is smooth/submersive, and its source and target are smooth.'
+    'ideal-sheaf': 'The map is a closed embedding.',
+    'normal-bundle': 'The map is a closed embedding of smooth varieties.',
+    'conormal-bundle': 'The map is a closed embedding of smooth varieties.',
+    'relative-tangent': 'The map and its target are smooth.',
+    'relative-cotangent': 'The map and its target are smooth.'
   };
   function syncTensorAliases(kind, type, data) {
     // Keep legacy binary aliases aligned with the complete factor list.
@@ -1434,7 +1447,7 @@
     if(kind==='mosaic-space')return [];
     if(kind==='mosaic-diagram')return [{field:'space',label:'Mosaic space',expectedKind:'mosaic-space'}];
     if(window.MathWorkspaceTopology?.kinds.includes(kind))return [{field:'source',label:'Mosaic Diagram source',expectedKind:'mosaic-diagram',optional:true}];
-    if (kind === 'variety' && type === 'toric') return [{field:'fan',label:'Fan',expectedKind:'fan'},{field:'cone',label:'Affine cone',expectedKind:'cone'}];
+    if (kind === 'variety' && type === 'toric') return [{field:'fan',label:'Fan',expectedKind:'fan',optional:!!data.cone},{field:'cone',label:'Affine cone',expectedKind:'cone',optional:!!data.fan}];
     if (['dynkin','strands'].includes(kind)) return [{ field: 'lie', label: 'Lie type', expectedKind: 'lie' }];
     if (kind === 'functor') return ['domain', 'codomain'].map(field => ({ field, label: field === 'domain' ? 'Domain' : 'Codomain', expectedKind: 'category' }));
     if (kind === 'number') return window.MathWorkspaceNumbers.references(kind,type);
@@ -1661,7 +1674,6 @@
         html += rows.map(def=>`<label class="workspace-field workspace-field-inline"><span class="input-label">${def.latex?'\\('+escapeHtml(def.latex)+'\\)':escapeHtml(def.plain)}</span><input class="workspace-control workspace-code-control" type="text" data-assets-divisor-class="${escapeHtml(def.id)}" value="${escapeHtml(coefficients[def.id]??'0')}" aria-label="Coefficient of ${escapeHtml(def.plain||def.id)} in D" autocomplete="off" spellcheck="false"></label>`).join('');
         html += `<p class="workspace-card-context">${rows.length?'Write D in the displayed divisor classes. Coefficients accept integers or fractions; set unavailable classes to 0.':'This base has no known divisor classes; D = 0.'}</p>`;
       }
-      if (['tensor','internal-hom','map-operation'].includes(type)) html += `<label class="workspace-field workspace-field-inline"><span class="input-label">Mode</span><select class="workspace-control" data-assets-field="exact"><option value="false"${data.exact===true?'':' selected'}>Derived</option><option value="true"${data.exact===true?' selected':''}>Ordinary (assume exactness)</option></select></label>`;
       if (type === 'twist') html += fieldHtml('Twist r', 'twist', data.twist ?? 1, 'number');
       if(['self-direct-sum','self-tensor-product'].includes(type))html+=fieldHtml('Multiplicity','multiplicity',data.multiplicity??'2');
       if (type === 'ses-term') {
@@ -1670,7 +1682,6 @@
         html += `<label class="workspace-field workspace-field-inline"><span class="input-label">This sheaf is</span><select class="workspace-control" data-assets-field="role">${choices.join('')}</select></label>`;
       }
       if (type === 'map-operation') html += `<label class="workspace-field workspace-field-inline"><span class="input-label">Operation</span><select class="workspace-control" data-assets-field="operation"><option value="pullback"${data.operation === 'pushforward' ? '' : ' selected'}>Pullback</option><option value="pushforward"${data.operation === 'pushforward' ? ' selected' : ''}>Pushforward</option></select></label>`;
-      if (type==='map-operation'&&data.operation==='pushforward') html += `<label class="workspace-check"><input type="checkbox" data-assets-field="proper"${data.proper!==false?' checked':''}><span>Proper map (use \\(f_*\\); otherwise \\(f_!\\))</span></label>`;
       specs.filter((spec) => spec.field !== 'base').forEach((spec) => {
         if (type === 'tensor') {
           const index = spec.tensorIndex;
@@ -1688,7 +1699,17 @@
     } else {
       referenceFieldSpecs(kind, type).forEach((spec) => { html += referenceFieldHtml(spec, context); });
     }
+    const optionsOpen = fields.querySelector('.workspace-young-display-options')?.open;
     fields.dataset.rebuilding='true';fields.innerHTML = html;delete fields.dataset.rebuilding;
+    if (kind === 'sheaf' && (type === 'map-operation' || type === 'internal-hom')) {
+      const { details, controls } = window.MathWorkspaceObjects.displayOptions();
+      const push = type === 'map-operation' && data.operation === 'pushforward';
+      const letter = push || type === 'internal-hom' ? '𝐑' : '𝐋';
+      controls.innerHTML = `<label class="workspace-check"><input type="checkbox" data-assets-field="exact"${data.exact === true ? ' checked' : ''}><span>Omit ${letter}</span></label>`;
+      if (push) controls.insertAdjacentHTML('beforeend', `<label class="workspace-check"><input type="checkbox" data-assets-field="proper"${data.proper !== false ? ' checked' : ''}><span>Use <span data-pushforward-symbol></span></span></label>`);
+      details.open = !!optionsOpen;
+      fields.append(details);
+    }
     if (type==='ses-term') syncSesPreview(instance);
     fields.querySelectorAll('[data-point-name]').forEach(button=>button.addEventListener('click',()=>{const name=form.querySelector('[data-assets-name]');window.CalculatorInputSettings.syncEditableValue(name,button.dataset.pointName,{force:true});captureAssetInputDraftFromForm(instance,{immediate:true});}));
     fields.querySelectorAll('input[data-assets-field]:not([readonly]),input[data-assets-tensor-exponent],input[data-assets-divisor-class]').forEach(field => {
@@ -1715,7 +1736,7 @@
       data.exponents = [...form.querySelectorAll('[data-assets-tensor-exponent]')].map(field => field.value);
       syncTensorAliases('sheaf', 'tensor', data);
     }
-    form.querySelectorAll('[data-assets-field]').forEach((field) => { if (!field.readOnly) data[field.dataset.assetsField] = field.type === 'checkbox' ? field.checked : field.dataset.assetsField==='exact' ? field.value==='true' : field.value; });
+    form.querySelectorAll('[data-assets-field]').forEach((field) => { if (!field.readOnly) data[field.dataset.assetsField] = field.type === 'checkbox' ? field.checked : field.value; });
     if (draft.type==='divisor-line' && form.querySelector('[data-assets-divisor-class]')) {
       data.divisorCoefficients={...(instance?.draft.data.divisorCoefficients||{})};
       form.querySelectorAll('[data-assets-divisor-class]').forEach(field=>{data.divisorCoefficients[field.dataset.assetsDivisorClass]=field.value;});
@@ -1843,8 +1864,28 @@
     }
     if (draft.kind === 'variety' && !['product', 'toric'].includes(draft.type) && derivedVarietyDimension(draft.type, draft.data) == null) return { valid: false, message: 'The variety parameters must define a valid dimension.', field: '' };
     try {
+      const unfinished = { valid: false, unfinished: true, message: '', field: '' };
+      let missing = false;
+      for (const spec of referenceFieldSpecs(draft.kind, draft.type, draft.data)) {
+        const key = assetReferenceKey(draft.data, spec);
+        if (key && !referenceEligibility(spec, key, { ...draft, currentKey }).allowed)
+          return { valid: false, field: spec.field, message: `${spec.label} must reference an allowed ${spec.expectedKind}.` };
+        if (!key && !spec.optional && (!spec.scalar || draft.data[spec.field]?.kind === 'reference')) {
+          missing = true;
+          if (spec.scalar) delete draft.data[spec.field];
+        }
+      }
       const data = normalizedAssetData(draft.kind, draft.type, draft.data);
+      if (missing) {
+        const issues = window.MathWorkspaceSheafModel.issues({ ...draft, data }, assetState.snapshot.assets, true);
+        if (issues.length) throw new Error(issues.join(' '));
+        return unfinished;
+      }
       if(draft.kind==='sheaf'&&draft.type==='divisor-line')data.divisorCoefficients=window.MathWorkspaceSheafModel.divisorCoefficients(data,assetState.snapshot.assets);
+      if (draft.kind === 'sheaf' && GEOMETRIC_HYPOTHESES[draft.type] && !data.confirmed && !(data.confirmed == null && data.workspaceSheafComplex?.payload?.construction)) {
+        validateAssetData(draft.kind, draft.type, { ...data, confirmed: true }, currentKey);
+        return unfinished;
+      }
       validateAssetData(draft.kind, draft.type, data, currentKey);
       return { valid: true, message: '', field: '', normalized: { name, autoName: draft.autoName === draft.name ? name : '', kind: draft.kind, type: draft.type, data, dependencies: assetDependencies(draft.kind, draft.type, data) } };
     } catch (error) { return { valid: false, message: error.message, field: '' }; }
@@ -1854,7 +1895,7 @@
   }
   function createAssetInputCommitCommand(instance) {
     const validation = validateAssetInputDraft(instance);
-    instance.validation = { valid: validation.valid, message: validation.message, field: validation.field || '' };
+    instance.validation = { valid: validation.valid, unfinished: validation.unfinished, message: validation.message, field: validation.field || '' };
     if (!validation.valid) return null;
     return {
       instanceKey: instance.key, targetRef: cloneAssetRef(instance.targetRef), baseRevision: instance.baseRevision,
@@ -1996,10 +2037,10 @@
     if (message) message.textContent = instance.validation?.message || (diagnosticMessages.length?'⚠ Needs repair: '+diagnosticMessages.join(' '):'');
     form.querySelector('[data-assets-conflict-actions]').hidden=!instance.conflictState;
     form.dataset.autosaveState = instance.autosaveStatus.toLowerCase().replace(/[^a-z]+/g, '-');
-    const invalid = instance.validation?.field || form.querySelector('[data-assets-reference][data-assets-reference-value=""]')?.dataset.assetsReference;
+    const invalid = instance.validation?.field;
     form.querySelectorAll('[data-assets-name],[data-assets-field],[data-scalar-value],[data-assets-reference]').forEach(field => {
       const key = field.dataset.assetsField || field.dataset.scalarValue || field.dataset.assetsReference || 'name';
-      field.setAttribute('aria-invalid', String(!instance.validation?.valid && (invalid ? invalid === key : key !== 'name' && !field.dataset.assetsReferenceValue && !field.checked)));
+      field.setAttribute('aria-invalid', String(!instance.validation?.valid && !instance.validation?.unfinished && (invalid ? invalid === key : key !== 'name' && !field.checked)));
     });
   }
   function drainAssetInputQueue(coordinator = assetsCardState) {
@@ -2013,7 +2054,7 @@
     if (!instance || instance.deleted || instance.rendererEpoch !== rendererEpoch || instance.taskGeneration !== taskGeneration) return false;
     clearAssetInputTimers(instance, coordinator);
     const command = createAssetInputCommitCommand(instance);
-    if (!command) { instance.autosaveStatus = 'Invalid draft'; renderAssetInputStatus(instance); return false; }
+    if (!command) { instance.autosaveStatus = instance.validation.unfinished ? 'Unfinished' : 'Invalid draft'; renderAssetInputStatus(instance); return false; }
     instance.autosaveStatus = 'Saving…'; renderAssetInputStatus(instance);
     coordinator.inputTaskQueue.push(() => {
       const result = commitAssetInputCommand(command, { coordinator, refresh: options.refresh });
@@ -2066,6 +2107,19 @@
     }
     const { type, data, name, autoName } = instance.draft;
     if (autoName && name === autoName) window.CalculatorInputSettings.syncEditableValue(form.querySelector('[data-assets-name]'), name);
+    const omit = (type === 'internal-hom' || type === 'map-operation') && form.querySelector('[data-assets-field="exact"]');
+    if (omit) {
+      const map = assetByKey(data.map, 'map'), plain = map?.plainName || 'f';
+      const symbol = form.querySelector('[data-pushforward-symbol]');
+      if (symbol && symbol.dataset.map !== (map?.name || 'f')) {
+        symbol.dataset.map = map?.name || 'f';
+        symbol.replaceChildren(inlineAssetMath('{' + symbol.dataset.map + '}_*', plain + '_*'));
+      }
+      const script = symbol ? (data.proper === false ? '_!' : '_*') : '^*';
+      const op = type === 'internal-hom' ? 'Hom' : plain + script;
+      const letter = symbol || type === 'internal-hom' ? '𝐑' : '𝐋';
+      omit.closest('label').title = `Write ${op} instead of ${letter}${op}. The classes do not change.`;
+    }
     if (instance.draft.kind !== 'variety') return;
     if(type==='complete-intersection')syncCompleteIntersectionInput(instance, data);
     if (DERIVED_VARIETY_DIMENSIONS.has(type)) {
@@ -2128,11 +2182,24 @@
     clearTimeout(control._assetsDropTimer);
     control._assetsDropTimer = setTimeout(() => { if (control.dataset.dropState === state) delete control.dataset.dropState; }, 260);
   }
+  function syncPickCandidates(picker) {
+    assetState.referencePicker = picker;
+    assetState.view?.querySelectorAll('.workspace-asset-item').forEach(item =>
+      item.classList.toggle('is-pick-candidate', !!picker?.keys.has(item.dataset.assetKey)));
+  }
+  function syncReferencePick(picker) {
+    syncPickCandidates(picker);
+    if (picker && !['variety','map','sheaf'].includes(picker.kind)) return;
+    for (const panel of objectWorkspace.panels.values()) {
+      if (panel.definition.sheafView && (!picker || !panel.node.hidden && !panel.closed))
+        panel.propertyRenderer?.editor.objectIO('pick', picker);
+    }
+  }
   function closeReferencePicker() {
     const picker = assetState.referencePicker;
     if (!picker) return false;
     picker.control?.setAttribute('aria-expanded', 'false');
-    picker.node.remove(); assetState.referencePicker = null;
+    picker.node?.remove(); syncReferencePick(null);
     return true;
   }
   function chooseAssetReference(control, spec, key, instance) {
@@ -2153,13 +2220,14 @@
     const context = referenceContext(instance), spec = referenceSpecForControl(control, context);
     if (!spec) return;
     const entries = eligibleReferenceAssets(spec, context), picker = document.createElement('div');
+    const choose = key => chooseAssetReference(control, spec, key, instance);
     picker.className = 'workspace-reference-picker'; picker.setAttribute('role', 'listbox'); picker.setAttribute('aria-label', `${spec.label} choices`);
     if (!entries.length && !canCreateReference(spec,context)) picker.appendChild(Object.assign(document.createElement('p'), { className: 'workspace-reference-picker-empty', textContent: `No compatible ${spec.expectedKind} is available.` }));
     entries.forEach((asset) => {
       const option = document.createElement('button'); option.type = 'button'; option.className = 'workspace-reference-option'; option.setAttribute('role', 'option'); option.dataset.assetKey = assetKey(asset); option.setAttribute('aria-selected', String(assetKey(asset) === control.dataset.assetsReferenceValue));
       option.setAttribute('aria-label', `${asset.plainName || asset.name}, ${asset.typeLabel}`);
       option.innerHTML = `<span class="workspace-reference-option-name">\\(${escapeHtml(asset.name)}\\)</span><small>${escapeHtml(asset.typeLabel)}</small>`;
-      option.addEventListener('click', () => chooseAssetReference(control, spec, assetKey(asset), instance));
+      option.addEventListener('click', () => choose(assetKey(asset)));
       picker.appendChild(option);
     });
     if (canCreateReference(spec,context)) {
@@ -2184,7 +2252,7 @@
       else if (event.key === 'End') { event.preventDefault(); options.at(-1)?.focus(); }
     });
     document.body.appendChild(picker); control.setAttribute('aria-expanded', 'true');
-    assetState.referencePicker = { node: picker, control };
+    syncReferencePick({ node: picker, control, kind: spec.expectedKind, keys: new Set(entries.map(assetKey)), choose });
     const controlRect = control.getBoundingClientRect(), pickerRect = picker.getBoundingClientRect();
     picker.style.left = `${Math.max(6, Math.min(controlRect.left, window.innerWidth - pickerRect.width - 6))}px`;
     picker.style.top = `${Math.max(6, Math.min(controlRect.bottom + 4, window.innerHeight - pickerRect.height - 6))}px`;
@@ -2219,7 +2287,7 @@
     // Show referenced assets by their display names, never by internal keys such as "mosaic-space:M8".
     if(kind==='mosaic-diagram')return (data.diagramType==='dual'?'Graph':'Knot / link')+' on '+(referenceName(data.space)||'Choose mosaic space');
     if(kind==='knot')return data.pd.length+' crossings · '+data.circles+' crossing-free circles'+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):' · independent');
-    if(kind==='dual-graph')return data.genera.length+' vertices · '+data.edges.length+' edges'+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):' · independent');
+    if(kind==='dual-graph')return data.edges.length+(data.edges.length===1?' edge':' edges')+' · genus '+window.MathWorkspaceTopology.graphInfo(data).genus+(data.source?' · follows '+(referenceName(data.source)||'a removed source'):'');
     if (kind === 'number') return (data.hasValue?data.value:'Symbolic number')+' · '+(referenceName(data.field)||'Ring');
     if (kind === 'field') return window.MathWorkspaceObjects.fieldLabel(data);
     if (kind === 'place') {
@@ -2227,9 +2295,13 @@
       return window.MathWorkspacePlaces.label(data,resolved.ring,referenceName(data.field),resolved);
     }
     if (slicing?.isAsset({kind,type})) return kind === 'frame' ? 'Point and full basis in '+(data.dual?'(R^'+data.ambientDimension+')*':'R^'+data.ambientDimension) : kind === 'variety' ? 'Toric variety · '+(data.fan?'fan':'affine cone') : (slicing.labels[kind]||kind)+' in R^'+data.ambientDimension;
-    if (kind === 'dynkin') return (data.lie || 'Choose Lie type') + ' · vertices ' + data.vertices.join(', ') + (data.quiver ? ' · quiver' : '');
-    if (kind === 'strands') return (data.lie || 'Choose Lie type') + ' · ' + data.generators.length + ' generators';
-    if (kind === 'matrix') return data.construction ? data.construction.basis+' · '+(data.construction.lie||'Choose Lie type') : data.rows + ' × ' + data.cols + ' · ' + window.MathWorkspaceObjects.fieldLabel(assetByKey(data.field)?.data || data);
+    const lieType = key => {
+      const lie = assetByKey(key, 'lie');
+      return lie ? assetDefinitionFor('lie', '', lie.data).replace(/\d/g, digit => SUBSCRIPT_NAME_DIGITS[digit]) : 'Choose Lie type';
+    };
+    if (kind === 'dynkin') return lieType(data.lie) + ' · vertices ' + data.vertices.join(', ') + (data.quiver ? ' · quiver' : '');
+    if (kind === 'strands') return lieType(data.lie) + ' · ' + data.generators.length + ' generators';
+    if (kind === 'matrix') return data.construction ? data.construction.basis+' · '+lieType(data.construction.lie) : data.rows + ' × ' + data.cols + ' · ' + window.MathWorkspaceObjects.fieldLabel(assetByKey(data.field)?.data || data);
     if (kind === 'category') return data.opposite ? 'Opposite category' : 'Category · objects ' + data.objectSymbol;
     if (kind === 'functor') return data.variance + ': ' + (data.domain || '?') + ' → ' + (data.codomain || '?');
     if (kind === 'young') return `${type === 'generalized' ? 'Generalized rows' : 'Partition'} (${data.partition || '∅'})`;
@@ -2661,7 +2733,7 @@
   function syncAssetWarning(asset,item) {
     const key=assetKey(asset),diagnostic=assetDiagnostics()[key],instance=assetInputInstanceForRef(assetRef(asset));
     const messages=window.MathWorkspaceDiagnostics?.messages(diagnostic,assetState.snapshot.assets)||[];
-    if(instance?.dirty&&instance.validation?.valid===false)messages.push('Unsaved draft: '+instance.validation.message);
+    if(instance?.dirty&&instance.validation?.valid===false&&!instance.validation.unfinished)messages.push('Unsaved draft: '+instance.validation.message);
     if(instance?.conflictState)messages.push('Unsaved edits conflict with the saved version.');
     item.querySelector('.workspace-asset-warning')?.remove();
     item.setAttribute('aria-label',`${asset.plainName||asset.name}, ${asset.typeLabel}${asset.isDefault?', Default asset':''}`);
@@ -2673,6 +2745,7 @@
   function createAssetItem(asset) {
     const key = assetKey(asset), meta = assetState.metadata.get(key) || {}, item = document.createElement('div');
     item.className = `workspace-asset-item workspace-asset-${asset.kind}`; item.dataset.assetKey = key; item.dataset.assetKind = asset.kind; item.dataset.assetId = asset.id;
+    if (assetState.referencePicker?.keys.has(key)) item.classList.add('is-pick-candidate');
     if (asset.isDefault) item.dataset.defaultAsset = 'true';
     item.draggable = true;
     item.setAttribute('role', assetState.layout === 'details' ? 'row' : 'option'); item.setAttribute('aria-selected', String(assetState.selected.has(key)));
@@ -2761,6 +2834,7 @@
 
   function handleAssetClick(event) {
     const item = event.target.closest('[data-asset-key]');
+    if (assetState.referencePicker?.keys.has(item?.dataset.assetKey)) return assetState.referencePicker.choose(item.dataset.assetKey);
     if (item && !event.target.closest('input')) selectAssetKey(item.dataset.assetKey, assetState.touchMultiSelect && (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) ? { ctrlKey: true } : event);
   }
   function handleAssetDoubleClick(event) {
@@ -3204,7 +3278,8 @@
   function initialiseObjectPanels() {
     if (!window.MathWorkspaceObjects) return;
     objectWorkspace = window.MathWorkspaceObjects.mount({
-      inlineAssetMath, importMeromorphic:(value,ref)=>importObjectGraph(meromorphic.importGraph(value),assetByKey(assetKey(ref)),ref),
+      nextAssetName: kind => plainAssetName(uniqueDefaultAssetName(kind)),
+      inlineAssetMath, syncPickCandidates, importMeromorphic:(value,ref)=>importObjectGraph(meromorphic.importGraph(value),assetByKey(assetKey(ref)),ref),
       snapshot: localAssetSnapshot, displayDefinition: assetDisplayDefinition, viewDefaults: viewDefaultsFor, create: createObjectAsset, update: updateObjectAsset, commitSheafGraph, ensureDefault: ensureDefaultDependency, publishDefaults: () => applyAssetSnapshot(localAssetSnapshot()), importCategoryGraph, importRootObject, importSlicing, importNumberAsset, captureWorkspace, restoreWorkspace, importAsset: (ref, value) => {
         if (!ASSET_SUBTYPES[ref.kind]?.some(([type]) => type === value.type)) throw new Error('Unsupported object subtype.');
         return updateObjectAsset(ref, { type: value.type, data: value.data });
@@ -3251,9 +3326,23 @@
         selectCanvasTab(panel.id);
       },
       removeMain: closeCanvas,
+      tabAfter(id,source) {
+        const tabs=openedCanvasIds().filter(key=>key!==id);
+        reorderCanvasTabs(id,tabs[tabs.indexOf(source)+1]);
+      },
       title: (id, label) => { const definition = byId.get(id); if (definition && definition.label !== label) { definition.label = label; updateCanvasPaneTitles(); renderCanvasTabs(); if (activeCanvasId === id) $('#workspace-canvas-name').textContent = label; } },
       focusPane: name => { if (name === 'primary' || name === 'secondary') focusedPane = name; },
-      pickerChanged: () => { if (!$('#workspace-card-picker').hidden) renderCardPicker(); scheduleDefaultCleanup(); }
+      pickerChanged: () => { if (!$('#workspace-card-picker').hidden) renderCardPicker(); scheduleDefaultCleanup(); },
+      exportCards() {
+        const cards = [];
+        for (const type of ['characteristic-classes','characteristic-steps','hodge']) {
+          const slot = assetsCardState.slots.get(type), session = slot.rendererSession;
+          const instance = assetsCardState.instances.get(slot.activeInstanceKey);
+          if (!slot.visible || !instance || !session || session.dependencyInvalid || dockedCard(session.inspectorHost)?.location === 'hidden') continue;
+          cards.push({type, key:assetKey(instance.targetRef), label:ASSET_CARD_REGISTRY[type].label, editor:session.editor});
+        }
+        return cards;
+      }
     });
     window.MathWorkspaceObjectPanels = objectWorkspace;
   }
@@ -3649,12 +3738,17 @@
       return preview.then(publish, fail);
     } catch (error) { return fail(error); }
   }
-  function updateImportExport() {
+  function updateImportExport(event) {
     if (restoringWorkspace) return;
     const entries = objectWorkspace?.ioEntries() || [], exporter = $('#workspace-io-exporter'), importer = $('#workspace-io-importer');
     chooseOptions(exporter, entries.filter(entry => !entry.importOnly), 'Choose an asset or property…');
     const formats = exporter.value ? objectWorkspace.exportFormats(exporter.value) : [];
-    chooseOptions($('#workspace-io-format'), formats, 'Default format'); $('#workspace-io-format-row').hidden = formats.length < 2;
+    const format = $('#workspace-io-format');
+    chooseOptions(format, formats, 'Default format'); $('#workspace-io-format-row').hidden = formats.length < 2;
+    if (formats[0]?.id === 'latex') {
+      format.options[0].remove();
+      if (event?.target === exporter || !format.value) format.value = 'latex';
+    }
     chooseOptions(importer, entries.filter(entry => entry.canImport), 'Choose the destination asset…');
     $('#workspace-io-target').textContent = importer.value === 'workspace' ? 'Importing a complete workspace backup replaces this workspace, including its objects and panels.' : 'Choose a complete workspace backup, an asset, or a property. Object imports update the selected asset.';
     previewExport();
@@ -3725,7 +3819,12 @@
     $('#workspace-canvas-resizer').addEventListener('keydown', handleCanvasResizeKeydown);
     $('#workspace-assets-context-menu').addEventListener('keydown', handleContextMenuKeydown);
     // The + button toggles its own menu, so its pointer-down must not close it first.
-    document.addEventListener('pointerdown', (event) => { if (!$('#workspace-assets-context-menu').hidden && !$('#workspace-assets-context-menu').contains(event.target) && !(addTabMenuOpen() && event.target.closest?.('[data-workspace-add-tab]'))) closeAssetsContextMenu(); const picker = assetState.referencePicker; if (picker && !picker.node.contains(event.target) && !picker.control.contains(event.target)) closeReferencePicker(); }, true);
+    document.addEventListener('pointerdown', (event) => {
+      if (!$('#workspace-assets-context-menu').hidden && !$('#workspace-assets-context-menu').contains(event.target) && !(addTabMenuOpen() && event.target.closest?.('[data-workspace-add-tab]'))) closeAssetsContextMenu();
+      const picker = assetState.referencePicker;
+      if (picker && !event.composedPath().some(node => node === picker.node || node === picker.control || node === picker.stage || node.classList?.contains('is-pick-candidate'))) closeReferencePicker();
+    }, true);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape' && closeReferencePicker()) event.preventDefault(); });
     window.addEventListener('blur', () => { closeAssetsContextMenu(); closeReferencePicker(); }); window.addEventListener('resize', () => { updateCanvasHeightLayout(); closeAssetsContextMenu(); closeCardPicker(); closeReferencePicker(); });
     document.querySelectorAll('[data-workspace-io-tab]').forEach(tab => {
       tab.addEventListener('click', () => showImportExportTab(tab.dataset.workspaceIoTab));

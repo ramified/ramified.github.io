@@ -4,7 +4,6 @@
   --map-lilac: #E3DEEB;
   --map-rose: #F6E3E1;
   --map-sand: #F6E9D2;
-  --map-blue: #2F67A8;
   --map-brown: #8B4A2B;
   --map-line: #8D9F94;
   --map-gutter: 20px;
@@ -91,7 +90,6 @@
   .tutorial-map-terrain { fill: none; stroke: #8FA69A; stroke-width: 1; opacity: .31; }
   .tutorial-map-related { fill: none; stroke: #A2B2A8; stroke-width: 1.15; stroke-dasharray: 4 6; }
   .tutorial-map-parents { fill: none; stroke: var(--map-line); stroke-width: 1.15; }
-  .tutorial-map-arrow { fill: var(--map-line); stroke: none; }
   .tutorial-map-region h2, .tutorial-map-region .tutorial-map-node {
     position: absolute;
     left: var(--x);
@@ -105,13 +103,10 @@
   .tutorial-map-region .tutorial-map-title { max-width: 170px; }
   .tutorial-map-region .tutorial-map-postscript .tutorial-map-title { max-width: 210px; }
   .tutorial-map-region--isles h2 { display: none; }
-  /* Pointing at a node keeps its postscripts and related tutorials and fades the rest. */
-  .tutorial-map-title, .tutorial-map-mark, .tutorial-map-mark svg, .tutorial-map-art [data-ends] { transition: opacity .18s, stroke .18s, border-color .18s; }
-  /* The circles stay opaque so that the background never shows through them. */
-  .is-tracing .tutorial-map-node:not(.is-near) :is(.tutorial-map-title, .tutorial-map-mark svg),
-  .is-tracing [data-ends]:not(.is-near) { opacity: .32; }
-  .is-tracing .tutorial-map-node:not(.is-near) .tutorial-map-mark { border-color: #D5DED8; }
-  .is-tracing .tutorial-map-related .is-near { stroke: var(--accent); }
+  /* Pointing at a node emphasizes its postscripts and related tutorials. The rest never changes. */
+  .tutorial-map-mark, .tutorial-map-art [data-ends] { transition: stroke .18s, border-color .18s; }
+  .is-tracing .is-near .tutorial-map-mark { border-color: var(--accent); }
+  .is-tracing [data-ends].is-near { stroke: var(--accent); stroke-width: 1.8; }
 }
 @media (width < 1100px) {
   #tutorial-map { max-width: 800px; margin-inline: auto; padding-block: 4px 24px; }
