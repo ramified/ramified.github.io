@@ -34,7 +34,7 @@ resizeCanvas=function(){
 document.addEventListener('DOMContentLoaded',()=>__editor.setViewportElement(refs.canvasWrap));
 __editor.setAssetAdapter({viewport:()=>{
   if(__mosaicConfig.operation==='dual-graph-view'){if(state.dualGraphData)renderVisibleDualGraphVisualizations(state.dualGraphData);return;}
-  resizeCanvas();draw(poincareReport);
+  resizeCanvas();draw(boardReport);
 }});
 `,
   'js/place_ramification_calculator.js':legacy+String.raw`

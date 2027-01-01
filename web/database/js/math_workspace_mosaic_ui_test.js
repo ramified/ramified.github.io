@@ -66,11 +66,11 @@ async function checkPresets(client,read){
 async function checkLayout(client,read,settle){
   for(const [width,height] of [[1280,720],[390,740]]){
     await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
-    for(const mode of ['draw','pick','decoration','background','tiling']){
+    for(const mode of ['draw','pick','decoration','tiling']){
       await read(mode=>{
         const type=modify.controls.querySelector('[data-mosaic-diagram-type]');
         if(mode==='decoration')change(type,'dual');
-        if(mode==='background')change(type,'link');
+        if(mode==='tiling')change(type,'link');
         change(control('input-mode'),mode);
       },mode);
       assert.equal(await read(()=>control('input-mode').value),mode);
@@ -303,7 +303,126 @@ async function checkDrawing(client,read){
   await gesture(await canvasPoints(pathRC,3,true));
   assert.deepEqual(await read(()=>get(drawSpace).data),before);
   assert.deepEqual(await read(()=>spaceView.propertyRenderer.editor.objectIO('mosaic-payload').removedTiles.map(({row,col})=>({row,col}))),before.removedTiles);
-  assert.deepEqual(await read(()=>boardTiles(spaceView.propertyRenderer.editor)),[],'Mosaic Space stays read-only');
+  assert.deepEqual(await read(()=>boardTiles(spaceView.propertyRenderer.editor)),[],'Dragging across a space cannot draw diagram tiles');
+}
+async function checkSpace(client,read){
+  await client.send('Emulation.setDeviceMetricsOverride',{width:1400,height:900,deviceScaleFactor:1,mobile:false});
+  await read(()=>{
+    window.s=api.createObjectAsset('mosaic-space');
+    window.h=panels.open('mosaic-homology',key(s),'main');
+    window.canvasPanel=bound('mosaic-view',s);
+    window.spaceEditor=canvasPanel.propertyRenderer.editor;
+    window.spaceControl=id=>spaceEditor.environment.document.getElementById(id);
+    window.tool=(panel,id)=>panel.propertyRenderer.editor.environment.document.getElementById(id);
+    window.loopInfo=()=>h.propertyRenderer.editor.objectIO('mosaic-loops');
+    window.clickAction=()=>spaceControl('background-action');
+    window.sForm=panels.open('mosaic-space-input',key(s),'side');
+  });
+  assert.deepEqual(await read(()=>[canvasPanel.location,h.location,!!tool(h,'mosaic-canvas'),!!sForm.activeRenderer,
+    !!sForm.node.querySelector('canvas'),clickAction().value]),['main','side',false,false,false,'loops']);
+  const groups=await read(()=>{
+    window.spaceMenu=sForm.controls.querySelector('[data-mosaic-preset]');
+    if(spaceMenu.options[0].text!=='Choose a preset…'||spaceMenu.value)throw Error('Missing preset prompt');
+    return Array.from(spaceMenu.querySelectorAll('optgroup'),g=>[g.label,...Array.from(g.children,o=>o.text)]);
+  });
+  assert.deepEqual(groups,[['Closed','Sphere','Torus','Klein bottle','Projective plane','Genus 2','Genus 2 (hexagonal)','Cube 2 × 2 × 2','Cube 3 × 3 × 3'],
+    ['With boundary','Annulus','Möbius strip','Torus with a hole','Ramified cover']]);
+  await read(()=>change(spaceMenu,'genus2'));
+  assert.deepEqual(await read(()=>[spaceMenu.value,spaceEditor.objectIO('mosaic-surface').genus]),['genus2',2]);
+  await read(()=>change(spaceMenu,'torus'));
+  assert.deepEqual(await read(()=>[spaceMenu.value,spaceEditor.objectIO('mosaic-surface').genus]),['torus',1]);
+  await read(()=>change(sForm.controls.querySelector('[data-mosaic-field="lattice"]'),'hexagonal'));
+  assert.equal(await read(()=>spaceMenu.value),'');
+  await read(()=>change(sForm.controls.querySelector('[data-mosaic-field="lattice"]'),'square'));
+  await waitFor(()=>read(()=>spaceEditor.objectIO('mosaic-surface').lattice==='square'));
+  const point=async(x,y)=>read(async(x,y)=>{
+    const board=spaceControl('mosaic-canvas');
+    board.scrollIntoView({block:'center',behavior:'instant'});
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const r=board.getBoundingClientRect(),g=spaceEditor.objectIO('mosaic-geometry');
+    return [r.left+r.width*(g.cells[0][0]+(2*x-1)*g.radius),r.top+r.height*(g.cells[0][1]+(2*y-1)*g.radius)];
+  },x,y);
+  const stroke=async(a,b=a,held=false)=>{
+    await mouse(client,'mouseMoved',...a,0);
+    await mouse(client,'mousePressed',...a,1);
+    if(held)assert(await read(()=>!!canvasPanel.spaceSession.loops.drag?.curve));
+    if(a!==b)await mouse(client,'mouseMoved',...b,1);
+    await mouse(client,'mouseReleased',...b,0);
+  };
+  const button=async(name,id)=>stroke(await read((name,id)=>buttonPoint(name?tool(window[name],id):spaceControl(id)),name,id));
+  await read(()=>{
+    change(clickAction(),'glue-boundary');
+    change(spaceControl('background-chain-length'),'5');
+  });
+  await stroke(await point(.02,4.5));
+  await button('','background-begin-second-chain');
+  await stroke(await point(4.98,.5));
+  await button('','background-begin-second-chain');
+  await waitFor(()=>read(()=>get(s).data.gluedEdges.length===5),3000,'real side clicks glue the annulus');
+  await read(()=>panels.move(canvasPanel,'hidden'));
+  await read(()=>panels.refresh());
+  assert(await read(()=>canvasPanel.closed),'refresh leaves the board closed');
+  await button('h','draw-homology-loop');
+  assert(await read(()=>!canvasPanel.closed&&clickAction().value==='loops'));
+  await stroke(await point(.2,1.5),await point(5.2,1.5));
+  assert(await read(()=>!loopInfo().classText && tool(h,'homology-lengths').textContent.includes('Your loop')));
+  const drawn=await read(()=>canvasPanel.spaceSession.loops.drawn.p);
+  await button('h','compute-homology');
+  await waitFor(()=>read(()=>loopInfo().count===1 && loopInfo().classText==='a₁'),15000,'annulus homology');
+  assert.deepEqual(await read(()=>canvasPanel.spaceSession.loops.drawn.p),drawn,'computing keeps the drawing');
+  await stroke(await point(.6,1.5),await point(.6,.9),true);
+  await waitFor(()=>read(()=>loopInfo().still));
+  const classText=await read(()=>loopInfo().classText);
+  await read(()=>{
+    api.openCanvas('assets');
+    window.b=panels.open('mosaic-billiards','', 'main',{refs:{asset:key(s)}});
+  });
+  assert.deepEqual(await read(()=>[b.location,!!tool(b,'mosaic-canvas'),canvasPanel.node.hidden,h.closed,clickAction().value]),
+    ['side',false,false,false,'billiard']);
+  await stroke(await point(.6,1.5));
+  await stroke(await point(2.5,2));
+  assert.equal(await read(()=>loopInfo().classText),classText);
+  assert(await read(()=>spaceEditor.objectIO('mosaic-ball').aimed&&!canvasPanel.spaceSession.loops.drag));
+  await button('b','background-billiard-play');
+  await waitFor(()=>read(()=>canvasPanel.spaceSession.ball.playing&&canvasPanel.spaceSession.ball.trail.length>2));
+    await read(()=>{
+      panels.move(b,'main');
+      panels.move(b,'side');
+      window.beforeMove=canvasPanel.spaceSession.ball.local;
+    });
+    await waitFor(()=>read(()=>canvasPanel.spaceSession.ball.playing&&
+      canvasPanel.spaceSession.ball.local.x!==beforeMove.x),3000,'play continues across columns');
+    await read(async()=>{
+      const backup=panels.exportText('workspace');
+      canvasPanel.spaceSession.resetLoops();
+      await panels.importText('workspace',backup);
+      window.canvasPanel=bound('mosaic-view',s);
+      window.spaceEditor=canvasPanel.propertyRenderer.editor;
+      window.h=bound('mosaic-homology',s);
+      window.b=bound('mosaic-billiards',s);
+    });
+    await waitFor(()=>read(()=>canvasPanel.spaceSession.ball?.playing&&tool(b,'background-billiard-play').textContent==='Pause'),
+      5000,'one playing ball after restore');
+    assert.equal(await read(()=>loopInfo().classText),classText,'backup restores a drawn loop');
+    assert(await read(()=>loopInfo().relaxed && loopInfo().count===1));
+    await button('h','relax-homology-cords');
+    assert.deepEqual(await read(()=>canvasPanel.spaceSession.loops.drawn.p),drawn);
+  await button('b','background-billiard-play');
+  await read(()=>change(clickAction(),'loops'));
+  const ball=await read(()=>canvasPanel.spaceSession.ball);
+  await stroke(await point(3,3));
+  assert.deepEqual(await read(()=>canvasPanel.spaceSession.ball),ball,'loop action cannot aim the ball');
+  await read(()=>panels.move(canvasPanel,'hidden'));
+  await button('b','background-billiard-place');
+  assert(await read(()=>!canvasPanel.closed&&clickAction().value==='billiard'));
+  await read(()=>panels.move(b,'hidden'));
+  assert.equal(await read(()=>clickAction().value),'loops');
+  await read(()=>panels.move(h,'hidden'));
+  assert.equal(await read(()=>clickAction().value),'glue-boundary');
+  await read(()=>change(clickAction(),'tile'));
+  await stroke(await point(2.5,2.5));
+  await waitFor(()=>read(()=>get(s).data.removedTiles.length===1));
+  assert(await read(()=>!loopInfo().classText&&!spaceEditor.objectIO('mosaic-ball').placed));
 }
 async function run(){
   const server=await startServer();let session;
@@ -336,39 +455,43 @@ async function run(){
     assert.equal(await read(()=>stats.computation.status),'current');
     assert(await read(()=>!!homology.propertyRenderer));
     await read(()=>homology.propertyRenderer.editor.environment.document.getElementById('compute-homology').click());
-    await waitFor(()=>read(()=>!homology.propertyRenderer.editor.environment.document.getElementById('homology-group').textContent.includes('not computed')),20000);
+    await waitFor(()=>read(()=>homology.propertyRenderer.editor.environment.document.getElementById('homology-group').textContent.startsWith('H₁ = ')),20000);
     await read(()=>{window.saved=JSON.stringify(get(first).data);api.updateObjectAsset(space,{data:{...get(space).data,rows:6}});});
     assert(await read(()=>input.inputIssues.length>0),'structural mismatch is visible');
     assert.equal(await read(()=>JSON.stringify(get(first).data)),await read(()=>saved),'invalidating a diagram never discards its data');
     await read(()=>api.updateObjectAsset(space,{data:space.data}));
     assert.equal(await read(()=>input.inputIssues.length),0,'restoring the space repairs all views');
-    await read(()=>{window.spaceInput=panels.open('mosaic-space-input',key(space),'main');});
-    assert(await read(()=>!!spaceInput.activeRenderer));
+    await read(()=>{window.spaceInput=panels.open('mosaic-space-input',key(space),'side');});
+    assert(await read(()=>!spaceInput.activeRenderer&&!spaceInput.node.querySelector('.workspace-object-native')));
     const press=async(key,modifiers=0)=>{for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key,code:key==='a'?'KeyA':key,modifiers,windowsVirtualKeyCode:{a:65,Backspace:8,Tab:9}[key]||0});};
-    await read(()=>spaceInput.activeRenderer.editor.environment.document.getElementById('grid-rows').focus());
+    assert(await read(()=>getComputedStyle(spaceInput.controls.querySelector('[data-mosaic-field="rows"]').parentElement).alignItems==='center'));
+    await read(()=>spaceInput.controls.querySelector('[data-mosaic-field="rows"]').focus());
     await press('a',2);await press('Backspace');
     assert.equal(await read(()=>get(space).data.rows),5,'empty numeric draft does not alter the space');
+    await client.send('Input.insertText',{text:'1'});
+    assert.equal(await read(()=>get(space).data.rows),5,'a prefix below the minimum remains a draft');
     await client.send('Input.insertText',{text:'6'});await press('Tab');
-    await waitFor(()=>read(()=>get(space).data.rows===6));
-    assert.equal(await read(()=>JSON.stringify(get(first).data)),await read(()=>saved),'native space edits preserve diagram data');
+    await waitFor(()=>read(()=>get(space).data.rows===16));
+    assert.equal(await read(()=>JSON.stringify(get(first).data)),await read(()=>saved),'space edits preserve diagram data');
     await read(()=>api.updateObjectAsset(space,{data:space.data}));
-    const toolbar=await read(()=>{const doc=spaceInput.activeRenderer.editor.environment.document,bar=doc.querySelector('.workspace-native-toolbar'),canvas=doc.getElementById('mosaic-canvas');return {bottom:bar.getBoundingClientRect().bottom,canvasTop:canvas.getBoundingClientRect().top,align:getComputedStyle(bar).justifyContent};});
-    assert(toolbar.bottom<=toolbar.canvasTop+1&&['flex-end','flow-end'].includes(toolbar.align),'canvas toolbar stays above the canvas and aligned right: '+JSON.stringify(toolbar));
     const screenshot=await client.send('Page.captureScreenshot',{format:'png'});const image=path.join(os.tmpdir(),'math-workspace-mosaic-space.png');fs.writeFileSync(image,Buffer.from(screenshot.data,'base64'));console.log('Screenshot: '+image);
     const snapshots=await read(()=>panels.capturePanels());
     assert(snapshots.length>=5);
-    const extra=await read(()=>['mosaic-seifert','mosaic-poincare'].map(type=>{const p=panels.open(type,key(first),'side');const mounted=!!p.propertyRenderer;panels.move(p,'hidden');return mounted;}));
+    const extra=await read(()=>['mosaic-seifert','mosaic-poincare'].map(type=>{const p=panels.open(type,key(first),'side');const mounted=!!p.propertyRenderer && (type!=='mosaic-poincare'||p.definition.label==='Universal Cover');panels.move(p,'hidden');return mounted;}));
     assert(extra.every(Boolean),'Mosaic surface display and background properties remain available');
     assert(await read(()=>!MathWorkspaceObjects.capabilities['mosaic-diagram'].properties.some(id=>['mosaic-knot','mosaic-dual','mosaic-seifert'].includes(id))),'knot / graph properties move to independent assets; the surface is a view');
     await read(()=>{
       const backup=JSON.parse(panels.exportText('workspace'));
       // Legacy Modify panels also carried an input renderer.
       backup.panels.find(p=>p.id===input.id).renderers.push({role:'input',snapshot:view.propertyRenderer.editor.capture()});
+      backup.panels.find(p=>p.id===spaceInput.id).renderers.push({role:'input',snapshot:view.propertyRenderer.editor.capture()});
       window.beforeRestore=JSON.stringify(api.localAssetSnapshot().assets);
       return panels.importText('workspace',JSON.stringify(backup));
     });
     assert(await read(()=>!bound('mosaic-diagram-input',first).activeRenderer));
+    assert(await read(()=>!bound('mosaic-space-input',space).activeRenderer));
     assert.equal(await read(()=>JSON.stringify(api.localAssetSnapshot().assets.map(a=>[key(a),a.data]))),await read(()=>JSON.stringify(JSON.parse(beforeRestore).map(a=>[key(a),a.data]))),'workspace backup roundtrip preserves Mosaic assets');
+    await checkSpace(client,read);
     await checkDrawing(client,read);
     console.log('PASS Mosaic assets, native inputs, panel capture, trefoil strokes, feedback, single-board tools, presets, layouts, restore and Clear');
   }finally{if(session){session.client.close();await stopBrowser(session.browser,session.profile);}await new Promise(resolve=>server.close(resolve));}

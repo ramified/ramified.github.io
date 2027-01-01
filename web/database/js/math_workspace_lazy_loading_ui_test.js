@@ -91,15 +91,41 @@ async function run() {
     assert.deepEqual(observed, ['matrix.js', 'matrix.js'], 'a matrix only requests its own editor');
     const backup = await read(() => MathWorkspaceObjectPanels.exportText('workspace'));
 
+    await choose('mosaic-space');
+    await waitFor(async()=>await count('mosaic-space')===1,15000,'Space without identification catalogs');
+    await read(()=>{
+      const space=MathWorkspaceAssetsTest.state.snapshot.assets.find(a=>a.kind==='mosaic-space');
+      const key='mosaic-space:'+space.id, panels=MathWorkspaceObjectPanels;
+      const form=panels.find('mosaic-space-input',key);
+      const canvas=panels.find('mosaic-view','',{asset:key});
+      if(form?.location!=='side'||form.activeRenderer||canvas?.location!=='main'||!canvas.propertyRenderer)
+        throw Error('New Space requires a plain Modify form and a canvas');
+      for(const type of ['mosaic-view','mosaic-statistics','mosaic-billiards','mosaic-poincare']){
+        const panel=MathWorkspaceObjectPanels.open(type,'mosaic-space:'+space.id,'side');
+        if(!panel.propertyRenderer)throw Error('Missing renderer for '+type);
+        if(type==='mosaic-billiards'||type==='mosaic-poincare'){
+          if(type==='mosaic-poincare' && !panel.propertyRenderer.editor.environment.document.getElementById('cover-canvas'))throw Error('Missing Universal Cover');
+          if(panel.location!=='side'||canvas.closed||canvas.node.hidden)throw Error('Missing companion canvas');
+          if(panel.propertyRenderer.editor.environment.document.getElementById('mosaic-canvas'))throw Error('Duplicate board');
+        }
+        MathWorkspaceObjectPanels.move(panel,'hidden');
+      }
+    });
+    assert.deepEqual(observed, ['matrix.js','matrix.js','mosaic.js']);
     await choose('knot');
-    assert.deepEqual(observed, ['matrix.js', 'matrix.js'], 'a knot definition can be created before downloading identification data');
+    assert.deepEqual(observed, ['matrix.js', 'matrix.js', 'mosaic.js'], 'a knot definition can be created before downloading identification data');
     await read(() => {
       const knot = MathWorkspaceAssetsTest.state.snapshot.assets.find(asset => asset.kind === 'knot');
       MathWorkspaceObjectPanels.open('knot-info', 'knot:' + knot.id, 'side');
     });
     await waitFor(() => read(() => !!window.MosaicKnotData && !!window.MosaicLinkData), 15000, 'topology identification catalogs');
-    assert.deepEqual(observed.slice(2).sort(), ['mosaic_knot_data.js', 'mosaic_link_data.js']);
+    assert.deepEqual(observed.slice(3).sort(), ['mosaic_knot_data.js', 'mosaic_link_data.js']);
     await waitFor(() => read(() => document.querySelector('[data-panel-type="knot-info"] .stat-label')?.textContent === 'Components'), 10000, 'knot identification panel');
+
+    await navigate();
+    await choose('mosaic-diagram');
+    await waitFor(()=>hasPanel('mosaic-view'),15000,'Diagram with identification catalogs');
+    assert.deepEqual(observed.slice().sort(),['mosaic.js','mosaic_knot_data.js','mosaic_link_data.js']);
 
     mode = 'hold';
     heldMatrix = null;

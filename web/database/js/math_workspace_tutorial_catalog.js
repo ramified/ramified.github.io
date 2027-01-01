@@ -2552,6 +2552,590 @@
     showResult(state) { weyl.showWithInput(state); setLabels(state, 'kl'); clickChamber(state, '1,2,1'); }
   };
 
+  function surfaceLessons() {
+    const kind = 'mosaic-space', id = 'closed-surfaces';
+    const view = 'mosaic-view', modify = 'mosaic-space-input', stats = 'mosaic-statistics', homology = 'mosaic-homology';
+    const billiards = 'mosaic-billiards', cover = 'mosaic-poincare';
+    const titles = { [stats]: 'Background Statistics', [homology]: 'Cellular Homology',
+      [billiards]: 'Billiards', [cover]: 'Universal Cover', [view]: 'Mosaic Canvas' };
+    const panel = (s, type) => s.panels.find(p => !p.closed && p.definition.id === type &&
+      (type === modify ? p.assetKey : p.computation.refs.asset) === s.keys.S);
+    const editor = p => (p?.activeRenderer || p?.propertyRenderer)?.editor;
+    const control = (s, type, name) => editor(panel(s, type))?.environment.document.getElementById(name);
+    const input = (s, name) => control(s, view, name);
+    const canvas = s => input(s, 'mosaic-canvas');
+    const action = s => input(s, 'background-action');
+    const chain = s => input(s, 'background-begin-second-chain');
+    const lattice = s => panel(s, modify)?.controls.querySelector('[data-mosaic-field="lattice"]');
+    const data = s => s.assets.get(s.keys.S);
+    const common = {
+      resources: ['mosaic'], createKind: kind,
+      refresh(s) {
+        for (const [key, a] of s.assets) if (a.kind === kind) s.keys.S ||= key;
+        s.surface = editor(panel(s, view))?.objectIO('mosaic-surface');
+        s.loops = editor(panel(s, homology))?.objectIO('mosaic-loops');
+        s.ball = editor(panel(s, billiards))?.objectIO('mosaic-ball');
+        s.disc = editor(panel(s, cover))?.objectIO('mosaic-ball');
+      },
+      captureTransient(s) {
+        return s.api.panels().filter(p => !p.closed && [view, homology, billiards, cover].includes(p.definition.id)
+          && p.computation.refs.asset === s.keys.S)
+          .filter(p => editor(p)).map(p => [p.id, editor(p).objectIO('mosaic-checkpoint')]);
+      },
+      restoreTransient(s, saved) {
+        for (const [key, value] of saved) editor(s.api.panels().find(p => p.id === key))?.objectIO('mosaic-resume', value);
+      }
+    };
+    const label = (s, type, name) => control(s, type, name)?.closest('label');
+    function boardCue(s) {
+      const p = panel(s, view);
+      if (!p) return openDiagramCue(s, s.keys.S, 'S');
+      if (!shown(p.node)) return cue(canvasTab(p.id), 'Select the S · Mosaic Canvas tab.');
+      if (p.collapsed) return cue(p.head, 'Expand S · Mosaic Canvas.');
+    }
+    function selectAction(s, value) {
+      const field = action(s);
+      if (field.value === value) return;
+      const name = field.querySelector('[value="' + value + '"]').textContent;
+      return cue(field, 'Set Click action to ' + name + '.');
+    }
+    function openCue(s, type) {
+      const p = panel(s, type), name = titles[type];
+      if (!p) {
+        if (!panel(s,view)) return boardCue(s);
+        const c = assetPropertyCue(s, s.keys.S, 'S', type, name);
+        if (c.element === addPanel()) {
+          const board = boardCue(s);
+          if (board) return board;
+          c.text = activate() + ' Add panel to open ' + name + ' of S.';
+        }
+        return c;
+      }
+      if (!shown(p.node)) return cue(canvasTab(p.id), 'Select the ' + name + ' tab.');
+      if (p.collapsed) return cue(p.head, 'Expand ' + name + '.');
+      return boardCue(s);
+    }
+    function show(s, type) {
+      const p = s.api.openPanel(type, s.keys.S, type === view ? 'main' : 'side');
+      s.panels = s.api.panels();
+      return p;
+    }
+    // A real click is always handled by the board. The ring marks only one possible next move.
+    const edge = (index, dir) => ({ index, dir });
+    const delta = [[1,0],[0,1],[-1,0],[0,-1]];
+    function project(s, index, dir) {
+      const r = canvas(s).getBoundingClientRect(), g = editor(panel(s, view)).objectIO('mosaic-geometry');
+      const [x,y] = g.cells[index], [dx,dy] = delta[dir] || [0,0];
+      return [r.left + r.width * (x + dx*g.radius), r.top + r.height * (y + dy*g.radius), r.width*g.radius];
+    }
+    function mark(s, point, text) {
+      const board = canvas(s);
+      if (!shown(board) || !point) return cue(board, text);
+      const ring = pictureRing(board, () => {
+        const [x,y,r] = project(s, point.index, point.dir), d = Math.max(8, r*.4);
+        return { left: x-d, right: x+d, top: y-d, bottom: y+d };
+      });
+      return { ...cue(board, text), outline: [ring], areaHint: text };
+    }
+    const here = () => activate() + ' the side in the dashed circle.';
+    const same = (a,b) => a.index === b.index && a.dir === b.dir;
+    const ends = p => [p.first, p.second];
+    const has = (pairs, e) => pairs.some(p => ends(p).some(x => same(x,e)));
+    const outer = (f, e) => [e.index % f.cols === f.cols-1, e.index >= (f.rows-1)*f.cols,
+      e.index % f.cols === 0, e.index < f.cols][e.dir];
+    const inside = (f, i) => delta.every((_,dir) => !outer(f, edge(i,dir)));
+    const hole = f => f.removed.find(i => inside(f,i) && has(f.pairs,edge(i-1,0))) ??
+      f.removed.find(i => inside(f,i));
+    const torus = f => f.closedSurface && f.genus === 1;
+    const genusTwo = f => f.closedSurface && f.genus === 2 && f.eulerCharacteristic === -2 && f.cusps === 1;
+    const reversed = f => f.pairs.find(p => p.reversed);
+    const turn = (s, point, text) => selectAction(s, 'reverse-glue') || mark(s, point, text);
+    function reverseAgain(s) {
+      const pair = reversed(s.surface);
+      return turn(s, pair.firstArrowReversed ? pair.first : pair.second, activate() + ' the same side again.');
+    }
+
+    // Order each edge of the square as the native boundary walk does. Its partner
+    // starts at the other end, since Finish pairs the chains in opposite order.
+    function seams({ rows, cols }, h) {
+      const line = (n, start, step, dir) => Array.from({length:n}, (_,i) => edge(start+i*step, dir));
+      const last = rows*cols-1;
+      const list = [[line(rows,last-cols+1,-cols,2), line(rows,cols-1,cols,0)],
+        [line(cols,0,1,3), line(cols,last,-1,1)]];
+      if (h != null) list.push([[edge(h-cols,1)], [edge(h+cols,3)]], [[edge(h-1,0)], [edge(h+1,2)]]);
+      return list;
+    }
+    function example(count = 4, h = 12, flip = false) {
+      const grid = { rows: 5, cols: 5, lattice: 'square', boundary: 'glued' };
+      const gluedEdges = seams(grid,h).slice(0,count).flatMap(([a,b],group) =>
+        a.map((first,i) => ({ first, second: flip && !group ? b[i] : b.at(-1-i), group, reversed: flip && !group })));
+      return { ...grid, gluedEdges, removedTiles: h == null ? [] : [h] };
+    }
+    const replace = (s, ...args) => s.api.update(data(s), { data: example(...args) });
+    function recoverTile(s, i) {
+      return selectAction(s, 'tile') || mark(s, edge(i), activate() + ' the missing tile to recover it.');
+    }
+    function undoPair(s, pair) {
+      return selectAction(s, 'glue-boundary') || mark(s, pair.first, activate() + ' the marked side to unglue it.');
+    }
+    function glue(s, goal) {
+      const f = s.surface, { pairs, chains } = f;
+      const h = goal === 'hole' ? hole(f) : undefined;
+      const extra = f.removed.find(i => i !== h);
+      if (extra != null) return recoverTile(s, extra);
+      if (f.cuts.length) {
+        const {left,right} = f.cuts[0];
+        return selectAction(s, 'boundary') || mark(s, edge(left.index,right.index-left.index === 1 ? 0 : 1),
+          activate() + ' the cut to join the tiles again.');
+      }
+      if (reversed(f)) return reverseAgain(s);
+      const needed = selectAction(s, 'glue-boundary');
+      if (needed) return needed;
+      const multi = input(s,'background-multi-edges');
+      const lines = seams(f,h), first = chains?.first || [], second = chains?.second || [];
+      const match = (p, [a,b]) => ends(p).some((e,i) => a.some((x,j) => same(e,x) && same(ends(p)[1-i],b.at(-1-j))));
+      const wrong = pairs.find(p => !lines.some(line => match(p,line)));
+      const cancel = () => cue(multi, 'Turn off Multi-edges to cancel this chain.');
+      if (wrong) return first.length ? cancel() : undoPair(s,wrong);
+      const active = first[0] || f.pending;
+      let line = lines.find(set => active && set.flat().some(e => same(active,e))) ||
+        lines.find(([a]) => a.some(e => !has(pairs,e)));
+      if (!line) return pairs.length ? undoPair(s,pairs.at(-1)) : cue(canvas(s),here());
+      if (active && line[1].some(e => same(e,active))) line = [line[1],line[0]];
+      const [a,b] = line.map(path => path.filter(e => !has(pairs,e)));
+      const inner = h != null && a.length === 1 && !outer(f,a[0]);
+      if (inner && !first.length) {
+        if (multi.checked) return cue(multi,'Turn off Multi-edges: then two clicks glue a pair.');
+        return f.pending ? mark(s,b[0],activate() + ' the opposite side.')
+          : mark(s,a[0],activate() + ' a side of the hole.');
+      }
+      if (!multi.checked) return cue(multi,'Turn on Multi-edges.');
+      const names = ['right','bottom','left','top'], from = names[a[0]?.dir], to = names[b[0]?.dir];
+      const button = chain(s);
+      const path = (chains?.firstReversed ?? f.backgroundChainReversed) ? a.slice().reverse() : a;
+      if (first.length && !first.every(e => a.some(x => same(x,e)))) {
+        if (chains.phase === 'second') return cancel();
+        // A click beside the start flips direction, and a click on the tail shortens
+        // the chain. Start on the opposite edge instead to avoid both gestures.
+        if (a.length === 5 && first.length === 5)
+          return mark(s,chains.firstReversed ? b.at(-1) : b[0],activate() + ' the circled side to start a straight chain.');
+        return mark(s,first.at(-1),activate() + ' the last side to shorten the chain.');
+      }
+      if (chains?.phase === 'second') {
+        const partner = b[a.length-1-a.findIndex(e => same(e,first.at(-1)))];
+        if (!partner) return cancel();
+        if (first.length > 1 && chains.secondReversed !== chains.firstReversed)
+          return cue(input(s,'background-chain-reversed'),'Toggle reversed to match the first chain.');
+        if (second.length && !same(second[0],partner)) return cancel();
+        if (second.length && !button.disabled) return cue(button, 'Press Finish.');
+        return mark(s, partner, inner ? activate() + ' the opposite side.' : activate() + ' the circled side on the ' + to + '.');
+      }
+      const tail = first.at(-1), next = tail ? path[path.findIndex(e => same(e,tail))+1] : path[0];
+      if (tail && (!next || first.length === a.length) && !button.disabled)
+        return cue(button, 'Press Begin second.');
+      return mark(s, next, first.length ? here() : goal === 'annulus' && a.length === 5
+        ? activate() + ' the five sides on the ' + from + ', or set length to 5 and ' + activate().toLowerCase() + ' the circled side.'
+        : 'Glue the ' + from + ' to the ' + to + '.');
+    }
+
+    const readStats = s => control(s,stats,'out-genus')?.closest('.card-body');
+    const boardArea = s => canvas(s)?.closest('.workspace-native-surface') || canvas(s);
+    const work = s => [boardArea(s)];
+    const space = s => [boardArea(s),readStats(s)];
+    const onSpace = { clearOnPhone:true, keepFocus:true, workArea:work, unmasked:space, protect:space,
+      placementAnchor:canvas, doneSpotlight:canvas, showDoneOffscreen:true };
+    const create = {
+      done:s => !!data(s) && shown(canvas(s)), detour:createDetour, avoid:() => [assetsView()],
+      target:s => data(s) ? boardCue(s) || cue(canvas(s),'',undefined,[]) : createObjectCue(kind,'Mosaic Space','Mosaic Space','S',true,false),
+      doneSpotlight:canvas, clearOnPhone:true, unmasked:work, protect:work,
+      doneText:'S is a new Mosaic Space. Press Next.', waitingHint:'Choose Mosaic Space.',
+      perform(s) {
+        $('#workspace-create-dialog[open]')?.close();
+        s.keys.S = s.api.assetKey(s.api.create(kind));
+        show(s,modify);
+        show(s,view);
+      }
+    };
+    const form = s => [boardArea(s),panel(s,modify)?.controls];
+    const square = {
+      clearOnPhone:true, done:s => shown(canvas(s)) && s.surface?.lattice === 'square',
+      workArea:s => [lattice(s)], unmasked:form, protect:form,
+      target:s => boardCue(s) || editorCue(s,s.keys.S,'S',panel(s,modify),lattice(s),'Set Lattice to Square.'),
+      doneText:'S is a square board.', waitingHint:'Choose Square.', perform:s => choose(lattice(s),'square')
+    };
+    const statistics = {
+      ...onSpace, workArea:() => [], unmasked:s => [...space(s), assetTile(s.keys.S)], doneSpotlight:readStats,
+      done:s => !openCue(s,stats) && s.surface.genus === 0 && s.surface.boundaryComponents === 1,
+      target:s => openCue(s,stats) || cue(readStats(s),'Open Background Statistics of S.',undefined,[]),
+      doneText:'S is a disc: genus 0, one boundary component.', waitingHint:'Open Background Statistics of S.',
+      perform:s => show(s,stats)
+    };
+    function change(test, instruction, doneText, perform, type = stats) {
+      const step = {
+        ...onSpace, done:s => !openCue(s,type) && test(s.surface,s), doneText, perform,
+        target:s => openCue(s,type) || (test(s.surface,s) ? { ...cue(canvas(s),'',undefined,[]), outline:[] } : instruction(s)),
+        waitingHint:s => step.target(s).text
+      };
+      if (type !== stats) step.unmasked = step.protect = s => [boardArea(s),card(s,type)];
+      return step;
+    }
+    const annulus = change(f => f.genus === 0 && f.boundaryComponents === 2, s => glue(s,'annulus'),
+      'S is an annulus: two boundary components.', s => replace(s,1,null));
+    const close = change(torus,s => glue(s,'torus'),'S is a torus: genus 1, χ = 0, no boundary.',s => replace(s,2,null));
+    const flip = change(f => f.closedSurface && !f.orientable,
+      s => torus(s.surface) ? turn(s,s.surface.pairs[0].first,activate() + ' a side to reverse its arrows.') : glue(s,'torus'),
+      s => s.surface?.eulerCharacteristic === 0 ? 'S is a Klein bottle: χ = 0, not orientable.'
+        : s.surface?.eulerCharacteristic === 1 ? 'S is a projective plane: χ = 1, not orientable.'
+        : 'S is ' + s.surface?.surfaceType + '.', s => replace(s,2,null,true));
+    const backToTorus = change(torus, s => reversed(s.surface)
+      ? reverseAgain(s) : glue(s,'torus'),
+      'S is a torus again.', s => replace(s,2,null));
+    function remove(s) {
+      const f = s.surface;
+      if (f.removed.length) return recoverTile(s,f.removed.find(i => i !== hole(f)) ?? hole(f));
+      if (!torus(f)) return glue(s,'torus');
+      return selectAction(s,'tile') || mark(s,edge(Math.floor(f.rows/2)*f.cols+Math.floor(f.cols/2)),
+        activate() + ' a tile that touches no side of the board.');
+    }
+    const puncture = change(f => f.removed.length === 1 && hole(f) != null && f.genus === 1 && f.boundaryComponents === 1,
+      remove,'S is a torus with one boundary component.',s => replace(s,2,12));
+    const finish = change(genusTwo,s => s.surface.removed.length ? glue(s,'hole') : remove(s),
+      'S has genus 2: χ = −2, and one cusp of angle 6π.',s => replace(s,4, hole(s.surface) ?? 12));
+    function resultPanels(s,type) {
+      // Move from parking so the normal Open placement leaves Assets on the left.
+      const board = s.api.openPanel(view,s.keys.S,'hidden');
+      s.api.moveToMain(board);
+      const side = show(s,type);
+      s.api.focusPanels([board,side]);
+      s.api.promoteSidePanel(side);
+      return editor(side);
+    }
+    const main = {
+      ...common, id, title:'Closed surfaces', blurb:'Glue the sides of a square board and read off which surface you get.',
+      steps:[create,square,statistics,annulus,close,flip,backToTorus,puncture,finish],
+      finishedTitle:'Now you can glue a surface. ✨', resultTitle:'A torus.',
+      resultInstruction:'Set Click action to Reverse arrows, then click a side.',
+      result(s) { s.keys.S = s.api.assetKey(s.api.create(kind,'',example(2,null))); },
+      showResult(s) { resultPanels(s,stats); },
+      readResult:s => ({output:canvas(s),above:true}),
+      prepareWalkthrough(s) {
+        common.refresh(s);
+        if (!data(s)) return 'Reset to bring back the example.';
+      },
+      walkthroughSteps:[flip,backToTorus]
+    };
+
+    function post(suffix, title, blurb, steps, type, resultTitle, walkthroughSteps) {
+      return {
+        ...common, parent:id, example:main, id:id+'-'+suffix, title, blurb, steps, finishedTitle:title,
+        resultTitle, resultInstruction:type === homology ? 'Drag a loop.' : 'Press Play.', walkthroughSteps,
+        result(s) { s.keys.S = s.api.assetKey(s.api.create(kind,'',example())); },
+        showResult(s) {
+          const side = resultPanels(s,type);
+          if (type !== homology) return side.objectIO('mosaic-example-ball','trail');
+          common.refresh(s);
+          exampleLoop(s,true);
+          relaxButton(s).click();
+          computeH(s).click();
+        },
+        prepareWalkthrough(s) {
+          common.refresh(s);
+          if (!s.surface?.closedSurface || !panel(s,type) ||
+              (type === homology && (!s.loops?.drawn || s.loops.drawing || s.loops.vanished)))
+            return 'This lesson needs the original example.';
+        },
+        prepare(s) {
+          common.refresh(s);
+          if (!data(s)) {
+            s.keys.S = s.api.assetKey(s.api.create(kind,'',example()));
+            show(s,view);
+          } else {
+            // A closed canvas still owns its last projection. Keep the learner's
+            // surface, including a reversed seam, when it has a hole and a cusp.
+            const board = editor(panel(s,view) || s.panels.find(p => p.definition.id === view && p.computation.refs.asset === s.keys.S));
+            const f = s.surface || board?.objectIO('mosaic-surface');
+            if (f?.lattice !== 'square' || hole(f) == null || !f.cusps ||
+                type === homology && (!f.closedSurface || board.objectIO('mosaic-small-cusp'))) replace(s);
+          }
+        },
+        readResult:main.readResult
+      };
+    }
+    const inset = s => control(s,homology,'homology-disc');
+    const disk = s => control(s,cover,'cover-canvas');
+    const play = (s,type) => control(s,type,type === cover ? 'cover-play' : 'background-billiard-play');
+    const restart = s => control(s,billiards,'background-billiard-restart');
+    const draw = s => control(s,homology,'draw-homology-loop');
+    const relaxButton = s => control(s,homology,'relax-homology-cords');
+    const picture = s => control(s,cover,'cover-picture');
+    // On a narrow panel the card scrolls below the picture even when the
+    // whole panel fits on the page. Point out that inner scroll separately.
+    function inPanel(s, type, c) {
+      const el = c.element, p = panel(s,type);
+      if (!p || c.menu || c.scrollArea || !el?.getRootNode?.().host) return c;
+      const r = el.getBoundingClientRect();
+      for (const box of [el.getRootNode().host,p.body]) {
+        if (box.scrollHeight <= box.clientHeight || getComputedStyle(box).overflowY !== 'auto') continue;
+        const bounds = box.getBoundingClientRect();
+        const seen = Math.min(r.bottom,bounds.bottom) - Math.max(r.top,bounds.top);
+        if (seen >= Math.min(bounds.height,r.height)/2) continue;
+        const up = r.top < bounds.top;
+        const verb = coarse() ? (up ? 'Swipe down' : 'Swipe up') : (up ? 'Scroll up' : 'Scroll down');
+        return { ...cue(box,verb + ' inside ' + titles[type] + '.',undefined,[el]), scrollArea:box };
+      }
+      return c;
+    }
+    const card = (s,type) => (type === homology ? control(s,type,'homology-group') :
+      type === billiards ? play(s,type) : disk(s))?.closest('.card-body');
+    function task(type, areas, done, target, doneText, perform) {
+      const area = s => [
+        action(s)?.value === (type === homology ? 'loops' : 'billiard') && canvas(s), ...areas(s)
+      ].filter(Boolean);
+      const bright = s => [boardArea(s), card(s,type), !panel(s,type) && assetTile(s.keys.S)].filter(Boolean);
+      const next = s => openCue(s,type) || inPanel(s,type,target(s));
+      return { clearOnPhone:true, keepFocus:true, showDoneOffscreen:true, workArea:area, unmasked:bright,
+        protect:bright, priority:area, done:s => !openCue(s,type) && done(s), doneText, perform, target:next,
+        doneSpotlight:s => next(s).element, waitingHint:s => next(s).text };
+    }
+    const computeH = s => control(s,homology,'compute-homology');
+    const computeStep = task(homology, s => [computeH(s)], s => !!s.loops.group && !!s.loops.classText,
+      s => s.loops.group ? cue(control(s,homology,'homology-group'),'')
+        : computeH(s).disabled ? cue(canvas(s),'Wait for H₁.') : cue(computeH(s),'Press Compute H₁.'),
+      s => s.loops?.group && s.loops.classText
+        ? s.loops.group.replace('H₁','H₁(S)') + ', and your loop has the class ' + s.loops.classText + '.' : '',
+      s => computeH(s).click());
+    function dragAcross(s) {
+      const ring = inset(s), view = editor(panel(s,homology));
+      const measure = () => view.objectIO('mosaic-loops',{measure:true});
+      s.crossing = null;
+      let grab;
+      function down(e) {
+        const {held,lengths} = measure();
+        if (held < 0) return;
+        const r = ring.getBoundingClientRect();
+        const x = r.left+r.width/2, y = r.top+r.height/2;
+        grab = { pointer:e.pointerId, held, before:lengths[held], x, y, u:e.clientX-x, v:e.clientY-y };
+      }
+      function move(e) {
+        if (e.pointerId !== grab?.pointer) return;
+        const x = e.clientX-grab.x, y = e.clientY-grab.y;
+        // Test the whole segment, including a fast sweep with no event at the centre.
+        const dx = x-grab.u, dy = y-grab.v;
+        const t = (x*dx+y*dy)/(dx*dx+dy*dy);
+        if (t >= 0 && t <= 1 && Math.hypot(x-t*dx,y-t*dy) <= 7) grab.passed = true;
+        grab.u = x;
+        grab.v = y;
+      }
+      function up(e) {
+        if (e.pointerId !== grab?.pointer) return;
+        move(e);
+        if (grab.passed) s.crossing = grab;
+        grab = null;
+      }
+      const events = { pointerdown:down, pointermove:move, pointerup:up, pointercancel:() => { grab = null; } };
+      for (const [type,fn] of Object.entries(events)) ring.addEventListener(type,fn);
+      return () => { for (const [type,fn] of Object.entries(events)) ring.removeEventListener(type,fn); };
+    }
+    const dragCusp = task(homology,s => [inset(s)],s => !!s.crossing && s.loops.settled,
+      s => ({ ...cue(inset(s),s.crossing ? 'Let the loop settle.' : 'Drag a loop across the cusp in the small picture, then let go.'),
+        clickHint:(_,path) => !s.crossing && path.includes(inset(s)) && 'Start on a curve and drag through the centre.' }),
+      s => {
+        if (!s.crossing || !s.loops.settled) return 'It shrinks back. Its class is the same.';
+        const {held,before} = s.crossing;
+        const now = editor(panel(s,homology)).objectIO('mosaic-loops',{measure:true}).lengths[held];
+        return Math.abs(now-before) < .001 ? 'It shrinks back. Its class is the same.'
+          : 'It settles on another geodesic of the same class.';
+      },
+      s => { s.crossing = {held:0,before:editor(panel(s,homology)).objectIO('mosaic-loops',{measure:true}).lengths[0]}; });
+    dragCusp.enter = dragAcross;
+
+    // On the reversed left/right seam from Billiards the top row returns
+    // to the bottom row. Use the other pair of sides to close the stroke.
+    const vertical = f => f.pairs.some(p => p.reversed && outer(f,p.first) && p.first.dir % 2 === 0);
+    function pathBand(s, around) {
+      const board = canvas(s);
+      const points = () => {
+        const h = hole(s.surface), [x,y,r] = project(s,around ? h : 0);
+        if (!around) return vertical(s.surface)
+          ? [[[x,y-r],[x,y+(2*s.surface.rows-1)*r]]] : [[[x-r,y],[x+(2*s.surface.cols-1)*r,y]]];
+        return [Array.from({length:65},(_,i) => [x+2*r*Math.cos(i*Math.PI/32),y+2*r*Math.sin(i*Math.PI/32)])];
+      };
+      const band = () => project(s,0)[2]*.42;
+      return {points,band,...pictureRing(board,() => {
+        const path = points()[0], xs = path.map(p => p[0]), ys = path.map(p => p[1]), pad = band()/2;
+        return {left:Math.min(...xs)-pad, right:Math.max(...xs)+pad, top:Math.min(...ys)-pad, bottom:Math.max(...ys)+pad};
+      })};
+    }
+    function penCue(s,around,hint) {
+      const instruction = around ? 'around the hole.' : 'a closed curve across the board.';
+      const band = pathBand(s,around), button = draw(s);
+      return s.loops.drawing
+        ? { ...cue(canvas(s),s.loops.resume ? 'Go on from the white dot.' : 'Draw ' + instruction), outline:[band] }
+        : { ...cue(button,hint || 'Press Draw a loop, then draw ' + instruction), outline:[button,band] };
+    }
+    const exampleLoop = (s,around) => editor(panel(s,homology)).objectIO('mosaic-example-loop',
+      {around,hole:hole(s.surface),vertical:vertical(s.surface)});
+    const closedLoop = s => !!s.loops.drawn && !s.loops.drawing;
+    const settledLoop = s => closedLoop(s) && s.loops.relaxed && s.loops.still && !s.loops.vanished;
+    const firstLoop = task(homology,s => [draw(s),s.loops?.relaxed && relaxButton(s)],
+      s => closedLoop(s) && !s.loops.relaxed,
+      s => s.loops.relaxed ? cue(relaxButton(s),'Press Reset to restore your drawing.')
+        : closedLoop(s) ? { ...cue(canvas(s),''), outline:[] } : penCue(s,false),
+      'Your loop stays as you drew it.',s => {
+        if (!panel(s,homology) || !s.surface) {
+          show(s,homology);
+          common.refresh(s);
+        }
+        if (s.loops?.relaxed) relaxButton(s).click();
+        exampleLoop(s,false);
+      });
+    firstLoop.backTo = 'done';
+    const relax = task(homology,s => [relaxButton(s),draw(s),inset(s)],s => {
+      // Skip can start before we know whether the learner's stroke survives.
+      if (s.skippingRelax && s.loops.vanished) {
+        s.skippingRelax = false;
+        exampleLoop(s,false);
+      }
+      return settledLoop(s);
+    },
+      s => s.loops.drawing || s.loops.vanished
+        ? penCue(s,false,'It shrinks to a point. Draw one that leaves the board through a side.')
+        : cue(relaxButton(s),s.loops.relaxed ? 'Let the loop settle.' : 'Press Relax.'),
+      'It stops at a geodesic, so it is not trivial in π₁(S).',s => {
+        if (!s.loops.relaxed) relaxButton(s).click();
+        if (!closedLoop(s) || s.loops.vanished) exampleLoop(s,false);
+        else s.skippingRelax = true;
+      });
+    relax.enter = s => { s.skippingRelax = false; };
+    const aroundHole = task(homology,s => [draw(s),inset(s)],
+      s => s.loops.strokes !== s.previousStrokes && settledLoop(s) && s.loops.classText === '0',
+      s => {
+        const l = s.loops;
+        if (l.drawing || l.strokes === s.previousStrokes) return penCue(s,true);
+        if (l.vanished) return penCue(s,true,'That loop shrank to a point. Draw around the hole.');
+        if (l.classText !== '0') return penCue(s,true,'Try again around the hole.');
+        return { ...cue(canvas(s),'Let the loop settle.'), outline:[] };
+      },'It is not trivial in π₁(S), but its class is 0.',s => exampleLoop(s,true));
+    // Strokes count edits in this session. Back restores the finished curve itself.
+    aroundHole.enter = (s,restored) => { s.previousStrokes = restored ? -1 : s.loops.strokes; };
+    aroundHole.backTo = 'done';
+    const geodesics = post('geodesics','Geodesics','Draw a loop, shorten it and find its homology class.',
+      [firstLoop,relax,computeStep,aroundHole,dragCusp],homology,'A nontrivial geodesic of class 0.',[dragCusp]);
+
+    const wall = f => f.pairs.find(p => p.reversed && outer(f,p.first));
+    const aim = s => selectAction(s,'billiard') || cue(canvas(s), s.ball.hitCusp ? 'The ball hit a cusp. Choose another direction.'
+      : !s.ball.placed || s.ball.playing ? activate() + ' a tile to place the ball.'
+      : activate() + ' another point to choose the direction, then press Play.');
+    const launch = (s,aimed) => editor(panel(s,billiards)).objectIO('mosaic-example-ball',aimed);
+    const place = task(billiards,() => [],s => s.ball.placed && !s.ball.playing,
+      aim,
+      s => s.ball?.aimed ? 'The ball has a direction.' : 'The ball waits for a direction.',
+      s => { show(s,billiards); launch(s,false); });
+    const run = task(billiards,s => [play(s,billiards)],s => s.ball.playing,
+      s => s.ball.aimed && !s.ball.hitCusp ? cue(play(s,billiards),'Press Play.') : aim(s),
+      'The ball never bounces: S has no boundary.', s => launch(s,true));
+    const reverse = change(f => f.closedSurface && !f.orientable && !!wall(f),s => {
+      const f = s.surface;
+      if (!f.closedSurface) return glue(s,'hole');
+      if (reversed(f)) return reverseAgain(s);
+      return turn(s,f.pairs.find(p => outer(f,p.first))?.first,activate() + ' an outer side to reverse its arrows.');
+    },'S is not orientable now.',s => replace(s,4,hole(s.surface),true),billiards);
+    const cross = task(billiards,s => [play(s,billiards),restart(s)],
+      s => s.crossed ||= s.ball.lastReversedGroup != null && s.surface.pairs.some(p => p.reversed &&
+        outer(s.surface,p.first) && p.group === s.ball.lastReversedGroup),
+      s => {
+        if (action(s).value !== 'billiard') return selectAction(s,'billiard');
+        if (!s.ball.playing) s.started = null;
+        if (!s.ball.aimed || s.ball.hitCusp) return aim(s);
+        if (!s.ball.playing) return s.retryAim ? aim(s) : cue(play(s,billiards),'Press Play.');
+        s.started ??= performance.now();
+        return performance.now()-s.started >= 10000
+          ? cue(restart(s),'Press Restart, then choose another direction.')
+          : cue(canvas(s),'Watch the ball cross the reversed side.');
+      },'The trail changes colour where the ball crosses the reversed side.',
+      s => { choose(action(s),'billiard'); launch(s,true); s.crossed = true; });
+    cross.enter = s => {
+      s.started = null;
+      s.crossed = s.retryAim = false;
+      const button = restart(s), board = canvas(s);
+      const retry = () => { s.retryAim = true; }, aim = () => { s.retryAim = false; };
+      button.addEventListener('click',retry);
+      board.addEventListener('pointerup',aim);
+      return () => { button.removeEventListener('click',retry); board.removeEventListener('pointerup',aim); };
+    };
+    const game = post('billiards','Billiards on a closed surface','Let a ball run on a surface without boundary.',
+      [place,run,reverse,cross],billiards,'Billiards on a surface of genus 2.',[run,reverse,cross]);
+
+    const waiting = s => cue(disk(s),'Wait for the cover.');
+    const openDisk = task(cover,() => [],s => s.disc.ready,waiting,
+      'The disc 𝔻 covers S. Each tile has infinitely many copies.', s => show(s,cover));
+    const placeLift = task(cover, s => [control(s,cover,'cover-place')],s => s.disc.placed && !s.disc.playing,
+      s => selectAction(s,'billiard') || cue(canvas(s),activate() + ' a tile to place the ball.'),
+      'The board shows the ball. The cover shows its lift.',
+      s => editor(panel(s,cover)).objectIO('mosaic-example-ball',false));
+    const lift = task(cover,s => [play(s,cover)],s => s.disc.playing,
+      s => s.disc.ready ? cue(play(s,cover),'Press Play.') : waiting(s),
+      'Follow ball keeps the lift in the centre of the disc.',s => play(s,cover).click());
+    const pan = task(cover,s => [disk(s),label(s,cover,'cover-follow')],s => s.panned,
+      s => s.disc.ready ? cue(disk(s),'Drag the disc.') : waiting(s),
+      'Dragging turns off Follow ball.',s => {
+        if (s.disc.follow) control(s,cover,'cover-follow').click();
+        s.panned = true;
+      });
+    pan.enter = s => {
+      s.panned = false;
+      const el = disk(s), view = editor(panel(s,cover));
+      const position = () => view.objectIO('mosaic-ball').pan;
+      let start;
+      const down = () => { start = position(); };
+      const move = () => {
+        const p = position();
+        if (p && start && (p.x !== start.x || p.y !== start.y)) s.panned = true;
+      };
+      el.addEventListener('pointerdown',down);
+      el.addEventListener('pointermove',move);
+      return () => { el.removeEventListener('pointerdown',down); el.removeEventListener('pointermove',move); };
+    };
+    const spareTile = f => Array.from({length:f.rows*f.cols},(_,i) => i)
+      .find(i => inside(f,i) && !f.removed.includes(i)) ?? 0;
+    const removeTile = change((f,s) => f.boundaryComponents > 0 && s.disc.ready,s =>
+      s.surface.boundaryComponents ? waiting(s) :
+      selectAction(s,'tile') || mark(s,edge(spareTile(s.surface)),activate() + ' a tile to remove it.'),
+      'S has a boundary now. Picture shows the metric in which it is a geodesic.',s => {
+        if (s.surface.boundaryComponents) return;
+        const a = data(s), i = spareTile(s.surface);
+        s.api.update(a,{data:{...a.data,removedTiles:[...a.data.removedTiles,i]}});
+      },cover);
+    removeTile.workArea = s => [action(s),action(s)?.value === 'tile' && canvas(s),picture(s)];
+    const motion = s => [picture(s),play(s,cover)];
+    const placeBall = s => control(s,cover,'cover-place');
+    const bounce = task(cover,s => [...motion(s),placeBall(s)],
+      s => s.disc.ready && s.disc.picture === 'geodesic' && (s.disc.reflected || s.skippedBounce),
+      s => {
+        const b = s.disc;
+        if (!b.ready) return waiting(s);
+        if (b.picture !== 'geodesic') return cue(picture(s),'Set Picture to Geodesic boundary.');
+        if (b.placing) return cue(canvas(s),activate() + ' a tile next to the hole.');
+        if (b.placed && !b.aimed) return cue(canvas(s),activate() + ' towards the hole to aim.');
+        if (!b.playing) return cue(play(s,cover),'Press Play.');
+        if (b.waitSeconds >= 8) return cue(placeBall(s),'Try Place ball near the hole and aim towards it.');
+        return cue(canvas(s),'Wait until the ball reaches the boundary.',undefined,[]);
+      },'The boundary is at finite distance, so the ball bounces.',s => {
+        if (s.disc.picture !== 'geodesic') choose(picture(s),'geodesic');
+        if (!s.disc.playing) play(s,cover).click();
+        s.skippedBounce = true;
+      });
+    bounce.enter = s => { s.skippedBounce = false; };
+    const conformal = task(cover,motion,s => s.disc.ready && s.disc.picture === 'conformal',
+      s => s.disc.ready ? cue(picture(s),'Set Picture to Conformal.') : waiting(s),
+      'Both metrics have curvature −1 and the same angles. Here the boundary is infinitely far away, so the ball never reaches it.',
+      s => choose(picture(s),'conformal'));
+    const universal = post('cover','The universal cover','Lift a ball’s path from S to its universal cover.',
+      [openDisk,placeLift,lift,pan,removeTile,bounce,conformal],cover,
+      'A geodesic and its lift to the disc 𝔻.',[lift,pan,removeTile,bounce,conformal]);
+    return [main,geodesics,game,universal];
+  }
+
   function knotLessons() {
     const mosaicKind = 'mosaic-diagram', infoLabel = 'Knot / Link Information';
     const pdCode = 'PD[X[1,5,2,4], X[3,1,4,6], X[5,3,6,2]]';
@@ -4503,7 +5087,7 @@
       return { output, equation: outputEquation(output) };
     }
   }, ...matrixLessons(), ciTutorial, ...classLessons(), cubeTutorial, tropicalTutorial, jacobian, toric, dualCones, affineCharts, gluingCharts, irreducible, mirrors, vermaTutorial, tensorProducts, plethysm, chambers, kl,
-    arQuiverLesson(), ...stableCurveLessons(), ...meromorphicLessons(), knots, pd];
+    arQuiverLesson(), ...stableCurveLessons(), ...meromorphicLessons(), knots, pd, ...surfaceLessons()];
 
   const findTutorial = id => tutorials.find(entry => entry.id === id);
   const tutorialURL = (id, mode) => `math_workspace.html?${new URLSearchParams({ tutorial: id, mode })}`;

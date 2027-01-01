@@ -35,6 +35,7 @@
   aliases.dirichlet='χ chi LMFDB Conrey modulus primitive parity';
   descriptions.knot='A planar knot or link, independently editable or following a Mosaic Diagram.';
   descriptions['dual-graph']='A weighted graph with marked legs, independently editable or following a Mosaic Diagram.';
+  aliases['mosaic-space']='universal cover Poincaré disk poincare disc';
   aliases.knot='knot link planar crossing PD DT braid trefoil unknot';
   aliases.place='place prime ideal valuation finite infinite';
   descriptions.place='A finite or infinite place of a number field.';

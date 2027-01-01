@@ -1243,11 +1243,12 @@ async function testSize(size, seeds, lesson, alternateInput = false) {
 async function catalogue() {
   const matrixPostscripts = ['matrix-operations', 'matrix-lattice', 'matrix-export'];
   const classPostscripts = ['ideal-sheaf-classes', 'class-extra-information', 'new-sheaves'];
-  const ids = ['young-lr', 'matrix', ...matrixPostscripts, 'hodge-ci', 'sheaf-classes', ...classPostscripts, 'cube', 'tropical', 'tropical-jacobian', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'ar-quiver', 'stable-curves', 'marked-points', 'zeros-and-poles', 'knots', 'knot-pd'];
+  const surfacePostscripts = ['closed-surfaces-geodesics', 'closed-surfaces-billiards', 'closed-surfaces-cover'];
+  const ids = ['young-lr', 'matrix', ...matrixPostscripts, 'hodge-ci', 'sheaf-classes', ...classPostscripts, 'cube', 'tropical', 'tropical-jacobian', 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', ...lessons, 'weyl-chambers', 'kl-polynomials', 'ar-quiver', 'stable-curves', 'marked-points', 'zeros-and-poles', 'knots', 'knot-pd', 'closed-surfaces', ...surfacePostscripts];
   const mapOrder = ['young-lr', ...lessons, 'weyl-chambers', 'kl-polynomials', 'ar-quiver', 'cube', 'tropical', 'tropical-jacobian',
     'hodge-ci', 'sheaf-classes', ...classPostscripts, 'toric', 'dual-cones', 'affine-charts', 'gluing-charts', 'stable-curves', 'marked-points',
-    'matrix', ...matrixPostscripts, 'zeros-and-poles', 'knots', 'knot-pd'];
-  const childIds = ['knot-pd', 'marked-points', ...matrixPostscripts, ...classPostscripts,
+    'knots', 'knot-pd', 'closed-surfaces', ...surfacePostscripts, 'matrix', ...matrixPostscripts, 'zeros-and-poles'];
+  const childIds = ['knot-pd', 'marked-points', ...matrixPostscripts, ...classPostscripts, ...surfacePostscripts,
     'dual-cones', 'affine-charts', 'gluing-charts', ...lessons.slice(1), 'kl-polynomials'];
   const catalogueReview = path.join(__dirname, '../implement_plan/ui_review_screens/tutorial-map-production');
   await sceneBrowser('character', catalogueReview, async ({client, viewport, read, navigate, click, key, screenshot}) => {
@@ -1261,7 +1262,8 @@ async function catalogue() {
     const copy = await read(() => Object.fromEntries(MathWorkspaceTutorialCatalog.tutorials.map(({id, title, blurb, result}) => [id, {title, blurb, result: !!result}])));
     assert.deepEqual(ids.slice(ids.indexOf('tropical-jacobian')).map(id => copy[id].title),
       ['Tropical Jacobian', 'Toric varieties', 'Dual cones', 'Affine charts', 'Gluing charts', 'Irreducible representations', ...postscripts,
-        'Weyl chambers', 'Kazhdan–Lusztig polynomials', 'Auslander–Reiten quiver', 'Degenerations of stable curves', 'Marked points', 'Zeros and poles of ζ(s)', 'Knots and links', 'Enter a knot as text']);
+        'Weyl chambers', 'Kazhdan–Lusztig polynomials', 'Auslander–Reiten quiver', 'Degenerations of stable curves', 'Marked points', 'Zeros and poles of ζ(s)',
+        'Knots and links', 'Enter a knot as text', 'Closed surfaces', 'Geodesics', 'Billiards on a closed surface', 'The universal cover']);
     for (const [width, height] of [[1495,746], [390,740], [360,640]]) {
       await viewport(width, height, width < 600);
       await delay(350);
@@ -1289,7 +1291,7 @@ async function catalogue() {
         assert(card.visible, id + ' opens its card');
         assert.equal(card.title, copy[id].title);
         assert.equal(card.blurb, copy[id].blurb || '');
-        const modes = classPostscripts.includes(id) && !copy[id].result ? ['guide'] : ['result', 'guide'];
+        const modes = [...classPostscripts, ...surfacePostscripts].includes(id) && !copy[id].result ? ['guide'] : ['result', 'guide'];
         assert.deepEqual(card.links, modes.map(mode => [
           mode === 'guide' ? 'Guide me' : 'Show me the result', 'math_workspace.html?tutorial=' + id + '&mode=' + mode, ''
         ]));

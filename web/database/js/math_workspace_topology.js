@@ -201,7 +201,7 @@
     const removed=new Set(['tropical-curve','divisor']);
     value.assets=value.assets.filter(a=>!removed.has(a.kind));
     if(value.assetCards?.instances)value.assetCards.instances=value.assetCards.instances.filter(card=>!removed.has(card.targetRef?.kind));
-    const retired=new Set((value.panels||[]).filter(p=>/^(tropical-curve|divisor)-/.test(p.type)).map(p=>p.id));
+    const retired=new Set((value.panels||[]).filter(p=>['mosaic-wander','mosaic-local-geometry','mosaic-homology-cords'].includes(p.type)||/^(tropical-curve|divisor)-/.test(p.type)).map(p=>p.id));
     if(retired.size){
       value.panels=value.panels.filter(p=>!retired.has(p.id));
       if(value.workspace)(root.MathWorkspaceIO||require('./math_workspace_io.js')).retirePanels(value,retired);

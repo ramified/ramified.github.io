@@ -5,9 +5,10 @@ let __mosaicConfig={},__mosaicAsset=null,__mosaicAssets=[],__mosaicProjected='',
 const __mosaicKey=a=>a?a.kind+':'+a.id:'';
 const __mosaicProperty=()=>window.MathWorkspaceMosaic.propertyPanels.find(panel=>panel.id===__mosaicConfig.operation);
 const __mosaicDiagramView=()=>__mosaicConfig.operation==='mosaic-view'&&__mosaicAsset?.kind==='mosaic-diagram';
-const __mosaicTools=()=>__mosaicConfig.mode==='input'||__mosaicDiagramView()?window.MathWorkspaceMosaic.editTools[__mosaicConfig.assetKind||__mosaicAsset.kind]:null;
+const __mosaicSpaceView=()=>__mosaicConfig.operation==='mosaic-view'&&__mosaicAsset?.kind==='mosaic-space';
+const __mosaicTools=()=>__mosaicConfig.operation==='mosaic-view'&&__mosaicAsset?window.MathWorkspaceMosaic.editTools[__mosaicAsset.kind]:null;
 const __mosaicControls=['inputMode','drawAction','editMode','selectedPaletteId','halfEdgeLabelStyle',
-  'clearVertexDecorations','clearHalfEdgeDecorations','backgroundDecorationKind','backgroundDecorationColor','backgroundChessPawnDirection'];
+  'clearVertexDecorations','clearHalfEdgeDecorations','backgroundMultiEdges','backgroundChainLength','backgroundChainReversed'];
 const __mosaicValues=()=>Object.fromEntries(__mosaicControls.map(name=>[name,state[name]]));
 // The standalone dual importer expects vertex directions. Workspace edges also use pairs, just like drawPipe.
 const __mosaicImportedTile=importedTileValue;
@@ -52,15 +53,8 @@ const __mosaicNormalizeMode=normalizeInputMode;
 normalizeInputMode=function(mode){
   const tools=__mosaicTools();
   if(!tools)return __mosaicNormalizeMode(mode);
-  if(__mosaicConfig.assetKind==='mosaic-space')return 'background';
-  if(mode==='background')return 'background'; // Pieces are valid on every background mode.
+  if(__mosaicSpaceView())return 'background';
   return __mosaicNormalizeMode(tools.modes.includes(mode)?mode:'draw');
-};
-const __mosaicBackgroundControls=syncBackgroundModeControls;
-syncBackgroundModeControls=function(){
-  const tools=__mosaicTools();
-  if(tools&&!tools.actions.includes(state.backgroundAction))state.backgroundAction=tools.actions[0];
-  __mosaicBackgroundControls();
 };
 const __mosaicDrawControls=updateDrawModeControls;
 updateDrawModeControls=function(){
@@ -69,8 +63,8 @@ updateDrawModeControls=function(){
   const tools=__mosaicTools();if(!tools)return;
   state.inputMode=normalizeInputMode(previous);refs.inputMode.value=state.inputMode;
   refs.diagramTypeRow.hidden=true;
-  refs.inputModeRow.hidden=__mosaicConfig.assetKind==='mosaic-space';
-  if(refs.inputBackgroundOption){refs.inputBackgroundOption.hidden=false;refs.inputBackgroundOption.disabled=false;}
+  refs.inputModeRow.hidden=__mosaicSpaceView();
+  if(__mosaicSpaceView()&&refs.inputBackgroundOption){refs.inputBackgroundOption.hidden=false;refs.inputBackgroundOption.disabled=false;}
   updateInputModePanels();syncBackgroundModeControls();
 };
 const __mosaicStatistics=updateStatisticsChart;
@@ -86,20 +80,18 @@ updateStatisticsChart=function(report){
   }
 };
 function __mosaicPayload(){
-  return {rows:state.rows,cols:state.cols,lattice:state.lattice,boundary:state.boundaryMode,backgroundMetric:state.backgroundMetric,
+  return {rows:state.rows,cols:state.cols,lattice:state.lattice,boundary:state.boundaryMode,backgroundMetric:__mosaicSpaceView()?__mosaicAsset.data.backgroundMetric:state.backgroundMetric,
     removedTiles:removedTilesForExport(),cutEdges:cutEdgesForExport(),gluedEdges:gluedEdgesForExport(),diagramType:state.diagramType,
     tiles:state.tiles.map((tile,index)=>({row:Math.floor(index/state.cols)+1,col:index%state.cols+1,tile:cloneTile(tile),decoration:vertexDecorationValue(index)})),
-    halfEdgeDecorations:{...state.halfEdgeDecorations},inputHoles:inputHolesForExport(),pieces:presetPiecesForExport(),pieceSets:pieceSetsForExport(),
-    sokoban:sokobanDecorationsForExport()||{},lianliankan:lianliankanDecorationsForExport()||{},hex:hexDecorationsForExport()||{},billiards:billiardsDecorationsForExport()||{}};
+    halfEdgeDecorations:{...state.halfEdgeDecorations},inputHoles:inputHolesForExport()};
 }
 function __mosaicInputCard(){
   const tools=__mosaicTools();
   refs.diagramTypeRow.hidden=true;
   refs.inputModeRow.hidden=!__mosaicDiagramView();
   [...refs.inputMode.options].forEach(option=>{if(!tools.modes.includes(option.value))option.remove();});
-  [...refs.backgroundAction.options].forEach(option=>{if(!tools.actions.includes(option.value))option.remove();});
-  // Experimental controls have their own property panels.
-  for(const id of ['background-billiard-row','wander-open-row','background-cusp-marker-row'])document.getElementById(id)?.remove();
+  refs.backgroundMetricToggle.remove();
+  refs.backgroundCuspMarkerRow?.remove();
   return refs.inputMode.closest('.card').querySelector('.card-body');
 }
 function __syncMosaicGenerate(){
@@ -120,8 +112,6 @@ function __syncMosaicGenerate(){
 }
 function __mountDrawingTools(){
   const input=__mosaicInputCard(),shell=refs.canvasWrap.closest('.workspace-native-surface');
-  refs.inputBackgroundOption.textContent='Pieces';
-  refs.backgroundAction.closest('.mosaic-inline-row').hidden=true;
   refs.tilePalette.previousElementSibling.remove();
   document.querySelector('.canvas-toolbar').querySelectorAll('input,select,button').forEach(control=>{control.disabled=true;});
   refs.canvas.addEventListener('contextmenu',()=>__editor.notifyChange());
@@ -150,12 +140,42 @@ function __mountDrawingTools(){
     '.workspace-young-display-options-controls>.card-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 16px;padding:0;min-width:0}',
     '[data-input-panel="draw"],[data-input-panel="tiling"]{display:contents}',
     '.input-mode-panel,.mosaic-inline-row{min-width:0}.mosaic-inline-row{margin-top:0}',
-    '#background-decoration-row:has(#background-decoration-color[hidden]){display:none}',
-    '[data-input-panel="background"],[data-input-panel="tiling"]>.input-method{grid-column:1/-1;margin:0}',
+    '[data-input-panel="tiling"]>.input-method{grid-column:1/-1;margin:0}',
     '.tessellated-palette-grid{display:flex;flex-wrap:wrap;height:auto!important;gap:2px;margin:0}',
     '.tessellated-palette-grid .tile-swatch{position:static;flex:none}'
   ].join('');
   document.head.append(style);
+}
+function __mountSpaceControls(){
+  const shell=refs.canvasWrap.closest('.workspace-native-surface');
+  const controls=refs.backgroundAction.closest('[data-input-panel]');
+  if(controls.parentElement===shell)return;
+  refs.backgroundMetricToggle.remove();
+  refs.backgroundCuspMarkerRow.remove();
+  shell.append(controls);
+  const style=document.createElement('style');
+  style.textContent='.workspace-native-content #canvas-wrap{padding:0}'+
+    '.workspace-native-surface>[data-input-panel="background"]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:6px 16px;flex:none;margin:0;padding:6px 0}'+
+    '[data-input-panel="background"]>.mosaic-inline-row{min-width:0;margin:0;grid-template-columns:auto minmax(0,1fr)}';
+  document.head.append(style);
+}
+function __detachSpace(){
+  const session=spaceView.session;
+  if(!session)return;
+  spaceView.cover?.detach();
+  session.listeners.delete(syncSpaceView);
+  if(session.loops.animation){
+    session.jobs.delete(session.loops.animation);
+    session.loops.animation=null;
+    session.emit('loops');
+  }
+  session.jobs.delete(stepBackgroundBilliardAnimation);
+  if(session.driver===stepBackgroundBilliardAnimation){
+    session.driver=null;
+    if(session.ball)session.ball.playing=false;
+    session.emit('ball');
+  }
+  spaceView.session=null;
 }
 __editor.setAssetAdapter({
   panel(config){
@@ -221,32 +241,25 @@ __editor.setAssetAdapter({
       }
       return true;
     }
-    if(config.mode==='input'||config.operation==='mosaic-view'||property?.canvas){
-      const toolbar=document.querySelector('.canvas-toolbar');
-      __editor.mountObjectSurfaces({content:[refs.canvasWrap],toolbar:config.mode==='input'?[toolbar]:[]});
-      if(config.mode==='input'){
-        __editor.mountObjectSurfaces({modify:[__mosaicInputCard()]});
-      }else {
-        if(!property?.canvas||config.operation==='mosaic-seifert')refs.canvas.style.pointerEvents='none';
-        if(property?.canvas){
-          __mosaicCard=document.getElementById(config.marker);
-          const bodies=[__mosaicCard.querySelector('.card-body')];
-          if(config.operation==='mosaic-metric'){
-            const metric=document.createElement('label');metric.className='mosaic-inline-row';metric.textContent='Background geometry ';
-            metric.append(refs.backgroundMetricToggle);bodies[0].prepend(metric);
-          }
-          if(['mosaic-homology-cords','mosaic-local-geometry'].includes(config.operation))bodies.unshift(document.getElementById('homology-card').querySelector('.card-body'));
-          __editor.mountObjectSurfaces({modify:bodies});
-        }
-      }
-    }else{
+    if(config.operation==='mosaic-view'||property?.canvas){
+      __editor.mountObjectSurfaces({content:[refs.canvasWrap]});
+      if(config.operation==='mosaic-seifert')refs.canvas.style.pointerEvents='none';
+    }
+    if(property){
       __mosaicCard=document.getElementById(config.marker);
       __mosaicCard.hidden=false;__mosaicCard.classList.remove('collapsed','workspace-card-hidden','calculator-card-user-hidden');
+      if(property.action){
+        spaceView.role=config.operation;
+        spaceView.showBoard=options.showSpaceBoard;
+        refs.canvasWrap.remove();
+        if(config.operation==='mosaic-poincare')spaceView.cover=bindUniversalCover();
+        if(config.operation==='mosaic-homology'){
+          const body=__mosaicCard.querySelector('.card-body');
+          body.querySelectorAll('[data-i18n]').forEach(n=>n.textContent=tk(n.dataset.i18n));
+          __mountDisplayOptions(body,[refs.showHomology.closest('label')],null,tk('display'));
+        }
+      }
       __editor.mountObjectSurfaces({modify:[__mosaicCard.querySelector('.card-body')]});
-    }
-    if(property?.owner==='mosaic-space'){
-      refs.pickHomologyKnot?.closest('label')?.remove();
-      if(refs.homologyKnotResult)refs.homologyKnotResult.hidden=true;
     }
     // Disabled or removed controls cannot trigger stale native listeners.
     for(const type of ['input','change'])__editor.shadow.addEventListener(type,event=>{
@@ -256,6 +269,7 @@ __editor.setAssetAdapter({
   },
   apply(snapshot,ref,properties,binding){
     const key=__mosaicKey(ref||binding?.refs?.asset);__mosaicAssets=snapshot.assets;
+    if(__mosaicKey(__mosaicAsset)!==key)__mosaicProjected='';
     __mosaicAsset=snapshot.assets.find(a=>__mosaicKey(a)===key);if(!__mosaicAsset)return false;
     if(__mosaicAsset.kind==='dual-graph'){
       const graph=__mosaicAsset.data,{genera,legs,edges,decorations}=graph;
@@ -279,32 +293,46 @@ __editor.setAssetAdapter({
       return true;
     }
     if(__mosaicConfig.operation==='mosaic-view'){
-      refs.canvas.style.pointerEvents=__mosaicDiagramView()?'':'none';
-      if(__mosaicDiagramView()&&!refs.diagramUnderbar)__mountDrawingTools();
+      refs.canvas.style.pointerEvents='';
+      if(__mosaicSpaceView())__mountSpaceControls();
+      if(__mosaicDiagramView()){
+        refs.backgroundAction.closest('[data-input-panel]').remove();
+        if(!refs.diagramUnderbar)__mountDrawingTools();
+      }
       if(refs.diagramUnderbar)refs.diagramUnderbar.parentElement.hidden=!__mosaicDiagramView();
     }
-    const payload=window.MathWorkspaceMosaic.payload(__mosaicAsset,snapshot.assets),signature=JSON.stringify(payload);
+    let payload=window.MathWorkspaceMosaic.payload(__mosaicAsset,snapshot.assets);
+    const motion=__mosaicProperty()?.action==='billiard';
+    const session=options.spaceSession?.();
+    if(session)payload.backgroundMetric='flat';
+    if(__mosaicProperty()?.action)payload=motionBoard(payload);
+    if(motion)payload.backgroundAction='billiard';
+    const signature=JSON.stringify(payload);
     if(signature!==__mosaicProjected){
-      const localWanderMetric=__mosaicConfig.operation==='mosaic-wander'&&wanderViewMode==='complete-interior';
+      __detachSpace();
       const tools=__mosaicProjected&&__mosaicTools()?__mosaicValues()
         :{inputMode:__mosaicAsset.kind==='mosaic-space'?'background':'draw'};
       if(payload.diagramType!==state.diagramType){delete tools.drawAction;delete tools.editMode;}
-      applyImportedMosaic({...tools,...payload,...(localWanderMetric?{backgroundMetric:'complete-interior'}:{})});
+      applyImportedMosaic({...tools,...payload});
       __mosaicProjected=signature;
       __mosaicNativeBaseline=JSON.stringify(__mosaicPayload());
       __mosaicBackgroundBaseline=JSON.stringify(window.MathWorkspaceMosaic.fromPayload('mosaic-space',__mosaicPayload()));
     }
     if(__mosaicDiagramView())__syncMosaicGenerate();
     else refs.generate?.remove();
-    if(__mosaicConfig.assetKind==='mosaic-space')setInputMode('background');
+    if(session){
+      spaceView.role=__mosaicConfig.operation;
+      spaceView.session=session;
+      session.listeners.add(syncSpaceView);
+      spaceView.cover?.apply();
+      syncSpaceView();
+    }
     if(__mosaicConfig.operation==='mosaic-seifert'){state.showSeifertSurface=true;syncSeifertSurfaceControls();draw(analyze());}
-    if(['mosaic-homology','mosaic-homology-cords','mosaic-local-geometry'].includes(__mosaicConfig.operation)){if(!state.homologyTrace.length)setInputMode('pick');updateReport(false);}
-    if(__mosaicConfig.operation==='mosaic-wander'){state.wanderOpen=true;syncWanderControls();setInputMode('pick');renderWanderChart();}
     if(__mosaicConfig.operation==='mosaic-metric')setInputMode('pick');
     return true;
   },
   collect(){
-    if(drawState||!__mosaicAsset||__mosaicConfig.mode!=='input'&&!__mosaicDiagramView())return null;
+    if(drawState||!__mosaicAsset||!__mosaicTools())return null;
     if(window.MathWorkspaceMosaic.issues(__mosaicAsset,__mosaicAssets).length)return null;
     const payload=__mosaicPayload();
     if(JSON.stringify(payload)===__mosaicNativeBaseline)return null;
@@ -317,7 +345,9 @@ __editor.setAssetAdapter({
     }
     const data=window.MathWorkspaceMosaic.fromPayload(__mosaicAsset.kind,payload,__mosaicAsset.data.space);
     const next={...__mosaicAsset,data};
-    __mosaicProjected=JSON.stringify(window.MathWorkspaceMosaic.payload(next,__mosaicAssets));
+    const projection=window.MathWorkspaceMosaic.payload(next,__mosaicAssets);
+    if(__mosaicSpaceView())projection.backgroundMetric='flat';
+    __mosaicProjected=JSON.stringify(projection);
     __mosaicNativeBaseline=JSON.stringify(payload);
     __mosaicBackgroundBaseline=JSON.stringify(window.MathWorkspaceMosaic.fromPayload('mosaic-space',payload));
     return {type:__mosaicAsset.type,data};
@@ -325,11 +355,144 @@ __editor.setAssetAdapter({
   afterRestore(){
     // Old view snapshots could omit the straight edges of a dual graph.
     if(__mosaicDiagramView()&&isDualGraph())state.tiles=importTiles(__mosaicAsset.data.tiles,state.rows,state.cols);
-    if(__mosaicTools())setInputMode(refs.inputMode.value);
+    if(__mosaicDiagramView())setInputMode(refs.inputMode.value);
+    const session=spaceView.session;
+    if(session){
+      const ball=backgroundBilliardState(), playing=ball.playing;
+      const motion=__mosaicProperty()?.action==='billiard';
+      ball.frame=null;
+      if(motion)state.backgroundMetric='flat';
+      // The native snapshot restores the select without firing a change.
+      if(spaceView.cover)changeCoverPicture(document.getElementById('cover-picture').value);
+      if(motion&&!session.ball?.local&&(ball.position||!session.ball)){
+        ball.playing=false;
+        publishBall();
+      }
+      if(__mosaicSpaceView()){
+        state.inputMode='background';
+        state.backgroundMetric='flat';
+        updateInputModePanels();
+        if(refs.backgroundAction.value)session.choose(refs.backgroundAction.value);
+      }
+      if(spaceView.restoredLoops!==undefined){
+        restoreLoops(spaceView.restoredLoops);
+        delete spaceView.restoredLoops;
+      }else if(spaceView.role==='mosaic-homology'&&state.homologyAnalysis&&!session.loops.analysis){
+        requestBackgroundHomology();
+      }
+      // Drop obsolete fields merged from older native snapshots.
+      for(const key of Object.keys(state))if(/^homology|^showHomology$/.test(key))delete state[key];
+      syncSpaceView();
+      if(motion&&playing&&ball.position&&!session.driver){
+        if(spaceView.cover)__editor.objectIO('mosaic-resume',{playing:true});
+        else toggleBackgroundBilliardPlayback();
+      }
+    }
+    // A new panel already computes its metric. That result must not replace the restored one and stop the ball.
+    if(state.hyperbolicMetricStatus==='ready')cancelHyperbolicMetricWorker();
   },
   capture:()=>({}),
   result:()=>({text:__mosaicCard?.textContent||refs.statusLine?.textContent||'',hasResult:true}),
   io(action,value){
+    if(action==='detach-space')return __detachSpace();
+    if(action==='space-resize'){
+      if(spaceView.cover)spaceView.cover.schedule();
+      else if(spaceView.role==='mosaic-homology')drawCuspInset();
+      return;
+    }
+    if(action==='mosaic-small-cusp')return computeBackgroundSurfaceCuspVertices().some(v=>v.angleRadians<2*Math.PI-1e-6);
+    if(action==='mosaic-surface'){
+      const {genus,orientable,boundaryComponents,cusps,eulerCharacteristic,closedSurface,surfaceType}=boardReport?.background||analyzeBackgroundSpace();
+      const {lattice,rows,cols,backgroundAction,pendingGlueEdge,pendingGlueChains,backgroundChainReversed}=state;
+      return {genus,orientable,boundaryComponents,cusps,eulerCharacteristic,closedSurface,surfaceType,
+        lattice,rows,cols,backgroundAction,backgroundChainReversed,pending:structuredClone(pendingGlueEdge),chains:structuredClone(pendingGlueChains),
+        removed:[...state.removedTiles],cuts:cutEdgesForExport(),pairs:cloneGluedEdges()};
+    }
+    if(action==='mosaic-loops'){
+      const {drawn,drawing,drag,surface,analysis,relaxed,strokes=0}=loopState(),curves=visibleLoops();
+      return {group:analysis?homologyGroupText(analysis):'',count:analysis?.generators.length,
+        relaxed,settled:curves.every(c=>c.still>=30),drawing,resume:drawing&&!!surface.pen.p.length,
+        drawn:!!drawn,strokes,
+        classText:drawn?.classText,still:drawn?.still>=30,vanished:!!drawn?.vanished,
+        held:drag?.hold?.w?curves.indexOf(drag.curve):-1,lengths:value?.measure?curves.map(loopLength):undefined};
+    }
+    if(action==='mosaic-ball'){
+      const {position,direction,playing,hitCusp,lastReversedGroup}=backgroundBilliardState();
+      const cover=spaceView.cover && spaceView.session?.cover;
+      return {placed:!!position,aimed:!!direction,playing,hitCusp,lastReversedGroup,
+        ready:!!cover?.model,follow:cover?.follow,picture:cover?.picture,
+        placing:!!spaceView.session?.placing,reflected:!!cover?.ball?.reflected,
+        waitSeconds:cover?.ball?.waitSeconds || 0,
+        space:cover?.picture==='conformal'?'disc':cover?.model?.space,pan:cover && {...cover.pan}};
+    }
+    if(action==='mosaic-checkpoint'){
+      const session=spaceView.session;
+      if(__mosaicSpaceView())return {action:session.action,loops:loopSnapshot()};
+      const playing=backgroundBilliardState().playing && session?.driver===stepBackgroundBilliardAnimation;
+      if(spaceView.cover && session)return {playing,ball:structuredClone(session.ball),view:C.checkpoint(session.cover)};
+      if(spaceView.role==='mosaic-homology')return {loops:loopSnapshot()};
+      return {playing};
+    }
+    if(action==='mosaic-resume'){
+      const session=spaceView.session;
+      if('loops' in value)restoreLoops(value.loops);
+      if(__mosaicSpaceView()){
+        if(session.action!==value.action)session.choose(value.action);
+        return;
+      }
+      if(spaceView.cover && value.view)return resumeCover(value);
+      if(value.playing){
+        const ball=backgroundBilliardState();
+        ball.playing=false;
+        ball.frame=null;
+        if(spaceView.cover && !spaceView.session.cover.model){
+          session.cover.saved={playing:true,ball:structuredClone(session.ball),view:C.checkpoint(session.cover)};
+        }else toggleBackgroundBilliardPlayback();
+      }
+      return;
+    }
+    // Skip and the result pages use the same pen and motion as the controls.
+    if(action==='mosaic-example-loop'){
+      startLoopDrawing();
+      const surface=loopSurface(),pen=surface.pen;
+      if(value.around){
+        const x=value.hole%state.cols-.5,y=Math.floor(value.hole/state.cols)-.5;
+        pen.start({t:value.hole-state.cols-1,x:.5,y:.5});
+        for(const p of [[x+2,y],[x+2,y+2],[x,y+2],[x,y]])pen.stroke(p);
+      }else if(value.vertical){
+        pen.start({t:0,x:.5,y:.2});
+        pen.stroke([.5,state.rows+.2]);
+      }else{
+        pen.start({t:0,x:.2,y:.5});
+        pen.stroke([state.cols+.2,.5]);
+      }
+      closePenLoop(surface);
+      redrawLoops();
+      animateLoops();
+      return;
+    }
+    if(action==='mosaic-example-ball'){
+      stopBackgroundBilliard(false);
+      const trail=value==='trail',direction=value?{x:1,y:trail ? .373 : 0}:null;
+      importBackgroundBilliardState({backgroundBilliard:{tile:0,local:{x:0,y:0},direction}});
+      publishBall(true);
+      if(trail){
+        // Advance the actual trajectory once, leaving Play and Restart usable.
+        const {session,cover}=spaceView, start=session.ball;
+        if(cover)cover.whenReady(()=>{
+          if(session.ball!==start)return;
+          // Steps of the length of a few frames, for a smooth trail.
+          for(let i=0;i<200;i++)advanceCover(40);
+          stopBackgroundBilliard();
+        });
+        else{
+          advanceBackgroundBilliard(geometry.radius*12.5);
+          stopBackgroundBilliard();
+        }
+      }else if(value)toggleBackgroundBilliardPlayback();
+      else draw(analyze());
+      return;
+    }
     if(action==='boundary-action')return state.syncBoundaryAction();
     if(action==='export'&&__mosaicConfig.operation==='dual-graph-divisors')return JSON.stringify(buildDualGraphDegenerationsExport(),null,2);
     if(action==='graph-view'){

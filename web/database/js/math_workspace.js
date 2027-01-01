@@ -3043,16 +3043,16 @@
   function prepareAssetCreation(kind) {
     const objects = window.MathWorkspaceObjects, loader = window.MathWorkspaceLoader;
     const capability = objects.capabilityFor({ kind });
-    const ids = objects.panelResources(kind === 'mosaic-diagram' ? capability.open : capability?.modify);
+    const ids = window.MathWorkspaceMosaic.kinds.includes(kind) ? objects.panelResources(capability.open, {kind}) : objects.panelResources(capability?.modify);
     return loader?.needs(ids) ? loader.ensure(ids) : null;
   }
   function createAsset(kind, options = {}) {
     closeAssetsContextMenu();
     const record = createObjectAsset(kind, options);
     const { modify, open } = window.MathWorkspaceObjects.capabilityFor(record);
-    const diagram = kind === 'mosaic-diagram';
-    const panel = objectWorkspace?.open(modify, assetKey(record), 'side', { created: !diagram });
-    if (diagram) objectWorkspace?.open(open, assetKey(record), 'main');
+    const mosaic = window.MathWorkspaceMosaic.kinds.includes(kind);
+    const panel = objectWorkspace?.open(modify, assetKey(record), 'side', { created: !mosaic });
+    if (mosaic) objectWorkspace?.open(open, assetKey(record), 'main');
     if (kind === 'meromorphic') return () => panel?.controls.querySelector('input')?.focus({ preventScroll: document.body.hasAttribute('data-tutorial-guide') });
     return () => panel?.name?.focus();
   }
@@ -3623,6 +3623,7 @@
       if (instance.cardType === 'input') instance.draft = cloneInputDraft(instance.draft);
       if(instance.cardType!=='input'&&!cardSupportsAsset(instance.cardType,instance.targetRef.kind))throw new Error('Incompatible saved Assets property target.');
     }
+    prepared.importNote=window.MathWorkspaceMosaic.importNote(raw.assets);
     return io.retireCalculatorLayout(prepared);
   }
   function applyWorkspaceBackup(saved) {
@@ -3707,7 +3708,10 @@
     const saved=prepareWorkspace(text),loader=window.MathWorkspaceLoader,objects=window.MathWorkspaceObjects;
     const resources=[...new Set([
       ...saved.assets.flatMap(objects.assetResources),
-      ...saved.panels.flatMap(panel=>objects.panelResources(panel.type)),
+      ...saved.panels.flatMap(panel=>{
+        const target=panel.type==='mosaic-view' && saved.assets.find(a=>assetKey(a)===panel.computation?.refs?.asset);
+        return objects.panelResources(panel.type,target);
+      }),
       ...(saved.assetCards.slots.some(slot=>slot.activeInstanceKey)?['complex']:[])
     ])];
     const restore=()=>{
@@ -3717,6 +3721,7 @@
       try { applyWorkspaceBackup(saved); }
       catch (error) { applyWorkspaceBackup(before); throw new Error('Workspace import failed; the previous workspace was restored. ' + error.message); }
       finally { restoringWorkspace = false; scheduleDefaultCleanup(); updateImportExport(); }
+      return {importNote:saved.importNote};
     };
     return loader?.needs(resources)?loader.ensure(resources).then(restore):restore();
   }
@@ -3794,8 +3799,9 @@
       importing=true;$('#workspace-io-import').disabled=true;
       try {
         const result=objectWorkspace.importText(key,$('#workspace-io-input').value);
-        if(result?.then){status('Preparing import…');await result;}
-        status('Imported into ' + entry.label + '.', 'success');
+        if(result?.then)status('Preparing import…');
+        const note=(await result)?.importNote;
+        status('Imported into ' + entry.label + '.' + (note?' '+note:''), 'success');
       } finally {importing=false;updateImportExport();}
     }));
   }

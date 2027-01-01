@@ -16,8 +16,77 @@ assert.throws(()=>mosaic.normalize('mosaic-diagram',{tiles:[{row:0,col:1,tile:[]
 assert.equal(defaults.assetData('mosaic-diagram','mosaic-diagram',{},kind=>{assert.equal(kind,'mosaic-space');return space;}).space,'mosaic-space:S1');
 for(const kind of mosaic.kinds){assert(objects.inputKinds.includes(kind));assert.equal(objects.capabilityFor({kind}).open,'mosaic-view');}
 assert.deepEqual(objects.panelResources('mosaic-diagram-input'),[],'Modify works without a native renderer');
+assert.deepEqual(objects.panelResources('mosaic-space-input'),[],'Space Modify has no native renderer');
+const fixture=mosaic.normalize('mosaic-space',{rows:3,cols:3,lattice:'square',
+  removedTiles:[{row:2,col:2,index:4},{row:3,col:3,index:8}],
+  cutEdges:[{left:{index:0},right:{index:1}},{left:{index:6},right:{index:7}}],
+  gluedEdges:[
+    {first:{index:0,dir:0},second:{index:1,dir:2},group:8,reversed:true},
+    {first:{index:1,dir:1},second:{index:3,dir:0},group:9},
+    {first:{index:2,dir:0},second:{index:0,dir:2},group:10},
+    {first:{index:6,dir:1},second:{index:7,dir:1},group:11}
+  ]});
+const resized=mosaic.reshape(fixture,{rows:2,cols:4});
+assert.deepEqual(resized.removedTiles,[{row:2,col:2,index:5}]);
+assert.deepEqual(resized.cutEdges,[{left:{row:1,col:1,index:0},right:{row:1,col:2,index:1}}]);
+assert.deepEqual(resized.gluedEdges.map(p=>p.group),[8,9],'keep sides of cuts and holes, discard interior and missing sides');
+assert.equal(resized.gluedEdges[1].second.index,4);
+assert(resized.gluedEdges[0].reversed);
+const hex=mosaic.reshape(fixture,{lattice:'hexagonal'});
+assert.deepEqual([hex.removedTiles,hex.cutEdges,hex.gluedEdges],[fixture.removedTiles,[],[]]);
+assert.equal(fixture.gluedEdges.length,4);
+assert.equal(mosaic.reshape({...hex,gluedEdges:[{first:{index:5,dir:1},second:{index:0,dir:3}}]},{cols:4}).gluedEdges.length,0);
+assert.throws(()=>mosaic.reshape(fixture,{rows:1}));
+assert.throws(()=>mosaic.reshape(fixture,{cols:21}));
+assert.deepEqual(mosaic.reshape(fixture,{boundary:'wrapped'}),{...fixture,boundary:'wrapped'});
+
+const session=new mosaic.SpaceSession();
+session.update(fixture);
+session.choose('glue-boundary');
+session.open('h','loops');
+session.open('b','billiard');
+session.choose('billiard',{placing:true});
+assert(session.placing);
+session.choose('loops');
+assert(!session.placing);
+session.open('b','billiard');
+session.open('p','billiard');
+session.close('p');
+assert.equal(session.action,'billiard');
+session.close('b');
+assert.equal(session.action,'loops');
+session.close('h');
+assert.equal(session.action,'glue-boundary');
+session.open('h','loops');
+session.choose('boundary');
+session.close('h');
+assert.equal(session.action,'boundary','a later board edit choice survives panel closure');
+session.loops.drawing=true;
+session.ball={tileIndex:0,local:{x:0,y:0}};
+session.update({...fixture,backgroundMetric:'hyperbolic'});
+assert(session.loops.drawing&&session.ball,'a display metric does not change the surface');
+session.update(resized);
+assert(!session.loops.drawing&&!session.ball);
+const frames=[];
+global.requestAnimationFrame=step=>frames.push(step);
+let steps=0;
+const job=()=>steps++;
+session.schedule(job);session.schedule(job);session.schedule(()=>steps++);
+assert.equal(frames.length,1);
+frames.shift()(17);
+assert.equal(steps,2,'one clock advances loops and motion once each');
+delete global.requestAnimationFrame;
+session.choose('glue-boundary');
+session.open('h','loops');
+session.loops.drawn={classText:'a₁'};
+session.dispose();
+session.update(resized);
+session.open('h','loops');
+session.close('h');
+assert.equal(session.action,'glue-boundary');
+assert.equal(session.loops.drawn.classText,'a₁','a new renderer of the same surface keeps its curves');
 const edge={row:2,col:3,tile:[[0,3]]};
-const dual={...diagram.data,tiles:[...diagram.data.tiles,edge],halfEdgeDecorations:{'6:0':'a'},pieces:[{row:3,col:3,kind:'king'}]};
+const dual={...diagram.data,tiles:[...diagram.data.tiles,edge],halfEdgeDecorations:{'6:0':'a'}};
 const link=mosaic.withDiagramType(dual,'link');
 assert.deepEqual(link,{...dual,diagramType:'link',tiles:[edge],halfEdgeDecorations:{}});
 assert.deepEqual(mosaic.withDiagramType(link,'dual'),{...link,diagramType:'dual'});
@@ -27,10 +96,10 @@ const large={...space,data:{...space.data,rows:7,cols:6}};
 const drawing=mosaic.presetDiagram(large,preset);
 assert.deepEqual(drawing.grid,{rows:7,cols:6,lattice:'hexagonal'});
 assert.equal(drawing.space,diagram.data.space);
-assert.deepEqual(drawing.pieces,[]);
+assert(!('pieces' in drawing));
 assert.equal(mosaic.presetId(drawing,presets),preset.id);
 assert.equal(mosaic.presetId({...drawing,tiles:[...drawing.tiles].reverse()},presets),preset.id,'cell order does not change the drawing');
-for(const edits of [{diagramType:'dual'},{tiles:drawing.tiles.slice(1)},{pieces:dual.pieces},{halfEdgeDecorations:dual.halfEdgeDecorations}]){
+for(const edits of [{diagramType:'dual'},{tiles:drawing.tiles.slice(1)},{inputHoles:[{row:1,col:1}]},{halfEdgeDecorations:dual.halfEdgeDecorations}]){
   assert.equal(mosaic.presetId({...drawing,...edits},presets),'');
 }
 assert.throws(()=>mosaic.presetDiagram(null,preset),/existing Mosaic space/);
@@ -65,9 +134,246 @@ for(const property of mosaic.propertyPanels){
   const definition=objects.definitions.find(d=>d.id===property.id);
   assert.equal(definition.slots[0].kind,property.owner);
 }
-const pieces={...diagram,data:mosaic.fromPayload('mosaic-diagram',{...space.data,pieces:[{row:2,col:2,kind:'king',color:'white'}]},'mosaic-space:S1')};
-assert(mosaic.issues(pieces,[changed]).length,'grid changes invalidate piece-only diagrams without deleting pieces');
-assert(mosaic.issues(pieces,[{...space,data:{...space.data,removedTiles:[{row:2,col:2}]}}]).length,'removed occupied tiles invalidate piece-only diagrams');
-assert.deepEqual(mosaic.issues(pieces,[space]),[]);
-assert.deepEqual(Object.keys(mosaic.fromPayload('mosaic-space',{...space.data,pieces:pieces.data.pieces})).filter(key=>key==='pieces'),[],'space cannot own decorations');
-console.log('PASS Mosaic model: topology/diagram separation, sparse tiles, marked vertices, defaults, dependency closure and lossless invalidation');
+const retired=['pieces','pieceSets','sokoban','lianliankan','hex','billiards'];
+for(const field of retired){
+  const old={...diagram,data:{...diagram.data,[field]:[{row:3,col:3}]}};
+  assert.match(mosaic.importNote([diagram,old]),/omitted/);
+  assert.deepEqual(mosaic.normalize(old.kind,old.data),diagram.data);
+  assert(!Object.hasOwn(mosaic.payload(old,[space]),field));
+}
+assert.equal(mosaic.importNote([{...diagram,data:{...diagram.data,pieces:[],sokoban:{}}}]),'');
+const retiredPanels=['mosaic-wander','mosaic-local-geometry','mosaic-homology-cords'];
+for(const id of retiredPanels)assert(!mosaic.propertyPanels.some(panel=>panel.id===id));
+const oldLayout={assets:[],panels:[...retiredPanels.map((type,i)=>({id:['p','r','s'][i],type})),{id:'q',type:'mosaic-statistics'}],
+  workspace:{tabs:['p','q','r','s'],panes:{primary:'p',secondary:'q'},split:true,inspectorSourceId:'p',inspectorOrder:['p','q']}};
+topology.migrateWorkspace(oldLayout);
+assert.deepEqual(oldLayout.panels.map(p=>p.id),['q']);
+assert.deepEqual(oldLayout.workspace.tabs,['q']);
+assert.equal(oldLayout.workspace.panes.primary,'q');
+assert(!mosaic.editTools['mosaic-diagram'].modes.includes('background'));
+assert.deepEqual(objects.panelResources('mosaic-view',space),['mosaic']);
+assert.deepEqual(objects.panelResources('mosaic-view',diagram),['mosaic','knot','link']);
+assert.deepEqual(objects.panelResources('knot-info'),['knot','link']);
+for(const type of ['dual-graph-view','dual-graph-divisors',...mosaic.propertyPanels.filter(p=>p.owner==='mosaic-space').map(p=>p.id)])
+  assert.deepEqual(objects.panelResources(type,space),['mosaic'],type);
+for(const [id,action] of [['mosaic-homology','loops'],['mosaic-billiards','billiard'],['mosaic-poincare','billiard']]){
+  const panel=mosaic.propertyPanels.find(p=>p.id===id);
+  assert(!panel.canvas);
+  assert.equal(panel.action,action);
+}
+
+const board=require('./math_workspace/sources/js/mosaic_calculator.js').__test;
+const {state}=board;
+const BH=require('./math_workspace/sources/js/background_homology.js');
+const presetTopology={
+  sphere:[2,true,0,'0'],torus:[0,true,0,'Z^2'],klein:[0,false,0,'Z ⊕ Z/2'],projective:[1,false,0,'Z/2'],
+  genus2:[-2,true,0,'Z^4'],hex:[-2,true,0,'Z^4'],cube2:[2,true,0,'0'],cube3:[2,true,0,'0'],
+  annulus:[0,true,2,'Z'],mobius:[0,false,1,'Z'],hole:[-1,true,1,'Z^2'],ramified:[1,true,1,'0']
+};
+assert.deepEqual(Object.values(mosaic.spacePresets).flat(),Object.keys(presetTopology));
+for(const [id,expected] of Object.entries(presetTopology)){
+  const data=mosaic.spacePreset(id);
+  board.setTestBoard(data);
+  const {eulerCharacteristic,orientable,boundaryComponents}=board.analyzeBackgroundSpace();
+  const h=BH.analyze(board.backgroundHomologySnapshot());
+  assert.deepEqual([eulerCharacteristic,orientable,boundaryComponents,h.group],expected,id);
+  assert.equal(mosaic.spacePresetId({...data,gluedEdges:data.gluedEdges.slice().reverse()}),id);
+  assert.equal(mosaic.spacePresetId({...data,boundary:'grid'}),'');
+  assert.equal(mosaic.spacePresetId(mosaic.fromPayload('mosaic-space',board.buildFullExport())),id);
+}
+
+for(const lattice of ['square','hexagonal']){
+  const grid={rows:5,cols:5,boundary:'wrapped',lattice};
+  board.setTestBoard(board.motionBoard(grid));
+  assert.equal(board.analyzeBackgroundSpace().genus,1);
+  assert.equal(grid.boundary,'wrapped');
+  board.setTestBoard(board.motionBoard({...grid,boundary:'grid'}));
+  assert.equal(board.analyzeBackgroundSpace().boundaryComponents,1);
+}
+board.setTestBoard({rows:5,cols:5,lattice:'square',backgroundAction:'glue-boundary'});
+const cells=Array.from({length:25},(_,i)=>({x:10+20*(i%5),y:10+20*Math.floor(i/5)}));
+board.setTestGeometry({radius:10,width:100,height:100,cells});
+function glue(index,dir,other,opposite,length){
+  board.toggleGlueBoundaryMulti({index,dir});
+  assert.equal(state.backgroundChainLength,length);
+  assert.equal(state.pendingGlueChains.first.length,length);
+  board.beginSecondGlueBoundaryChain();
+  board.toggleGlueBoundaryMulti({index:other,dir:opposite});
+  board.beginSecondGlueBoundaryChain();
+  assert.equal(state.pendingGlueChains,null);
+}
+for(const index of [20,15,10,5])board.toggleGlueBoundaryMulti({index,dir:2});
+glue(0,2,4,0,5);
+glue(0,3,24,1,5);
+assert.equal(board.analyzeBackgroundSpace().genus,1);
+assert(board.toggleBackgroundTile(12));
+glue(7,1,17,3,1);
+glue(11,0,13,2,1);
+const result=board.analyzeBackgroundSpace();
+assert.deepEqual([result.genus,result.eulerCharacteristic,result.cusps,result.boundaryComponents],[2,-2,1,0]);
+// Exercise the workspace conversion of the actual glued board, independently
+// of the pure solver's fixtures. The panel must preserve every generator.
+const SurfaceLoops=require('./math_workspace/sources/js/surface_loops.js');
+assert.equal(mosaic.spacePresetId(board.buildFullExport()),'genus2');
+const homology=BH.analyze(board.backgroundHomologySnapshot());
+assert.equal(board.homologyGroupText(homology),'H₁ = ℤ⁴');
+const surface=SurfaceLoops.make(SurfaceLoops.fromComplex(homology.complex));
+const basis=board.basisCurves(surface,homology);
+assert.deepEqual(basis.map(c=>c.label),['a₁','a₂','a₃','a₄']);
+assert.equal(basis[3].color,'#4f73c6');
+for(const [i,c] of basis.entries()){
+  let frames=0;
+  while(surface.frame(c)>1e-6)assert(++frames<1000,'basis loop '+c.label+' settles');
+  const length=c.p.reduce((sum,p,j)=>sum+surface.dist(p,c.p[(j+1)%c.p.length]),0);
+  assert.equal(length.toFixed(3),['5.000','5.000','4.000','4.000'][i]);
+}
+surface.pen.start({t:5,x:.2,y:.5});
+surface.pen.stroke([5.2,1.5]);
+assert.equal(board.loopClass(surface,homology,surface.pen.close().sides),'a₁');
+assert.equal(board.loopClass(surface,homology,[]),'0');
+const klein=board.motionBoard({rows:4,cols:4,lattice:'square',boundary:'wrapped'});
+for(const pair of klein.gluedEdges)if(pair.first.dir===1){
+  pair.second.index=3-pair.second.index;
+  pair.reversed=true;
+}
+const mixed=BH.analyze(klein);
+assert.equal(board.homologyGroupText(mixed),'H₁ = ℤ ⊕ ℤ/2');
+const bottle=SurfaceLoops.make(SurfaceLoops.fromComplex(mixed.complex));
+for(const curve of board.basisCurves(bottle,mixed))assert(Number.isFinite(bottle.frame(curve)));
+// The session stores an editable curve before H1, and its exact original
+// alongside the moving samples afterwards. Exercise a fresh session restore.
+{
+  const fresh=new mosaic.SpaceSession();
+  fresh.update(mosaic.spacePreset('genus2'));
+  Object.assign(board.spaceView,{session:fresh,role:'mosaic-homology'});
+  Object.assign(fresh.loops,{surface,drawing:true});
+  surface.pen.start({t:0,x:.2,y:.5});
+  surface.pen.stroke([2.5,.9]);
+  const pending=board.loopSnapshot();
+  board.restoreLoops(pending);
+  const loops=fresh.loops;
+  loops.surface.pen.stroke([5.2,.5]);
+  board.closePenLoop(loops.surface);
+  assert(loops.drawn&&!loops.drawing&&!loops.relaxed&&!loops.drawn.classText);
+  const original=structuredClone(loops.drawn.p);
+  board.toggleRelax();
+  for(let i=0;i<10;i++)loops.surface.frame(loops.drawn);
+  assert.notDeepEqual(loops.drawn.p,original);
+  Object.assign(loops,{analysis:homology,basis:board.basisCurves(loops.surface,homology)});
+  loops.drawn.classText=board.loopClass(loops.surface,homology,loops.drawn.sides);
+  const saved=state.savedLoops;
+  fresh.resetLoops();
+  board.restoreLoops(saved);
+  assert(fresh.loops.relaxed);
+  assert.equal(fresh.loops.drawn.classText,'a₁');
+  assert.deepEqual(fresh.loops.drawn.p,loops.drawn.p);
+  assert.equal(fresh.loops.basis.length,4);
+  board.toggleRelax();
+  assert.deepEqual(fresh.loops.drawn.p,original);
+  assert(!fresh.loops.relaxed);
+  Object.assign(board.spaceView,{session:null,role:''});
+}
+state.backgroundAction='billiard';
+const launch=(tile,x,y)=>board.importBackgroundBilliardState({backgroundBilliard:{tile,local:{x:0,y:0},direction:{x,y}}});
+launch(6,1,1);
+board.advanceBackgroundBilliard(25);
+assert.equal(board.backgroundBilliardStatusText(),'The ball hit a cusp. A straight line ends there.');
+assert.deepEqual(state.backgroundBilliard.position,{x:40,y:40});
+board.restartBackgroundBilliardFromLaunch();
+assert(!state.backgroundBilliard.hitCusp);
+assert.deepEqual(state.backgroundBilliard.position,cells[6]);
+launch(0,1,1);
+board.advanceBackgroundBilliard(50);
+assert(state.backgroundBilliard.hitCusp,'cross the regular vertex before hitting the cusp');
+assert.deepEqual(state.backgroundBilliard.position,{x:40,y:40});
+launch(0,-1,0);
+board.advanceBackgroundBilliard(15);
+assert.equal(state.backgroundBilliard.tileIndex,4);
+assert.deepEqual(state.backgroundBilliard.hitPoints,[]);
+assert.equal(state.backgroundBilliard.trailColorMode,'blue');
+
+const local=board.localBall();
+assert.equal(local.tileIndex,4);
+assert(local.trail.some(p=>p.breakBefore&&p.tileIndex===4));
+assert(local.trail.every(p=>p.local&&Number.isInteger(p.tileIndex)&&!('x' in p)));
+const scalePoint=({x,y})=>({x:x*3+12,y:y*3+24});
+const path=state.backgroundBilliard.trailPoints.map(scalePoint);
+board.setTestGeometry({radius:30,width:324,height:348,cells:cells.map(scalePoint)});
+board.projectBall(local);
+assert.deepEqual(state.backgroundBilliard.trailPoints.map(({x,y})=>({x,y})),path);
+assert.deepEqual(board.localBall().local,local.local);
+board.setTestGeometry({radius:10,width:100,height:100,cells});
+board.projectBall(local);
+
+const exported=board.buildFullExport();
+for(const field of retired)assert(!Object.hasOwn(exported,field));
+assert.equal(exported.gluedEdges.length,12);
+
+const metric=require('./math_workspace/sources/js/mosaic_hyperbolic_metric.js');
+const snapshot=board.hyperbolicMetricSurfaceSnapshot();
+assert.equal(metric.solve(snapshot,{method:'discrete'}).status,'ready');
+const C=require('./math_workspace/sources/js/mosaic_universal_cover.js');
+const model=C.create(snapshot);
+assert.equal(model.space,'disc');
+assert.equal(mosaic.propertyPanels.find(p=>p.id==='mosaic-poincare').label,'Universal Cover');
+session.update({...fixture,rows:5,cols:5});
+session.cover.model=model;
+board.spaceView.session=session;
+launch(0,-1,.1);
+board.publishBall(true);
+const lifted=session.cover.ball;
+assert.equal(lifted.index,0);
+board.advanceBackgroundBilliard(35);
+board.publishBall();
+assert.equal(lifted.visit.id,2,'one seam and one ordinary edge');
+assert.equal(lifted.index,3);
+assert(Math.hypot(session.ball.local.x-lifted.local.x,session.ball.local.y-lifted.local.y)<1e-8);
+assert.notDeepEqual(lifted.visit.base,lifted.tile.base,'the flat ball stays on its lift');
+board.advanceCover(30);
+board.publishBall();
+assert.equal(session.cover.ball,lifted);
+assert.equal(session.ball.tileIndex,lifted.index);
+assert(Math.hypot(session.ball.local.x-lifted.local.x,session.ball.local.y-lifted.local.y)<1e-8);
+launch(6,1,1);
+board.publishBall(true);
+board.advanceBackgroundBilliard(25);
+assert(state.backgroundBilliard.hitCusp);
+board.advanceCover(42);
+assert(!state.backgroundBilliard.hitCusp);
+board.publishBall();
+assert(C.locate(session.cover.ball.tile,session.ball.local),'smooth metric passes the cusp');
+// Two independent editor closures share the same session and animation
+// queue. Starting the other panel must retire the previous pending tick.
+const calculatorPath=require.resolve('./math_workspace/sources/js/mosaic_calculator.js');
+delete require.cache[calculatorPath];
+const cover=require(calculatorPath).__test;
+cover.setTestBoard(exported);
+cover.setTestGeometry({radius:10,width:100,height:100,cells});
+Object.assign(cover.spaceView,{session,role:'mosaic-poincare',cover:{sync(){}}});
+board.spaceView.role='mosaic-billiards';
+global.requestAnimationFrame=step=>frames.push(step);
+launch(0,-1,.1);
+board.publishBall(true);
+board.toggleBackgroundBilliardPlayback();
+frames.shift()(100);
+frames.shift()(130);
+const shared=session.cover.ball;
+assert.equal(shared.length,0);
+cover.projectBall(session.ball);
+cover.toggleBackgroundBilliardPlayback();
+assert.equal(frames.length,1);
+frames.shift()(150);
+frames.shift()(180);
+assert(shared.length>0);
+assert.equal(session.cover.ball,shared);
+const length=shared.length;
+board.projectBall(session.ball);
+board.toggleBackgroundBilliardPlayback();
+frames.shift()(200);
+frames.shift()(230);
+assert.equal(session.cover.ball,shared);
+assert.equal(shared.length,length,'flat motion took over without advancing the geodesic');
+assert(session.ball.playing && session.driver===board.stepBackgroundBilliardAnimation);
+delete global.requestAnimationFrame;
+board.spaceView.session=null;
+console.log('PASS Mosaic reshape, shared session and local trail, diagram ownership, lazy resources, genus 2 gluing, cellular homology, cusp stop and lifted motion');

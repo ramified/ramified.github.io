@@ -11,20 +11,6 @@
     }
     return null;
   })();
-  const TopologicalHex = (() => {
-    if (typeof globalThis !== 'undefined' && globalThis.TopologicalHex) return globalThis.TopologicalHex;
-    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
-      try { return require('./hex_homology_game.js'); } catch (_) { return null; }
-    }
-    return null;
-  })();
-  const Billiards = (() => {
-    if (typeof globalThis !== 'undefined' && globalThis.TopologicalBilliardsNative) return globalThis.TopologicalBilliardsNative;
-    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
-      try { return require('./billiards/topological_billiards_native.js'); } catch (_) { return null; }
-    }
-    return null;
-  })();
   const HyperbolicMetric = (() => {
     if (typeof globalThis !== 'undefined' && globalThis.MosaicHyperbolicMetric) return globalThis.MosaicHyperbolicMetric;
     if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
@@ -33,131 +19,468 @@
     return null;
   })();
 
-  const CompleteInterior = typeof module !== 'undefined' && module.exports
-    ? require('./mosaic_complete_interior.js') : globalThis.MosaicCompleteInterior;
-  const completeMotion = new CompleteInterior.Controller();
-  let completePreparing = false;
-  let wanderDiskView = null;
-  let wanderViewMode = 'tiles';
+  const {tk} = typeof module !== 'undefined' && module.exports
+    ? require('../../../math_workspace_mosaic.js') : globalThis.MathWorkspaceMosaic;
+  const SurfaceLoops = typeof module !== 'undefined' && module.exports
+    ? require('./surface_loops.js') : globalThis.SurfaceLoops;
+  const C = typeof module !== 'undefined' && module.exports
+    ? require('./mosaic_universal_cover.js') : globalThis.UniversalCover;
+  let boardReport = null;
 
-  function projectCompleteMotion() {
-    if (state.backgroundMetric !== 'complete-interior') return;
-    const snapshot = completeMotion.snapshot(), ball = backgroundBilliardState();
-    if (snapshot.position && geometry && geometry.cells[snapshot.tileIndex] && ball.position) {
-      const point = entry => ({ x: geometry.cells[entry.tileIndex].x + entry.local.x * geometry.radius,
-        y: geometry.cells[entry.tileIndex].y + entry.local.y * geometry.radius });
-      ball.tileIndex = snapshot.tileIndex; ball.position = point(snapshot);
-      if (snapshot.direction) ball.direction = snapshot.direction;
-      ball.trailPoints = snapshot.trailSegments.filter(e => geometry.cells[e.tileIndex]).map(e => ({ ...point(e), breakBefore: e.breakBefore, colorMode: 'blue' }));
-      ball.hitPoints = [];
-      if (ball.direction) ball.aimPoint = { x: ball.position.x + ball.direction.x * state.backgroundBilliardArrowLength,
-        y: ball.position.y + ball.direction.y * state.backgroundBilliardArrowLength };
-    }
-    if (!snapshot.playing) ball.playing = false;
-    if (poincareView) poincareView.schedule();
-    if (wanderDiskView) wanderDiskView.schedule();
-  }
-  completeMotion.subscribe(projectCompleteMotion);
-
-  function ensureCompleteSession() {
-    if (completePreparing || state.backgroundMetric !== 'complete-interior') return;
-    const result = state.hyperbolicMetricResult;
-    if (!result || state.hyperbolicMetricStatus !== 'ready' || state.hyperbolicMetricMethod !== 'discrete') {
-      if (completeMotion.result) completeMotion.invalidate('A ready discrete solve is required for complete-interior motion.');
-      return;
-    }
-    if (completeMotion.result === result) return;
-    completePreparing = true;
-    try {
-      const token = completeMotion.prepare(result, poincareSnapshot().sample);
-      if (typeof window !== 'undefined') {
-        const prepare = () => {
-          if (token !== completeMotion.generation || state.backgroundMetric !== 'complete-interior' || state.hyperbolicMetricResult !== result) return;
-          if (completeMotion.prepareStep(token)) setTimeout(prepare, 0);
-          else { syncBackgroundBilliardControls(); syncBackgroundBilliardStatusLine(); draw(analyze()); }
-        };
-        setTimeout(prepare, 0);
-      }
-    } catch (error) { completeMotion.status = 'error'; completeMotion.pause(error.message); }
-    finally { completePreparing = false; }
-  }
-
-  function setWanderViewMode(value) {
-    wanderViewMode = value === 'complete-interior' ? value : 'tiles';
-    stopWanderMarkerAnimation(false); stopWanderCameraAnimation(false);
-    if (wanderViewMode === 'complete-interior') setBackgroundMetric('complete-interior');
-    if (typeof document !== 'undefined') {
-      document.getElementById('wander-view-mode').value = wanderViewMode;
-      document.getElementById('wander-tile-controls').hidden = wanderViewMode !== 'tiles';
-      document.getElementById('wander-disk-controls').hidden = wanderViewMode === 'tiles';
-    }
-    if (wanderDiskView) wanderDiskView.schedule(true);
-    syncWanderControls(); renderWanderChart();
-  }
-
-  let poincareView = null;
-  let poincareReport = null;
-  let poincareArtwork = null;
-  let poincareLastSample = null;
-
-  function poincareLocalPoint(tileIndex, point) {
+  function tileLocalPoint(tileIndex, point) {
     const cell = geometry && geometry.cells[tileIndex];
     return cell && point ? { x: (point.x - cell.x) / geometry.radius, y: (point.y - cell.y) / geometry.radius } : null;
   }
 
-  function poincareSnapshot() {
-    const billiard = backgroundBilliardState();
-    const ready = state.backgroundMetric !== 'flat' && state.hyperbolicMetricStatus === 'ready' && !!state.hyperbolicMetricResult;
-    const eligibility = ready ? { supported: true } : hyperbolicMetricEligibility(poincareReport && poincareReport.background || undefined);
-    return {
-      eligible: eligibility.supported, reason: eligibility.reason,
-      metric: state.backgroundMetric, method: state.hyperbolicMetricMethod,
-      result: state.hyperbolicMetricResult, status: state.hyperbolicMetricStatus, message: state.hyperbolicMetricMessage,
-      billiard,
-      sample: billiard.position ? { tileIndex: billiard.tileIndex, local: poincareLocalPoint(billiard.tileIndex, billiard.position), direction: billiard.direction } : null,
-      trailLength: normalizeBackgroundBilliardTrailLength(state.backgroundBilliardTrailLength),
-      infiniteTrail: isInfiniteBackgroundBilliardTrailLength(state.backgroundBilliardTrailLength)
-    };
-  }
-
-  function poincareBoardArtwork() {
-    const palette = getPalette();
-    const key = JSON.stringify([state.lattice, state.rows, state.cols, state.tiles, [...state.removedTiles], [...state.cutEdges], state.gluedEdges,
-      [...state.inputHoles], [...state.lianliankanEmpty], [...state.hexSeeds], state.billiards, state.presetPieces, state.sokoban,
-      state.vertexDecorations, state.halfEdgeDecorations, state.diagramType, palette, geometry.width, geometry.height, geometry.radius,
-      state.showCoords, state.showErrors, state.colorComponents, state.showSeifertSurface, state.showSeifertBackground,
-      state.colorSeifertBoundaries, state.seifertBandWidth, state.seifertSurfaceColor]);
-    if (!poincareArtwork || poincareArtwork.key !== key) {
-      const canvas = document.createElement('canvas');
-      const scale = Math.min(2, 4096 / Math.max(geometry.width, geometry.height));
-      canvas.width = Math.ceil(geometry.width * scale); canvas.height = Math.ceil(geometry.height * scale);
-      const ctx = canvas.getContext('2d');
-      ctx.scale(scale, scale); ctx.fillStyle = '#fffdf8'; ctx.fillRect(0, 0, geometry.width, geometry.height);
-      drawBoardCopy(ctx, poincareReport || analyze(), palette, { x: 0, y: 0, copyCol: 0, copyRow: 0 }, null, { artwork: true });
-      poincareArtwork = { key, canvas, sourcePoint: (tileIndex, local) => ({
-        x: (geometry.cells[tileIndex].x + geometry.radius * local.x) * scale,
-        y: (geometry.cells[tileIndex].y + geometry.radius * local.y) * scale
-      }) };
+  const BALL_COLOR = '#4f73c6';
+  function drawUniversalCover(V,model,view,cam,ball) {
+    const paper='#fffdf8', ink='#2f7d70', blue=BALL_COLOR, fill='#d3e5df', wash='#eef5f1', TAU=2*Math.PI;
+    function begin(view) {
+      const {ctx:g,width,height,dpr,x,y}=view;
+      g.setTransform(dpr,0,0,dpr,0,0);
+      g.fillStyle=paper; g.fillRect(0,0,width,height);
+      g.translate(x,y);
+      g.lineJoin=g.lineCap='round';
+      return g;
     }
-    return poincareArtwork;
+    function stroke(g,path,color,width,alpha=1) {
+      g.lineWidth=width; g.strokeStyle=color; g.globalAlpha=alpha;
+      g.stroke(path); g.globalAlpha=1;
+    }
+    function circle(g,x,y,r,bg,color,width=1.6) {
+      g.beginPath(); g.arc(x,y,r,0,TAU);
+      if (bg) { g.fillStyle=bg; g.fill(); }
+      if (color) { g.strokeStyle=color; g.lineWidth=width; g.stroke(); }
+    }
+    // Each size class batches ordinary lines and seams separately. Only the
+    // front of the sphere enters these paths.
+    function layers() {
+      return {base:new Path2D(), dots:new Path2D(), tint:new Path2D(), horizon:new Path2D(),
+        rim:new Path2D(),groups:Array.from({length:6},()=>[new Path2D(),new Path2D()])};
+    }
+    function paint(g,L,inside=false) {
+      if (model.boundary) { g.fillStyle=wash; g.fill(L.tint); }
+      g.fillStyle=inside ? wash : fill; g.fill(L.base);
+      L.groups.forEach(([ordinary,seams],i)=>{
+        const strength=[.14,.24,.38,.55,.76,1][i];
+        stroke(g,ordinary,ink,1.4*strength,.42*strength);
+        stroke(g,seams,ink,2.8*strength,.94*strength);
+      });
+      if (view.space==='hemisphere') stroke(g,L.horizon,ink,1.4);
+      g.fillStyle=paper; g.fill(L.dots); stroke(g,L.dots,ink,1.6);
+    }
+    function layer(L,size) {
+      return L.groups[size<3 ? 0 : size<6 ? 1 : size<12 ? 2 : size<22 ? 3 : size<40 ? 4 : 5];
+    }
+    function cusp(L,x,y) {
+      L.dots.moveTo(x+3.6,y); L.dots.arc(x,y,3.6,0,TAU);
+    }
+    // For a disc geodesic, the perpendicular displacement of its midpoint
+    // follows from orthogonality to the rim. Avoid large circle centres.
+    function segment(path,a,b,r,curved) {
+      if (curved) {
+        const cross=a.x*b.y-a.y*b.x, h=1-a.x*b.x-a.y*b.y;
+        const t=cross/(h+Math.sqrt(h*h+cross*cross));
+        const x=(a.y-b.y)*t, y=(b.x-a.x)*t;
+        if ((x*x+y*y)*r*r>.02) {
+          path.quadraticCurveTo(((a.x+b.x)/2+x)*r,((a.y+b.y)/2+y)*r,b.x*r,b.y*r);
+          return;
+        }
+      }
+      path.lineTo(b.x*r,b.y*r);
+    }
+    function planar(copies,L) {
+      const r=V.scale, K=view.K, m=view.steps || model.mesh.refinement+1;
+      for (const {tile,map,size,base} of copies) {
+        const paths=layer(L,size);
+        const region=base ? L.base : model.boundary && !view.source ? L.tint : null;
+        const stride=view.source ? (size<12 ? 16 : size<42 ? 8 : size<100 ? 4 : size<220 ? 2 : 1) : 1;
+        const at=i=>C.apply(map,tile.outline[i%tile.outline.length],K);
+        const corners=tile.sides.map(e=>at(e.dir*m));
+        if (region) region.moveTo(corners[0].x*r,corners[0].y*r);
+        for (const e of tile.sides) {
+          const {dir,link}=e;
+          const own=!link || tile.index<link.index || (tile.index===link.index && dir<link.dir);
+          if (!own && !region) continue;
+          const path=paths[!link || link.group ? 1 : 0];
+          let a=corners[dir];
+          const end=corners[(dir+1)%corners.length];
+          if (view.source && !link) {
+            const x=Math.atan2(a.y,a.x), y=Math.atan2(end.y,end.x), ccw=tile.winding*map.s<0;
+            if (region) region.arc(0,0,r,x,y,ccw);
+            L.rim.moveTo(a.x*r,a.y*r); L.rim.arc(0,0,r,x,y,ccw);
+            continue;
+          }
+          if (own) path.moveTo(a.x*r,a.y*r);
+          for (let j=stride;j<=m;j+=stride) {
+            const b=j===m ? end : at(dir*m+j), curved=K && !view.source && size>6;
+            if (own) segment(path,a,b,r,curved);
+            if (region) segment(region,a,b,r,curved);
+            a=b;
+          }
+        }
+        if (region) region.closePath();
+        if (size>26) for (const q of tile.cusps) {
+          const p=corners[q.corner];
+          if (!K || r*(1-p.x*p.x-p.y*p.y)>13) cusp(L,p.x*r,p.y*r);
+        }
+      }
+    }
+
+    function horizon(a,b) {
+      return C.normalize(a.map((x,i)=>x*Math.abs(b[2])+b[i]*Math.abs(a[2])));
+    }
+    function arc(path,a,b,r) {
+      // Orthographic image of a great-circle arc, sampled to subpixel sagitta.
+      if (C.dot(a,b)<1-.6/r) {
+        const p=C.normalize(a.map((x,i)=>x+b[i]));
+        arc(path,a,p,r); arc(path,p,b,r);
+      } else path.lineTo(b[0]*r,b[1]*r);
+    }
+    function spherical(copies,L,inside=false) {
+      const r=V.scale, m=model.mesh.refinement+1;
+      const view=new Map(model.F.map((p,i)=>{
+        const q=C.rotate(cam.R,p);
+        if (inside) q[2]*=-1;
+        return [i,q];
+      }));
+      for (const {tile,base} of copies) {
+        const outline=tile.sides.flatMap(e=>e.ids.slice(0,-1).map(id=>view.get(id)));
+        if (outline.every(p=>p[2]<0)) continue;
+        const size=Math.sqrt(outline.reduce((s,p,i)=>{
+          const q=outline[(i+1)%outline.length];
+          return s+1-C.dot(p,q);
+        },0)*2*m/tile.sides.length)*r;
+        const paths=layer(L,size), boundary=[];
+        for (let i=0;i<outline.length;i++) {
+          const e=tile.sides[Math.floor(i/m)];
+          let a=outline[i], b=outline[(i+1)%outline.length];
+          if (a[2]<0 && b[2]<0) continue;
+          if (a[2]<0) a=horizon(a,b);
+          if (b[2]<0) b=horizon(b,a);
+          if (base) boundary.push([a,b]);
+          if (!e.link || tile.index<e.link.index || (tile.index===e.link.index && e.dir<e.link.dir)) {
+            const path=paths[!e.link || e.link.group ? 1 : 0];
+            path.moveTo(a[0]*r,a[1]*r); arc(path,a,b,r);
+          }
+        }
+        if (boundary.length) {
+          const first=boundary[0][0];
+          L.base.moveTo(first[0]*r,first[1]*r);
+          boundary.forEach(([a,b],i)=>{
+            arc(L.base,a,b,r);
+            const c=boundary[(i+1)%boundary.length][0];
+            if (b!==c) {
+              const start=Math.atan2(b[1],b[0]), end=Math.atan2(c[1],c[0]), ccw=b[0]*c[1]<b[1]*c[0];
+              L.base.arc(0,0,r,start,end,ccw);
+              if (model.boundary) {
+                L.horizon.moveTo(b[0]*r,b[1]*r);
+                L.horizon.arc(0,0,r,start,end,ccw);
+              }
+            }
+          });
+          L.base.closePath();
+        }
+        if (size>26) for (const q of tile.cusps) {
+          const p=view.get(q.id);
+          if (p[2]>.015) cusp(L,p[0]*r,p[1]*r);
+        }
+      }
+    }
+
+    function drawLift(g,inside=false) {
+      const r=V.scale, front=new Path2D(), back=new Path2D();
+      let a, active;
+      for (const q of ball.trail) {
+        const b=C.screenPoint(cam,ball,q);
+        if (view.K>0) {
+          if (a) {
+            const piece=(p,u,v)=>{
+              if (active!==p) p.moveTo(u[0]*r,u[1]*r);
+              active=p; arc(p,u,v,r);
+            };
+            if ((a[2]<0)!==(b[2]<0)) {
+              const h=horizon(a,b);
+              piece(a[2]<0 ? back : front,a,h); piece(b[2]<0 ? back : front,h,b);
+            } else piece(b[2]<0 ? back : front,a,b);
+          }
+        } else if (a) segment(front,a,b,r,view.K && !view.source);
+        else front.moveTo(b.x*r,b.y*r);
+        a=b;
+      }
+      const hidden=view.K>0 && a[2]<0;
+      const position={x:(a.x ?? a[0])*r,y:(a.y ?? a[1])*r};
+      function marker(behind=false) {
+        if (V.aimed) drawBackgroundBilliardDirectionArrow(g,{position,direction:C.screenDirection(cam,ball)},36);
+        if (behind) circle(g,position.x,position.y,5,null,blue,1.4);
+        else circle(g,position.x,position.y,6,blue,paper);
+      }
+      if (inside) {
+        stroke(g,back,blue,2.8,.85);
+        if (hidden) marker();
+        return;
+      }
+      g.setLineDash([4,4]);
+      stroke(g,back,blue,1.4,.7);
+      if (hidden) marker(true);
+      g.setLineDash([]);
+      stroke(g,front,blue,2.8,.85);
+      if (!hidden) marker();
+    }
+    const copies=C.visibleCopies(view,cam,V,ball), L=layers(), r=V.scale;
+    if (view.K>0) spherical(copies,L);
+    else planar(copies,L);
+    const g=begin(V);
+    g.save();
+    if (view.K) {
+      circle(g,0,0,r,model.boundary && !view.source ? null : wash); g.clip();
+    } else if (!model.boundary) {
+      g.fillStyle=wash; g.fillRect(-V.x,-V.y,V.width,V.height);
+    }
+    // Looking through the open equator exposes the inside of the cap.
+    // Paint it first. Only the part occluded by the front gets dashes.
+    const inside=view.space==='hemisphere' && cam.R[2][2]<0;
+    if (inside) {
+      const far=layers();
+      spherical(copies,far,true);
+      paint(g,far,true);
+      if (ball) drawLift(g,true);
+    }
+    paint(g,L);
+    if (view.K>0) {
+      const shade=g.createRadialGradient(0,0,0,0,0,r);
+      shade.addColorStop(0,'rgba(255,253,248,.26)');
+      shade.addColorStop(.7,'rgba(47,125,112,0)');
+      shade.addColorStop(1,'rgba(47,125,112,.13)');
+      g.fillStyle=shade;
+      if (model.boundary) g.fill(L.base);
+      else g.fillRect(-r,-r,2*r,2*r);
+    }
+    if (inside) g.clip(L.base);
+    if (ball) drawLift(g);
+    g.restore();
+    if (view.source) {
+      // The strip omits only two isolated ideal points. The convex case
+      // has a limit set between the arcs of the developed boundary.
+      if (model.K>=0) circle(g,0,0,r,null,ink,2.8);
+      else {
+        circle(g,0,0,r,null,'rgba(47,125,112,.42)',1.4);
+        stroke(g,L.rim,ink,2.8);
+      }
+    } else if (view.space==='region') circle(g,0,0,r,null,'rgba(47,125,112,.42)',1);
+    else if (model.K && !model.boundary) circle(g,0,0,r,null,ink,1.4);
   }
 
-  function bindPoincareView() {
-    if (!window.MosaicPoincareView || !document.getElementById('poincare-canvas')) return;
-    const options = { snapshot: poincareSnapshot, artwork: poincareBoardArtwork, controller: completeMotion,
-      setMotionMode: setBackgroundMetric, play: toggleBackgroundBilliardPlayback,
-      restart: () => restartBackgroundBilliardFromLaunch(true),
-      useDiscrete: () => {
-        state.hyperbolicMetricMethod = 'discrete';
-        if (state.backgroundMetric === 'flat') setBackgroundMetric('hyperbolic');
-        else requestHyperbolicMetric(true);
-        syncHyperbolicMetricControls();
+  function bindUniversalCover() {
+    const get=name=>document.getElementById('cover-'+name);
+    const canvas=get('canvas'), picture=get('picture'), follow=get('follow'), status=get('status');
+    const play=get('play'), restart=get('restart'), recenter=get('recenter');
+    let worker, current, drag, onReady, pending=false;
+
+    function home() {
+      const {model,picture}=current;
+      const view=picture==='conformal' ? model.disc : model;
+      const row=model.space==='hemisphere' ? 1 : model.K ? 0 : Math.floor(state.rows/2);
+      const middle=row*state.cols+Math.floor(state.cols/2);
+      const index=model.surface.tiles.reduce((i,t)=>Math.abs(t.index-middle)<Math.abs(i-middle) ? t.index : i,
+        model.first.boardIndex);
+      current.cam=C.camera(view,model.sigma?.length ? 2*index : index);
+      current.pan={x:0,y:0};
+    }
+    function render() {
+      pending=false;
+      if (!current?.model || current!==spaceView.session?.cover) return;
+      const {model,cam,ball}=current;
+      const view=current.picture==='conformal' ? model.disc : model;
+      if (current.follow && ball) C.follow(cam,ball);
+      const {width,height}=canvas.getBoundingClientRect();
+      if (width<1 || height<1) return;
+      const dpr=window.devicePixelRatio || 1, pixels=Math.round(width*dpr);
+      if (canvas.width!==pixels) canvas.width=canvas.height=pixels;
+      drawUniversalCover({width,height,dpr,x:width/2,y:height/2,ctx:canvas.getContext('2d'),
+        aimed:!!spaceView.session.ball?.direction,scale:C.viewScale(view,width,height)},model,view,cam,ball);
+    }
+    function schedule() {
+      if (!pending) { pending=true; requestAnimationFrame(render); }
+    }
+    function sync() {
+      if (!current || current!==spaceView.session?.cover) return;
+      const {model,error}=current, b=backgroundBilliardState();
+      const running=b.playing && spaceView.session.driver===stepBackgroundBilliardAnimation;
+      const label=running ? 'Pause' : 'Play';
+      if (play.textContent!==label) play.textContent=label;
+      play.disabled=!model;
+      restart.disabled=!model || !b.launch;
+      recenter.disabled=follow.disabled=!model;
+      picture.parentElement.hidden=!model?.boundary;
+      picture.value=current.picture;
+      follow.checked=current.follow;
+      canvas.hidden=!!error;
+      let text=error || 'Computing …';
+      if (model) {
+        const name={region:'a convex region in 𝔻',strip:'a strip in ℂ',hemisphere:'a hemisphere',
+          disc:'the disc 𝔻',plane:'the plane ℂ',sphere:'the sphere ℂP¹'}[model.space];
+        text='χ = '+String(model.chi).replace('-','−')+'. '+(current.picture==='conformal'
+          ? 'The interior of the universal cover is the disc 𝔻.'
+          : 'The universal cover is '+name+'.');
+        if (current.ball?.atLimit) text='The ball tends to the boundary and never reaches it.';
+        schedule();
       }
+      if (status.textContent!==text) status.textContent=text;
+    }
+    function detach() {
+      worker?.terminate();
+      worker=current=drag=onReady=null;
+    }
+    function apply() {
+      const session=spaceView.session, cover=session.cover;
+      if (current===cover) return;
+      detach();
+      current=cover;
+      sync();
+      if (cover.model || cover.error) return;
+      const accept=({result,error})=>{
+        if (cover!==current || session.cover!==cover) return;
+        worker.terminate();
+        worker=null;
+        if (result) {
+          cover.model=C.unpack(result);
+          home();
+          if (cover.saved) resumeCover(cover.saved);
+          else syncLift(session);
+          onReady?.();
+          onReady=null;
+        } else {
+          cover.error=error==='Disconnected surface' ? 'S is not connected.' : 'Could not compute the cover.';
+          if (error!=='Disconnected surface') console.warn('Universal Cover',error);
+        }
+        sync();
+      };
+      worker=new Worker('js/mosaic_hyperbolic_metric_worker.js?v=20270101-motion-1');
+      worker.onmessage=e=>accept(e.data);
+      worker.onerror=e=>accept({error:e.message});
+      worker.postMessage({type:'cover',surface:hyperbolicMetricSurfaceSnapshot()});
+    }
+    picture.onchange=()=>{
+      changeCoverPicture(picture.value);
+      drag=null;
+      sync();
     };
-    poincareView = new window.MosaicPoincareView.View(options);
-    wanderDiskView = new window.MosaicPoincareView.View({ ...options, prefix: 'wander', exploration: true,
-      enabled: () => wanderViewMode === 'complete-interior', wide: false });
-    document.getElementById('wander-view-mode').addEventListener('change', event => setWanderViewMode(event.target.value));
+    play.onclick=toggleBackgroundBilliardPlayback;
+    restart.onclick=()=>restartBackgroundBilliardFromLaunch(true);
+    recenter.onclick=()=>{ current.follow=false; home(); sync(); };
+    follow.onchange=()=>{ current.follow=follow.checked; schedule(); };
+    function point(e) {
+      const rect=canvas.getBoundingClientRect(), {width,height}=rect;
+      const view=current.picture==='conformal' ? current.model.disc : current.model;
+      const r=C.viewScale(view,width,height);
+      let x=(e.clientX-rect.left-width/2)/r,y=(e.clientY-rect.top-height/2)/r;
+      const length=Math.hypot(x,y);
+      if (view.K>0) return length>1 ? [x/length,y/length,0] : [x,y,Math.sqrt(Math.max(0,1-x*x-y*y))];
+      if (view.K && length>.985) { x*=.985/length; y*=.985/length; }
+      return {x,y};
+    }
+    canvas.onpointerdown=e=>{
+      if (!current?.model || e.button!==0 || !e.isPrimary) return;
+      canvas.setPointerCapture(e.pointerId);
+      drag={id:e.pointerId,p:point(e),x:e.clientX,y:e.clientY};
+    };
+    canvas.onpointermove=e=>{
+      if (drag?.id!==e.pointerId) return;
+      const p=point(e), {pan}=current;
+      current.follow=follow.checked=false;
+      current.pan={x:pan.x+e.clientX-drag.x,y:pan.y+e.clientY-drag.y};
+      C.pan(current.cam,drag.p,p);
+      Object.assign(drag,{p,x:e.clientX,y:e.clientY});
+      schedule();
+    };
+    canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=e=>{
+      if (drag?.id===e.pointerId) drag=null;
+    };
+    return {apply,detach,sync,schedule,whenReady(fn) {
+      if (current.model) fn();
+      else onReady=fn;
+    }};
+  }
+
+  function changeCoverPicture(picture) {
+    const {session}=spaceView, cover=session.cover;
+    if (picture===cover.picture) return;
+    cover.picture=picture;
+    const {model,cam,ball}=cover;
+    if (!model) return;
+    cover.cam=C.switchCamera(cam,picture==='conformal' ? model.disc : model);
+    if (ball && (!session.driver || session.driver===stepBackgroundBilliardAnimation)) {
+      const local=ball.local;
+      C.setPicture(ball,picture);
+      if (local!==ball.local) {
+        projectBall({...session.ball,local:ball.local});
+        publishBall();
+      }
+    }
+  }
+
+  function syncLift(session) {
+    const {cover,ball}=session;
+    if (!cover.model || !ball?.local) return;
+    if (!cover.ball) {
+      const start=cover.pending[0] || ball;
+      cover.ball=C.ball(cover.model,start.tileIndex,start.local,start.direction || undefined);
+    }
+    for (const step of cover.pending) C.flatStep(cover.ball,step);
+    cover.pending.length=0;
+  }
+
+  // Capture crossings independently of the visible Billiards trail slider.
+  // Samples can arrive before the first worker result or while the tab is closed.
+  function flatSample(dir) {
+    const cover=spaceView.session?.cover;
+    if (!cover) return;
+    const {position,tileIndex,direction}=backgroundBilliardState();
+    const step={tileIndex,local:tileLocalPoint(tileIndex,position),direction,dir};
+    if (cover.ball) C.flatStep(cover.ball,step);
+    else {
+      cover.pending.push(step);
+      if (cover.pending.length>1500) {
+        cover.pending.shift();
+        cover.pending[0].dir=null;
+      }
+    }
+  }
+
+  function advanceCover(elapsed) {
+    const {session}=spaceView, {model,ball,picture}=session.cover;
+    C.setPicture(ball,picture);
+    if (model.boundary && !ball.ray && !ball.reflected) ball.waitSeconds=(ball.waitSeconds || 0)+elapsed/1000;
+    // One fixed conversion per surface, matching speeds away from the walls.
+    const speed=(model.K===0 ? 1.65 : .55)*state.backgroundBilliardSpeed/.2;
+    const factor=ball.ray ? model.disc.speed : 1;
+    C.advance(ball,speed*factor*elapsed/1000,null,session.boardRadius || geometry.radius);
+    const point=({index,local,cut})=>{
+      const cell=geometry.cells[index];
+      return {tileIndex:index,x:cell.x+local.x*geometry.radius,y:cell.y+local.y*geometry.radius,
+        breakBefore:!!cut,colorMode:'blue'};
+    };
+    Object.assign(backgroundBilliardState(),{tileIndex:ball.index,position:point(ball),
+      direction:C.boardDirection(ball),hitCusp:false,trailPoints:ball.trail.map(point),hitPoints:[]});
+    if (ball.atLimit) stopBackgroundBilliard(false);
+  }
+
+  function resumeCover(saved) {
+    const {session}=spaceView, {cover}=session;
+    if (!cover.model) { cover.saved=saved; return; }
+    cover.saved=null;
+    cover.pending.length=0;
+    // If Billiards was restored first, it already owns the session clock.
+    const flat=saved.ball?.playing && !saved.playing && session.driver && session.driver!==stepBackgroundBilliardAnimation;
+    if (!flat) session.driver=null;
+    session.ball=structuredClone(saved.ball);
+    if (session.ball) session.ball.playing=!!flat;
+    projectBall(session.ball);
+    C.resume(cover,saved.view);
+    syncLift(session);
+    if (saved.playing) toggleBackgroundBilliardPlayback();
+    else publishBall();
   }
 
   const LATTICES = {
@@ -198,10 +521,6 @@
   const DRAW_START_EDGE_RATIO = 0.42;
   const DRAW_EXIT_EDGE_RATIO = 0.94;
   const DRAW_BACKTRACK_EDGE_RATIO = 1.03;
-  const WANDER_MOVE_ANIMATION_MS = 260;
-  const WANDER_BOUNCE_ANIMATION_MS = 380;
-  const WANDER_BOUNCE_EDGE_RATIO = 0.72;
-  const WANDER_CAMERA_ANIMATION_MS = 520;
   const PICK_UNCONNECTED_LIFT_ALPHA = 0.32;
   const HEX_AXIAL_DELTAS = [
     [1, 0],
@@ -217,42 +536,10 @@
   const GRAPH_COLOR = '#2f7d70';
   const GRAPH_FONT = '"Cambria Math","STIX Two Math","Times New Roman",serif';
   const COMPONENT_COLOR_PALETTE = ['#b23a48', '#1f7a8c', '#6a4c93', '#c47f17'];
-  const GLUED_BOUNDARY_COLORS = ['#1f7a8c', '#b23a48', '#6a4c93', '#c47f17', '#2f855a', '#8a4f7d'];
+  const GLUED_BOUNDARY_COLORS = ['#1f7a8c', '#b23a48', '#6a4c93', '#4f73c6', '#2f855a', '#8a4f7d'];
   const GLUE_FLAP_DEPTH_RATIO = 0.22;
   const MIN_GLUE_FLAP_LABEL_CSS_PX = 10;
-  const HOMOLOGY_COLORS = ['#18748a', '#b23a48', '#6a4c93', '#c47f17', '#278050', '#8a4f7d'];
-  const HOMOLOGY_CORD_REAL_BOUNDARY_INSET_RATIO = 0.05;
-  // Leaves the outer cord stroke almost touching boundaries drawn at 0.96R.
-  const HOMOLOGY_CORD_BOUNDARY_OBSTACLE_RATIO = 0.115;
-  // Initial representatives start just clear of collision boundaries, then
-  // remain free to contract back towards them once relaxation begins.
-  const HOMOLOGY_CORD_INITIAL_BOUNDARY_GAP_RATIO = 0.025;
-  const HOMOLOGY_CORD_INITIAL_PAUSE_MS = 300;
-  const HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE = 1e-4;
-  const HOMOLOGY_CORD_DEFAULT_ITERATIONS_PER_FRAME = 5;
-  const HOMOLOGY_CORD_MACRO_SUBSTEPS = 4;
-  const HOMOLOGY_CORD_STABLE_MACRO_STEPS = 5;
-  const HOMOLOGY_CORD_RELATIVE_LENGTH_TOLERANCE = 1e-4;
-  const HOMOLOGY_CORD_POSITION_TOLERANCE_RATIO = 1e-4;
-  const HOMOLOGY_CORD_COLLISION_BACKTRACK_STEPS = 18;
-  const HOMOLOGY_CORD_MAX_PORTAL_CROSSINGS = 8;
-  const HOMOLOGY_CORD_PORTAL_ACTIVE_RATIO = 0.15;
-  const HOMOLOGY_CORD_VERTEX_ENTER_RATIO = 0.02;
-  const HOMOLOGY_CORD_VERTEX_EXIT_RATIO = 0.03;
-  const HOMOLOGY_CORD_APEX_ENTER_IMPROVEMENT_RATIO = 1e-4;
-  const HOMOLOGY_CORD_APEX_EXIT_IMPROVEMENT_RATIO = 2e-4;
-  const HOMOLOGY_CORD_QUOTIENT_INVARIANT_TOLERANCE = 1e-10;
-  const HOMOLOGY_CORD_DEFAULT_RELAX_SPEED = 10;
-  const HOMOLOGY_CORD_BASE_DISTANCE_CONTRACTION = 0.08;
-  const HOMOLOGY_CORD_DEFAULT_DRAG_DRIVE = 1;
-  const HOMOLOGY_CORD_DEFAULT_GLIDE_DAMPING = 8;
-  const HOMOLOGY_CORD_MAX_DRAG_SPEED_RADIUS_PER_SECOND = 6;
-  const HOMOLOGY_CORD_DRAG_TARGET_SPRING_RATE = 36;
-  const HOMOLOGY_CORD_GLIDE_STOP_SPEED_RADIUS_PER_SECOND = 0.03;
-  const HOMOLOGY_LOCAL_PHYSICS_DEFAULT_CORE_RADIUS = 0.20;
-  const HOMOLOGY_LOCAL_PHYSICS_DEFAULT_OUTER_RADIUS = 0.45;
-  const HOMOLOGY_LOCAL_PHYSICS_MIN_RADIUS_GAP = 0.05;
-  const HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS = 0.01;
+  const HOMOLOGY_COLORS = ['#18748a', '#b23a48', '#6a4c93', '#4f73c6', '#278050', '#8a4f7d'];
   const DEFAULT_SEIFERT_BAND_WIDTH = 0.42;
   const MIN_SEIFERT_BAND_WIDTH = 0.24;
   const MAX_SEIFERT_BAND_WIDTH = 0.78;
@@ -268,14 +555,12 @@
   const BACKGROUND_BILLIARD_MAX_COLLISIONS_PER_FRAME = 80;
   const EXPORT_TYPES = {
     ALL: 'all',
-    MINIGAME: 'minigame',
     BACKGROUND: 'background'
   };
   const EXPORT_FORMATS = {
     DSL: 'dsl',
     VERBOSE: 'verbose'
   };
-  const EXPORT_GROUP_FALLBACKS = ['2048', 'Hex (Nash)', 'Tile Matching', 'Billiard', 'Gomoku', 'Connect Four', 'Go', 'Reversi', 'Chinese Checkers', 'Sokoban', 'FIDE Chess'];
   const KNOT_PRESETS = [
     {
       id: 'hopf-link',
@@ -463,516 +748,15 @@
     { id: 'moduli', label: 'M_g,n stable graph' }
   ];
 
-  function backgroundTiles(rows, cols) {
-    return Array(Math.max(0, rows * cols)).fill(null);
-  }
-
-  function backgroundGluedEdge(latticeId, group, first, second, options = {}) {
-    const lattice = LATTICES[latticeId] || LATTICES.square;
-    const reversed = !!options.reversed;
-    return {
-      group,
-      orientation: reversed ? 'reversed' : 'opposite',
-      reversed,
-      firstArrowReversed: Object.prototype.hasOwnProperty.call(options, 'firstArrowReversed')
-        ? !!options.firstArrowReversed
-        : false,
-      secondArrowReversed: Object.prototype.hasOwnProperty.call(options, 'secondArrowReversed')
-        ? !!options.secondArrowReversed
-        : !reversed,
-      first: { ...first, edge: lattice.dirNames[first.dir] },
-      second: { ...second, edge: lattice.dirNames[second.dir] }
-    };
-  }
-
-  function backgroundPresetPayload({
-    name,
-    lattice = 'square',
-    rows,
-    cols,
-    backgroundAction = 'billiard',
-    backgroundChainLength = 1,
-    backgroundChainReversed = true,
-    backgroundCuspMarkerScale = DEFAULT_BACKGROUND_CUSP_MARKER_SCALE,
-    backgroundBilliardTrailLength = DEFAULT_BACKGROUND_BILLIARD_TRAIL_LENGTH,
-    removedTiles = [],
-    cutEdges = [],
-    gluedEdges = []
-  }) {
-    return {
-      name,
-      lattice,
-      diagramType: 'link',
-      boundary: 'glued',
-      wrappedViewMode: 'periodic',
-      inputMode: 'background',
-      backgroundAction,
-      backgroundMultiEdges: true,
-      backgroundChainLength,
-      backgroundChainReversed,
-      backgroundCuspMarkerScale,
-      backgroundBilliardSpeed: DEFAULT_BACKGROUND_BILLIARD_SPEED,
-      backgroundBilliardTrailLength,
-      backgroundBilliardArrowLength: DEFAULT_BACKGROUND_BILLIARD_ARROW_LENGTH,
-      backgroundBilliardHitMarkers: DEFAULT_BACKGROUND_BILLIARD_HIT_MARKERS,
-      rows,
-      cols,
-      removedTiles,
-      cutEdges,
-      gluedEdges,
-      tiles: backgroundTiles(rows, cols)
-    };
-  }
-
-  function createRandomBackgroundGluedEdges(rows, cols) {
-    const boundary = [];
-    for (let col = 1; col <= cols; col += 1) {
-      boundary.push({ row: 1, col, dir: 3 });
-      boundary.push({ row: rows, col, dir: 1 });
-    }
-    for (let row = 1; row <= rows; row += 1) {
-      boundary.push({ row, col: 1, dir: 2 });
-      boundary.push({ row, col: cols, dir: 0 });
-    }
-    const shuffled = boundary.slice();
-    for (let index = shuffled.length - 1; index > 0; index -= 1) {
-      const swapIndex = Math.floor(Math.random() * (index + 1));
-      [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
-    }
-    const pairs = [];
-    for (let index = 0; index + 1 < shuffled.length; index += 2) {
-      pairs.push(backgroundGluedEdge('square', Math.floor(index / 2), shuffled[index], shuffled[index + 1]));
-    }
-    return pairs;
-  }
-
-  function createRubiksCubeBackgroundPreset(size, id, label) {
-    const rows = size * 3;
-    const cols = size * 4;
-    const removedTiles = [];
-    for (let row = 1; row <= rows; row += 1) {
-      for (let col = 1; col <= cols; col += 1) {
-        const middleBand = row > size && row <= size * 2;
-        const centerColumnBand = col > size && col <= size * 2;
-        if (!middleBand && !centerColumnBand) removedTiles.push({ row, col });
-      }
-    }
-
-    const groups = size === 2
-      ? { outer: 6, leftTop: 9, topRight: 13, topMiddle: 10, bottomLeft: 15, bottomRight: 12, bottomFar: 14 }
-      : { outer: 0, leftTop: 1, topRight: 2, topMiddle: 3, bottomLeft: 4, bottomRight: 5, bottomFar: 6 };
-    const gluedEdges = [];
-    const add = (group, first, second) => {
-      gluedEdges.push(backgroundGluedEdge('square', group, first, second));
-    };
-
-    const addOuter = () => {
-      for (let row = size + 1; row <= size * 2; row += 1) {
-        add(groups.outer, { row, col: 1, dir: 2 }, { row, col: cols, dir: 0 });
-      }
-    };
-    const addLeftTop = () => {
-      for (let offset = 0; offset < size; offset += 1) {
-        add(
-          groups.leftTop,
-          { row: size + 1, col: size - offset, dir: 3 },
-          { row: size - offset, col: size + 1, dir: 2 }
-        );
-      }
-    };
-    const addTopRight = () => {
-      for (let offset = 0; offset < size; offset += 1) {
-        add(
-          groups.topRight,
-          { row: 1, col: size * 2 - offset, dir: 3 },
-          { row: size + 1, col: size * 3 + 1 + offset, dir: 3 }
-        );
-      }
-    };
-    const addTopMiddle = () => {
-      for (let offset = 0; offset < size; offset += 1) {
-        add(
-          groups.topMiddle,
-          { row: size - offset, col: size * 2, dir: 0 },
-          { row: size + 1, col: size * 2 + 1 + offset, dir: 3 }
-        );
-      }
-    };
-    const addBottomLeft = () => {
-      for (let offset = 0; offset < size; offset += 1) {
-        if (size === 2) {
-          add(
-            groups.bottomLeft,
-            { row: size * 2 + 1 + offset, col: size + 1, dir: 2 },
-            { row: size * 2, col: size - offset, dir: 1 }
-          );
-        } else {
-          add(
-            groups.bottomLeft,
-            { row: size * 2, col: 1 + offset, dir: 1 },
-            { row: rows - offset, col: size + 1, dir: 2 }
-          );
-        }
-      }
-    };
-    const addBottomRight = () => {
-      for (let offset = 0; offset < size; offset += 1) {
-        add(
-          groups.bottomRight,
-          { row: size * 2, col: size * 2 + 1 + offset, dir: 1 },
-          { row: size * 2 + 1 + offset, col: size * 2, dir: 0 }
-        );
-      }
-    };
-    const addBottomFar = () => {
-      for (let offset = 0; offset < size; offset += 1) {
-        if (size === 2) {
-          add(
-            groups.bottomFar,
-            { row: size * 2, col: cols - offset, dir: 1 },
-            { row: rows, col: size + 1 + offset, dir: 1 }
-          );
-        } else {
-          add(
-            groups.bottomFar,
-            { row: rows, col: size + 1 + offset, dir: 1 },
-            { row: size * 2, col: cols - offset, dir: 1 }
-          );
-        }
-      }
-    };
-
-    addOuter();
-    addLeftTop();
-    if (size === 2) {
-      addTopMiddle();
-      addBottomRight();
-      addTopRight();
-      addBottomFar();
-      addBottomLeft();
-    } else {
-      addTopRight();
-      addTopMiddle();
-      addBottomLeft();
-      addBottomRight();
-      addBottomFar();
-    }
-
-    return {
-      id,
-      label,
-      payload: backgroundPresetPayload({
-        name: `${label} background preset`,
-        rows,
-        cols,
-        backgroundChainLength: size === 2 ? 2 : 3,
-        backgroundBilliardTrailLength: size === 2 ? 180 : 400,
-        removedTiles,
-        gluedEdges
-      })
-    };
-  }
-
-  const BACKGROUND_SPACE_PRESETS = [
-    {
-      id: 'classic-4x4',
-      label: '4*4 classic',
-      payload: {
-        name: '4*4 classic background preset',
-        lattice: 'square',
-        diagramType: 'link',
-        boundary: 'glued',
-        wrappedViewMode: 'periodic',
-        inputMode: 'background',
-        backgroundAction: 'tile',
-        backgroundMultiEdges: true,
-        rows: 4,
-        cols: 4,
-        removedTiles: [],
-        cutEdges: [],
-        gluedEdges: [],
-        tiles: Array(16).fill(null)
-      }
-    },
-    {
-      id: 'genus-2',
-      label: 'genus 2',
-      payload: backgroundPresetPayload({
-        name: 'genus 2 background preset',
-        rows: 4,
-        cols: 4,
-        backgroundChainLength: 2,
-        backgroundBilliardTrailLength: 170,
-        gluedEdges: [
-          backgroundGluedEdge('square', 0, { row: 4, col: 4, dir: 0 }, { row: 1, col: 3, dir: 3 }),
-          backgroundGluedEdge('square', 0, { row: 3, col: 4, dir: 0 }, { row: 1, col: 4, dir: 3 }),
-          backgroundGluedEdge('square', 2, { row: 1, col: 2, dir: 3 }, { row: 4, col: 1, dir: 2 }),
-          backgroundGluedEdge('square', 2, { row: 1, col: 1, dir: 3 }, { row: 3, col: 1, dir: 2 }),
-          backgroundGluedEdge('square', 3, { row: 4, col: 1, dir: 1 }, { row: 2, col: 1, dir: 2 }),
-          backgroundGluedEdge('square', 3, { row: 4, col: 2, dir: 1 }, { row: 1, col: 1, dir: 2 }),
-          backgroundGluedEdge('square', 4, { row: 2, col: 4, dir: 0 }, { row: 4, col: 4, dir: 1 }),
-          backgroundGluedEdge('square', 4, { row: 1, col: 4, dir: 0 }, { row: 4, col: 3, dir: 1 })
-        ]
-      })
-    },
-    {
-      id: 'random-glue-4x4',
-      label: 'random glue 4*4',
-      randomGlue: true,
-      payload: backgroundPresetPayload({
-        name: 'random glue 4*4 background preset',
-        rows: 4,
-        cols: 4,
-        backgroundChainLength: 4,
-        backgroundBilliardTrailLength: 170
-      })
-    },
-    {
-      id: 'half-glued',
-      label: 'half-glued',
-      payload: {
-        name: 'half-glued background preset',
-        lattice: 'square',
-        diagramType: 'link',
-        boundary: 'glued',
-        wrappedViewMode: 'periodic',
-        inputMode: 'background',
-        backgroundAction: 'billiard',
-        backgroundMultiEdges: true,
-        backgroundChainLength: 2,
-        backgroundChainReversed: true,
-        backgroundCuspMarkerScale: 0.7,
-        backgroundBilliardSpeed: 0.2,
-        backgroundBilliardTrailLength: 200,
-        backgroundBilliardArrowLength: 20,
-        backgroundBilliardHitMarkers: 'boundary',
-        rows: 4,
-        cols: 4,
-        removedTiles: [],
-        cutEdges: [],
-        gluedEdges: [
-          {
-            group: 0,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 1, col: 1, dir: 3, edge: 'N' },
-            second: { row: 4, col: 3, dir: 1, edge: 'S' }
-          },
-          {
-            group: 0,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 1, col: 2, dir: 3, edge: 'N' },
-            second: { row: 4, col: 4, dir: 1, edge: 'S' }
-          },
-          {
-            group: 1,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 3, col: 1, dir: 2, edge: 'W' },
-            second: { row: 1, col: 4, dir: 0, edge: 'E' }
-          },
-          {
-            group: 1,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 4, col: 1, dir: 2, edge: 'W' },
-            second: { row: 2, col: 4, dir: 0, edge: 'E' }
-          }
-        ],
-        tiles: Array(16).fill(null)
-      }
-    },
-    {
-      id: 'ramified-cover',
-      label: 'ramified cover',
-      payload: {
-        name: 'ramified cover background preset',
-        lattice: 'square',
-        diagramType: 'link',
-        boundary: 'glued',
-        wrappedViewMode: 'periodic',
-        inputMode: 'background',
-        backgroundAction: 'billiard',
-        backgroundMultiEdges: true,
-        backgroundChainLength: 2,
-        backgroundChainReversed: true,
-        backgroundCuspMarkerScale: 0.7,
-        backgroundBilliardSpeed: 0.2,
-        backgroundBilliardTrailLength: 170,
-        backgroundBilliardArrowLength: 20,
-        backgroundBilliardHitMarkers: 'boundary',
-        rows: 4,
-        cols: 9,
-        removedTiles: [
-          { row: 1, col: 5 },
-          { row: 2, col: 5 },
-          { row: 3, col: 5 },
-          { row: 4, col: 5 }
-        ],
-        cutEdges: [
-          { left: { row: 2, col: 3 }, right: { row: 3, col: 3 } },
-          { left: { row: 2, col: 4 }, right: { row: 3, col: 4 } },
-          { left: { row: 2, col: 8 }, right: { row: 3, col: 8 } },
-          { left: { row: 2, col: 9 }, right: { row: 3, col: 9 } }
-        ],
-        gluedEdges: [
-          {
-            group: 0,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 2, col: 8, dir: 1, edge: 'S' },
-            second: { row: 3, col: 3, dir: 3, edge: 'N' }
-          },
-          {
-            group: 0,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 2, col: 9, dir: 1, edge: 'S' },
-            second: { row: 3, col: 4, dir: 3, edge: 'N' }
-          },
-          {
-            group: 1,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 2, col: 3, dir: 1, edge: 'S' },
-            second: { row: 3, col: 8, dir: 3, edge: 'N' }
-          },
-          {
-            group: 1,
-            orientation: 'opposite',
-            reversed: false,
-            firstArrowReversed: false,
-            secondArrowReversed: true,
-            first: { row: 2, col: 4, dir: 1, edge: 'S' },
-            second: { row: 3, col: 9, dir: 3, edge: 'N' }
-          }
-        ],
-        tiles: Array(36).fill(null)
-      }
-    },
-    createRubiksCubeBackgroundPreset(2, 'rubiks-cube-2x2x2', "Rubik's Cube 2*2*2"),
-    createRubiksCubeBackgroundPreset(3, 'rubiks-cube-3x3x3', "Rubik's Cube 3*3*3"),
-    {
-      id: 'usual-strip',
-      label: 'usual strip',
-      payload: backgroundPresetPayload({
-        name: 'usual strip background preset',
-        lattice: 'hexagonal',
-        rows: 4,
-        cols: 5,
-        backgroundChainLength: 7,
-        backgroundCuspMarkerScale: 0.35,
-        backgroundBilliardTrailLength: 180,
-        gluedEdges: [
-          backgroundGluedEdge('hexagonal', 0, { row: 1, col: 1, dir: 3 }, { row: 1, col: 5, dir: 0 }),
-          backgroundGluedEdge('hexagonal', 0, { row: 1, col: 1, dir: 2 }, { row: 2, col: 5, dir: 5 }),
-          backgroundGluedEdge('hexagonal', 0, { row: 2, col: 1, dir: 3 }, { row: 2, col: 5, dir: 0 }),
-          backgroundGluedEdge('hexagonal', 0, { row: 3, col: 1, dir: 4 }, { row: 2, col: 5, dir: 1 }),
-          backgroundGluedEdge('hexagonal', 0, { row: 3, col: 1, dir: 3 }, { row: 3, col: 5, dir: 0 }),
-          backgroundGluedEdge('hexagonal', 0, { row: 3, col: 1, dir: 2 }, { row: 4, col: 5, dir: 5 }),
-          backgroundGluedEdge('hexagonal', 0, { row: 4, col: 1, dir: 3 }, { row: 4, col: 5, dir: 0 })
-        ]
-      })
-    },
-    {
-      id: 'mobius-strip',
-      label: 'M\u00f6bius strip',
-      payload: backgroundPresetPayload({
-        name: 'M\u00f6bius strip background preset',
-        lattice: 'hexagonal',
-        rows: 4,
-        cols: 5,
-        backgroundChainLength: 7,
-        backgroundCuspMarkerScale: 0.35,
-        backgroundBilliardTrailLength: 180,
-        gluedEdges: [
-          backgroundGluedEdge('hexagonal', 0, { row: 1, col: 1, dir: 3 }, { row: 4, col: 5, dir: 0 }, { reversed: true, firstArrowReversed: false, secondArrowReversed: false }),
-          backgroundGluedEdge('hexagonal', 0, { row: 1, col: 1, dir: 2 }, { row: 4, col: 5, dir: 5 }, { reversed: true, firstArrowReversed: false, secondArrowReversed: false }),
-          backgroundGluedEdge('hexagonal', 0, { row: 2, col: 1, dir: 3 }, { row: 3, col: 5, dir: 0 }, { reversed: true, firstArrowReversed: false, secondArrowReversed: false }),
-          backgroundGluedEdge('hexagonal', 0, { row: 3, col: 1, dir: 4 }, { row: 2, col: 5, dir: 1 }, { reversed: true, firstArrowReversed: false, secondArrowReversed: false }),
-          backgroundGluedEdge('hexagonal', 0, { row: 3, col: 1, dir: 3 }, { row: 2, col: 5, dir: 0 }, { reversed: true, firstArrowReversed: false, secondArrowReversed: false }),
-          backgroundGluedEdge('hexagonal', 0, { row: 3, col: 1, dir: 2 }, { row: 2, col: 5, dir: 5 }, { reversed: true, firstArrowReversed: false, secondArrowReversed: false }),
-          backgroundGluedEdge('hexagonal', 0, { row: 4, col: 1, dir: 3 }, { row: 1, col: 5, dir: 0 }, { reversed: true, firstArrowReversed: false, secondArrowReversed: false })
-        ]
-      })
-    },
-    {
-      id: 'hex-classic-4x4',
-      label: 'hex classic 4*4',
-      payload: backgroundPresetPayload({
-        name: 'hex classic 4*4 background preset',
-        lattice: 'hexagonal',
-        rows: 4,
-        cols: 4,
-        backgroundAction: 'tile',
-        backgroundChainLength: 1,
-        backgroundBilliardTrailLength: 180
-      })
-    }
-  ];
   const COMPACT_DUAL_GRAPH_LAYOUT_SCALE = 0.5;
   const MINI_FORCE_EDGE_LENGTH = 12;
   const DEGENERATION_FORCE_LIMIT = 20;
   const DEGENERATION_FORCE_DURATION_MS = 5000;
-  const PRESET_PIECE_COLORS = ['black', 'white', 'red', 'yellow', 'blue', 'green'];
-  const PRESET_PIECE_COLOR_ORDER = new Map(PRESET_PIECE_COLORS.map((color, index) => [color, index]));
-  const CHESS_PIECE_KINDS = ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'];
-  const CHESS_PIECE_SIDES = ['white', 'black'];
-  const CHESS_PIECE_LABELS = {
-    king: 'king',
-    queen: 'queen',
-    rook: 'rook',
-    bishop: 'bishop',
-    knight: 'knight',
-    pawn: 'pawn'
-  };
-  const CHESS_PIECE_VALUES = {
-    king: 'K',
-    queen: 'Q',
-    rook: 'R',
-    bishop: 'B',
-    knight: 'N',
-    pawn: 'P'
-  };
-  const CHESS_PAWN_FORWARD_DIR_NAMES = ['E', 'S', 'W', 'N'];
-  const CHESS_ROYAL_STYLE_VARIANTS = [
-    { id: 'vector-c', suffix: '', label: 'Staunton' }
-  ];
-  const CHESS_ROYAL_VARIANT_KINDS = ['king', 'queen'];
   const TESSELLATED_PALETTE_HEX_WIDTH = 44;
   const TESSELLATED_PALETTE_HEX_HEIGHT = 50;
   const TESSELLATED_PALETTE_HEX_GAP = 0;
   const TESSELLATED_PALETTE_SQUARE_SIZE = 44;
   const TESSELLATED_PALETTE_SQUARE_GAP = 0;
-  const SOKOBAN_DECORATION_FIELDS = {
-    'sokoban-player': 'players',
-    'sokoban-box': 'boxes',
-    'sokoban-target': 'targets',
-    'sokoban-sea': 'sea',
-    'sokoban-wall': 'walls',
-    'sokoban-ice': 'ice',
-    'sokoban-energy-bridge': 'energyBridges'
-  };
-  const SOKOBAN_DECORATION_ORDER = ['sea', 'targets', 'ice', 'energyBridges', 'walls', 'boxes', 'players'];
-  const SOKOBAN_OBJECT_SCALE_DEFAULT = 0.70;
-  const SOKOBAN_ENERGY_GLOW_DEFAULT = { inner: 0.55, outer: 0.82, blur: 0.38 };
-  const BILLIARDS_RACK_COUNTS = [6, 10, 15];
-  const BILLIARDS_BALL_NUMBERS = Array.from({ length: 15 }, (_, index) => index + 1);
   const hyperbolicMetricCache = new Map();
 
   const state = {
@@ -987,14 +771,6 @@
     cutEdges: new Set(),
     gluedEdges: [],
     inputHoles: new Set(),
-    lianliankanEmpty: new Set(),
-    hexSeeds: new Map(),
-    hexHomology: null,
-    billiards: createEmptyBilliardsDecorations(),
-    billiardsRack: null,
-    billiardsHover: null,
-    presetPieces: [],
-    sokoban: createEmptySokobanDecorations(),
     pendingGlueEdge: null,
     pendingGlueChains: null,
     backgroundMultiEdges: true,
@@ -1019,62 +795,13 @@
     hyperbolicMetricRequestId: 0,
     hyperbolicMetricWorker: null,
     backgroundHoverCusp: null,
-    homologyAnalysis: null,
-    homologyTopologyKey: '',
-    homologyComputing: false,
-    homologyRequestId: 0,
-    showHomology: false,
-    homologyGeneratorVisibility: {},
-    homologySideSelections: {},
-    homologyEditingGeneratorId: '',
-    homologyLabelPosition: 'side',
-    homologyTrace: [],
-    homologyTraceStartVertex: -1,
-    homologyTraceCurrentVertex: -1,
-    homologyTraceResult: null,
-    homologyTraceReverse: false,
-    homologyKnotPick: false,
-    homologyKnotPickInputLocked: false,
-    homologyKnotPickReturnMode: 'draw',
-    homologyKnotResult: null,
-    homologyKnotLineworkKey: '',
-    homologyKnotArrowScale: 0.5,
-    homologyCordMode: false,
-    homologyCordChains: {},
-    homologyCordDrag: null,
-    homologyCordAnimation: null,
-    homologyCordStartTimer: null,
-    homologyCordQuotientAtlas: null,
-    homologyCordRelaxSpeed: HOMOLOGY_CORD_DEFAULT_RELAX_SPEED,
-    homologyCordPointSpacing: 0.12,
-    homologyCordDragDrive: HOMOLOGY_CORD_DEFAULT_DRAG_DRIVE,
-    homologyCordGlideDamping: HOMOLOGY_CORD_DEFAULT_GLIDE_DAMPING,
-    homologyCordIterationsPerFrame: HOMOLOGY_CORD_DEFAULT_ITERATIONS_PER_FRAME,
-    showHomologyCordParticles: false,
-    inspectHomologyCordOptimization: false,
-    homologyCordOptimizationSelection: null,
-    showHomologyLocalVertexSelection: false,
-    homologyLocalCanvasAction: 'drag',
-    homologyLocalChartMode: 'radial',
-    homologyLocalChartRadius: 1,
-    homologyLocalPhysicsMode: 'radial',
-    homologyLocalPhysicsCoreRadius: HOMOLOGY_LOCAL_PHYSICS_DEFAULT_CORE_RADIUS,
-    homologyLocalPhysicsOuterRadius: HOMOLOGY_LOCAL_PHYSICS_DEFAULT_OUTER_RADIUS,
-    homologyLocalStraightenVertexBridges: true,
-    homologyLocalChartLayers: {
-      geometry: true,
-      cords: true,
-      vectors: true,
-      failures: true,
-      metadata: true
+    // The native snapshot stores values, never workers or animation callbacks.
+    get savedLoops() {
+      const session = spaceView.session;
+      if (session && (spaceView.role === 'mosaic-homology' || (spaceView.role === 'mosaic-view' && !session.has('loops'))))
+        return loopSnapshot();
     },
-    homologyLocalChartSelection: null,
-    homologyLocalChartParticleSelection: null,
-    homologyLocalChartHits: [],
-    homologyLocalChartFailures: {},
-    homologyLocalChartTopologyAnalysis: null,
-    homologyLocalChartTopologyKey: '',
-    homologyStatus: '',
+    set savedLoops(value) { spaceView.restoredLoops = value; },
     backgroundBilliard: {
       tileIndex: -1,
       position: null,
@@ -1115,10 +842,6 @@
     displayPickInputLocked: false,
     displayPickReturnMode: 'draw',
     editMode: 'rotate',
-    backgroundDecorationKind: 'input-hole',
-    backgroundDecorationColor: 'black',
-    backgroundChessPawnDirection: 'auto',
-    selectedDecorationPaletteId: 'input-hole',
     vertexDecorations: {},
     halfEdgeDecorations: {},
     standardDualGraphInput: null,
@@ -1164,47 +887,10 @@
     showDualGraphCanvas: false,
     showRiemannSurfaceCanvas: false,
     showAlgebraicCurveCanvas: false,
-    wanderOpen: false,
-    wanderWide: false,
-    wanderSelectingStart: false,
-    wanderSelectionReturnInputMode: '',
-    wanderSelectionReturnBackgroundAction: '',
-    wanderStartIndex: -1,
-    wanderTiles: [],
-    wanderCurrentId: null,
-    wanderHoverEdge: null,
-    wanderBounce: null,
-    wanderAnimation: null,
-    wanderCameraX: 0,
-    wanderCameraY: 0,
-    wanderCameraAnimation: null,
-    wanderMarkerRadius: 2,
-    wanderSmokeMarks: [],
-    wanderSmokeColor: 'blue',
-    wanderSmokeBrightness: 1,
-    wanderSmokeShape: 'tile',
-    wanderSmokeThickness: 2,
-    wanderSmokeOpacity: 1,
-    wanderSmokeGradientInner: 0,
-    wanderSmokeGradientMid: 0.5,
-    wanderSmokeGradientEdge: 1,
-    wanderSmokeAlphaInner: 1,
-    wanderSmokeAlphaMid: 0.5,
-    wanderSmokeAlphaEdge: 0,
-    wanderNextId: 1,
-    wanderBoardKey: '',
-    exportPresetDefaults: {
-      id: '',
-      label: '',
-      gameTypes: ['2048']
-    },
-    exportFideChessVariant: '',
-    exportPresetCustomGroups: []
   };
 
   const refs = {};
   let geometry = null;
-  let wanderGeometry = null;
   let pointerState = null;
   const activePointers = new Map();
   let pinchState = null;
@@ -1213,15 +899,8 @@
   let suppressCardToggleUntil = 0;
   let tileDragGhost = null;
   let tileDragSource = null;
-  let precomputedExportRefreshActive = false;
-  const minigamePresetLoadCache = new Map();
   let drawState = null;
   let decorationClickTimer = null;
-  let billiardsSnapBypass = false;
-  let billiardsLastPointerClient = null;
-  let homologyMathTypesetTimer = null;
-  let homologyMathTypesetAttempts = 0;
-  const homologyMathTypesetTargets = new Set();
 
   if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', init);
 
@@ -1231,36 +910,10 @@
     bindControls();
     bindCards();
     bindCanvas();
-    bindHomologyLocalChartResize();
-    bindPoincareView();
     initCustomTooltips();
 
     createBoard(5, 5, state.lattice, state.wrapped);
-    importMosaicFromUrlParams();
     setupCalculatorInputSettings();
-  }
-
-  function importMosaicFromUrlParams() {
-    if (typeof window === 'undefined' || !window.location || typeof URLSearchParams === 'undefined') return false;
-    const encoded = new URLSearchParams(window.location.search || '').get('mosaicPreset');
-    if (!encoded) return false;
-    try {
-      const payload = JSON.parse(base64UrlDecodeUtf8(encoded));
-      const imported = normalizeExportImportPayload(payload);
-      // Links from Minigames always open the background-space decoration editor,
-      // even when the exported game happened to carry a different UI mode.
-      imported.boundary = 'glued';
-      imported.boundaryMode = 'glued';
-      imported.inputMode = 'background';
-      imported.backgroundAction = 'decoration';
-      applyImportedMosaic(imported);
-      refs.statusLine.textContent = 'Mosaic imported from Minigames. Glued background space: add/remove decorations.';
-      refs.statusLine.classList.remove('mosaic-status-bad');
-    } catch (error) {
-      refs.statusLine.textContent = `Mosaic link import failed: ${error && error.message ? error.message : 'invalid Mosaic preset link'}`;
-      refs.statusLine.classList.add('mosaic-status-bad');
-    }
-    return true;
   }
 
   function collectRefs() {
@@ -1285,41 +938,22 @@
       ? refs.inputMode.querySelector('option[value="background"]')
       : null;
     refs.backgroundAction = document.getElementById('background-action');
-    refs.backgroundOccupiedOption = refs.backgroundAction
-      ? refs.backgroundAction.querySelector('option[value="occupied"]')
-      : null;
     refs.backgroundReverseGlueOption = refs.backgroundAction
       ? refs.backgroundAction.querySelector('option[value="reverse-glue"]')
       : null;
-    refs.backgroundDecorationRow = document.getElementById('background-decoration-row');
-    refs.backgroundDecorationKind = document.getElementById('background-decoration-kind');
-    refs.backgroundDecorationColor = document.getElementById('background-decoration-color');
-    refs.backgroundDecorationPaletteRow = document.getElementById('background-decoration-palette-row');
-    refs.backgroundDecorationPalette = document.getElementById('background-decoration-palette');
-    refs.backgroundChessPawnDirectionRow = document.getElementById('background-chess-pawn-direction-row');
-    refs.backgroundChessPawnDirection = document.getElementById('background-chess-pawn-direction');
     refs.backgroundMultiEdgeRow = document.getElementById('background-multi-edge-row');
     refs.backgroundMultiEdges = document.getElementById('background-multi-edges');
     refs.backgroundBeginSecondChain = document.getElementById('background-begin-second-chain');
     refs.backgroundChainSettingsRow = document.getElementById('background-chain-settings-row');
     refs.backgroundChainLength = document.getElementById('background-chain-length');
     refs.backgroundChainReversed = document.getElementById('background-chain-reversed');
-    refs.backgroundBilliardRow = document.getElementById('background-billiard-row');
     refs.backgroundMetricToggle = document.getElementById('background-metric-toggle');
+    refs.billiardStatus = document.getElementById('billiard-status');
     refs.backgroundBilliardRestart = document.getElementById('background-billiard-restart');
     refs.backgroundBilliardPlay = document.getElementById('background-billiard-play');
     refs.backgroundBilliardClear = document.getElementById('background-billiard-clear');
-    refs.backgroundBilliardSpeedRow = document.getElementById('background-billiard-speed-row');
     refs.backgroundBilliardSpeed = document.getElementById('background-billiard-speed');
     refs.backgroundBilliardSpeedValue = document.getElementById('background-billiard-speed-value');
-    refs.backgroundBilliardTrailRow = document.getElementById('background-billiard-trail-row');
-    refs.backgroundBilliardTrail = document.getElementById('background-billiard-trail');
-    refs.backgroundBilliardTrailValue = document.getElementById('background-billiard-trail-value');
-    refs.backgroundBilliardArrowRow = document.getElementById('background-billiard-arrow-row');
-    refs.backgroundBilliardArrow = document.getElementById('background-billiard-arrow');
-    refs.backgroundBilliardArrowValue = document.getElementById('background-billiard-arrow-value');
-    refs.backgroundBilliardHitRow = document.getElementById('background-billiard-hit-row');
-    refs.backgroundBilliardHitMarkers = document.getElementById('background-billiard-hit-markers');
     refs.hyperbolicMetricDebugCard = document.getElementById('hyperbolic-metric-debug-card');
     refs.hyperbolicMetricSolver = document.getElementById('hyperbolic-metric-solver');
     refs.hyperbolicMetricRefinement = document.getElementById('hyperbolic-metric-refinement');
@@ -1327,53 +961,16 @@
     refs.hyperbolicMetricDebugReadout = document.getElementById('hyperbolic-metric-debug-readout');
     refs.hyperbolicHeatmapLegend = document.getElementById('hyperbolic-heatmap-legend');
     refs.hyperbolicHeatmapLegendLabel = document.getElementById('hyperbolic-heatmap-legend-label');
-    refs.homologyCard = document.getElementById('homology-card');
     refs.homologyGroup = document.getElementById('homology-group');
     refs.computeHomology = document.getElementById('compute-homology');
     refs.showHomology = document.getElementById('show-homology');
-    refs.pickHomologyKnot = document.getElementById('pick-homology-knot');
     refs.relaxHomologyCords = document.getElementById('relax-homology-cords');
-    refs.resetHomologyCords = document.getElementById('reset-homology-cords');
-    refs.homologyLabelPosition = document.getElementById('homology-label-position');
-    refs.traceHomologyCircle = document.getElementById('trace-homology-circle');
-    refs.homologyTraceUndo = document.getElementById('homology-trace-undo');
-    refs.homologyTraceClear = document.getElementById('homology-trace-clear');
-    refs.homologyTraceReverse = document.getElementById('homology-trace-reverse');
-    refs.identifyHomologyCircle = document.getElementById('identify-homology-circle');
-    refs.homologyGeneratorList = document.getElementById('homology-generator-list');
-    refs.homologyKnotResult = document.getElementById('homology-knot-result');
-    refs.homologyTraceResult = document.getElementById('homology-trace-result');
+    refs.drawHomologyLoop = document.getElementById('draw-homology-loop');
+    refs.homologyLengths = document.getElementById('homology-lengths');
+    refs.homologyInset = document.getElementById('homology-inset');
+    refs.homologyDisc = document.getElementById('homology-disc');
+    refs.homologyCaption = document.getElementById('homology-caption');
     refs.homologyStatus = document.getElementById('homology-status');
-    refs.homologyCordDebugCard = document.getElementById('homology-cord-debug-card');
-    refs.homologyCordRelaxSpeed = document.getElementById('homology-cord-relax-speed');
-    refs.homologyCordRelaxSpeedValue = document.getElementById('homology-cord-relax-speed-value');
-    refs.homologyCordPointSpacing = document.getElementById('homology-cord-point-spacing');
-    refs.homologyCordPointSpacingValue = document.getElementById('homology-cord-point-spacing-value');
-    refs.homologyCordDragDrive = document.getElementById('homology-cord-drag-drive');
-    refs.homologyCordDragDriveValue = document.getElementById('homology-cord-drag-drive-value');
-    refs.homologyCordGlideDamping = document.getElementById('homology-cord-glide-damping');
-    refs.homologyCordGlideDampingValue = document.getElementById('homology-cord-glide-damping-value');
-    refs.showHomologyCordParticles = document.getElementById('show-homology-cord-particles');
-    refs.inspectHomologyCordOptimization = document.getElementById('inspect-homology-cord-optimization');
-    refs.homologyCordOptimizationReadout = document.getElementById('homology-cord-optimization-readout');
-    refs.homologyLocalChartCard = document.getElementById('homology-local-chart-card');
-    refs.homologyLocalChartWide = document.getElementById('homology-local-chart-wide');
-    refs.showHomologyLocalVertexSelection = document.getElementById('show-homology-local-vertex-selection');
-    refs.homologyLocalCanvasActionButtons = Array.from(document.querySelectorAll('[data-homology-local-canvas-action]'));
-    refs.homologyLocalChartRadius = document.getElementById('homology-local-chart-radius');
-    refs.homologyLocalChartRadiusValue = document.getElementById('homology-local-chart-radius-value');
-    refs.homologyLocalChartRadiusControls = document.getElementById('homology-local-chart-radius-controls');
-    refs.homologyLocalPhysicsCoreRadius = document.getElementById('homology-local-physics-core-radius');
-    refs.homologyLocalPhysicsCoreRadiusValue = document.getElementById('homology-local-physics-core-radius-value');
-    refs.homologyLocalPhysicsOuterRadius = document.getElementById('homology-local-physics-outer-radius');
-    refs.homologyLocalPhysicsOuterRadiusValue = document.getElementById('homology-local-physics-outer-radius-value');
-    refs.homologyLocalStraightenVertexBridges = document.getElementById('homology-local-straighten-vertex-bridges');
-    refs.homologyLocalChartCanvas = document.getElementById('homology-local-chart-canvas');
-    refs.homologyLocalChartStatus = document.getElementById('homology-local-chart-status');
-    refs.homologyLocalChartDetail = document.getElementById('homology-local-chart-detail');
-    refs.homologyLocalChartModeButtons = Array.from(document.querySelectorAll('[data-homology-local-chart-mode]'));
-    refs.homologyLocalPhysicsModeButtons = Array.from(document.querySelectorAll('[data-homology-local-physics-mode]'));
-    refs.homologyLocalChartLayerInputs = Array.from(document.querySelectorAll('[data-homology-local-chart-layer]'));
     refs.backgroundCuspMarkerRow = document.getElementById('background-cusp-marker-row');
     refs.backgroundCuspMarkerScale = document.getElementById('background-cusp-marker-scale');
     refs.backgroundCuspMarkerScaleValue = document.getElementById('background-cusp-marker-scale-value');
@@ -1393,8 +990,6 @@
     refs.glueFlapTargetOnHover = document.getElementById('glue-flap-target-on-hover');
     refs.colorComponents = document.getElementById('color-components');
     refs.displayPick = document.getElementById('display-pick');
-    refs.homologyKnotArrowSize = document.getElementById('homology-knot-arrow-size');
-    refs.homologyKnotArrowSizeValue = document.getElementById('homology-knot-arrow-size-value');
     refs.showCuspsRow = document.getElementById('show-cusps-row');
     refs.showCusps = document.getElementById('show-cusps');
     refs.showSeifertSurfaceRow = document.getElementById('show-seifert-surface-row');
@@ -1420,38 +1015,6 @@
     };
     refs.wrappedViewRow = document.getElementById('wrapped-view-row');
     refs.wrappedViewMode = document.getElementById('wrapped-view-mode');
-    refs.wanderOpenRow = document.getElementById('wander-open-row');
-    refs.openWander = document.getElementById('open-wander');
-    refs.wanderSideHost = document.getElementById('wander-side-host');
-    refs.wanderWideHost = document.getElementById('wander-wide-host');
-    refs.wanderCard = document.getElementById('wander-card');
-    refs.wanderCanvas = document.getElementById('wander-canvas');
-    refs.wanderStatus = document.getElementById('wander-status');
-    refs.wanderChooseStart = document.getElementById('wander-choose-start');
-    refs.wanderReset = document.getElementById('wander-reset');
-    refs.wanderToggleWide = document.getElementById('wander-toggle-wide');
-    refs.wanderMarkerRadius = document.getElementById('wander-marker-radius');
-    refs.wanderMarkerRadiusValue = document.getElementById('wander-marker-radius-value');
-    refs.wanderSmokeColor = document.getElementById('wander-smoke-color');
-    refs.wanderSmokeBrightness = document.getElementById('wander-smoke-brightness');
-    refs.wanderSmokeBrightnessValue = document.getElementById('wander-smoke-brightness-value');
-    refs.wanderSmokeShape = document.getElementById('wander-smoke-shape');
-    refs.wanderSmokeThickness = document.getElementById('wander-smoke-thickness');
-    refs.wanderSmokeThicknessValue = document.getElementById('wander-smoke-thickness-value');
-    refs.wanderSmokeOpacity = document.getElementById('wander-smoke-opacity');
-    refs.wanderSmokeOpacityValue = document.getElementById('wander-smoke-opacity-value');
-    refs.wanderSmokeGradientInner = document.getElementById('wander-smoke-gradient-inner');
-    refs.wanderSmokeGradientInnerValue = document.getElementById('wander-smoke-gradient-inner-value');
-    refs.wanderSmokeGradientMid = document.getElementById('wander-smoke-gradient-mid');
-    refs.wanderSmokeGradientMidValue = document.getElementById('wander-smoke-gradient-mid-value');
-    refs.wanderSmokeGradientEdge = document.getElementById('wander-smoke-gradient-edge');
-    refs.wanderSmokeGradientEdgeValue = document.getElementById('wander-smoke-gradient-edge-value');
-    refs.wanderSmokeAlphaInner = document.getElementById('wander-smoke-alpha-inner');
-    refs.wanderSmokeAlphaInnerValue = document.getElementById('wander-smoke-alpha-inner-value');
-    refs.wanderSmokeAlphaMid = document.getElementById('wander-smoke-alpha-mid');
-    refs.wanderSmokeAlphaMidValue = document.getElementById('wander-smoke-alpha-mid-value');
-    refs.wanderSmokeAlphaEdge = document.getElementById('wander-smoke-alpha-edge');
-    refs.wanderSmokeAlphaEdgeValue = document.getElementById('wander-smoke-alpha-edge-value');
     refs.knotStatus = document.getElementById('knot-status');
     refs.knotCard = document.getElementById('knot-card');
     refs.knotNameRow = document.getElementById('knot-name-row');
@@ -1462,25 +1025,6 @@
     refs.exportType = document.getElementById('export-type');
     refs.exportFormat = document.getElementById('export-format');
     refs.exportFormatRow = document.getElementById('export-format-row');
-    refs.exportPrecomputedGameData = document.getElementById('export-precomputed-game-data');
-    refs.exportPrecomputedGameDataRow = document.getElementById('export-precomputed-game-data-row');
-    refs.exportPresetMetaRow = document.getElementById('export-preset-meta-row');
-    refs.exportPresetId = document.getElementById('export-preset-id');
-    refs.exportPresetLabel = document.getElementById('export-preset-label');
-    refs.exportPresetLabelZh = document.getElementById('export-preset-label-zh');
-    refs.exportPresetWrappedViewX = document.getElementById('export-preset-wrapped-view-x');
-    refs.exportPresetWrappedViewY = document.getElementById('export-preset-wrapped-view-y');
-    refs.exportPresetAdvanced = document.getElementById('export-preset-advanced');
-    refs.exportPresetAdvancedRow = document.getElementById('export-preset-advanced-row');
-    refs.exportPresetKeyRow = document.getElementById('export-preset-key-row');
-    refs.exportPresetGroupRow = document.getElementById('export-preset-group-row');
-    refs.exportPresetGroup = document.getElementById('export-preset-group');
-    refs.exportPresetGroups = document.getElementById('export-preset-groups');
-    refs.exportPresetGroupChecks = document.querySelectorAll
-      ? Array.from(document.querySelectorAll('[data-export-preset-group]'))
-      : [];
-    refs.exportTestLinkRow = document.getElementById('export-test-link-row');
-    refs.exportTestLink = document.getElementById('export-test-link');
     refs.dualGraphCard = document.getElementById('dual-graph-card');
     refs.dualGraphDegenerationsCard = document.getElementById('dual-graph-degenerations-card');
     refs.dualGraphDegenerationsSideHost = document.getElementById('dual-graph-degenerations-side-host');
@@ -1527,18 +1071,11 @@
     refs.tilePalette = document.getElementById('tile-palette');
     refs.importInput = document.getElementById('import-input');
     refs.importCatalog = document.getElementById('import-catalog');
-    refs.importMinigameTypeRow = document.getElementById('import-minigame-type-row');
-    refs.importMinigameType = document.getElementById('import-minigame-type');
     refs.importPresetSelect = document.getElementById('import-preset-select');
     refs.loadImportPreset = document.getElementById('load-import-preset');
     refs.dualGraphPresetControls = document.getElementById('dual-graph-preset-controls');
     refs.dualGraphPresetGenus = document.getElementById('dual-graph-preset-genus');
     refs.dualGraphPresetMarkings = document.getElementById('dual-graph-preset-markings');
-    refs.minigameRectSizeControls = document.getElementById('minigame-rect-size-controls');
-    refs.minigameRows = document.getElementById('minigame-rows');
-    refs.minigameCols = document.getElementById('minigame-cols');
-    refs.minigameSquareSizeRow = document.getElementById('minigame-square-size-row');
-    refs.minigameBoardSize = document.getElementById('minigame-board-size');
     refs.exportCard = document.getElementById('export-card');
     refs.exportOut = document.getElementById('export-out');
     refs.importExport = document.getElementById('import-export');
@@ -1607,38 +1144,16 @@
     if (refs.backgroundAction) {
       refs.backgroundAction.addEventListener('change', () => {
         state.backgroundAction = normalizeBackgroundAction(refs.backgroundAction.value);
+        if (spaceView.session) return spaceView.session.choose(state.backgroundAction);
         refs.backgroundAction.value = state.backgroundAction;
         state.hoverIndex = -1;
         state.backgroundHoverEdge = null;
         state.backgroundHoverCusp = null;
         clearGluedBoundaryHover();
-        if (!isBackgroundHomologyRepresentativeAction()) state.homologyEditingGeneratorId = '';
         if (!isBackgroundGlueAction()) clearPendingGlueEdge();
-        if (!isBackgroundBilliardAction()) stopBackgroundBilliard(false);
         syncBackgroundModeControls();
         syncMainCanvasCursor();
         updateReport(false);
-      });
-    }
-    if (refs.backgroundDecorationKind) {
-      refs.backgroundDecorationKind.addEventListener('change', () => {
-        state.backgroundDecorationKind = normalizeBackgroundDecorationKind(refs.backgroundDecorationKind.value);
-        state.selectedDecorationPaletteId = state.backgroundDecorationKind;
-        syncBackgroundModeControls();
-        renderDecorationPalette();
-      });
-    }
-    if (refs.backgroundDecorationColor) {
-      refs.backgroundDecorationColor.addEventListener('change', () => {
-        state.backgroundDecorationColor = normalizePresetPieceColor(refs.backgroundDecorationColor.value) || 'black';
-        syncBackgroundModeControls();
-      });
-    }
-    if (refs.backgroundChessPawnDirection) {
-      refs.backgroundChessPawnDirection.addEventListener('change', () => {
-        state.backgroundChessPawnDirection = normalizeChessPawnDirectionChoice(refs.backgroundChessPawnDirection.value);
-        syncBackgroundModeControls();
-        renderDecorationPalette();
       });
     }
     if (refs.backgroundMultiEdges) {
@@ -1669,7 +1184,13 @@
     if (refs.backgroundBeginSecondChain) {
       refs.backgroundBeginSecondChain.addEventListener('click', beginSecondGlueBoundaryChain);
     }
-    if (refs.backgroundBilliardRestart) refs.backgroundBilliardRestart.addEventListener('click', () => restartBackgroundBilliardFromLaunch(true));
+    for (const id of ['background-billiard-place', 'cover-place']) {
+      document.getElementById(id).addEventListener('click', () => {
+        spaceView.showBoard();
+        spaceView.session.choose('billiard', { placing: true });
+      });
+    }
+    refs.backgroundBilliardRestart.addEventListener('click', () => restartBackgroundBilliardFromLaunch(true));
     if (refs.backgroundMetricToggle) {
       refs.backgroundMetricToggle.addEventListener('change', event => setBackgroundMetric(event.target.value));
     }
@@ -1709,220 +1230,35 @@
       refs.backgroundBilliardSpeed.addEventListener('input', () => {
         state.backgroundBilliardSpeed = normalizeBackgroundBilliardSpeed(refs.backgroundBilliardSpeed.value);
         syncBackgroundBilliardControls();
+        publishBall();
         refreshExport();
       });
     }
-    if (refs.backgroundBilliardTrail) {
-      refs.backgroundBilliardTrail.addEventListener('input', () => {
-        state.backgroundBilliardTrailLength = normalizeBackgroundBilliardTrailLength(refs.backgroundBilliardTrail.value);
-        trimBackgroundBilliardTrail();
-        syncBackgroundBilliardControls();
-        draw(analyze());
-        refreshExport();
-      });
-    }
-    if (refs.backgroundBilliardArrow) {
-      refs.backgroundBilliardArrow.addEventListener('input', () => {
-        state.backgroundBilliardArrowLength = normalizeBackgroundBilliardArrowLength(refs.backgroundBilliardArrow.value);
-        syncBackgroundBilliardControls();
-        draw(analyze());
-        refreshExport();
-      });
-    }
-    if (refs.backgroundBilliardHitMarkers) {
-      refs.backgroundBilliardHitMarkers.addEventListener('change', () => {
-        state.backgroundBilliardHitMarkers = normalizeBackgroundBilliardHitMarkers(refs.backgroundBilliardHitMarkers.value);
-        refs.backgroundBilliardHitMarkers.value = state.backgroundBilliardHitMarkers;
-        draw(analyze());
-        refreshExport();
-      });
-    }
-    if (refs.computeHomology) refs.computeHomology.addEventListener('click', requestBackgroundHomology);
-    if (refs.showHomology) {
-      refs.showHomology.addEventListener('change', () => {
-        state.showHomology = !!refs.showHomology.checked;
-        if (!state.showHomology) {
-          stopEditingHomologyRepresentatives(false);
-          setBackgroundHomologyCordMode(false);
-        }
-        syncMainCanvasCursor();
-        updateReport(false);
-      });
-    }
-    if (refs.pickHomologyKnot) {
-      refs.pickHomologyKnot.addEventListener('change', () => {
-        setHomologyKnotPick(!!refs.pickHomologyKnot.checked);
-      });
-    }
-    if (refs.relaxHomologyCords) {
-      refs.relaxHomologyCords.addEventListener('change', () => setBackgroundHomologyCordMode(!!refs.relaxHomologyCords.checked));
-    }
-    if (refs.resetHomologyCords) refs.resetHomologyCords.addEventListener('click', () => resetBackgroundHomologyCords(true));
-    [
-      ['homologyCordRelaxSpeed', 'homologyCordRelaxSpeedValue', 'homology-cord-relax-speed', normalizeHomologyCordRelaxSpeed],
-      ['homologyCordPointSpacing', 'homologyCordPointSpacingValue', 'homology-cord-point-spacing', normalizeHomologyCordPointSpacing]
-    ].forEach(([stateKey, outputKey, inputId, normalize]) => {
-      const input = refs[stateKey];
-      if (!input) return;
-      input.addEventListener('input', () => {
-        state[stateKey] = normalize(input.value);
-        if (refs[outputKey]) refs[outputKey].textContent = String(state[stateKey]);
-        if (stateKey === 'homologyCordPointSpacing') resetBackgroundHomologyCords(false);
-        else markBackgroundHomologyCordsUnsettled();
-        draw(analyze());
-        scheduleBackgroundHomologyCordAnimation();
-      });
+    refs.billiardTrail = document.getElementById('background-billiard-trail');
+    refs.billiardTrail.addEventListener('input', () => {
+      state.backgroundBilliardTrailLength = normalizeBackgroundBilliardTrailLength(refs.billiardTrail.value);
+      trimBackgroundBilliardTrail();
+      publishBall();
     });
-    [
-      ['homologyCordDragDrive', 'homologyCordDragDriveValue', normalizeHomologyCordDragDrive, (value) => value.toFixed(2)],
-      ['homologyCordGlideDamping', 'homologyCordGlideDampingValue', normalizeHomologyCordGlideDamping, (value) => value.toFixed(1)]
-    ].forEach(([stateKey, outputKey, normalize, format]) => {
-      const input = refs[stateKey];
-      if (!input) return;
-      input.addEventListener('input', () => {
-        state[stateKey] = normalize(input.value);
-        if (refs[outputKey]) refs[outputKey].textContent = format(state[stateKey]);
-        scheduleBackgroundHomologyCordAnimation();
-      });
+    refs.computeHomology.addEventListener('click', requestBackgroundHomology);
+    refs.showHomology.addEventListener('change', () => {
+      loopState().show = refs.showHomology.checked;
+      loopState().hover = null;
+      redrawLoops();
+      animateLoops();
     });
-    if (refs.showHomologyCordParticles) {
-      refs.showHomologyCordParticles.addEventListener('change', () => {
-        state.showHomologyCordParticles = !!refs.showHomologyCordParticles.checked;
-        draw(analyze());
-      });
-    }
-    if (refs.inspectHomologyCordOptimization) {
-      refs.inspectHomologyCordOptimization.addEventListener('change', () => {
-        state.inspectHomologyCordOptimization = !!refs.inspectHomologyCordOptimization.checked;
-        if (!state.inspectHomologyCordOptimization) state.homologyCordOptimizationSelection = null;
-        if (refs.homologyCordOptimizationReadout) {
-          refs.homologyCordOptimizationReadout.textContent = state.inspectHomologyCordOptimization
-            ? 'Click a material particle to inspect its optimization direction.'
-            : 'Enable inspection, then click a particle.';
-        }
-        syncMainCanvasCursor();
-        draw(analyze());
-      });
-    }
-    if (refs.showHomologyLocalVertexSelection) {
-      refs.showHomologyLocalVertexSelection.addEventListener('change', () => {
-        state.showHomologyLocalVertexSelection = !!refs.showHomologyLocalVertexSelection.checked;
-        syncMainCanvasCursor();
-        draw(analyze());
-      });
-    }
-    (refs.homologyLocalCanvasActionButtons || []).forEach((button) => {
-      button.addEventListener('click', () => {
-        const requested = normalizeHomologyLocalCanvasAction(button.dataset.homologyLocalCanvasAction);
-        state.homologyLocalCanvasAction = state.homologyLocalCanvasAction === requested ? 'none' : requested;
-        syncHomologyLocalChartViewControls();
-        syncMainCanvasCursor();
-        draw(analyze());
-      });
+    refs.relaxHomologyCords.addEventListener('click', () => {
+      toggleRelax();
+      redrawLoops();
+      animateLoops();
     });
-    if (refs.homologyLocalChartWide) {
-      refs.homologyLocalChartWide.addEventListener('click', () => {
-        if (!window.CalculatorCards || !refs.homologyLocalChartCard) return;
-        window.CalculatorCards.setWide(
-          refs.homologyLocalChartCard,
-          refs.homologyLocalChartCard.dataset.cardWideState !== 'wide'
-        );
-        renderHomologyLocalChart();
-      });
-    }
-    (refs.homologyLocalChartModeButtons || []).forEach((button) => {
-      button.addEventListener('click', () => {
-        state.homologyLocalChartMode = button.dataset.homologyLocalChartMode === 'conformal'
-          ? 'conformal' : 'radial';
-        syncHomologyLocalChartViewControls();
-        draw(analyze());
-      });
+    refs.drawHomologyLoop.addEventListener('click', () => {
+      if (!loopState().drawing) {
+        spaceView.showBoard();
+        spaceView.session.choose('loops');
+      }
+      startLoopDrawing(!loopState().drawing);
     });
-    (refs.homologyLocalPhysicsModeButtons || []).forEach((button) => {
-      button.addEventListener('click', () => {
-        state.homologyLocalPhysicsMode = normalizeHomologyLocalPhysicsMode(
-          button.dataset.homologyLocalPhysicsMode
-        );
-        syncHomologyLocalChartViewControls();
-        markBackgroundHomologyCordsUnsettled();
-        draw(analyze());
-        scheduleBackgroundHomologyCordAnimation();
-      });
-    });
-    if (refs.homologyLocalStraightenVertexBridges) {
-      refs.homologyLocalStraightenVertexBridges.addEventListener('change', () => {
-        state.homologyLocalStraightenVertexBridges = !!refs.homologyLocalStraightenVertexBridges.checked;
-        straightenBackgroundHomologyVertexBridges();
-        markBackgroundHomologyCordsUnsettled();
-        draw(analyze());
-        scheduleBackgroundHomologyCordAnimation();
-      });
-    }
-    if (refs.homologyLocalChartRadius) {
-      refs.homologyLocalChartRadius.addEventListener('input', () => {
-        state.homologyLocalChartRadius = clamp(Number(refs.homologyLocalChartRadius.value) || 1, 0.25, 2);
-        syncHomologyLocalChartViewControls();
-        draw(analyze());
-      });
-    }
-    if (refs.homologyLocalPhysicsCoreRadius) {
-      refs.homologyLocalPhysicsCoreRadius.addEventListener('input', () => {
-        const coreRadius = clamp(Number(refs.homologyLocalPhysicsCoreRadius.value) || 0.20, 0.05, 0.40);
-        let outerRadius = clamp(Number(state.homologyLocalPhysicsOuterRadius) || 0.45, 0.10, 0.49);
-        if (coreRadius + HOMOLOGY_LOCAL_PHYSICS_MIN_RADIUS_GAP > outerRadius) {
-          outerRadius = Math.min(0.49, coreRadius + HOMOLOGY_LOCAL_PHYSICS_MIN_RADIUS_GAP);
-        }
-        state.homologyLocalPhysicsCoreRadius = coreRadius;
-        state.homologyLocalPhysicsOuterRadius = outerRadius;
-        straightenBackgroundHomologyVertexBridges();
-        syncHomologyLocalChartViewControls();
-        markBackgroundHomologyCordsUnsettled();
-        draw(analyze());
-        scheduleBackgroundHomologyCordAnimation();
-      });
-    }
-    if (refs.homologyLocalPhysicsOuterRadius) {
-      refs.homologyLocalPhysicsOuterRadius.addEventListener('input', () => {
-        const outerRadius = clamp(Number(refs.homologyLocalPhysicsOuterRadius.value) || 0.45, 0.10, 0.49);
-        let coreRadius = clamp(Number(state.homologyLocalPhysicsCoreRadius) || 0.20, 0.05, 0.40);
-        if (coreRadius + HOMOLOGY_LOCAL_PHYSICS_MIN_RADIUS_GAP > outerRadius) {
-          coreRadius = Math.max(0.05, outerRadius - HOMOLOGY_LOCAL_PHYSICS_MIN_RADIUS_GAP);
-        }
-        state.homologyLocalPhysicsCoreRadius = coreRadius;
-        state.homologyLocalPhysicsOuterRadius = outerRadius;
-        syncHomologyLocalChartViewControls();
-        markBackgroundHomologyCordsUnsettled();
-        draw(analyze());
-        scheduleBackgroundHomologyCordAnimation();
-      });
-    }
-    (refs.homologyLocalChartLayerInputs || []).forEach((input) => {
-      input.addEventListener('change', () => {
-        const layer = input.dataset.homologyLocalChartLayer;
-        if (Object.prototype.hasOwnProperty.call(state.homologyLocalChartLayers, layer)) {
-          state.homologyLocalChartLayers[layer] = !!input.checked;
-          syncHomologyLocalChartViewControls();
-          draw(analyze());
-        }
-      });
-    });
-    if (refs.homologyLabelPosition) {
-      refs.homologyLabelPosition.addEventListener('change', () => {
-        state.homologyLabelPosition = refs.homologyLabelPosition.value === 'middle' ? 'middle' : 'side';
-        draw(analyze());
-      });
-    }
-    if (refs.traceHomologyCircle) {
-      refs.traceHomologyCircle.addEventListener('click', startBackgroundHomologyTrace);
-    }
-    if (refs.homologyTraceUndo) refs.homologyTraceUndo.addEventListener('click', undoBackgroundHomologyTrace);
-    if (refs.homologyTraceClear) refs.homologyTraceClear.addEventListener('click', () => clearBackgroundHomologyTrace(true));
-    if (refs.homologyTraceReverse) {
-      refs.homologyTraceReverse.addEventListener('change', () => {
-        state.homologyTraceReverse = !!refs.homologyTraceReverse.checked;
-      });
-    }
-    if (refs.identifyHomologyCircle) refs.identifyHomologyCircle.addEventListener('click', identifyBackgroundHomologyTrace);
     if (refs.backgroundCuspMarkerScale) {
       refs.backgroundCuspMarkerScale.addEventListener('input', () => {
         state.backgroundCuspMarkerScale = normalizeBackgroundCuspMarkerScale(refs.backgroundCuspMarkerScale.value);
@@ -1960,7 +1296,6 @@
     document.getElementById('generate-import').addEventListener('click', generateFromImport);
     if (refs.loadImportPreset) refs.loadImportPreset.addEventListener('click', loadSelectedImportPreset);
     if (refs.importCatalog) refs.importCatalog.addEventListener('change', syncImportPresetControls);
-    if (refs.importMinigameType) refs.importMinigameType.addEventListener('change', syncImportPresetControls);
     if (refs.importPresetSelect) {
       refs.importPresetSelect.addEventListener('change', syncImportPresetControls);
     }
@@ -1977,33 +1312,6 @@
         refreshExport();
       });
     }
-    if (refs.exportPrecomputedGameData) {
-      refs.exportPrecomputedGameData.addEventListener('change', () => refreshExport({ fillPresetDefaults: false }));
-    }
-    [refs.exportPresetLabel, refs.exportPresetLabelZh, refs.exportPresetId].forEach((input) => {
-      if (!input) return;
-      input.addEventListener('input', () => refreshExport({ fillPresetDefaults: false }));
-      input.addEventListener('blur', () => {
-        syncExportPresetDefaults();
-        refreshExport();
-      });
-    });
-    if (refs.exportPresetAdvanced) {
-      refs.exportPresetAdvanced.addEventListener('change', () => {
-        syncExportAdvancedVisibility();
-        syncExportPresetGroupChecks({ ensurePrimary: true });
-        refreshExport();
-      });
-    }
-    if (refs.exportPresetGroup) {
-      refs.exportPresetGroup.addEventListener('change', () => {
-        syncExportPresetGroupChecks({ ensurePrimary: true });
-        refreshExport();
-      });
-    }
-    [refs.exportPresetWrappedViewX, refs.exportPresetWrappedViewY].forEach((control) => {
-      if (control) control.addEventListener('change', () => refreshExport({ fillPresetDefaults: false }));
-    });
     if (refs.importExport) refs.importExport.addEventListener('click', importExportText);
     document.getElementById('refresh-export').addEventListener('click', () => refreshExport({ manual: true }));
     document.getElementById('copy-export').addEventListener('click', copyExport);
@@ -2049,13 +1357,6 @@
       }
       refreshExport();
     });
-    if (refs.homologyKnotArrowSize) {
-      refs.homologyKnotArrowSize.addEventListener('input', () => {
-        state.homologyKnotArrowScale = normalizeHomologyKnotArrowScale(refs.homologyKnotArrowSize.value);
-        if (refs.homologyKnotArrowSizeValue) refs.homologyKnotArrowSizeValue.textContent = state.homologyKnotArrowScale.toFixed(1);
-        draw(analyze());
-      });
-    }
     if (refs.showCusps) {
       refs.showCusps.addEventListener('change', () => {
         state.showCusps = refs.showCusps.checked;
@@ -2120,89 +1421,6 @@
       normalizeViewOffset();
       updateReport(false);
     });
-    if (refs.openWander) {
-      refs.openWander.addEventListener('click', openWanderChart);
-    }
-    if (refs.wanderChooseStart) {
-      refs.wanderChooseStart.addEventListener('click', beginWanderStartSelection);
-    }
-    if (refs.wanderReset) {
-      refs.wanderReset.addEventListener('click', () => {
-        if (wanderViewMode === 'complete-interior') { if (wanderDiskView) wanderDiskView.resetCamera(); return; }
-        resetWanderPath('select a start tile on the main canvas', true);
-        draw(analyze());
-      });
-    }
-    if (refs.wanderToggleWide) {
-      refs.wanderToggleWide.addEventListener('click', () => setWanderWide(!state.wanderWide));
-    }
-    if (refs.wanderMarkerRadius) {
-      refs.wanderMarkerRadius.addEventListener('input', () => {
-        state.wanderMarkerRadius = normalizeWanderMarkerRadius(refs.wanderMarkerRadius.value);
-        syncWanderMarkerRadiusControl();
-        draw(analyze());
-        focusWanderCanvas();
-      });
-    }
-    if (refs.wanderSmokeColor) {
-      refs.wanderSmokeColor.addEventListener('change', () => {
-        state.wanderSmokeColor = normalizeWanderSmokeColor(refs.wanderSmokeColor.value);
-        syncWanderSmokeControls();
-        draw(analyze());
-        focusWanderCanvas();
-      });
-    }
-    if (refs.wanderSmokeBrightness) {
-      refs.wanderSmokeBrightness.addEventListener('input', () => {
-        state.wanderSmokeBrightness = normalizeWanderSmokeBrightness(refs.wanderSmokeBrightness.value);
-        syncWanderSmokeControls();
-        draw(analyze());
-        focusWanderCanvas();
-      });
-    }
-    if (refs.wanderSmokeShape) {
-      refs.wanderSmokeShape.addEventListener('change', () => {
-        state.wanderSmokeShape = normalizeWanderSmokeShape(refs.wanderSmokeShape.value);
-        syncWanderSmokeControls();
-        draw(analyze());
-        focusWanderCanvas();
-      });
-    }
-    if (refs.wanderSmokeThickness) {
-      refs.wanderSmokeThickness.addEventListener('input', () => {
-        state.wanderSmokeThickness = normalizeWanderSmokeThickness(refs.wanderSmokeThickness.value);
-        syncWanderSmokeControls();
-        draw(analyze());
-        focusWanderCanvas();
-      });
-    }
-    if (refs.wanderSmokeOpacity) {
-      refs.wanderSmokeOpacity.addEventListener('input', () => {
-        state.wanderSmokeOpacity = normalizeWanderSmokeOpacity(refs.wanderSmokeOpacity.value);
-        syncWanderSmokeControls();
-        draw(analyze());
-        focusWanderCanvas();
-      });
-    }
-    bindWanderSmokeGradientControl(refs.wanderSmokeGradientInner, 'wanderSmokeGradientInner');
-    bindWanderSmokeGradientControl(refs.wanderSmokeGradientMid, 'wanderSmokeGradientMid');
-    bindWanderSmokeGradientControl(refs.wanderSmokeGradientEdge, 'wanderSmokeGradientEdge');
-    bindWanderSmokeAlphaControl(refs.wanderSmokeAlphaInner, 'wanderSmokeAlphaInner');
-    bindWanderSmokeAlphaControl(refs.wanderSmokeAlphaMid, 'wanderSmokeAlphaMid');
-    bindWanderSmokeAlphaControl(refs.wanderSmokeAlphaEdge, 'wanderSmokeAlphaEdge');
-    if (refs.wanderCanvas) {
-      refs.wanderCanvas.addEventListener('pointerdown', handleWanderPointerDown);
-      refs.wanderCanvas.addEventListener('pointermove', handleWanderPointerMove);
-      refs.wanderCanvas.addEventListener('mouseleave', () => {
-        state.wanderHoverEdge = null;
-        renderWanderChart();
-      });
-      bindTouchFallback(refs.wanderCanvas, {
-        touchstart: handleWanderPointerDown,
-        touchmove: handleWanderPointerMove
-      });
-      refs.wanderCanvas.addEventListener('contextmenu', (event) => event.preventDefault());
-    }
     refs.knotCodeKind.addEventListener('change', () => {
       state.knotCodeKind = normalizeKnotCodeKind(refs.knotCodeKind.value);
       updateKnotCard(analyze());
@@ -2364,14 +1582,11 @@
     window.addEventListener('resize', debounce(() => {
       const oldGeometry = geometry;
       resizeCanvas();
-      resizeWanderCanvas();
       remapBackgroundBilliardAfterResize(oldGeometry);
       normalizeViewOffset();
       syncDualGraphDegenerationWidePlacement();
-      syncWanderPlacement();
       if (window.CalculatorCards) window.CalculatorCards.syncWideCards(document);
       layoutTilePalette();
-      layoutDecorationPalette();
       draw(analyze());
     }, 80));
 
@@ -2461,7 +1676,6 @@
 
   function bindPalette() {
     renderTilePalette();
-    renderDecorationPalette();
   }
 
   function paletteCanvasSizeForLattice(lattice = getLattice()) {
@@ -2515,39 +1729,8 @@
     layoutTilePalette();
   }
 
-  function renderDecorationPalette() {
-    if (!refs.backgroundDecorationPalette) return;
-    refs.backgroundDecorationPalette.textContent = '';
-    const selectedKind = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
-    state.backgroundDecorationKind = selectedKind;
-    state.selectedDecorationPaletteId = selectedKind;
-    backgroundDecorationPreferences().forEach((entry) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'tile-swatch';
-      button.title = entry.label;
-      button.setAttribute('aria-label', entry.label);
-      button.dataset.decorationKind = entry.kind;
-      if (entry.kind === selectedKind) button.classList.add('active');
-
-      const canvas = document.createElement('canvas');
-      setupPaletteSwatchPreview(button, canvas);
-      button.appendChild(canvas);
-      refs.backgroundDecorationPalette.appendChild(button);
-      drawDecorationPreview(canvas, entry.kind);
-
-      button.addEventListener('click', () => selectDecorationPaletteEntry(entry));
-      button.addEventListener('pointerdown', (event) => beginDecorationPaletteDrag(event, entry));
-    });
-    layoutDecorationPalette();
-  }
-
   function layoutTilePalette() {
     layoutTessellatedPalette(refs.tilePalette);
-  }
-
-  function layoutDecorationPalette() {
-    layoutTessellatedPalette(refs.backgroundDecorationPalette);
   }
 
   function layoutTessellatedPalette(palette) {
@@ -2593,78 +1776,6 @@
     });
     const rows = Math.ceil(buttons.length / columns);
     palette.style.height = `${Math.ceil((rows - 1) * rowStep + hexHeight)}px`;
-  }
-
-  function backgroundDecorationPreferences() {
-    return [
-      { id: 'clear', kind: 'clear', label: 'clear decoration' },
-      { id: 'input-hole', kind: 'input-hole', label: 'input hole' },
-      { id: 'lianliankan-empty', kind: 'lianliankan-empty', label: 'Tile Matching empty cell' },
-      { id: 'hex-red-seed', kind: 'hex-red-seed', label: 'Hex Red seed' },
-      { id: 'hex-blue-seed', kind: 'hex-blue-seed', label: 'Hex Blue seed' },
-      { id: 'billiards-cue', kind: 'billiards-cue', label: 'Billiards cue ball' },
-      { id: 'billiards-pocket', kind: 'billiards-pocket', label: 'Billiards pocket' },
-      ...BILLIARDS_RACK_COUNTS.map((count) => ({
-        id: `billiards-rack-${count}`,
-        kind: `billiards-rack-${count}`,
-        label: `Billiards ${count}-ball rack`
-      })),
-      ...BILLIARDS_BALL_NUMBERS.map((number) => ({
-        id: `billiards-ball-${number}`,
-        kind: `billiards-ball-${number}`,
-        label: `Billiards ball ${number}`
-      })),
-      { id: 'start', kind: 'start', label: 'start piece' },
-      { id: 'target', kind: 'target', label: 'goal' },
-      { id: 'sokoban-player', kind: 'sokoban-player', label: 'Sokoban player' },
-      { id: 'sokoban-box', kind: 'sokoban-box', label: 'Sokoban box' },
-      { id: 'sokoban-target', kind: 'sokoban-target', label: 'Sokoban target' },
-      { id: 'sokoban-sea', kind: 'sokoban-sea', label: 'sea' },
-      { id: 'sokoban-wall', kind: 'sokoban-wall', label: 'Sokoban wall' },
-      { id: 'sokoban-ice', kind: 'sokoban-ice', label: 'icy ground' },
-      { id: 'sokoban-energy-bridge', kind: 'sokoban-energy-bridge', label: 'Energy Bridge' },
-      ...chessDecorationPreferences()
-    ];
-  }
-
-  function chessDecorationPreferences() {
-    return CHESS_PIECE_SIDES.flatMap((side) => {
-      const royalOptions = CHESS_ROYAL_VARIANT_KINDS.flatMap((pieceKind) => (
-        CHESS_ROYAL_STYLE_VARIANTS.map((variant) => ({
-          id: `chess-${side}-${pieceKind}-${variant.id}`,
-          kind: `chess-${side}-${pieceKind}-${variant.id}`,
-          label: variant.suffix
-            ? `${side} ${CHESS_PIECE_LABELS[pieceKind]} ${variant.suffix}: ${variant.label}`
-            : `${side} ${CHESS_PIECE_LABELS[pieceKind]}`
-        }))
-      ));
-      const regularPieces = CHESS_PIECE_KINDS
-        .filter((pieceKind) => !CHESS_ROYAL_VARIANT_KINDS.includes(pieceKind))
-        .map((pieceKind) => ({
-          id: `chess-${side}-${pieceKind}`,
-          kind: `chess-${side}-${pieceKind}`,
-          label: `${side} ${CHESS_PIECE_LABELS[pieceKind]}`
-        }));
-      return [...royalOptions, ...regularPieces];
-    });
-  }
-
-  function selectDecorationPaletteEntry(entry) {
-    const kind = normalizeBackgroundDecorationKind(entry && entry.kind);
-    const billiards = billiardsDecorationDescriptor(kind);
-    if (!billiards || billiards.kind !== 'rack' || !state.billiardsRack || state.billiardsRack.count !== billiards.count) {
-      state.billiardsRack = null;
-    }
-    state.billiardsHover = null;
-    state.backgroundDecorationKind = kind;
-    state.selectedDecorationPaletteId = kind;
-    if (refs.backgroundDecorationKind) refs.backgroundDecorationKind.value = kind;
-    syncBackgroundModeControls();
-    if (refs.backgroundDecorationPalette) {
-      refs.backgroundDecorationPalette.querySelectorAll('.tile-swatch').forEach((button) => {
-        button.classList.toggle('active', button.dataset.decorationKind === kind);
-      });
-    }
   }
 
   function getTilePreferences() {
@@ -2727,66 +1838,12 @@
     event.preventDefault();
   }
 
-  function beginDecorationPaletteDrag(event, entry) {
-    if (!isBackgroundDecorationAction()) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    try { event.currentTarget.setPointerCapture(event.pointerId); } catch (_) {}
-    selectDecorationPaletteEntry(entry);
-    const kind = normalizeBackgroundDecorationKind(entry && entry.kind);
-    state.drag = {
-      type: 'decoration-palette',
-      decorationKind: kind,
-      active: false
-    };
-    const startX = event.clientX;
-    const startY = event.clientY;
-
-    const onMove = (moveEvent) => {
-      if (state.drag && !state.drag.active) {
-        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 4) return;
-        state.drag.active = true;
-        startDecorationDragGhost(moveEvent.clientX, moveEvent.clientY, kind, event.currentTarget);
-      }
-      moveTileDragGhost(moveEvent.clientX, moveEvent.clientY);
-      if (billiardsDecorationDescriptor(kind)) {
-        updateBilliardsDecorationHover(moveEvent.clientX, moveEvent.clientY, !!moveEvent.ctrlKey);
-      }
-      updateDragPreview(moveEvent.clientX, moveEvent.clientY);
-    };
-    const onUp = (upEvent) => {
-      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch (_) {}
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      if (state.drag && state.drag.active && isOverCanvas(upEvent.clientX, upEvent.clientY)) {
-        const hit = hitTest(upEvent.clientX, upEvent.clientY, {
-          includeRemoved: true,
-          radiusScale: billiardsDecorationDescriptor(kind) ? 1 : 0.96
-        });
-        if (hit >= 0) {
-          toggleBackgroundDecoration(hit, {
-            clientX: upEvent.clientX,
-            clientY: upEvent.clientY,
-            snapDisabled: !!upEvent.ctrlKey
-          });
-        }
-      }
-      clearEditorDrag();
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    event.preventDefault();
-  }
-
   function bindCards() {
     if (window.CalculatorCards) {
       window.CalculatorCards.init({
         side: '.side',
         wideAvailable: (card) => {
           if (card.id === 'dual-graph-degenerations-card') return isDualGraph();
-          if (card.id === 'wander-card') return isGluedBoundaryMode() && state.wanderOpen;
           return true;
         }
       });
@@ -2984,14 +2041,21 @@
     refs.canvas.addEventListener('pointercancel', handlePointerCancel);
     refs.canvas.addEventListener('wheel', handleWheel, { passive: false });
     refs.canvas.addEventListener('dblclick', handleCanvasDoubleClick);
-    document.addEventListener('keydown', handleBilliardsSnapModifier);
-    document.addEventListener('keyup', handleBilliardsSnapModifier);
-    window.addEventListener('blur', () => {
-      billiardsSnapBypass = false;
-    });
-    if (refs.homologyLocalChartCanvas) {
-      refs.homologyLocalChartCanvas.addEventListener('pointerdown', handleHomologyLocalChartPointerDown);
+    const disc = refs.homologyDisc;
+    disc.addEventListener('pointerdown', beginBackgroundHomologyCordDrag);
+    disc.addEventListener('pointermove', moveBackgroundHomologyCordDrag);
+    for (const canvas of [disc, refs.canvas]) {
+      canvas.addEventListener('lostpointercapture', finishBackgroundHomologyCordDrag);
+      canvas.addEventListener('pointerleave', () => {
+        if (loopState().drag || !loopState().hover) return;
+        loopState().hover = null;
+        syncMainCanvasCursor();
+        redrawLoops();
+      });
     }
+    disc.addEventListener('pointerup', finishBackgroundHomologyCordDrag);
+    disc.addEventListener('pointercancel', finishBackgroundHomologyCordDrag);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(drawCuspInset).observe(disc);
     refs.canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       if (isDecorationMode()) {
@@ -3024,14 +2088,12 @@
       state.backgroundHoverEdge = null;
       clearGluedBoundaryHover();
       state.backgroundHoverCusp = null;
-      state.billiardsHover = null;
-      billiardsLastPointerClient = null;
       if (state.backgroundBilliard) state.backgroundBilliard.aimPoint = null;
       syncMainCanvasCursor();
       draw(analyze());
     });
     refs.canvas.addEventListener('mousemove', (event) => {
-      if (pointerState) return;
+      if (pointerState || state.backgroundAction === 'loops') return;
       const gluedHoverChanged = updateGluedBoundaryHover(event.clientX, event.clientY);
       if (state.inputMode === 'import') {
         if (state.hoverIndex !== -1 || gluedHoverChanged) {
@@ -3045,20 +2107,17 @@
       if (state.inputMode === 'background') {
         const previewChanged = clearDrawPreviewHit(false);
         const isBilliard = isBackgroundBilliardAction();
-        const billiardsHoverChanged = isBackgroundDecorationAction()
-          ? updateBilliardsDecorationHover(event.clientX, event.clientY, !!event.ctrlKey)
-          : !!state.billiardsHover && (state.billiardsHover = null, true);
         const cusp = isBilliard ? null : backgroundCuspHitTest(event.clientX, event.clientY);
         const edge = !isBilliard && isBackgroundBoundaryAction()
           ? backgroundEdgeHitTest(event.clientX, event.clientY)
           : null;
-        const hit = !isBilliard && isBackgroundBoundaryAction()
+        const hit = isBilliard || isBackgroundBoundaryAction()
           ? -1
           : backgroundTileHitIndex(event.clientX, event.clientY);
         const aimChanged = isBilliard ? updateBackgroundBilliardAim(event.clientX, event.clientY, false) : false;
         const edgeChanged = !sameBackgroundEdgeHit(edge, state.backgroundHoverEdge);
         const cuspChanged = !sameBackgroundCuspHit(cusp, state.backgroundHoverCusp);
-        if (hit !== state.hoverIndex || edgeChanged || cuspChanged || state.decorationHoverHit || previewChanged || aimChanged || billiardsHoverChanged || gluedHoverChanged) {
+        if (hit !== state.hoverIndex || edgeChanged || cuspChanged || state.decorationHoverHit || previewChanged || aimChanged || gluedHoverChanged) {
           state.hoverIndex = hit;
           state.backgroundHoverEdge = edge;
           state.backgroundHoverCusp = cusp;
@@ -3208,14 +2267,6 @@
     state.gluedEdges = [];
     clearGluedBoundaryHover();
     state.inputHoles = new Set();
-    state.lianliankanEmpty = new Set();
-    state.hexSeeds = new Map();
-    state.hexHomology = null;
-    state.billiards = createEmptyBilliardsDecorations();
-    state.billiardsRack = null;
-    state.billiardsHover = null;
-    state.presetPieces = [];
-    state.sokoban = createEmptySokobanDecorations();
     clearPendingGlueEdge();
     state.backgroundChainLength = 1;
     state.backgroundChainReversed = false;
@@ -3242,7 +2293,6 @@
     state.tiles = Array(rows * cols).fill(null);
     syncAllInputs(rows, cols, state.lattice, state.boundaryMode);
     renderTilePalette();
-    resetWanderForBoardChange('');
     resetView(false);
     resizeCanvas();
     updateReport(false);
@@ -3274,11 +2324,6 @@
     const oldCutEdges = cloneCutEdgeSet();
     const oldGluedEdges = cloneGluedEdges();
     const oldInputHoles = cloneInputHoleSet();
-    const oldLianliankanEmpty = cloneLianliankanEmptySet();
-    const oldHexSeeds = cloneHexSeeds();
-    const oldBilliards = cloneBilliardsDecorations();
-    const oldPresetPieces = clonePresetPieces();
-    const oldSokoban = cloneSokobanDecorations();
     const oldBoundaryMode = state.boundaryMode;
 
     state.rows = rows;
@@ -3323,27 +2368,13 @@
       : reshapeGluedEdges(oldGluedEdges, oldRows, oldCols, rows, cols);
     clearGluedBoundaryHover();
     state.inputHoles = reshapeRemovedTiles(oldInputHoles, oldRows, oldCols, rows, cols);
-    state.lianliankanEmpty = reshapeRemovedTiles(oldLianliankanEmpty, oldRows, oldCols, rows, cols);
-    state.hexSeeds = reshapeHexSeeds(oldHexSeeds, oldRows, oldCols, rows, cols);
-    state.hexHomology = null;
-    state.billiards = reshapeBilliardsDecorations(oldBilliards, oldRows, oldCols, rows, cols);
-    state.billiardsRack = null;
-    state.billiardsHover = null;
-    state.presetPieces = reshapePresetPieces(oldPresetPieces, oldRows, oldCols, rows, cols);
-    state.sokoban = reshapeSokobanDecorations(oldSokoban, oldRows, oldCols, rows, cols);
     clearPendingGlueEdge();
     pruneCutEdges();
     pruneGluedEdges();
     pruneInputHoles();
-    pruneLianliankanEmptyCells();
-    pruneHexSeeds();
-    pruneBilliardsDecorations();
-    prunePresetPieces();
-    pruneSokobanDecorations();
     state.standardDualGraphInput = null;
     syncAllInputs(rows, cols, state.lattice, state.boundaryMode);
     renderTilePalette();
-    resetWanderForBoardChange('wander reset: board changed');
     resetView(false);
     resizeCanvas();
     updateReport(false);
@@ -3376,15 +2407,6 @@
     return next;
   }
 
-  function reshapeSokobanDecorations(oldSokoban, oldRows, oldCols, rows, cols) {
-    const next = createEmptySokobanDecorations();
-    const source = cloneSokobanDecorations(oldSokoban);
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      next[field] = reshapeRemovedTiles(source[field], oldRows, oldCols, rows, cols);
-    });
-    return normalizeSokobanDecorationCoexistence(next);
-  }
-
   function reshapeCutEdges(oldCutEdges, oldRows, oldCols, rows, cols) {
     const next = new Set();
     oldCutEdges.forEach((key) => {
@@ -3415,20 +2437,6 @@
         };
       })
       .filter((pair) => pair.first && pair.second);
-  }
-
-  function reshapePresetPieces(oldPieces, oldRows, oldCols, rows, cols) {
-    if (!Array.isArray(oldPieces) || !oldPieces.length) return [];
-    return oldPieces
-      .map((piece) => {
-        const index = importedEndpointIndex(piece, oldRows, oldCols);
-        if (index < 0) return null;
-        const row = Math.floor(index / oldCols) + 1;
-        const col = (index % oldCols) + 1;
-        if (row > rows || col > cols) return null;
-        return normalizePresetPiece({ ...piece, row, col }, rows, cols);
-      })
-      .filter(Boolean);
   }
 
   function reshapeBoundaryEdge(edge, oldRows, oldCols, rows, cols) {
@@ -3493,25 +2501,24 @@
       return;
     }
 
-    let prepared;
+    let payload;
     try {
-      prepared = prepareExportImportText(text);
+      payload = JSON.parse(text);
     } catch (error) {
-      refs.statusLine.textContent = error && error.message ? error.message : 'mosaic data is not valid JSON or preset JS';
+      refs.statusLine.textContent = error.message || 'Invalid Mosaic data.';
       refs.statusLine.classList.add('mosaic-status-bad');
       return;
     }
 
     try {
-      const graphPayload = standardDualGraphInputFromPayload(prepared.payload);
+      const graphPayload = standardDualGraphInputFromPayload(payload);
       if (graphPayload.isValid) {
         applyImportedStandardDualGraph(graphPayload.graph);
         refs.statusLine.textContent = 'graph generated';
         refs.statusLine.classList.remove('mosaic-status-bad');
         return;
       }
-      applyImportedMosaic(prepared.normalizedPayload);
-      syncExportImportMetadata(prepared.payload, prepared.metadata, prepared.sourceKind);
+      applyImportedMosaic(normalizeExportImportPayload(payload));
       refs.statusLine.textContent = 'mosaic generated';
       refs.statusLine.classList.remove('mosaic-status-bad');
     } catch (error) {
@@ -3549,24 +2556,6 @@
       return;
     }
 
-    if (catalog === 'minigames') {
-      const entry = minigamePresetRegistryEntries().find((item) => item.id === id);
-      if (!entry) return;
-      try {
-        const source = await loadMinigamePresetData(entry);
-        const gameType = refs.importMinigameType ? refs.importMinigameType.value : entry.gameTypes[0];
-        const payload = normalizeExportImportPayload(materializeMinigamePresetForMosaic(entry, source, gameType));
-        refs.importInput.value = JSON.stringify(payload, null, 2);
-        applyImportedMosaic(payload);
-        refs.statusLine.textContent = `${entry.label} minigame level loaded`;
-        refs.statusLine.classList.remove('mosaic-status-bad');
-      } catch (error) {
-        refs.statusLine.textContent = error.message || 'could not load minigame level';
-        refs.statusLine.classList.add('mosaic-status-bad');
-      }
-      return;
-    }
-
     const preset = KNOT_PRESETS.find((entry) => entry.id === id) || KNOT_PRESETS[0];
     if (!preset) return;
     const payload = clearDecorationsForKnotLinkImport({
@@ -3584,159 +2573,21 @@
     }
   }
 
-  function buildBackgroundPresetExport() {
-    const report = analyze();
-    const background = backgroundSpaceForExport(report);
-    const surface = background && background.surfaceType
-      ? background.surfaceType
-      : `${state.lattice} background`;
-    const label = `${state.rows}x${state.cols} ${surface}`;
-    const payload = {
-      schema: 'ramified-minigame-background-preset',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      source: 'mosaic-calculator',
-      sourcePresetId: '',
-      preset: {
-        id: 'mosaic-background',
-        label,
-        lattice: state.lattice,
-        rows: state.rows,
-        cols: state.cols,
-        surface,
-        removedTiles: removedTilesForExport(),
-        cutEdges: cutEdgesForExport(),
-        gluedEdges: gluedEdgesForExport()
-      },
-      backgroundSpace: background
-    };
-    const holes = minigameHoleRefsForExport();
-    const pieces = presetPiecesForExport();
-    const pieceSets = pieceSetsForExport();
-    const sokoban = sokobanDecorationsForExport();
-    const lianliankan = lianliankanDecorationsForExport();
-    const hex = hexDecorationsForExport();
-    const billiards = billiardsDecorationsForExport();
-    if (holes.length) {
-      payload.preset.connectFourHoles = holes;
-      payload.preset.inputHoles = holes;
-    }
-    if (pieceSets) payload.preset.pieceSets = pieceSets;
-    if (pieces.length) payload.preset.pieces = pieces;
-    if (sokoban) payload.preset.sokoban = sokoban;
-    if (lianliankan) payload.preset.lianliankan = lianliankan;
-    if (hex) payload.preset.hex = hex;
-    if (billiards) payload.preset.billiards = billiards;
-    return payload;
-  }
-
-  function buildMinigamePresetExport() {
-    const metadata = currentExportPresetMetadata();
-    const pieceSets = pieceSetsForExport();
-    const pieces = presetPiecesForExport();
-    const sokoban = sokobanDecorationsForExport();
-    const lianliankan = lianliankanDecorationsForExport();
-    const hex = hexDecorationsForExport();
-    const billiards = billiardsDecorationsForExport();
-    return {
-      id: metadata.id,
-      label: metadata.label,
-      ...(metadata.labelZh ? { labelZh: metadata.labelZh } : {}),
-      ...(metadata.wrappedView ? { wrappedView: metadata.wrappedView } : {}),
-      ...(metadata.fideChessVariant ? { fideChessVariant: metadata.fideChessVariant } : {}),
-      lattice: state.lattice,
-      rows: state.rows,
-      cols: state.cols,
-      surface: currentBackgroundSurface(),
-      ...(state.backgroundMetric !== 'flat' ? { metric: state.backgroundMetric } : {}),
-      removedTiles: minigameRemovedRefsForExport(),
-      connectFourHoles: minigameHoleRefsForExport(),
-      inputHoles: minigameHoleRefsForExport(),
-      cutEdges: minigameCutEdgesForExport(),
-      gluedEdges: minigameGluedEdgesForExport(),
-      ...(pieceSets ? { pieceSets } : {}),
-      ...(pieces.length ? { pieces } : {}),
-      ...(sokoban ? { sokoban } : {}),
-      ...(lianliankan ? { lianliankan } : {}),
-      ...(hex ? { hex } : {}),
-      ...(billiards ? { billiards } : {})
-    };
-  }
-
-  function buildCompactBackgroundExport(includeMetadata, options = {}) {
-    const metadata = currentExportPresetMetadata();
-    const compact = includeMetadata
-      ? {
-        id: metadata.id,
-        label: metadata.label,
-        ...(metadata.labelZh ? { labelZh: metadata.labelZh } : {}),
-        ...(metadata.wrappedView ? { wrappedView: metadata.wrappedView } : {}),
-        ...(metadata.fideChessVariant ? { fideChessVariant: metadata.fideChessVariant } : {})
-      }
-      : {};
+  function buildCompactBackgroundExport() {
+    const compact = {};
     compact.lattice = state.lattice;
     compact.size = `${state.rows}x${state.cols}`;
     compact.surface = currentBackgroundSurface();
     if (state.backgroundMetric !== 'flat') compact.metric = state.backgroundMetric;
-    const removed = compactTileListForExport(minigameRemovedRefsForExport(), state.rows, state.cols, { rect: true });
-    const holes = compactTileListForExport(minigameHoleRefsForExport(), state.rows, state.cols, { top: true });
-    const cuts = compactCutListForExport(minigameCutEdgesForExport());
-    const glue = compactGlueListForExport(minigameGluedEdgesForExport(), state.lattice);
-    const pieces = presetPiecesForExport();
-    const pieceSets = pieceSetsForExport();
-    const sokoban = compactSokobanDecorationsForExport();
-    const lianliankan = lianliankanDecorationsForExport();
-    const hex = hexDecorationsForExport();
-    const billiards = billiardsDecorationsForExport();
+    const removed = compactTileListForExport(removedTilesForExport(), state.rows, state.cols, { rect: true });
+    const holes = compactTileListForExport(inputHolesForExport(), state.rows, state.cols, { top: true });
+    const cuts = compactCutListForExport(cutEdgesForExport());
+    const glue = compactGlueListForExport(gluedEdgesForExport(), state.lattice);
     if (removed) compact.removed = removed;
     if (cuts) compact.cuts = cuts;
     if (glue) compact.glue = glue;
     if (holes) compact.holes = holes;
-    if (pieceSets) compact.pieceSets = pieceSets;
-    if (sokoban) compact.sokoban = sokoban;
-    if (lianliankan) compact.lianliankan = lianliankan;
-    if (hex) compact.hex = hex;
-    if (billiards) compact.billiards = billiards;
-    if (options.includePieces !== false && pieces.length) compact.pieces = pieces;
     return compact;
-  }
-
-  function buildMinigamePresetJsExport() {
-    const metadata = currentExportPresetMetadata();
-    const compact = buildCompactBackgroundExport(true);
-    const registryEntry = minigamePresetRegistryEntry(metadata);
-    const registryHint = JSON.stringify(registryEntry, null, 2)
-      .split('\n')
-      .map((line, index, lines) => `// ${line}${index === lines.length - 1 ? ',' : ''}`);
-    return [
-      `// Save this file as presets/ramified_minigames/${registryEntry.file}`,
-      '// Add this entry to presets/ramified_minigames/presets.js:',
-      ...registryHint,
-      '// Store gameTypes in presets.js only; do not repeat them in this preset file.',
-      '(function(root, factory) {',
-      '  const preset = factory();',
-      "  if (typeof module !== 'undefined' && module.exports) module.exports = preset;",
-      '  if (root) {',
-      '    root.RAMIFIED_MINIGAME_PRESET_DATA = root.RAMIFIED_MINIGAME_PRESET_DATA || {};',
-      `    root.RAMIFIED_MINIGAME_PRESET_DATA[${JSON.stringify(metadata.key)}] = preset;`,
-      '  }',
-      "})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function() {",
-      `  return ${JSON.stringify(compact, null, 2).replace(/\n/g, '\n  ')};`,
-      '});'
-    ].join('\n');
-  }
-
-  function minigamePresetRegistryEntry(metadata = currentExportPresetMetadata()) {
-    return {
-      gameTypes: metadata.gameTypes,
-      id: metadata.id,
-      label: metadata.label,
-      ...(metadata.labelZh ? { labelZh: metadata.labelZh } : {}),
-      key: metadata.key,
-      ...(metadata.wrappedView ? { wrappedView: metadata.wrappedView } : {}),
-      ...(metadata.fideChessVariant ? { fideChessVariant: metadata.fideChessVariant } : {}),
-      file: `${metadata.gameTypes.includes('Sokoban') ? 'sokoban/' : ''}${metadata.key}.preset.js`
-    };
   }
 
   function knotPresetPayloadForCurrentLattice(preset) {
@@ -3751,7 +2602,6 @@
     refs.importPresetSelect.textContent = '';
     const catalog = normalizeImportCatalog(refs.importCatalog && refs.importCatalog.value);
     if (refs.importCatalog) refs.importCatalog.value = catalog;
-    if (refs.importMinigameTypeRow) refs.importMinigameTypeRow.hidden = catalog !== 'minigames';
     if (catalog === 'stable-curve') {
       DUAL_GRAPH_PRESETS.forEach((preset) => {
         const option = document.createElement('option');
@@ -3762,20 +2612,6 @@
       refs.importPresetSelect.value = DUAL_GRAPH_PRESETS.some((preset) => preset.id === previous)
         ? previous
         : 'random-stable-curve';
-    } else if (catalog === 'minigames') {
-      syncMinigameTypeOptions();
-      const gameType = refs.importMinigameType ? refs.importMinigameType.value : '';
-      const levels = minigamePresetRegistryEntries().filter((entry) => entry.gameTypes.includes(gameType));
-      levels.forEach((preset) => {
-        const option = document.createElement('option');
-        option.value = preset.id;
-        option.textContent = preset.label;
-        refs.importPresetSelect.appendChild(option);
-      });
-      refs.importPresetSelect.value = levels.some((preset) => preset.id === previous)
-        ? previous
-        : (levels[0] ? levels[0].id : '');
-      refs.importPresetSelect.disabled = !levels.length;
     } else {
       KNOT_PRESETS.forEach((preset) => {
         const option = document.createElement('option');
@@ -3788,226 +2624,10 @@
     if (refs.dualGraphPresetControls) {
       refs.dualGraphPresetControls.hidden = catalog !== 'stable-curve' || refs.importPresetSelect.value !== 'moduli';
     }
-    syncMinigameSizeControls(catalog);
   }
 
   function normalizeImportCatalog(value) {
-    return ['knot-link', 'stable-curve', 'minigames'].includes(value) ? value : 'knot-link';
-  }
-
-  function minigamePresetRegistryEntries() {
-    const root = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
-    let registry = root && root.RAMIFIED_MINIGAME_PRESETS;
-    if (!registry && typeof require === 'function') {
-      try { registry = require('../presets/ramified_minigames/presets.js'); } catch (_) { registry = null; }
-    }
-    const entries = Array.isArray(registry) ? registry : (registry && Array.isArray(registry.presets) ? registry.presets : []);
-    return entries.map((entry) => {
-      const id = String(entry && (entry.id || entry.key) || '').trim();
-      const key = String(entry && (entry.key || id) || '').trim();
-      const file = String(entry && entry.file || `${key}.preset.js`).trim();
-      const label = String(entry && (entry.label || id) || '').trim();
-      const gameTypes = gameTypesFromPresetLike(entry);
-      return id && key && file && label && gameTypes.length ? { id, key, file, label, gameTypes, fideChessVariant: normalizedExportChessVariant(entry.fideChessVariant) } : null;
-    }).filter(Boolean);
-  }
-
-  function syncMinigameTypeOptions() {
-    if (!refs.importMinigameType) return;
-    const previous = refs.importMinigameType.value;
-    const types = [];
-    minigamePresetRegistryEntries().forEach((entry) => entry.gameTypes.forEach((type) => {
-      if (!types.includes(type)) types.push(type);
-    }));
-    refs.importMinigameType.textContent = '';
-    types.forEach((type) => {
-      const option = document.createElement('option');
-      option.value = type;
-      option.textContent = type;
-      refs.importMinigameType.appendChild(option);
-    });
-    refs.importMinigameType.value = types.includes(previous) ? previous : (types[0] || '');
-    refs.importMinigameType.disabled = !types.length;
-  }
-
-  function selectedMinigameImportEntry() {
-    return minigamePresetRegistryEntries().find((entry) => refs.importPresetSelect && entry.id === refs.importPresetSelect.value) || null;
-  }
-
-  function syncMinigameSizeControls(catalog) {
-    const entry = catalog === 'minigames' ? selectedMinigameImportEntry() : null;
-    const boundaryGlue = !!(entry && entry.id === 'boundary-glue-board');
-    const nQueens = !!(entry && (entry.id === 'n-queens-puzzle' || entry.id === 'n-queens-torus-puzzle'));
-    if (refs.minigameRectSizeControls) refs.minigameRectSizeControls.hidden = !boundaryGlue;
-    if (refs.minigameSquareSizeRow) refs.minigameSquareSizeRow.hidden = !nQueens;
-    if (boundaryGlue) {
-      if (refs.minigameRows) refs.minigameRows.value = String(clampInt(refs.minigameRows.value, 2, 25, 4));
-      if (refs.minigameCols) refs.minigameCols.value = String(clampInt(refs.minigameCols.value, 2, 25, 4));
-    }
-    if (nQueens && refs.minigameBoardSize) {
-      const fallback = entry.id === 'n-queens-torus-puzzle' ? 5 : 8;
-      refs.minigameBoardSize.value = String(clampInt(refs.minigameBoardSize.value, 2, 25, fallback));
-    }
-  }
-
-  function loadMinigamePresetData(entry) {
-    if (!entry) return Promise.reject(new Error('No minigame level is selected.'));
-    const root = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
-    const loaded = root && root.RAMIFIED_MINIGAME_PRESET_DATA && root.RAMIFIED_MINIGAME_PRESET_DATA[entry.key];
-    if (loaded) return Promise.resolve(JSON.parse(JSON.stringify(loaded)));
-    if (typeof require === 'function') {
-      try { return Promise.resolve(JSON.parse(JSON.stringify(require(`../presets/ramified_minigames/${entry.file}`)))); } catch (_) {}
-    }
-    if (minigamePresetLoadCache.has(entry.key)) return minigamePresetLoadCache.get(entry.key);
-    if (typeof document === 'undefined' || !document.createElement) return Promise.reject(new Error('Minigame preset loading is unavailable.'));
-    const request = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = `presets/ramified_minigames/${entry.file.split('/').map(encodeURIComponent).join('/')}?v=20260826-2`;
-      script.async = true;
-      script.onload = () => {
-        const data = root && root.RAMIFIED_MINIGAME_PRESET_DATA && root.RAMIFIED_MINIGAME_PRESET_DATA[entry.key];
-        if (data) resolve(JSON.parse(JSON.stringify(data)));
-        else reject(new Error(`Could not load ${entry.label}.`));
-      };
-      script.onerror = () => reject(new Error(`Could not load ${entry.label}.`));
-      (document.head || document.body).appendChild(script);
-    });
-    minigamePresetLoadCache.set(entry.key, request);
-    return request;
-  }
-
-  function materializeMinigamePresetForMosaic(entry, source, gameType) {
-    const payload = JSON.parse(JSON.stringify(materializeMinigamePresetGenerator(entry, source) || {}));
-    payload.diagramType = 'link';
-    payload.inputMode = 'background';
-    payload.backgroundAction = 'decoration';
-    payload.boundary = payload.boundary || 'glued';
-    if (entry.id === 'boundary-glue-board') {
-      const rows = clampInt(refs.minigameRows && refs.minigameRows.value, 2, 25, 4);
-      const cols = clampInt(refs.minigameCols && refs.minigameCols.value, 2, 25, 4);
-      payload.rows = rows;
-      payload.cols = cols;
-      payload.size = `${rows}x${cols}`;
-      payload.surface = 'torus';
-      payload.gluedEdges = torusGluedEdgesForMinigameImport(rows, cols);
-      delete payload.hex;
-    } else if (entry.id === 'n-queens-puzzle' || entry.id === 'n-queens-torus-puzzle') {
-      const fallback = entry.id === 'n-queens-torus-puzzle' ? 5 : 8;
-      const size = clampInt(refs.minigameBoardSize && refs.minigameBoardSize.value, 2, 25, fallback);
-      const torus = entry.id === 'n-queens-torus-puzzle';
-      payload.rows = size;
-      payload.cols = size;
-      payload.size = `${size}x${size}`;
-      payload.surface = torus ? 'toroidal n-queens puzzle' : 'n-queens puzzle';
-      payload.gluedEdges = torus ? torusGluedEdgesForMinigameImport(size, size) : [];
-      payload.pieces = Array.from({ length: size }, (_, index) => ({
-        id: index + 1, row: index + 1, col: index + 1, side: 'black', color: 'black', kind: 'queen'
-      }));
-    }
-    return isolateMinigamePresetDecorations(payload, gameType || (entry && entry.gameTypes && entry.gameTypes[0]));
-  }
-
-  function isolateMinigamePresetDecorations(payload, gameType) {
-    const isolated = { ...(payload || {}) };
-    const normalizedType = String(gameType || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
-    const family = normalizedType === 'tile-matching' || normalizedType === 'lianliankan'
-      ? 'lianliankan'
-      : (normalizedType === 'hex'
-        ? 'hex'
-        : (normalizedType.includes('billiard')
-          ? 'billiards'
-          : (normalizedType === 'sokoban'
-            ? 'sokoban'
-            : (normalizedType === 'connect-four' || normalizedType === 'connectfour' ? 'holes' : 'pieces'))));
-
-    const hasOwn = (key) => Object.prototype.hasOwnProperty.call(isolated, key);
-    if (!hasImportedRemovedTiles(isolated) && !hasOwn('removed')) isolated.removedTiles = [];
-    if (!hasImportedCutEdges(isolated) && !hasOwn('cuts')) isolated.cutEdges = [];
-    if (!hasImportedGluedEdges(isolated) && !hasOwn('glue')) isolated.gluedEdges = [];
-
-    if (family !== 'holes') {
-      delete isolated.holes;
-      delete isolated.connectFourHoles;
-      isolated.inputHoles = [];
-    } else if (!hasImportedInputHoles(isolated)) {
-      isolated.inputHoles = [];
-    }
-
-    if (family !== 'lianliankan' || !hasImportedGameBlock(isolated, 'lianliankan')) {
-      isolated.lianliankan = { initiallyEmpty: [] };
-    }
-    if (family !== 'hex' || !hasImportedGameBlock(isolated, 'hex')) {
-      isolated.hex = { seeds: [] };
-    }
-    if (family !== 'billiards' || !hasImportedGameBlock(isolated, 'billiards')) {
-      isolated.billiards = { balls: [], pockets: [] };
-    }
-
-    if (family !== 'pieces') {
-      delete isolated.pieceSets;
-      isolated.pieces = [];
-    } else if (!hasImportedPresetPieces(isolated)) {
-      isolated.pieces = [];
-    }
-
-    if (family !== 'sokoban') {
-      delete isolated.sokoban;
-      SOKOBAN_DECORATION_ORDER.forEach((field) => {
-        sokobanFieldImportKeys(field).forEach((key) => delete isolated[key]);
-      });
-      isolated.sokoban = createEmptySokobanPresetBlock();
-    } else if (!hasImportedSokobanDecorations(isolated)) {
-      isolated.sokoban = createEmptySokobanPresetBlock();
-    }
-    return isolated;
-  }
-
-  function createEmptySokobanPresetBlock() {
-    return {
-      players: [], boxes: [], targets: [], sea: [], walls: [], ice: [], energyBridges: []
-    };
-  }
-
-  function materializeMinigamePresetGenerator(entry, source) {
-    const generator = String(source && (source.generator || source.macro) || '').trim().toLowerCase();
-    if (!['rubikscube', 'rubiks-cube', 'rubiks'].includes(generator)) return source;
-    const cubeSize = Number(source && (source.cubeSize || source.n || source.generatorSize));
-    if (cubeSize !== 2) throw new Error(`Unsupported Rubik's Cube size for ${entry && entry.label ? entry.label : 'this preset'}.`);
-    const rows = 6;
-    const cols = 8;
-    const removedTiles = [];
-    for (let row = 1; row <= rows; row += 1) {
-      for (let col = 1; col <= cols; col += 1) {
-        const middleBand = row > 2 && row <= 4;
-        const centerColumnBand = col > 2 && col <= 4;
-        if (!middleBand && !centerColumnBand) removedTiles.push({ row, col });
-      }
-    }
-    const gluedEdges = [];
-    const add = (group, first, second) => gluedEdges.push(backgroundGluedEdge('square', group, first, second));
-    for (let row = 3; row <= 4; row += 1) add(6, { row, col: 1, dir: 2 }, { row, col: 8, dir: 0 });
-    add(9, { row: 3, col: 2, dir: 3 }, { row: 2, col: 3, dir: 2 });
-    add(9, { row: 3, col: 1, dir: 3 }, { row: 1, col: 3, dir: 2 });
-    add(10, { row: 2, col: 4, dir: 0 }, { row: 3, col: 5, dir: 3 });
-    add(10, { row: 1, col: 4, dir: 0 }, { row: 3, col: 6, dir: 3 });
-    add(12, { row: 4, col: 5, dir: 1 }, { row: 5, col: 4, dir: 0 });
-    add(12, { row: 4, col: 6, dir: 1 }, { row: 6, col: 4, dir: 0 });
-    add(13, { row: 1, col: 4, dir: 3 }, { row: 3, col: 7, dir: 3 });
-    add(13, { row: 1, col: 3, dir: 3 }, { row: 3, col: 8, dir: 3 });
-    add(14, { row: 4, col: 8, dir: 1 }, { row: 6, col: 3, dir: 1 });
-    add(14, { row: 4, col: 7, dir: 1 }, { row: 6, col: 4, dir: 1 });
-    add(15, { row: 5, col: 3, dir: 2 }, { row: 4, col: 2, dir: 1 });
-    add(15, { row: 6, col: 3, dir: 2 }, { row: 4, col: 1, dir: 1 });
-    return {
-      ...source,
-      lattice: 'square',
-      rows,
-      cols,
-      surface: 'M_0,8',
-      removedTiles,
-      cutEdges: [],
-      gluedEdges
-    };
+    return value === 'stable-curve' ? value : 'knot-link';
   }
 
   function clearDecorationsForKnotLinkImport(payload) {
@@ -4017,27 +2637,9 @@
       cutEdges: [],
       gluedEdges: [],
       inputHoles: [],
-      lianliankan: { initiallyEmpty: [] },
-      hex: { seeds: [] },
-      billiards: { balls: [], pockets: [] },
-      pieces: [],
-      sokoban: {
-        players: [], boxes: [], targets: [], sea: [], walls: [], ice: [], energyBridges: []
-      },
       vertexDecorations: {},
       halfEdgeDecorations: {}
     };
-  }
-
-  function torusGluedEdgesForMinigameImport(rows, cols) {
-    const edges = [];
-    for (let row = 1; row <= rows; row += 1) {
-      edges.push(backgroundGluedEdge('square', 0, { row, col: cols, dir: 0 }, { row, col: 1, dir: 2 }));
-    }
-    for (let col = 1; col <= cols; col += 1) {
-      edges.push(backgroundGluedEdge('square', 1, { row: 1, col, dir: 3 }, { row: rows, col, dir: 1 }));
-    }
-    return edges;
   }
 
   function formatModuliSpaceDualGraphPreset(genus, markings) {
@@ -4115,14 +2717,6 @@
       : (oldLattice === latticeName ? reshapeGluedEdges(oldGluedEdges, oldRows, oldCols, rows, cols) : []);
     clearGluedBoundaryHover();
     state.inputHoles = new Set();
-    state.lianliankanEmpty = new Set();
-    state.hexSeeds = new Map();
-    state.hexHomology = null;
-    state.billiards = createEmptyBilliardsDecorations();
-    state.billiardsRack = null;
-    state.billiardsHover = null;
-    state.presetPieces = [];
-    state.sokoban = createEmptySokobanDecorations();
     state.wrappedViewMode = 'periodic';
     state.inputMode = 'import';
     state.backgroundMultiEdges = true;
@@ -4142,7 +2736,6 @@
     state.showCusps = false;
     state.displayPickInputLocked = false;
     state.displayPickReturnMode = 'draw';
-    state.homologyKnotArrowScale = 0.5;
     state.componentColors = [];
     state.edits = 0;
     state.hoverIndex = -1;
@@ -4719,7 +3312,6 @@
 
   function applyImportedMosaic(payload) {
     if (!payload || typeof payload !== 'object') throw new Error('mosaic data must be an object');
-    payload = normalizeMosaicImportPayload(payload);
     const previousDisplay = {
       wrappedViewMode: state.wrappedViewMode,
       showErrors: state.showErrors,
@@ -4742,11 +3334,6 @@
     const oldRemovedTiles = cloneRemovedTileSet();
     const oldCutEdges = cloneCutEdgeSet();
     const oldGluedEdges = cloneGluedEdges();
-    const oldSokoban = cloneSokobanDecorations();
-    const oldLianliankanEmpty = cloneLianliankanEmptySet();
-    const oldHexSeeds = cloneHexSeeds();
-    const oldHexHomology = state.hexHomology;
-    const oldBilliards = cloneBilliardsDecorations();
     const rows = clampInt(payload.rows, MIN_BOARD, MAX_BOARD, state.rows);
     const cols = clampInt(payload.cols, MIN_BOARD, MAX_BOARD, state.cols);
     const latticeName = LATTICES[payload.lattice] ? payload.lattice : state.lattice;
@@ -4763,11 +3350,6 @@
     state.wrappedViewMode = importedWrappedViewMode(payload, previousDisplay.wrappedViewMode);
     state.inputMode = normalizeInputMode(payload.inputMode);
     state.backgroundAction = normalizeBackgroundAction(payload.backgroundAction || (payload.backgroundSpace && payload.backgroundSpace.action));
-    state.backgroundDecorationKind = normalizeBackgroundDecorationKind(payload.backgroundDecorationKind || (payload.backgroundSpace && payload.backgroundSpace.decorationKind));
-    state.backgroundDecorationColor = normalizePresetPieceColor(payload.backgroundDecorationColor || (payload.backgroundSpace && payload.backgroundSpace.decorationColor)) || 'black';
-    state.backgroundChessPawnDirection = normalizeChessPawnDirectionChoice(
-      payload.backgroundChessPawnDirection || (payload.backgroundSpace && payload.backgroundSpace.chessPawnDirection)
-    );
     state.backgroundMultiEdges = payload.backgroundMultiEdges !== false
       && !(payload.backgroundSpace && payload.backgroundSpace.multiEdges === false);
     state.backgroundChainLength = normalizeBackgroundChainLength(
@@ -4820,7 +3402,6 @@
     Object.assign(state, importedDisplaySettings(payload.display, previousDisplay));
     state.displayPickInputLocked = false;
     state.displayPickReturnMode = 'draw';
-    state.homologyKnotArrowScale = 0.5;
     state.componentColors = [];
     state.edits = Number.isFinite(Number(payload.edits)) ? Math.max(0, Math.trunc(Number(payload.edits))) : 0;
     state.backgroundOrientability = null;
@@ -4853,39 +3434,12 @@
     state.inputHoles = hasImportedInputHoles(payload)
       ? importInputHoles(payload, rows, cols)
       : reshapeRemovedTiles(cloneInputHoleSet(), oldRows, oldCols, rows, cols);
-    state.lianliankanEmpty = hasImportedGameBlock(payload, 'lianliankan')
-      ? importLianliankanEmptyCells(payload, rows, cols)
-      : reshapeRemovedTiles(oldLianliankanEmpty, oldRows, oldCols, rows, cols);
-    state.hexSeeds = hasImportedGameBlock(payload, 'hex')
-      ? importHexSeeds(payload, rows, cols)
-      : reshapeHexSeeds(oldHexSeeds, oldRows, oldCols, rows, cols);
-    state.hexHomology = hasImportedGameBlock(payload, 'hex')
-      ? importHexHomology(payload)
-      : oldHexHomology;
-    if (refs.exportPrecomputedGameData && state.hexHomology) refs.exportPrecomputedGameData.checked = true;
-    state.billiards = hasImportedGameBlock(payload, 'billiards')
-      ? importBilliardsDecorations(payload, rows, cols)
-      : reshapeBilliardsDecorations(oldBilliards, oldRows, oldCols, rows, cols);
-    state.billiardsRack = null;
-    state.billiardsHover = null;
-    state.presetPieces = hasImportedPresetPieces(payload)
-      ? importPresetPieces(payload, rows, cols)
-      : reshapePresetPieces(clonePresetPieces(), oldRows, oldCols, rows, cols);
-    state.sokoban = hasImportedSokobanDecorations(payload)
-      ? importSokobanDecorations(payload, rows, cols)
-      : reshapeSokobanDecorations(oldSokoban, oldRows, oldCols, rows, cols);
     state.vertexDecorations = importVertexDecorations(payload, rows, cols);
     state.halfEdgeDecorations = importHalfEdgeDecorations(payload);
     clearRemovedTileContents();
     pruneCutEdges();
     pruneGluedEdges();
-    if (hasImportedGameBlock(payload, 'billiards') && Billiards) currentBilliardsEditorState(true);
     pruneInputHoles();
-    pruneLianliankanEmptyCells();
-    pruneHexSeeds();
-    pruneBilliardsDecorations();
-    prunePresetPieces();
-    pruneSokobanDecorations();
 
     syncAllInputs(rows, cols, state.lattice, state.boundaryMode);
     refs.showErrors.checked = state.showErrors;
@@ -4899,8 +3453,6 @@
     refs.drawAction.value = state.drawAction;
     refs.knotCodeKind.value = state.knotCodeKind;
     if (refs.backgroundAction) refs.backgroundAction.value = state.backgroundAction;
-    if (refs.backgroundDecorationKind) refs.backgroundDecorationKind.value = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
-    if (refs.backgroundDecorationColor) refs.backgroundDecorationColor.value = normalizePresetPieceColor(state.backgroundDecorationColor) || 'black';
     if (refs.backgroundMultiEdges) refs.backgroundMultiEdges.checked = !!state.backgroundMultiEdges;
     syncBackgroundBilliardControls();
     if (refs.halfEdgeLabelStyle) refs.halfEdgeLabelStyle.value = state.halfEdgeLabelStyle;
@@ -4954,221 +3506,16 @@
 
   function importInputHoles(payload, rows, cols) {
     const holes = new Set();
-    collectImportedPresetValues(payload, ['inputHoles', 'connectFourHoles', 'holes'], 'tiles', rows, cols)
-      .forEach((entry) => {
+    for (const source of [payload, payload.backgroundSpace]) {
+      const value = source?.inputHoles ?? source?.holes;
+      const entries = typeof value === 'string' ? parseCompactTileRefs(value, rows, cols, { top: true }) : value;
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
         const index = importedEndpointIndex(entry, rows, cols);
         if (index >= 0) holes.add(index);
-      });
+      }
+    }
     return holes;
-  }
-
-  function importedGameBlock(payload, key) {
-    if (!payload || typeof payload !== 'object') return null;
-    const containers = [payload, payload.preset, payload.backgroundSpace]
-      .filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry));
-    for (const container of containers) {
-      if (container[key] && typeof container[key] === 'object' && !Array.isArray(container[key])) return container[key];
-    }
-    return null;
-  }
-
-  function importLianliankanEmptyCells(payload, rows, cols) {
-    const block = importedGameBlock(payload, 'lianliankan');
-    const values = block && Array.isArray(block.initiallyEmpty) ? block.initiallyEmpty : [];
-    const empty = new Set();
-    values.forEach((entry) => {
-      const index = importedEndpointIndex(entry, rows, cols);
-      if (index >= 0) empty.add(index);
-    });
-    return empty;
-  }
-
-  function importHexSeeds(payload, rows, cols) {
-    const block = importedGameBlock(payload, 'hex');
-    const values = block && Array.isArray(block.seeds) ? block.seeds : [];
-    const seeds = new Map();
-    values.forEach((entry) => {
-      const index = importedEndpointIndex(entry, rows, cols);
-      const color = String(entry && entry.color || '').trim().toLowerCase();
-      if (index >= 0 && (color === 'red' || color === 'blue') && !seeds.has(index)) seeds.set(index, color);
-    });
-    return seeds;
-  }
-
-  function importHexHomology(payload) {
-    const block = importedGameBlock(payload, 'hex');
-    const homology = block && block.homology;
-    if (!homology || typeof homology !== 'object' || Array.isArray(homology)) return null;
-    try { return JSON.parse(JSON.stringify(homology)); } catch (_) { return null; }
-  }
-
-  function importBilliardsDecorations(payload, rows, cols) {
-    const block = importedGameBlock(payload, 'billiards');
-    const decorations = createEmptyBilliardsDecorations();
-    if (!block) return decorations;
-    const settings = { ...block };
-    delete settings.balls;
-    delete settings.pockets;
-    decorations.settings = settings;
-    decorations.balls = Array.isArray(block.balls)
-      ? block.balls.map((ball) => normalizeBilliardsBallDecoration(ball, rows, cols)).filter(Boolean)
-      : [];
-    if (Object.prototype.hasOwnProperty.call(block, 'pockets')) {
-      decorations.pocketsExplicit = true;
-      decorations.pockets = Array.isArray(block.pockets)
-        ? block.pockets.map((pocket, index) => normalizeBilliardsPocketDecoration(pocket, rows, cols, index)).filter(Boolean)
-        : [];
-    }
-    return decorations;
-  }
-
-  function normalizeBilliardsBallDecoration(source, rows = state.rows, cols = state.cols) {
-    if (!source || typeof source !== 'object') return null;
-    const at = source.at && typeof source.at === 'object' ? source.at : source;
-    const index = importedEndpointIndex(at, rows, cols);
-    if (index < 0) return null;
-    const row = Math.floor(index / cols) + 1;
-    const col = (index % cols) + 1;
-    const kind = String(source.kind || source.id || '').toLowerCase() === 'cue' ? 'cue' : 'target';
-    const number = kind === 'target' ? Math.max(1, Math.floor(Number(source.number) || 1)) : 0;
-    const normalizedAt = at.anchor === 'center'
-      ? { row, col, anchor: 'center' }
-      : (at.corner != null
-        ? { row, col, corner: String(at.corner).trim().toUpperCase() }
-        : {
-          row,
-          col,
-          x: Number.isFinite(Number(at.x)) ? Number(at.x) : 0,
-          y: Number.isFinite(Number(at.y)) ? Number(at.y) : 0
-        });
-    return {
-      id: String(source.id || (kind === 'cue' ? 'cue' : number)),
-      kind,
-      ...(kind === 'target' ? { number } : {}),
-      at: normalizedAt
-    };
-  }
-
-  function normalizeBilliardsPocketDecoration(source, rows = state.rows, cols = state.cols, ordinal = 0) {
-    if (!source || typeof source !== 'object') return null;
-    if (Number.isInteger(Number(source.classIndex))) {
-      return { id: String(source.id || `p${ordinal + 1}`), classIndex: Number(source.classIndex) };
-    }
-    const vertex = source.vertex && typeof source.vertex === 'object' ? source.vertex : source;
-    const index = importedEndpointIndex(vertex, rows, cols);
-    if (index < 0 || vertex.corner == null) return null;
-    const row = Math.floor(index / cols) + 1;
-    const col = (index % cols) + 1;
-    return { id: String(source.id || `p${ordinal + 1}`), vertex: { row, col, corner: vertex.corner } };
-  }
-
-  function importPresetPieces(payload, rows, cols) {
-    const explicitPieces = collectImportedPresetValues(payload, ['pieces'], 'pieces', rows, cols)
-      .map((piece) => normalizePresetPiece(piece, rows, cols))
-      .filter(Boolean);
-    if (explicitPieces.length) return dedupePresetPieces(explicitPieces, rows, cols);
-    const pieceSets = importPieceSetsAsPresetPieces(payload, rows, cols);
-    if (pieceSets.length) return pieceSets;
-    return [];
-  }
-
-  function importSokobanDecorations(payload, rows, cols) {
-    const result = createEmptySokobanDecorations();
-    Object.entries(SOKOBAN_DECORATION_FIELDS).forEach(([kind, field]) => {
-      result[field] = importSokobanTileSet(payload, sokobanFieldImportKeys(field), rows, cols);
-    });
-    return normalizeSokobanDecorationCoexistence(result);
-  }
-
-  function importSokobanTileSet(payload, keys, rows, cols) {
-    const indices = new Set();
-    collectImportedSokobanValues(payload, keys, rows, cols).forEach((entry) => {
-      const index = importedEndpointIndex(entry, rows, cols);
-      if (index >= 0) indices.add(index);
-    });
-    return indices;
-  }
-
-  function collectImportedSokobanValues(payload, keys, rows, cols) {
-    if (!payload || typeof payload !== 'object') return [];
-    const containers = [payload];
-    if (payload.preset && typeof payload.preset === 'object') containers.push(payload.preset);
-    if (payload.backgroundSpace && typeof payload.backgroundSpace === 'object') containers.push(payload.backgroundSpace);
-    const values = [];
-    containers.forEach((container) => {
-      const sokoban = container.sokoban && typeof container.sokoban === 'object' && !Array.isArray(container.sokoban)
-        ? container.sokoban
-        : null;
-      const sources = sokoban ? [sokoban, container] : [container];
-      sources.forEach((source) => {
-        keys.forEach((key) => {
-          if (!Object.prototype.hasOwnProperty.call(source, key)) return;
-          const value = source[key];
-          if (Array.isArray(value)) values.push(...value);
-          else if (typeof value === 'string') values.push(...parseCompactTileRefs(value, rows, cols));
-          else if (value && typeof value === 'object') values.push(value);
-        });
-      });
-    });
-    return values;
-  }
-
-  function sokobanFieldImportKeys(field) {
-    if (field === 'players') return ['players', 'player', 'sokobanPlayers', 'sokobanPlayer'];
-    if (field === 'boxes') return ['boxes', 'box', 'sokobanBoxes', 'sokobanBox'];
-    if (field === 'targets') return ['targets', 'target', 'goals', 'goal', 'sokobanTargets', 'sokobanGoals'];
-    if (field === 'sea') return ['sea', 'water', 'ocean', 'sokobanSea', 'sokobanWater'];
-    if (field === 'walls') return ['walls', 'wall', 'sokobanWalls', 'sokobanWall'];
-    if (field === 'ice') return ['ice', 'icyGround', 'icy', 'sokobanIce'];
-    if (field === 'energyBridges') return ['energyBridges', 'energyBridge', 'bridges', 'bridge', 'sokobanEnergyBridges'];
-    return [field];
-  }
-
-  function importPieceSetsAsPresetPieces(payload, rows, cols) {
-    const pieces = [];
-    collectImportedPieceSetValues(payload).forEach((pieceSet) => {
-      ['starts', 'targets'].forEach((section) => {
-        const container = pieceSet && pieceSet[section];
-        if (!container || typeof container !== 'object' || Array.isArray(container)) return;
-        Object.entries(container).forEach(([colorKey, entries]) => {
-          const color = normalizePresetPieceColor(colorKey);
-          if (!color) return;
-          const role = section === 'targets' ? 'target' : 'start';
-          (Array.isArray(entries) ? entries : []).forEach((entry) => {
-            const piece = normalizePresetPiece({ ...entry, role, color }, rows, cols);
-            if (piece) pieces.push(piece);
-          });
-        });
-      });
-    });
-    return dedupePresetPieces(pieces, rows, cols);
-  }
-
-  function collectImportedPieceSetValues(payload) {
-    if (!payload || typeof payload !== 'object') return [];
-    const containers = [payload];
-    if (payload.preset && typeof payload.preset === 'object') containers.push(payload.preset);
-    if (payload.backgroundSpace && typeof payload.backgroundSpace === 'object') containers.push(payload.backgroundSpace);
-    return containers
-      .map((container) => container.pieceSets)
-      .filter((pieceSets) => pieceSets && typeof pieceSets === 'object' && !Array.isArray(pieceSets));
-  }
-
-  function collectImportedPresetValues(payload, keys, kind, rows, cols) {
-    if (!payload || typeof payload !== 'object') return [];
-    const containers = [payload];
-    if (payload.preset && typeof payload.preset === 'object') containers.push(payload.preset);
-    if (payload.backgroundSpace && typeof payload.backgroundSpace === 'object') containers.push(payload.backgroundSpace);
-    const values = [];
-    containers.forEach((container) => {
-      keys.forEach((key) => {
-        if (!Object.prototype.hasOwnProperty.call(container, key)) return;
-        const value = container[key];
-        if (Array.isArray(value)) values.push(...value);
-        else if (typeof value === 'string' && kind === 'tiles') values.push(...parseCompactTileRefs(value, rows, cols, { top: true }));
-      });
-    });
-    return values;
   }
 
   function parseCompactTileRefs(value, rows, cols, options = {}) {
@@ -5217,66 +3564,6 @@
       });
     });
     return refs;
-  }
-
-  function normalizePresetPiece(piece, rows, cols) {
-    if (!piece || typeof piece !== 'object' || Array.isArray(piece)) return null;
-    const index = importedEndpointIndex(piece.tile || piece, rows, cols);
-    if (index < 0) return null;
-    const row = Math.floor(index / cols) + 1;
-    const col = (index % cols) + 1;
-    const normalized = { row, col };
-    const role = normalizePresetPieceRole(piece.role || piece.kind || piece.type);
-    const color = normalizePresetPieceColor(piece.color || piece.player || piece.side);
-    const chessKind = normalizeChessPieceKind(piece.kind || piece.type || piece.value);
-    const chessSide = normalizeChessPieceSide(piece.side || piece.color || piece.player);
-    const chessStyle = normalizeChessPieceStyle(piece.style || piece.iconStyle || piece.variant);
-    const pawnForwardDir = normalizeChessPawnForwardDir(firstPresentValue(piece, [
-      'forwardDir',
-      'forwardDirection',
-      'pawnDirection',
-      'direction',
-      'forward',
-      'dir'
-    ]));
-    if (role) normalized.role = role;
-    if (color) normalized.color = color;
-    if (chessKind) {
-      normalized.role = normalized.role || 'start';
-      normalized.kind = chessKind;
-      normalized.value = CHESS_PIECE_VALUES[chessKind] || String(piece.value || '').trim();
-      if (CHESS_ROYAL_VARIANT_KINDS.includes(chessKind) && chessStyle) normalized.style = chessStyle;
-      if (chessKind === 'pawn' && Number.isInteger(pawnForwardDir)) normalized.forwardDir = pawnForwardDir;
-    } else if (piece.kind != null && String(piece.kind).trim()) {
-      normalized.kind = String(piece.kind).trim();
-    }
-    if (chessSide) normalized.side = chessSide;
-    else if (piece.side != null && String(piece.side).trim()) normalized.side = String(piece.side).trim();
-    if (!chessKind && piece.value != null && String(piece.value).trim()) normalized.value = String(piece.value).trim();
-    return normalized;
-  }
-
-  function normalizePresetPieceRole(role) {
-    const value = String(role || '').trim().toLowerCase();
-    if (value === 'target' || value === 'goal' || value === 'arrival' || value === 'finish') return 'target';
-    if (value === 'start' || value === 'piece' || value === 'stone' || value === 'disc' || value === 'marble') return 'start';
-    return '';
-  }
-
-  function dedupePresetPieces(pieces, rows = state.rows, cols = state.cols) {
-    const seen = new Set();
-    const result = [];
-    (Array.isArray(pieces) ? pieces : []).forEach((piece) => {
-      const normalized = normalizePresetPiece(piece, rows, cols);
-      if (!normalized) return;
-      const role = normalizePresetPieceRole(normalized.role || normalized.kind) || 'start';
-      const color = normalizePresetPieceColor(normalized.color || normalized.side) || 'black';
-      const key = `${normalized.row},${normalized.col},${role},${color}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      result.push(normalized);
-    });
-    return result;
   }
 
   function importCutEdges(payload, rows, cols) {
@@ -5433,36 +3720,7 @@
   }
 
   function hasImportedInputHoles(payload) {
-    return hasImportedPresetValue(payload, ['inputHoles', 'connectFourHoles', 'holes']);
-  }
-
-  function hasImportedGameBlock(payload, key) {
-    return !!importedGameBlock(payload, key);
-  }
-
-  function hasImportedPresetPieces(payload) {
-    return hasImportedPresetValue(payload, ['pieceSets', 'pieces']);
-  }
-
-  function hasImportedSokobanDecorations(payload) {
-    if (!payload || typeof payload !== 'object') return false;
-    const containers = [payload];
-    if (payload.preset && typeof payload.preset === 'object') containers.push(payload.preset);
-    if (payload.backgroundSpace && typeof payload.backgroundSpace === 'object') containers.push(payload.backgroundSpace);
-    return containers.some((container) => {
-      if (container.sokoban && typeof container.sokoban === 'object' && !Array.isArray(container.sokoban)) return true;
-      return SOKOBAN_DECORATION_ORDER.some((field) => (
-        sokobanFieldImportKeys(field).some((key) => Object.prototype.hasOwnProperty.call(container, key))
-      ));
-    });
-  }
-
-  function hasImportedPresetValue(payload, keys) {
-    if (!payload || typeof payload !== 'object') return false;
-    const containers = [payload];
-    if (payload.preset && typeof payload.preset === 'object') containers.push(payload.preset);
-    if (payload.backgroundSpace && typeof payload.backgroundSpace === 'object') containers.push(payload.backgroundSpace);
-    return containers.some((container) => keys.some((key) => Object.prototype.hasOwnProperty.call(container, key)));
+    return [payload, payload.backgroundSpace].some(source => source && ('inputHoles' in source || 'holes' in source));
   }
 
   function hasImportedCutEdges(payload) {
@@ -5528,7 +3786,7 @@
     if (!payload || typeof payload !== 'object') return fallback;
     const boundary = importedBoundaryModeValue(payload.boundary);
     const boundaryMode = importedBoundaryModeValue(payload.boundaryMode);
-    if (boundary === 'wrapped' || boundary === 'glued') return boundary;
+    if (boundary === 'grid' || boundary === 'wrapped' || boundary === 'glued') return boundary;
     if (boundaryMode === 'wrapped' || boundaryMode === 'glued') return boundaryMode;
     if (payload.wrapped === true) return 'wrapped';
     if (hasImportedRemovedTileEntries(payload) || hasImportedCutEdgeEntries(payload) || hasImportedGluedEdgeEntries(payload)) return 'glued';
@@ -5627,12 +3885,31 @@
     return decorations;
   }
 
+  // Motion uses explicit side pairs even for an implicit periodic grid.
+  function motionBoard(payload) {
+    if (payload.boundary === 'glued') return payload;
+    const { rows, cols } = payload, lattice = LATTICES[payload.lattice];
+    const gluedEdges = [];
+    if (payload.boundary === 'wrapped') {
+      for (let index = 0; index < rows * cols; index += 1) {
+        const row = Math.floor(index / cols), col = index % cols;
+        for (const dir of lattice.forwardDirs) {
+          if (neighbor(row, col, dir, rows, cols, lattice, false)) continue;
+          const next = neighbor(row, col, dir, rows, cols, lattice, true);
+          const second = { index: indexOf(next.row, next.col, cols), dir: lattice.opposite[dir] };
+          gluedEdges.push({ first: { index, dir }, second, group: dir });
+        }
+      }
+    }
+    return { ...payload, boundary: 'glued', gluedEdges, removedTiles: [], cutEdges: [] };
+  }
+
   function importBackgroundBilliardState(payload) {
     const source = payload && typeof payload === 'object'
       ? (payload.backgroundBilliard || (payload.backgroundSpace && payload.backgroundSpace.billiard))
       : null;
     if (!source || typeof source !== 'object' || !geometry || !Array.isArray(geometry.cells)) return;
-    const index = importedEndpointIndex(source.tile || source, state.rows, state.cols);
+    const index = importedEndpointIndex(source.tile ?? source, state.rows, state.cols);
     if (index < 0 || !tileExists(index)) return;
     const cell = geometry.cells[index];
     if (!cell || !Number.isFinite(geometry.radius) || geometry.radius <= 0) return;
@@ -5644,8 +3921,7 @@
       x: cell.x + (localX * geometry.radius),
       y: cell.y + (localY * geometry.radius)
     };
-    const hit = tileHitAtBoardPoint(position, 1);
-    if (!hit || hit.index !== index) return;
+    if (!pointInPolygon(position, tilePoints(cell.x, cell.y, geometry.radius * (1 + 1e-7)))) return;
     const direction = importBackgroundBilliardDirection(source);
     state.backgroundBilliard = {
       ...resetBackgroundBilliardState(),
@@ -5656,7 +3932,7 @@
         x: position.x + direction.x * normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength),
         y: position.y + direction.y * normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength)
       } : null,
-      trailPoints: [{ x: position.x, y: position.y, colorMode: 'blue' }],
+      trailPoints: [{ tileIndex: index, x: position.x, y: position.y, colorMode: 'blue' }],
       trailColorMode: 'blue',
       launch: backgroundBilliardLaunchFromPosition(index, position, direction)
     };
@@ -5706,14 +3982,6 @@
     }
     clearGluedBoundaryHover();
     state.inputHoles = new Set();
-    state.lianliankanEmpty = new Set();
-    state.hexSeeds = new Map();
-    state.hexHomology = null;
-    state.billiards = createEmptyBilliardsDecorations();
-    state.billiardsRack = null;
-    state.billiardsHover = null;
-    state.presetPieces = [];
-    state.sokoban = createEmptySokobanDecorations();
     clearPendingGlueEdge();
     state.vertexDecorations = {};
     state.halfEdgeDecorations = {};
@@ -5726,7 +3994,6 @@
     state.showCusps = false;
     state.displayPickInputLocked = false;
     state.displayPickReturnMode = 'draw';
-    state.homologyKnotArrowScale = 0.5;
     state.backgroundOrientability = null;
     clearBackgroundBilliard(false);
     if (refs.displayPick) refs.displayPick.checked = false;
@@ -5797,21 +4064,10 @@
 
   function syncMainCanvasCursor() {
     if (!refs.canvas) return;
-    if (state.wanderSelectingStart) {
-      refs.canvas.style.cursor = 'copy';
-      return;
-    }
-    const localCanvasAction = homologyLocalCanvasPointerAction();
-    if (localCanvasAction === 'pick' && isGluedBoundaryMode()) {
-      refs.canvas.style.cursor = 'crosshair';
-      return;
-    }
-    if (localCanvasAction === 'optimization' && state.homologyCordMode && state.showHomology) {
-      refs.canvas.style.cursor = 'crosshair';
-      return;
-    }
-    if (state.homologyCordMode && state.showHomology) {
-      refs.canvas.style.cursor = state.homologyCordDrag ? 'grabbing' : 'grab';
+    if (loopState().surface && (state.backgroundAction === 'loops' || spaceView.role === 'mosaic-homology')) {
+      const cursor = loopState().drawing ? 'crosshair' : loopState().drag ? 'grabbing' : loopState().hover ? 'grab' : 'default';
+      refs.canvas.style.cursor = cursor;
+      refs.homologyDisc.style.cursor = loopState().drawing ? 'default' : cursor;
       return;
     }
     if (isDecorationMode()) {
@@ -5822,24 +4078,12 @@
       refs.canvas.style.cursor = state.backgroundBilliard && state.backgroundBilliard.playing ? 'default' : 'crosshair';
       return;
     }
-    if (state.inputMode === 'background' && isBackgroundHomologyTraceAction()) {
-      refs.canvas.style.cursor = state.backgroundHoverCusp || state.backgroundHoverEdge ? 'pointer' : 'crosshair';
-      return;
-    }
-    if (state.inputMode === 'background' && isBackgroundHomologyRepresentativeAction()) {
-      refs.canvas.style.cursor = state.backgroundHoverEdge ? 'pointer' : 'crosshair';
-      return;
-    }
     if (state.inputMode === 'background' && state.backgroundHoverCusp) {
       refs.canvas.style.cursor = 'pointer';
       return;
     }
     if (state.inputMode === 'background' && isBackgroundBoundaryAction()) {
       refs.canvas.style.cursor = state.backgroundHoverEdge ? 'pointer' : 'default';
-      return;
-    }
-    if (state.inputMode === 'background' && isBackgroundInputHoleAction()) {
-      refs.canvas.style.cursor = state.hoverIndex >= 0 && tileExists(state.hoverIndex) ? 'pointer' : 'default';
       return;
     }
     refs.canvas.style.cursor = '';
@@ -5947,31 +4191,7 @@
     return true;
   }
 
-  function eraseBilliardsBallAtClientPoint(clientX, clientY) {
-    const nativeState = currentBilliardsEditorState();
-    const local = billiardsLocalAtClientPoint(clientX, clientY, nativeState);
-    if (!nativeState || !local) return false;
-    const ball = Billiards.ballAtPoint(nativeState, local.tileIndex, local.position);
-    if (!ball || !ball.ball) return false;
-    const result = Billiards.eraseAt(nativeState, local.tileIndex, local.position);
-    if (!result.changed) return false;
-    saveBilliardsBallsFromNative(result.state);
-    return true;
-  }
-
-  function handleBilliardsDecorationDoubleClick(event) {
-    if (!isBackgroundDecorationAction()) return false;
-    if (!eraseBilliardsBallAtClientPoint(event.clientX, event.clientY)) return false;
-    event.preventDefault();
-    clearEditorDrag();
-    state.billiardsHover = null;
-    state.edits += 1;
-    updateReport(false);
-    return true;
-  }
-
   function handleCanvasDoubleClick(event) {
-    if (handleBilliardsDecorationDoubleClick(event)) return true;
     return handleVertexDecorationDoubleClick(event);
   }
 
@@ -6158,362 +4378,6 @@
 
   function cloneInputHoleSet() {
     return state.inputHoles instanceof Set ? new Set(state.inputHoles) : new Set();
-  }
-
-  function createEmptyBilliardsDecorations() {
-    return {
-      balls: [],
-      pockets: [],
-      pocketsExplicit: false,
-      settings: {}
-    };
-  }
-
-  function cloneLianliankanEmptySet(source = state.lianliankanEmpty) {
-    return source instanceof Set ? new Set(source) : new Set();
-  }
-
-  function cloneHexSeeds(source = state.hexSeeds) {
-    return source instanceof Map ? new Map(source) : new Map();
-  }
-
-  function cloneBilliardsDecorations(source = state.billiards) {
-    const result = createEmptyBilliardsDecorations();
-    if (!source || typeof source !== 'object') return result;
-    result.balls = Array.isArray(source.balls) ? source.balls.map((ball) => JSON.parse(JSON.stringify(ball))) : [];
-    result.pockets = Array.isArray(source.pockets) ? source.pockets.map((pocket) => JSON.parse(JSON.stringify(pocket))) : [];
-    result.pocketsExplicit = !!source.pocketsExplicit;
-    result.settings = source.settings && typeof source.settings === 'object' ? JSON.parse(JSON.stringify(source.settings)) : {};
-    return result;
-  }
-
-  function billiardsPresetBlockForExport(source = state.billiards) {
-    const decorations = cloneBilliardsDecorations(source);
-    const block = { ...decorations.settings };
-    if (decorations.balls.length) block.balls = decorations.balls.map((ball) => JSON.parse(JSON.stringify(ball)));
-    if (decorations.pocketsExplicit) block.pockets = decorations.pockets.map((pocket) => JSON.parse(JSON.stringify(pocket)));
-    return block;
-  }
-
-  function billiardsDecorationsPresent(source = state.billiards) {
-    const decorations = source && typeof source === 'object' ? source : createEmptyBilliardsDecorations();
-    return !!(
-      (Array.isArray(decorations.balls) && decorations.balls.length)
-      || decorations.pocketsExplicit
-      || (decorations.settings && Object.keys(decorations.settings).length)
-    );
-  }
-
-  function currentBilliardsPreset() {
-    return {
-      lattice: state.lattice,
-      rows: state.rows,
-      cols: state.cols,
-      removedTiles: minigameRemovedRefsForExport(),
-      cutEdges: minigameCutEdgesForExport(),
-      gluedEdges: minigameGluedEdgesForExport(),
-      billiards: billiardsPresetBlockForExport()
-    };
-  }
-
-  function billiardsEditorGeometry() {
-    return geometry ? { ...geometry, size: geometry.radius * 2 } : null;
-  }
-
-  function currentBilliardsEditorState(throwOnError = false) {
-    // Atlas construction is entirely topological; a canvas geometry is only
-    // needed when converting a pointer to a local point.  Keeping this usable
-    // without a rendered board lets import/export and resize pruning canonicalize
-    // balls and quotient-vertex pockets as well.
-    if (!Billiards) return null;
-    try { return Billiards.createState(currentBilliardsPreset()); } catch (error) {
-      if (throwOnError) throw error;
-      return null;
-    }
-  }
-
-  function billiardsRenderStateForDecoration(nativeState) {
-    if (!nativeState || state.billiards.pocketsExplicit) return nativeState;
-    // Native states supply default pockets when no explicit list is exported.
-    // In the editor they remain an invisible suggested setup until the Pocket
-    // swatch materializes them, so the click has a clear visual effect.
-    return { ...nativeState, pockets: [] };
-  }
-
-  function billiardsLocalAtClientPoint(clientX, clientY, nativeState = currentBilliardsEditorState()) {
-    if (!nativeState || !Billiards || !geometry) return null;
-    return Billiards.canvasToLocal(clientPointToBoardPoint(clientX, clientY), billiardsEditorGeometry(), nativeState.atlas);
-  }
-
-  function billiardsSnapScale() {
-    if (!refs.canvas || !geometry || !refs.canvas.getBoundingClientRect) return { cssScaleX: 1, cssScaleY: 1 };
-    const rect = refs.canvas.getBoundingClientRect();
-    const viewScale = state.wrapped ? state.viewScale : 1;
-    return {
-      cssScaleX: (rect.width / Math.max(1, geometry.width)) * viewScale,
-      cssScaleY: (rect.height / Math.max(1, geometry.height)) * viewScale
-    };
-  }
-
-  function billiardsPlacementLocalAtClientPoint(clientX, clientY, nativeState = currentBilliardsEditorState(), disabled = billiardsSnapBypass) {
-    const local = billiardsLocalAtClientPoint(clientX, clientY, nativeState);
-    if (!local || !nativeState || !Billiards || !Billiards.magneticSnapPoint) return local;
-    return Billiards.magneticSnapPoint(
-      nativeState.atlas,
-      local.tileIndex,
-      local.position,
-      billiardsEditorGeometry(),
-      { ...billiardsSnapScale(), disabled }
-    );
-  }
-
-  function billiardsHoverLabel(preview, descriptor, materializesDefaults = false) {
-    if (!preview) return '';
-    if (materializesDefaults) return 'click to materialize default pockets';
-    if (!preview.valid) return `cannot: ${preview.message || 'invalid position'}`;
-    if (preview.action === 'remove') return 'click to remove pocket';
-    if (preview.action === 'erase') return preview.type === 'pocket' ? 'click to erase pocket' : 'click to erase ball';
-    if (preview.action === 'move') return preview.type === 'ball' ? `drop to move${preview.snapped ? ' · snapped' : ''} · Ctrl: free` : 'drop to move';
-    if (preview.type === 'pocket') return 'click to add pocket';
-    if (descriptor && descriptor.kind === 'cue') return `click to place cue ball${preview.snapped ? ' · snapped' : ''} · Ctrl: free`;
-    if (descriptor && descriptor.kind === 'target') return `click to place ball ${descriptor.number}${preview.snapped ? ' · snapped' : ''} · Ctrl: free`;
-    return preview.message || '';
-  }
-
-  function billiardsDragHoverPreview(nativeState, local, descriptor) {
-    if (!nativeState || !local || !descriptor || !Billiards) return null;
-    if (descriptor.type === 'billiards-ball') {
-      const ball = nativeState.balls.find((entry) => entry.id === descriptor.id && entry.active);
-      const result = ball ? Billiards.moveBall(nativeState, descriptor.id, local.tileIndex, local.position) : null;
-      return {
-        type: 'ball',
-        tileIndex: local.tileIndex,
-        position: { ...local.position },
-        snapped: !!local.snapped,
-        radius: ball ? ball.radius : nativeState.ballRadius,
-        valid: !!(result && result.changed),
-        action: 'move',
-        message: result && result.message ? result.message : 'ball not found',
-        label: billiardsHoverLabel({ type: 'ball', snapped: !!local.snapped, valid: !!(result && result.changed), action: 'move', message: result && result.message }, null)
-      };
-    }
-    if (descriptor.type === 'billiards-pocket') {
-      const removed = Billiards.togglePocket(nativeState, descriptor.tileIndex, descriptor.position);
-      const added = removed && removed.changed
-        ? Billiards.togglePocket(removed.state, local.tileIndex, local.position, true)
-        : null;
-      const preview = Billiards.setupInteractionPreview(nativeState, { kind: 'pocket' }, local.tileIndex, local.position);
-      if (!preview) return null;
-      preview.valid = !!(added && added.changed);
-      preview.action = 'move';
-      preview.message = added && added.message ? added.message : 'invalid pocket position';
-      preview.label = billiardsHoverLabel(preview, null);
-      return preview;
-    }
-    return null;
-  }
-
-  function billiardsHoverAtClientPoint(clientX, clientY, snapDisabled = billiardsSnapBypass) {
-    const kind = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
-    const descriptor = billiardsDecorationDescriptor(kind);
-    const canClear = kind === 'clear' && billiardsDecorationsPresent();
-    const dragging = state.drag && state.drag.type === 'billiards-decoration' && state.drag.active;
-    if ((!descriptor && !canClear && !dragging) || !Billiards) return null;
-    const nativeState = currentBilliardsEditorState();
-    const rawLocal = billiardsLocalAtClientPoint(clientX, clientY, nativeState);
-    const placementDescriptor = dragging && state.drag.decoration && state.drag.decoration.type === 'billiards-ball'
-      ? { kind: 'ball' }
-      : descriptor;
-    const local = isBilliardsRackDirectionAction() ? state.billiardsRack : placementDescriptor && placementDescriptor.kind !== 'pocket'
-      ? billiardsPlacementLocalAtClientPoint(clientX, clientY, nativeState, snapDisabled)
-      : rawLocal;
-    if (!nativeState || !local) return null;
-    const canvasPoint = clientPointToBoardPoint(clientX, clientY);
-    if (dragging) {
-      const preview = billiardsDragHoverPreview(nativeState, local, state.drag.decoration);
-      return preview ? { ...preview, canvasPoint } : null;
-    }
-    if (descriptor && descriptor.kind === 'rack') {
-      const directionChoice = state.billiardsRack
-        ? billiardsRackDirectionChoice(nativeState, state.billiardsRack, canvasPoint, snapDisabled)
-        : null;
-      return {
-        type: 'rack',
-        tileIndex: local.tileIndex,
-        position: { ...local.position },
-        snapped: !!local.snapped,
-        valid: true,
-        action: state.billiardsRack ? 'direction' : 'center',
-        label: state.billiardsRack
-          ? `click to set rack direction${directionChoice && directionChoice.snapped ? ' · 15° snapped' : ''} · Ctrl: free`
-          : `click to set rack center${local.snapped ? ' · snapped' : ''} · Ctrl: free`,
-        canvasPoint
-      };
-    }
-    const selection = descriptor || { kind: 'clear' };
-    const preview = Billiards.setupInteractionPreview(nativeState, selection, local.tileIndex, local.position);
-    if (!preview) return null;
-    preview.snapped = !!local.snapped;
-    const materializesDefaults = descriptor && descriptor.kind === 'pocket' && !state.billiards.pocketsExplicit;
-    preview.label = billiardsHoverLabel(preview, descriptor, materializesDefaults);
-    if (materializesDefaults) preview.action = 'materialize';
-    return { ...preview, canvasPoint };
-  }
-
-  function billiardsRackDirectionChoice(nativeState, center, point, snapDisabled = billiardsSnapBypass) {
-    if (!nativeState || !center || !point || !Billiards) return null;
-    const editorGeometry = billiardsEditorGeometry();
-    const origin = Billiards.localToCanvas(center.tileIndex, center.position, editorGeometry, nativeState.atlas);
-    const scale = nativeState.atlas.info.shape === 'hex' ? editorGeometry.radius : editorGeometry.size;
-    if (!origin || !Number.isFinite(scale) || scale <= 0) return null;
-    const dx = point.x - origin.x;
-    const dy = point.y - origin.y;
-    const length = Math.hypot(dx, dy);
-    if (length <= Math.max(1, scale * 0.04)) return null;
-    const rawDirection = { x: dx / length, y: dy / length };
-    const snapped = Billiards.magneticSnapDirection
-      ? Billiards.magneticSnapDirection(rawDirection, { disabled: snapDisabled })
-      : { direction: rawDirection, snapped: false };
-    const direction = snapped ? snapped.direction : rawDirection;
-    return {
-      ...snapped,
-      direction,
-      directionPoint: {
-        x: Number(center.position.x) + direction.x * (length / scale),
-        y: Number(center.position.y) + direction.y * (length / scale)
-      }
-    };
-  }
-
-  function billiardsRackPreviewForHover(nativeState, hover) {
-    const descriptor = billiardsDecorationDescriptor(state.backgroundDecorationKind);
-    if (!nativeState || !hover || !descriptor || descriptor.kind !== 'rack') return null;
-    const center = state.billiardsRack || (Number.isInteger(hover.tileIndex) ? hover : null);
-    if (!center || !Number.isInteger(center.tileIndex) || !center.position) return null;
-    let direction = { x: 0, y: 1 };
-    let directionPoint = null;
-    if (state.billiardsRack && hover.canvasPoint) {
-      const choice = billiardsRackDirectionChoice(nativeState, center, hover.canvasPoint, billiardsSnapBypass);
-      if (choice) {
-        direction = choice.direction;
-        directionPoint = choice.directionPoint;
-      }
-    }
-    return {
-      count: descriptor.count,
-      tileIndex: center.tileIndex,
-      center: { ...center.position },
-      direction,
-      directionPoint
-    };
-  }
-
-  function updateBilliardsDecorationHover(clientX, clientY, snapDisabled = billiardsSnapBypass) {
-    billiardsLastPointerClient = { x: clientX, y: clientY };
-    billiardsSnapBypass = !!snapDisabled;
-    const next = billiardsHoverAtClientPoint(clientX, clientY, billiardsSnapBypass);
-    const previous = state.billiardsHover;
-    const unchanged = !previous && !next;
-    state.billiardsHover = next;
-    return !unchanged;
-  }
-
-  function handleBilliardsSnapModifier(event) {
-    const key = String(event && (event.key || event.code) || '').toLowerCase();
-    if (key !== 'control' && key !== 'controlleft' && key !== 'controlright') return;
-    const next = event.type === 'keydown';
-    if (next === billiardsSnapBypass) return;
-    billiardsSnapBypass = next;
-    if (!billiardsLastPointerClient || !isBackgroundDecorationAction()) return;
-    updateBilliardsDecorationHover(
-      billiardsLastPointerClient.x,
-      billiardsLastPointerClient.y,
-      billiardsSnapBypass
-    );
-    draw(analyze());
-  }
-
-  function nativeBilliardsBallEntry(ball, nativeState) {
-    const exported = Billiards.ballExport(ball, nativeState.preset);
-    return {
-      id: exported.id,
-      kind: exported.kind,
-      ...(exported.kind === 'target' ? { number: exported.number } : {}),
-      at: { ...exported.at }
-    };
-  }
-
-  function nativeBilliardsPocketEntry(pocket, nativeState) {
-    const exported = Billiards.pocketExport(pocket, nativeState);
-    return { id: exported.id, vertex: exported.vertex ? { ...exported.vertex } : null };
-  }
-
-  function saveBilliardsBallsFromNative(nativeState) {
-    if (!nativeState) return;
-    if (!state.billiards || typeof state.billiards !== 'object') state.billiards = createEmptyBilliardsDecorations();
-    const block = Billiards.presetBlockFromState(nativeState);
-    state.billiards.balls = Array.isArray(block.balls) ? block.balls.map((ball) => JSON.parse(JSON.stringify(ball))) : [];
-    if (!state.billiards.settings || typeof state.billiards.settings !== 'object') state.billiards.settings = {};
-    if (block.rack) state.billiards.settings.rack = JSON.parse(JSON.stringify(block.rack));
-    else delete state.billiards.settings.rack;
-  }
-
-  function saveBilliardsPocketsFromNative(nativeState) {
-    if (!nativeState) return;
-    if (!state.billiards || typeof state.billiards !== 'object') state.billiards = createEmptyBilliardsDecorations();
-    state.billiards.pockets = nativeState.pockets.map((pocket) => nativeBilliardsPocketEntry(pocket, nativeState));
-    state.billiards.pocketsExplicit = true;
-  }
-
-  function createEmptySokobanDecorations() {
-    return {
-      players: new Set(),
-      boxes: new Set(),
-      targets: new Set(),
-      sea: new Set(),
-      walls: new Set(),
-      ice: new Set(),
-      energyBridges: new Set()
-    };
-  }
-
-  function cloneSokobanDecorations(source = state.sokoban) {
-    const result = createEmptySokobanDecorations();
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      const values = source && source[field];
-      if (values instanceof Set) result[field] = new Set(values);
-      else if (Array.isArray(values)) result[field] = new Set(values.filter((index) => Number.isInteger(index)));
-    });
-    return result;
-  }
-
-  function normalizeSokobanDecorationCoexistence(decorations) {
-    if (!decorations || typeof decorations !== 'object') return createEmptySokobanDecorations();
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      if (!(decorations[field] instanceof Set)) decorations[field] = new Set(decorations[field] || []);
-    });
-    decorations.walls.forEach((index) => {
-      SOKOBAN_DECORATION_ORDER.forEach((field) => {
-        if (field !== 'walls') decorations[field].delete(index);
-      });
-    });
-    decorations.sea.forEach((index) => {
-      decorations.players.delete(index);
-      decorations.ice.delete(index);
-    });
-    decorations.players.forEach((index) => {
-      decorations.boxes.delete(index);
-      decorations.sea.delete(index);
-      decorations.energyBridges.delete(index);
-    });
-    decorations.ice.forEach((index) => {
-      decorations.sea.delete(index);
-    });
-    return decorations;
-  }
-
-  function clonePresetPieces() {
-    return Array.isArray(state.presetPieces) ? state.presetPieces.map((piece) => ({ ...piece })) : [];
   }
 
   function cloneCutEdgeSet() {
@@ -6939,11 +4803,6 @@
     if (index < 0 || index >= state.tiles.length) return;
     state.tiles[index] = null;
     if (state.inputHoles instanceof Set) state.inputHoles.delete(index);
-    if (state.lianliankanEmpty instanceof Set) state.lianliankanEmpty.delete(index);
-    if (state.hexSeeds instanceof Map) state.hexSeeds.delete(index);
-    removePresetPiecesAtIndex(index);
-    removeSokobanDecorationsAtIndex(index);
-    removeBilliardsDecorationsAtIndex(index);
     delete state.vertexDecorations[index];
     removeCutEdgesForTile(index);
     removeGluedEdgesForTile(index);
@@ -6959,37 +4818,13 @@
       if (index < 0 || index >= state.tiles.length) return;
       state.tiles[index] = null;
       if (state.inputHoles instanceof Set) state.inputHoles.delete(index);
-      if (state.lianliankanEmpty instanceof Set) state.lianliankanEmpty.delete(index);
-      if (state.hexSeeds instanceof Map) state.hexSeeds.delete(index);
-      removePresetPiecesAtIndex(index);
       delete state.vertexDecorations[index];
-      removeBilliardsDecorationsAtIndex(index);
       removeCutEdgesForTile(index);
       removeGluedEdgesForTile(index);
     });
     state.pickedComponent = null;
     state.pickedAnchor = null;
     state.pickHoverHit = null;
-  }
-
-  function removePresetPiecesAtIndex(index) {
-    if (!Array.isArray(state.presetPieces) || !state.presetPieces.length) return;
-    state.presetPieces = state.presetPieces.filter((piece) => importedEndpointIndex(piece, state.rows, state.cols) !== index);
-  }
-
-  function removeSokobanDecorationsAtIndex(index) {
-    if (!state.sokoban || typeof state.sokoban !== 'object') return;
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      if (state.sokoban[field] instanceof Set) state.sokoban[field].delete(index);
-    });
-  }
-
-  function removeBilliardsDecorationsAtIndex(index) {
-    if (!state.billiards || typeof state.billiards !== 'object') return;
-    const row = Math.floor(index / state.cols) + 1;
-    const col = (index % state.cols) + 1;
-    state.billiards.balls = (state.billiards.balls || []).filter((ball) => !(ball && ball.at && ball.at.row === row && ball.at.col === col));
-    state.billiards.pockets = (state.billiards.pockets || []).filter((pocket) => !(pocket && pocket.vertex && pocket.vertex.row === row && pocket.vertex.col === col));
   }
 
   function pruneInputHoles() {
@@ -7006,70 +4841,6 @@
     state.inputHoles = next;
   }
 
-  function reshapeHexSeeds(source, oldRows, oldCols, rows, cols) {
-    const result = new Map();
-    (source instanceof Map ? source : new Map()).forEach((color, index) => {
-      const row = Math.floor(index / oldCols);
-      const col = index % oldCols;
-      if (row >= 0 && row < rows && col >= 0 && col < cols && (color === 'red' || color === 'blue')) {
-        result.set(indexOf(row, col, cols), color);
-      }
-    });
-    return result;
-  }
-
-  function reshapeBilliardsDecorations(source, oldRows, oldCols, rows, cols) {
-    const result = cloneBilliardsDecorations(source);
-    result.balls = result.balls
-      .map((ball) => normalizeBilliardsBallDecoration(ball, oldRows, oldCols))
-      .filter((ball) => ball && ball.at.row <= rows && ball.at.col <= cols);
-    result.pockets = result.pockets
-      .map((pocket, index) => normalizeBilliardsPocketDecoration(pocket, oldRows, oldCols, index))
-      .filter((pocket) => pocket && (!pocket.vertex || (pocket.vertex.row <= rows && pocket.vertex.col <= cols)));
-    return result;
-  }
-
-  function pruneLianliankanEmptyCells() {
-    state.lianliankanEmpty = new Set([...cloneLianliankanEmptySet()].filter((index) => tileExists(index)));
-  }
-
-  function pruneHexSeeds() {
-    const seeds = new Map();
-    cloneHexSeeds().forEach((color, index) => {
-      if (tileExists(index) && (color === 'red' || color === 'blue')) seeds.set(index, color);
-    });
-    state.hexSeeds = seeds;
-  }
-
-  function pruneBilliardsDecorations() {
-    const source = cloneBilliardsDecorations();
-    state.billiards = reshapeBilliardsDecorations(source, state.rows, state.cols, state.rows, state.cols);
-    if (!Billiards) return;
-    const nativeState = currentBilliardsEditorState();
-    if (!nativeState) return;
-    saveBilliardsBallsFromNative(nativeState);
-    if (state.billiards.pocketsExplicit) saveBilliardsPocketsFromNative(nativeState);
-  }
-
-  function prunePresetPieces() {
-    state.presetPieces = clonePresetPieces()
-      .map((piece) => normalizePresetPiece(piece, state.rows, state.cols))
-      .filter((piece) => piece && !state.removedTiles.has(indexOf(piece.row - 1, piece.col - 1, state.cols)));
-  }
-
-  function pruneSokobanDecorations() {
-    const next = createEmptySokobanDecorations();
-    const source = cloneSokobanDecorations();
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      source[field].forEach((index) => {
-        if (Number.isInteger(index) && index >= 0 && index < state.rows * state.cols && !state.removedTiles.has(index)) {
-          next[field].add(index);
-        }
-      });
-    });
-    state.sokoban = normalizeSokobanDecorationCoexistence(next);
-  }
-
   function toggleInputHole(index, options = {}) {
     if (!isGluedBoundaryMode() || index < 0 || index >= state.rows * state.cols) return false;
     if (state.removedTiles.has(index)) return false;
@@ -7080,471 +4851,6 @@
     else state.inputHoles.add(index);
     state.edits += 1;
     if (options.update !== false) updateReport(false);
-    return true;
-  }
-
-  function toggleBackgroundDecoration(index, options = {}) {
-    const kind = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
-    if (kind === 'input-hole') return toggleInputHole(index, options);
-    // A rack's second click specifies an angle, not a destination tile.
-    if (isBilliardsRackDirectionAction()) index = state.billiardsRack.tileIndex;
-    if (!isGluedBoundaryMode() || index < 0 || index >= state.rows * state.cols) return false;
-    if (state.removedTiles.has(index)) return false;
-    clearBackgroundBilliard(false);
-    clearStandardDualGraphInput();
-    if (isLianliankanEmptyDecorationKind(kind)) {
-      if (!(state.lianliankanEmpty instanceof Set)) state.lianliankanEmpty = new Set();
-      if (state.lianliankanEmpty.has(index)) state.lianliankanEmpty.delete(index);
-      else state.lianliankanEmpty.add(index);
-    } else if (hexSeedColorForDecorationKind(kind)) {
-      if (!(state.hexSeeds instanceof Map)) state.hexSeeds = new Map();
-      const color = hexSeedColorForDecorationKind(kind);
-      if (state.hexSeeds.get(index) === color) state.hexSeeds.delete(index);
-      else state.hexSeeds.set(index, color);
-    } else if (billiardsDecorationDescriptor(kind)) {
-      if (!toggleBilliardsDecoration(index, billiardsDecorationDescriptor(kind), options)) return false;
-    } else if (kind === 'clear') {
-      const billiardsChanged = clearBilliardsDecorationAt(index, options);
-      const beforePieces = Array.isArray(state.presetPieces) ? state.presetPieces.length : 0;
-      const beforeSokoban = sokobanDecorationCount();
-      removePresetPiecesAtIndex(index);
-      removeSokobanDecorationsAtIndex(index);
-      const hadHole = state.inputHoles instanceof Set && state.inputHoles.has(index);
-      const hadEmpty = state.lianliankanEmpty instanceof Set && state.lianliankanEmpty.has(index);
-      const hadSeed = state.hexSeeds instanceof Map && state.hexSeeds.has(index);
-      if (hadHole) state.inputHoles.delete(index);
-      if (hadEmpty) state.lianliankanEmpty.delete(index);
-      if (hadSeed) state.hexSeeds.delete(index);
-      if (beforePieces === (state.presetPieces || []).length && beforeSokoban === sokobanDecorationCount() && !hadHole && !hadEmpty && !hadSeed && !billiardsChanged) return false;
-    } else if (isSokobanDecorationKind(kind)) {
-      if (!toggleSokobanDecoration(index, kind)) return false;
-    } else if (isChessDecorationKind(kind)) {
-      if (!toggleChessPieceDecoration(index, kind)) return false;
-    } else {
-      const color = normalizePresetPieceColor(state.backgroundDecorationColor) || 'black';
-      if (!togglePresetPieceDecoration(index, kind, color)) return false;
-    }
-    state.edits += 1;
-    if (options.update !== false) updateReport(false);
-    return true;
-  }
-
-  function toggleBilliardsDecoration(index, descriptor, options = {}) {
-    const nativeState = currentBilliardsEditorState();
-    const snapDisabled = Object.prototype.hasOwnProperty.call(options, 'snapDisabled')
-      ? !!options.snapDisabled
-      : billiardsSnapBypass;
-    if (descriptor.kind === 'rack' && state.billiardsRack) {
-      const center = state.billiardsRack;
-      const point = clientPointToBoardPoint(options.clientX, options.clientY);
-      const direction = billiardsRackDirectionChoice(nativeState, center, point, snapDisabled);
-      if (!direction) return false;
-      const result = Billiards.placeRack(nativeState, center.count, center.tileIndex, center.position, direction.direction);
-      if (!result.changed) return false;
-      saveBilliardsBallsFromNative(result.state);
-      state.billiardsRack = null;
-      return true;
-    }
-    const local = options.clientX != null && options.clientY != null
-      ? (descriptor.kind === 'pocket'
-        ? billiardsLocalAtClientPoint(options.clientX, options.clientY, nativeState)
-        : billiardsPlacementLocalAtClientPoint(options.clientX, options.clientY, nativeState, snapDisabled))
-      : null;
-    // In periodic display mode a pointer can be on a translated copy of a
-    // tile.  The native atlas returns its canonical tile index, while hitTest
-    // may report the visible copy.  Trust the native local coordinate so a
-    // palette drop works equally on every displayed copy.
-    if (!nativeState || !local || !nativeState.atlas.tiles[local.tileIndex] || nativeState.atlas.tiles[local.tileIndex].removed) return false;
-    if (descriptor.kind === 'rack') {
-      state.billiardsRack = { count: descriptor.count, tileIndex: local.tileIndex, position: { ...local.position } };
-      return true;
-    }
-    if (descriptor.kind === 'pocket') {
-      if (!state.billiards.pocketsExplicit) {
-        saveBilliardsPocketsFromNative(nativeState);
-        return true;
-      }
-      const result = Billiards.togglePocket(nativeState, local.tileIndex, local.position);
-      if (!result.changed) return false;
-      saveBilliardsPocketsFromNative(result.state);
-      return true;
-    }
-    const selection = descriptor.kind === 'cue' ? { kind: 'cue' } : { kind: 'target', number: descriptor.number };
-    const result = Billiards.placeBall(nativeState, selection, local.tileIndex, local.position);
-    if (!result.changed) return false;
-    saveBilliardsBallsFromNative(result.state);
-    return true;
-  }
-
-  function clearBilliardsDecorationAt(index, options = {}) {
-    if (options.clientX == null || options.clientY == null) return false;
-    const nativeState = currentBilliardsEditorState();
-    const local = billiardsLocalAtClientPoint(options.clientX, options.clientY, nativeState);
-    if (!nativeState || !local || !nativeState.atlas.tiles[local.tileIndex] || nativeState.atlas.tiles[local.tileIndex].removed) return false;
-    const result = Billiards.eraseAt(nativeState, local.tileIndex, local.position);
-    if (!result.changed) return false;
-    saveBilliardsBallsFromNative(result.state);
-    if (String(result.message || '').includes('pocket')) saveBilliardsPocketsFromNative(result.state);
-    return true;
-  }
-
-  function billiardsDecorationDragDescriptorAtClientPoint(clientX, clientY) {
-    // The native editor exposes implicit default pockets.  They should only be
-    // draggable after the Billiards layer has been explicitly materialized,
-    // otherwise an unrelated decoration click near a quotient vertex is stolen.
-    if (!billiardsDecorationsPresent()) return null;
-    const nativeState = currentBilliardsEditorState();
-    const local = billiardsLocalAtClientPoint(clientX, clientY, nativeState);
-    if (!nativeState || !local) return null;
-    const ball = Billiards.ballAtPoint(nativeState, local.tileIndex, local.position);
-    if (ball && ball.ball) return { type: 'billiards-ball', id: ball.ball.id };
-    const vertex = Billiards.nearestVertex(nativeState.atlas, local.tileIndex, local.position);
-    const pocket = vertex && Billiards.activePocketAtClass(nativeState, vertex.classIndex);
-    if (pocket && vertex.distance <= nativeState.pocketRadius * 1.5) return {
-      type: 'billiards-pocket',
-      tileIndex: local.tileIndex,
-      position: { ...local.position }
-    };
-    return null;
-  }
-
-  function moveBilliardsDecoration(descriptor, clientX, clientY, snapDisabled = billiardsSnapBypass) {
-    const nativeState = currentBilliardsEditorState();
-    const local = descriptor && descriptor.type === 'billiards-ball'
-      ? billiardsPlacementLocalAtClientPoint(clientX, clientY, nativeState, snapDisabled)
-      : billiardsLocalAtClientPoint(clientX, clientY, nativeState);
-    if (!nativeState || !local || !descriptor) return false;
-    if (descriptor.type === 'billiards-ball') {
-      const result = Billiards.moveBall(nativeState, descriptor.id, local.tileIndex, local.position);
-      if (!result.changed) return false;
-      saveBilliardsBallsFromNative(result.state);
-      return true;
-    }
-    if (descriptor.type === 'billiards-pocket') {
-      const removed = Billiards.togglePocket(nativeState, descriptor.tileIndex, descriptor.position);
-      if (!removed.changed) return false;
-      const added = Billiards.togglePocket(removed.state, local.tileIndex, local.position, true);
-      if (!added.changed) return false;
-      saveBilliardsPocketsFromNative(added.state);
-      return true;
-    }
-    return false;
-  }
-
-  function removeBilliardsDecoration(descriptor) {
-    if (!descriptor || !state.billiards || typeof state.billiards !== 'object') return false;
-    if (descriptor.type === 'billiards-ball') {
-      const nativeState = currentBilliardsEditorState();
-      const ball = nativeState && nativeState.balls.find((entry) => entry.active && entry.id === descriptor.id);
-      if (!nativeState || !ball) return false;
-      const result = Billiards.eraseAt(nativeState, ball.tileIndex, ball.position);
-      if (!result.changed) return false;
-      saveBilliardsBallsFromNative(result.state);
-      return true;
-    }
-    if (descriptor.type === 'billiards-pocket') {
-      const nativeState = currentBilliardsEditorState();
-      if (!nativeState || !Billiards) return false;
-      const result = Billiards.togglePocket(nativeState, descriptor.tileIndex, descriptor.position);
-      if (!result.changed) return false;
-      saveBilliardsPocketsFromNative(result.state);
-      return true;
-    }
-    return false;
-  }
-
-  function backgroundDecorationDragDescriptorAtIndex(index) {
-    if (!tileExists(index)) return null;
-    const layers = [];
-    if (state.inputHoles instanceof Set && state.inputHoles.has(index)) {
-      layers.push({ type: 'input-hole', kind: 'input-hole' });
-    }
-    if (state.lianliankanEmpty instanceof Set && state.lianliankanEmpty.has(index)) {
-      layers.push({ type: 'lianliankan-empty', kind: 'lianliankan-empty' });
-    }
-    if (state.hexSeeds instanceof Map && state.hexSeeds.has(index)) {
-      const color = state.hexSeeds.get(index);
-      layers.push({ type: 'hex-seed', color, kind: `hex-${color}-seed` });
-    }
-    const sokoban = cloneSokobanDecorations();
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      if (sokoban[field] instanceof Set && sokoban[field].has(index)) {
-        layers.push({
-          type: 'sokoban',
-          field,
-          kind: sokobanDecorationKindForField(field)
-        });
-      }
-    });
-    presetPiecesAtIndex(index).forEach((piece) => {
-      layers.push({ type: 'preset-piece', piece });
-    });
-    if (!layers.length) return null;
-    return { type: 'stack', layers };
-  }
-
-  function presetPiecesAtIndex(index) {
-    return clonePresetPieces()
-      .map((piece) => normalizePresetPiece(piece, state.rows, state.cols))
-      .filter((piece) => piece && importedEndpointIndex(piece, state.rows, state.cols) === index);
-  }
-
-  function moveBackgroundDecoration(sourceIndex, targetIndex, descriptor, options = {}) {
-    if (!descriptor || !Number.isInteger(sourceIndex) || !tileExists(sourceIndex)) return false;
-    if (!Number.isInteger(targetIndex) || !tileExists(targetIndex)) {
-      if (!options.removeWhenOutside) return false;
-      if (!removeBackgroundDecorationDescriptor(sourceIndex, descriptor)) return false;
-      state.edits += 1;
-      if (options.update !== false) updateReport(false);
-      return true;
-    }
-    if (sourceIndex === targetIndex) return false;
-    clearBackgroundBilliard(false);
-    clearStandardDualGraphInput();
-    if (!removeBackgroundDecorationDescriptor(sourceIndex, descriptor)) return false;
-    clearBackgroundDecorationsAtIndex(targetIndex);
-    placeBackgroundDecorationDescriptor(targetIndex, descriptor);
-    state.edits += 1;
-    updateReport(false);
-    return true;
-  }
-
-  function removeBackgroundDecorationDescriptor(index, descriptor) {
-    if (!descriptor || !tileExists(index)) return false;
-    if (descriptor.type === 'stack') {
-      if (!backgroundDecorationDescriptorLayers(descriptor).length) return false;
-      clearBackgroundDecorationsAtIndex(index);
-      return true;
-    }
-    if (descriptor.type === 'input-hole') {
-      if (!(state.inputHoles instanceof Set) || !state.inputHoles.has(index)) return false;
-      state.inputHoles.delete(index);
-      return true;
-    }
-    if (descriptor.type === 'lianliankan-empty') {
-      if (!(state.lianliankanEmpty instanceof Set) || !state.lianliankanEmpty.has(index)) return false;
-      state.lianliankanEmpty.delete(index);
-      return true;
-    }
-    if (descriptor.type === 'hex-seed') {
-      if (!(state.hexSeeds instanceof Map) || !state.hexSeeds.has(index)) return false;
-      state.hexSeeds.delete(index);
-      return true;
-    }
-    if (descriptor.type === 'sokoban') {
-      const field = descriptor.field;
-      if (!state.sokoban || !(state.sokoban[field] instanceof Set) || !state.sokoban[field].has(index)) return false;
-      state.sokoban[field].delete(index);
-      return true;
-    }
-    if (descriptor.type !== 'preset-piece') return false;
-    const targetKey = presetPieceDecorationKey({ ...descriptor.piece, row: Math.floor(index / state.cols) + 1, col: (index % state.cols) + 1 });
-    let removed = false;
-    state.presetPieces = clonePresetPieces()
-      .map((piece) => normalizePresetPiece(piece, state.rows, state.cols))
-      .filter((piece) => {
-        if (!piece) return false;
-        if (!removed && importedEndpointIndex(piece, state.rows, state.cols) === index && presetPieceDecorationKey(piece) === targetKey) {
-          removed = true;
-          return false;
-        }
-        return true;
-      });
-    return removed;
-  }
-
-  function clearBackgroundDecorationsAtIndex(index) {
-    if (state.inputHoles instanceof Set) state.inputHoles.delete(index);
-    if (state.lianliankanEmpty instanceof Set) state.lianliankanEmpty.delete(index);
-    if (state.hexSeeds instanceof Map) state.hexSeeds.delete(index);
-    removePresetPiecesAtIndex(index);
-    removeSokobanDecorationsAtIndex(index);
-  }
-
-  function placeBackgroundDecorationDescriptor(index, descriptor) {
-    if (!descriptor || !tileExists(index)) return false;
-    const row = Math.floor(index / state.cols) + 1;
-    const col = (index % state.cols) + 1;
-    const layers = backgroundDecorationDescriptorLayers(descriptor);
-    if (!layers.length) return false;
-    let placed = false;
-    let touchedSokoban = false;
-    const nextPieces = clonePresetPieces()
-      .map((entry) => normalizePresetPiece(entry, state.rows, state.cols))
-      .filter(Boolean);
-    layers.forEach((layer) => {
-      if (layer.type === 'input-hole') {
-        if (!(state.inputHoles instanceof Set)) state.inputHoles = new Set();
-        state.inputHoles.add(index);
-        placed = true;
-        return;
-      }
-      if (layer.type === 'lianliankan-empty') {
-        if (!(state.lianliankanEmpty instanceof Set)) state.lianliankanEmpty = new Set();
-        state.lianliankanEmpty.add(index);
-        placed = true;
-        return;
-      }
-      if (layer.type === 'hex-seed') {
-        if (!(state.hexSeeds instanceof Map)) state.hexSeeds = new Map();
-        if (layer.color === 'red' || layer.color === 'blue') {
-          state.hexSeeds.set(index, layer.color);
-          placed = true;
-        }
-        return;
-      }
-      if (layer.type === 'sokoban') {
-        if (!state.sokoban || typeof state.sokoban !== 'object') state.sokoban = createEmptySokobanDecorations();
-        if (!(state.sokoban[layer.field] instanceof Set)) state.sokoban[layer.field] = new Set();
-        state.sokoban[layer.field].add(index);
-        touchedSokoban = true;
-        placed = true;
-        return;
-      }
-      if (layer.type !== 'preset-piece') return;
-      const piece = normalizePresetPiece({ ...layer.piece, row, col }, state.rows, state.cols);
-      if (!piece) return;
-      nextPieces.push({ ...piece });
-      placed = true;
-    });
-    state.presetPieces = nextPieces;
-    if (touchedSokoban) state.sokoban = normalizeSokobanDecorationCoexistence(state.sokoban);
-    return placed;
-  }
-
-  function backgroundDecorationDescriptorLayers(descriptor) {
-    if (!descriptor) return [];
-    return descriptor.type === 'stack'
-      ? (Array.isArray(descriptor.layers) ? descriptor.layers.filter(Boolean) : [])
-      : [descriptor];
-  }
-
-  function presetPieceDecorationKey(piece) {
-    const normalized = normalizePresetPiece(piece, state.rows, state.cols);
-    if (!normalized) return '';
-    const role = normalizePresetPieceRole(normalized.role || normalized.kind) || 'start';
-    const color = normalizePresetPieceColor(normalized.color || normalized.side || normalized.player) || '';
-    const chessKind = normalizeChessPieceKind(normalized.kind || normalized.type || normalized.value);
-    const chessSide = normalizeChessPieceSide(normalized.side || normalized.color || normalized.player);
-    const style = chessPieceStyleForKind(chessKind, normalized.style || normalized.iconStyle || normalized.variant);
-    const forwardDir = chessKind === 'pawn' ? normalizedChessPieceForwardDir(normalized) : null;
-    return [
-      role,
-      color,
-      chessKind || String(normalized.kind || '').trim(),
-      chessSide,
-      style,
-      Number.isInteger(forwardDir) ? forwardDir : '',
-      String(normalized.value || '').trim()
-    ].join(':');
-  }
-
-  function toggleSokobanDecoration(index, kind) {
-    const field = SOKOBAN_DECORATION_FIELDS[kind];
-    if (!field) return false;
-    if (!state.sokoban || typeof state.sokoban !== 'object') state.sokoban = createEmptySokobanDecorations();
-    if (!(state.sokoban[field] instanceof Set)) state.sokoban[field] = new Set();
-    const set = state.sokoban[field];
-    if (set.has(index)) {
-      set.delete(index);
-      return true;
-    }
-    if (field === 'walls') {
-      removeSokobanDecorationsAtIndex(index);
-    } else {
-      if (state.sokoban.walls instanceof Set) state.sokoban.walls.delete(index);
-      if (field === 'players' && state.sokoban.boxes instanceof Set) state.sokoban.boxes.delete(index);
-      if (field === 'players' && state.sokoban.energyBridges instanceof Set) state.sokoban.energyBridges.delete(index);
-      if (field === 'boxes' && state.sokoban.players instanceof Set) state.sokoban.players.delete(index);
-      if (field === 'sea') {
-        if (state.sokoban.players instanceof Set) state.sokoban.players.delete(index);
-        if (state.sokoban.ice instanceof Set) state.sokoban.ice.delete(index);
-      }
-      if (field === 'players' && state.sokoban.sea instanceof Set) state.sokoban.sea.delete(index);
-      if (field === 'energyBridges' && state.sokoban.players instanceof Set) state.sokoban.players.delete(index);
-      if (field === 'ice' && state.sokoban.sea instanceof Set) state.sokoban.sea.delete(index);
-    }
-    set.add(index);
-    return true;
-  }
-
-  function sokobanDecorationCount() {
-    if (!state.sokoban || typeof state.sokoban !== 'object') return 0;
-    return SOKOBAN_DECORATION_ORDER.reduce((sum, field) => (
-      sum + (state.sokoban[field] instanceof Set ? state.sokoban[field].size : 0)
-    ), 0);
-  }
-
-  function toggleChessPieceDecoration(index, kind) {
-    const chess = parseChessDecorationKind(kind);
-    if (!chess) return false;
-    const selectedPawnForwardDir = chess.kind === 'pawn'
-      ? selectedBackgroundChessPawnForwardDir(chess)
-      : null;
-    const row = Math.floor(index / state.cols) + 1;
-    const col = (index % state.cols) + 1;
-    const pieces = clonePresetPieces()
-      .map((piece) => normalizePresetPiece(piece, state.rows, state.cols))
-      .filter(Boolean);
-    const existing = pieces.find((piece) => {
-      const pieceIndex = importedEndpointIndex(piece, state.rows, state.cols);
-      const pieceKind = normalizeChessPieceKind(piece.kind || piece.type || piece.value);
-      const pieceStyle = chessPieceStyleForKind(pieceKind, piece.style || piece.iconStyle || piece.variant);
-      return pieceIndex === index
-        && pieceKind === chess.kind
-        && normalizeChessPieceSide(piece.side || piece.color || piece.player) === chess.side
-        && pieceStyle === chessPieceStyleForKind(chess.kind, chess.style)
-        && (pieceKind !== 'pawn' || normalizedChessPieceForwardDir(piece) === selectedPawnForwardDir);
-    });
-    if (existing) {
-      state.presetPieces = pieces.filter((piece) => piece !== existing);
-      return true;
-    }
-    removeSokobanDecorationsAtIndex(index);
-    if (state.inputHoles instanceof Set) state.inputHoles.delete(index);
-    const next = pieces.filter((piece) => importedEndpointIndex(piece, state.rows, state.cols) !== index);
-    const nextPiece = {
-      row,
-      col,
-      role: 'start',
-      kind: chess.kind,
-      side: chess.side,
-      value: CHESS_PIECE_VALUES[chess.kind] || ''
-    };
-    if (chess.style) nextPiece.style = chess.style;
-    if (chess.kind === 'pawn' && Number.isInteger(selectedPawnForwardDir)) nextPiece.forwardDir = selectedPawnForwardDir;
-    next.push(nextPiece);
-    state.presetPieces = next;
-    return true;
-  }
-
-  function togglePresetPieceDecoration(index, role, color) {
-    const normalizedRole = normalizePresetPieceRole(role);
-    if (!normalizedRole) return false;
-    const normalizedColor = normalizePresetPieceColor(color) || 'black';
-    const row = Math.floor(index / state.cols) + 1;
-    const col = (index % state.cols) + 1;
-    const pieces = clonePresetPieces()
-      .map((piece) => normalizePresetPiece(piece, state.rows, state.cols))
-      .filter(Boolean);
-    const existing = pieces.find((piece) => {
-      const pieceIndex = importedEndpointIndex(piece, state.rows, state.cols);
-      return pieceIndex === index
-        && normalizePresetPieceRole(piece.role || piece.kind) === normalizedRole
-        && normalizePresetPieceColor(piece.color || piece.side) === normalizedColor;
-    });
-    if (existing) {
-      state.presetPieces = pieces.filter((piece) => piece !== existing);
-      return true;
-    }
-    const next = normalizedRole === 'start'
-      ? pieces.filter((piece) => {
-        const pieceIndex = importedEndpointIndex(piece, state.rows, state.cols);
-        return pieceIndex !== index || normalizePresetPieceRole(piece.role || piece.kind) !== 'start';
-      })
-      : pieces;
-    next.push({ row, col, role: normalizedRole, color: normalizedColor });
-    state.presetPieces = next;
     return true;
   }
 
@@ -7832,7 +5138,13 @@
     const start = cloneBoundaryEdge(edge);
     if (!chains || !isUngluedBackgroundBoundaryEdge(start)) return false;
     const reversed = pendingGlueChainReversed(chains, phase);
-    const result = buildBackgroundBoundaryChainResult(start, state.backgroundChainLength, reversed);
+    let result = buildBackgroundBoundaryChainResult(start, state.backgroundChainLength, reversed);
+    // A previous seam can be longer than the new hole, or leave no room for its partner.
+    if (phase === 'first' && state.backgroundChainLength > 1 &&
+        (!result.chain.length || result.chain.length * 2 > countUngluedBackgroundBoundaryEdges())) {
+      state.backgroundChainLength = 1;
+      result = buildBackgroundBoundaryChainResult(start, 1, reversed);
+    }
     const chain = result.chain;
     if (!chain.length) {
       startBackgroundGlueFlicker(result.attempt || [start]);
@@ -7977,7 +5289,7 @@
 
   function normalizeBackgroundMetric(value) {
     const mode = String(value || '').toLowerCase();
-    return ['hyperbolic', 'complete-interior'].includes(mode) ? mode : 'flat';
+    return mode === 'hyperbolic' ? mode : 'flat';
   }
 
   function hyperbolicMetricEligibility(background = analyzeBackgroundSpace()) {
@@ -8025,7 +5337,7 @@
         const first = sameBoundaryEdge(pair.first, { index, dir });
         const partner = first ? pair.second : pair.first;
         if (partner && tileExists(partner.index)) {
-          links[dir] = { index: partner.index, dir: partner.dir, sameDirection: !!pair.reversed };
+          links[dir] = { index: partner.index, dir: partner.dir, sameDirection: !!pair.reversed, group: true };
         }
       }
       tiles.push({ index, links });
@@ -8053,15 +5365,12 @@
 
   function setBackgroundMetric(value) {
     const mode = normalizeBackgroundMetric(value);
-    if (state.backgroundMetric === mode) { ensureCompleteSession(); return; }
+    if (state.backgroundMetric === mode) return;
     stopBackgroundBilliard(false);
     cancelHyperbolicMetricWorker();
-    completeMotion.invalidate('Motion mode changed; incompatible trail cleared.');
     state.backgroundMetric = mode;
     const ball = backgroundBilliardState();
     ball.trailPoints = ball.position ? [{ ...ball.position, colorMode: 'blue' }] : []; ball.hitPoints = [];
-    if (poincareView) poincareView.reset();
-    if (wanderDiskView) wanderDiskView.reset();
     if (mode === 'flat') { state.hyperbolicMetricStatus = 'idle'; state.hyperbolicMetricMessage = 'Flat metric selected.'; }
     else requestHyperbolicMetric(false);
     syncBackgroundBilliardControls(); refreshExport(); draw(analyze());
@@ -8070,11 +5379,10 @@
   function requestHyperbolicMetric(force = false) {
     if (state.backgroundMetric === 'flat') return;
     stopBackgroundBilliard(false);
-    completeMotion.invalidate('Metric changed; preparing a new session.');
     const eligibility = hyperbolicMetricEligibility();
     if (!eligibility.supported) {
       cancelHyperbolicMetricWorker();
-      if (state.backgroundMetric !== 'complete-interior') state.backgroundMetric = 'flat';
+      state.backgroundMetric = 'flat';
       state.hyperbolicMetricStatus = 'error';
       state.hyperbolicMetricMessage = eligibility.reason;
       syncHyperbolicMetricControls();
@@ -8088,7 +5396,6 @@
       state.hyperbolicMetricStatus = state.hyperbolicMetricResult.status;
       state.hyperbolicMetricMessage = state.hyperbolicMetricResult.warning || 'Hyperbolic metric ready.';
       stopBackgroundBilliard(false);
-      completeMotion.invalidate();
       syncHyperbolicMetricControls();
       draw(analyze());
       return;
@@ -8117,11 +5424,10 @@
       hyperbolicMetricCache.set(cacheKey, result);
       state.hyperbolicMetricWorker = null;
       if (result.status === 'error') {
-        if (state.backgroundMetric !== 'complete-interior') state.backgroundMetric = 'flat';
+        state.backgroundMetric = 'flat';
         state.hyperbolicMetricMessage = 'Uniformization did not converge; motion is unavailable.';
       }
       stopBackgroundBilliard(false);
-      completeMotion.invalidate();
       syncHyperbolicMetricControls();
       refreshExport();
       draw(analyze());
@@ -8132,16 +5438,15 @@
       state.hyperbolicMetricResult = null;
       state.hyperbolicMetricStatus = 'error';
       state.hyperbolicMetricMessage = `${message || 'Uniformization failed.'} Motion is unavailable.`;
-      if (state.backgroundMetric !== 'complete-interior') state.backgroundMetric = 'flat';
+      state.backgroundMetric = 'flat';
       stopBackgroundBilliard(false);
-      completeMotion.invalidate();
       syncHyperbolicMetricControls();
       refreshExport();
       draw(analyze());
     };
     if (typeof Worker !== 'undefined') {
       try {
-        const worker = new Worker('js/mosaic_hyperbolic_metric_worker.js?v=20260909-1');
+        const worker = new Worker('js/mosaic_hyperbolic_metric_worker.js?v=20270101-motion-1');
         state.hyperbolicMetricWorker = worker;
         worker.addEventListener('message', (event) => {
           const message = event.data || {};
@@ -8180,19 +5485,17 @@
     const eligibility = hyperbolicMetricEligibility(background);
     if (!eligibility.supported) {
       cancelHyperbolicMetricWorker();
-      if (state.backgroundMetric !== 'complete-interior') state.backgroundMetric = 'flat';
+      state.backgroundMetric = 'flat';
       state.hyperbolicMetricResult = null;
       state.hyperbolicMetricStatus = 'error';
       state.hyperbolicMetricMessage = eligibility.reason;
       stopBackgroundBilliard(false);
-      completeMotion.invalidate();
       syncHyperbolicMetricControls();
       return;
     }
     const topologyKey = hyperbolicMetricTopologyKey();
     if (topologyKey !== state.hyperbolicMetricTopologyKey) {
       stopBackgroundBilliard(false);
-      completeMotion.invalidate();
       requestHyperbolicMetric(false);
       return;
     }
@@ -8200,9 +5503,6 @@
   }
 
   function syncHyperbolicMetricControls() {
-    ensureCompleteSession();
-    if (wanderDiskView) wanderDiskView.sync();
-    if (poincareView) poincareView.sync();
     const metric = normalizeBackgroundMetric(state.backgroundMetric);
     const status = metric !== 'flat' ? state.hyperbolicMetricStatus : (state.hyperbolicMetricStatus === 'error' ? 'error' : 'flat');
     if (refs.backgroundMetricToggle) {
@@ -8235,6 +5535,7 @@
       hitPoints: [],
       trailPoints: [],
       trailColorMode: 'blue',
+      hitCusp: false,
       playing: false,
       frame: null,
       lastTime: 0,
@@ -8263,9 +5564,6 @@
   }
 
   function restartBackgroundBilliardFromLaunch(redraw = false) {
-    completeMotion.invalidate('Restarting from the stored launch.');
-    if (poincareView) poincareView.reset();
-    poincareLastSample = null;
     const current = backgroundBilliardState();
     const launch = current.launch || backgroundBilliardLaunchFromPosition(current.tileIndex, current.position, current.direction);
     if (current.frame != null && typeof window !== 'undefined') window.cancelAnimationFrame(current.frame);
@@ -8296,14 +5594,13 @@
         x: position.x + direction.x * normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength),
         y: position.y + direction.y * normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength)
       } : null,
-      trailPoints: [{ x: position.x, y: position.y, colorMode: 'blue' }]
+      trailPoints: [{ tileIndex: launch.tileIndex, x: position.x, y: position.y, colorMode: 'blue' }]
     };
     syncBackgroundBilliardControls();
-    if (redraw) draw(analyze());
+    if (redraw) { publishBall(true); draw(analyze()); }
   }
 
   function stopBackgroundBilliard(redraw = true) {
-    completeMotion.pause();
     const billiard = backgroundBilliardState();
     if (billiard.frame != null) {
       window.cancelAnimationFrame(billiard.frame);
@@ -8314,23 +5611,20 @@
     syncBackgroundBilliardControls();
     syncBackgroundBilliardStatusLine();
     syncMainCanvasCursor();
-    if (redraw) draw(analyze());
+    if (redraw) { publishBall(); draw(analyze()); }
   }
 
   function clearBackgroundBilliard(redraw = true) {
-    completeMotion.clear();
-    if (poincareView) poincareView.reset();
-    poincareLastSample = null;
     const current = backgroundBilliardState();
     if (current.frame != null) window.cancelAnimationFrame(current.frame);
     state.backgroundBilliard = resetBackgroundBilliardState();
     syncBackgroundBilliardControls();
     syncMainCanvasCursor();
-    if (redraw) updateReport(false);
+    if (redraw) { publishBall(); updateReport(false); }
   }
 
   function remapBackgroundBilliardAfterResize(oldGeometry) {
-    if (state.backgroundMetric === 'complete-interior' && completeMotion.pose) { projectCompleteMotion(); return; }
+    if (spaceView.session) return; // resizeCanvas projects the session's local samples.
     const billiard = backgroundBilliardState();
     if (!oldGeometry || !geometry || !billiard.position || billiard.tileIndex < 0) return;
     const oldCell = oldGeometry.cells && oldGeometry.cells[billiard.tileIndex];
@@ -8358,77 +5652,65 @@
 
   function syncBackgroundBilliardControls() {
     const billiard = backgroundBilliardState();
-    const show = isGluedBoundaryMode() && state.inputMode === 'background' && isBackgroundBilliardAction();
-    if (refs.backgroundBilliardRow) refs.backgroundBilliardRow.hidden = !show;
-    if (refs.backgroundBilliardSpeedRow) refs.backgroundBilliardSpeedRow.hidden = !show;
-    if (refs.backgroundBilliardTrailRow) refs.backgroundBilliardTrailRow.hidden = !show;
-    if (refs.backgroundBilliardArrowRow) refs.backgroundBilliardArrowRow.hidden = !show;
-    if (refs.backgroundBilliardHitRow) refs.backgroundBilliardHitRow.hidden = !show;
     if (refs.backgroundBilliardPlay) {
-      let playLabel = 'add point';
-      let playDisabled = true;
-      if (billiard.playing) {
-        playLabel = 'stop';
-        playDisabled = false;
-      } else if (billiard.position && !billiard.direction) {
-        playLabel = 'choose direction';
-      } else if (billiard.position && billiard.direction) {
-        playLabel = 'play';
-        playDisabled = state.backgroundMetric === 'complete-interior'
-          ? completeMotion.status !== 'ready' || !completeMotion.ray || !!completeMotion.condition
-          : state.backgroundMetric === 'hyperbolic' && !['ready', 'warning'].includes(state.hyperbolicMetricStatus);
-      }
-      refs.backgroundBilliardPlay.textContent = playLabel;
-      refs.backgroundBilliardPlay.disabled = !show || playDisabled;
+      refs.backgroundBilliardPlay.textContent = billiard.playing && (!spaceView.session || spaceView.session.driver===stepBackgroundBilliardAnimation) ? 'Pause' : 'Play';
+      refs.backgroundBilliardPlay.disabled = !billiard.direction || billiard.hitCusp;
     }
     if (refs.backgroundBilliardRestart) refs.backgroundBilliardRestart.disabled = !billiard.launch;
-    if (refs.backgroundBilliardClear) {
-      refs.backgroundBilliardClear.disabled = !show || (!billiard.position && !billiard.direction && !billiard.hitPoints.length && !billiard.trailPoints.length);
-    }
+    if (refs.backgroundBilliardClear) refs.backgroundBilliardClear.disabled = !billiard.position;
+    if (refs.billiardStatus) refs.billiardStatus.textContent = backgroundBilliardStatusText();
+    if (refs.billiardTrail) refs.billiardTrail.value = state.backgroundBilliardTrailLength;
     if (refs.backgroundBilliardSpeed) {
       const speed = normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed);
       refs.backgroundBilliardSpeed.value = speed.toFixed(2);
-      if (refs.backgroundBilliardSpeedValue) refs.backgroundBilliardSpeedValue.textContent = state.backgroundMetric === 'complete-interior' ? `${(5 * speed).toFixed(2)} hyperbolic units/s` : speed.toFixed(2);
-    }
-    if (refs.backgroundBilliardTrail) {
-      const trailLength = normalizeBackgroundBilliardTrailLength(state.backgroundBilliardTrailLength);
-      refs.backgroundBilliardTrail.value = String(Math.round(trailLength));
-      if (refs.backgroundBilliardTrailValue) refs.backgroundBilliardTrailValue.textContent = formatBackgroundBilliardTrailLength(trailLength);
-    }
-    if (refs.backgroundBilliardArrow) {
-      const arrowLength = normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength);
-      refs.backgroundBilliardArrow.value = String(Math.round(arrowLength));
-      if (refs.backgroundBilliardArrowValue) refs.backgroundBilliardArrowValue.textContent = String(Math.round(arrowLength));
-    }
-    if (refs.backgroundBilliardHitMarkers) {
-      refs.backgroundBilliardHitMarkers.value = normalizeBackgroundBilliardHitMarkers(state.backgroundBilliardHitMarkers);
+      if (refs.backgroundBilliardSpeedValue) refs.backgroundBilliardSpeedValue.textContent = speed.toFixed(2);
     }
     syncHyperbolicMetricControls();
   }
 
   function toggleBackgroundBilliardPlayback() {
-    const billiard = backgroundBilliardState();
-    if (billiard.playing) {
+    const {session,cover}=spaceView;
+    if (cover && !session.cover.model) return;
+    let billiard = backgroundBilliardState();
+    if (billiard.playing && (!session || session.driver===stepBackgroundBilliardAnimation)) {
       stopBackgroundBilliard(true);
       return;
     }
-    if (!billiard.position || !billiard.direction || billiard.tileIndex < 0 || !tileExists(billiard.tileIndex)) return;
+    if (cover && !billiard.position) {
+      const tile=session.cover.model.first.boardIndex;
+      importBackgroundBilliardState({backgroundBilliard:{tile,local:{x:0,y:0},direction:{x:1,y:.373}}});
+      publishBall(true);
+      billiard=backgroundBilliardState();
+    }
+    if (cover && !billiard.direction) {
+      billiard.direction=normalizeVector(1,.373,1,0);
+      billiard.launch.direction=billiard.direction;
+    }
+    if ((!cover && billiard.hitCusp) || !billiard.position || !billiard.direction || billiard.tileIndex < 0 || !tileExists(billiard.tileIndex)) return;
+    if (cover) billiard.hitCusp=false;
     if (!Array.isArray(billiard.trailPoints) || !billiard.trailPoints.length) {
-      billiard.trailPoints = [{ x: billiard.position.x, y: billiard.position.y, colorMode: billiard.trailColorMode === 'purple' ? 'purple' : 'blue' }];
+      billiard.trailPoints = [{ tileIndex: billiard.tileIndex, x: billiard.position.x, y: billiard.position.y, colorMode: billiard.trailColorMode === 'purple' ? 'purple' : 'blue' }];
     }
-    if (state.backgroundMetric === 'complete-interior') {
-      ensureCompleteSession();
-      if (!completeMotion.play()) return;
-    }
+    if (spaceView.session) spaceView.session.driver = stepBackgroundBilliardAnimation;
     billiard.playing = true;
     billiard.lastTime = 0;
     syncBackgroundBilliardControls();
     syncBackgroundBilliardStatusLine();
     syncMainCanvasCursor();
-    billiard.frame = window.requestAnimationFrame(stepBackgroundBilliardAnimation);
+    scheduleBall();
+  }
+
+  function scheduleBall() {
+    if (spaceView.session) {
+      publishBall();
+      if (spaceView.session.ball.playing) spaceView.session.schedule(stepBackgroundBilliardAnimation);
+    } else if (backgroundBilliardState().playing) {
+      backgroundBilliardState().frame = window.requestAnimationFrame(stepBackgroundBilliardAnimation);
+    }
   }
 
   function stepBackgroundBilliardAnimation(timestamp) {
+    if (spaceView.session && spaceView.session.driver !== stepBackgroundBilliardAnimation) return;
     const billiard = backgroundBilliardState();
     if (!billiard.playing) {
       billiard.frame = null;
@@ -8436,37 +5718,41 @@
       return;
     }
     if (!billiard.lastTime) billiard.lastTime = timestamp;
-    const elapsed = state.backgroundMetric === 'complete-interior' ? Math.max(0, timestamp - billiard.lastTime) : clamp(timestamp - billiard.lastTime, 0, 48);
+    const elapsed = clamp(timestamp - billiard.lastTime, 0, 48);
     billiard.lastTime = timestamp;
-    advanceBackgroundBilliard(normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed) * elapsed * (state.backgroundMetric === 'complete-interior' ? 0.005 : 1));
+    if (elapsed && spaceView.cover) advanceCover(elapsed);
+    else if (elapsed) {
+      advanceBackgroundBilliard(normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed) * elapsed);
+    }
     syncBackgroundBilliardStatusLine();
-    draw(analyze());
-    if (billiard.playing) billiard.frame = window.requestAnimationFrame(stepBackgroundBilliardAnimation);
-    else {
+    if (!spaceView.session) draw(analyze());
+    scheduleBall();
+    if (!billiard.playing) {
       syncBackgroundBilliardControls();
       syncBackgroundBilliardStatusLine();
     }
   }
 
   function handleBackgroundBilliardClick(clientX, clientY) {
-    if (!isGluedBoundaryMode()) return false;
     const point = clientPointToBoardPoint(clientX, clientY);
     const billiard = backgroundBilliardState();
-    if (!billiard.position || billiard.playing) {
+    if (!billiard.position || billiard.playing || billiard.hitCusp || spaceView.session?.placing) {
       const hit = tileHitAtBoardPoint(point, 1);
       if (!hit || !tileExists(hit.index)) return false;
+      Object.assign(point,hit.local);
+      if (spaceView.session) spaceView.session.placing = false;
       stopBackgroundBilliard(false);
-      completeMotion.invalidate('New launch point.');
       state.backgroundBilliard = {
         ...resetBackgroundBilliardState(),
         tileIndex: hit.index,
         position: { x: point.x, y: point.y },
-        trailPoints: [{ x: point.x, y: point.y, colorMode: 'blue' }],
+        trailPoints: [{ tileIndex: hit.index, x: point.x, y: point.y, colorMode: 'blue' }],
         trailColorMode: 'blue',
         aimPoint: null,
         launch: backgroundBilliardLaunchFromPosition(hit.index, point, null)
       };
       syncBackgroundBilliardControls();
+      publishBall(true);
       updateReport(false);
       return true;
     }
@@ -8477,11 +5763,9 @@
     billiard.direction = normalizeVector(dx, dy, 1, 0);
     billiard.aimPoint = { x: point.x, y: point.y };
     billiard.launch = backgroundBilliardLaunchFromPosition(billiard.tileIndex, billiard.position, billiard.direction);
-    if (state.backgroundMetric === 'complete-interior') {
-      if (completeMotion.status === 'ready') { try { completeMotion.launch(poincareSnapshot().sample); } catch (error) { completeMotion.pause(error.message); } }
-      else completeMotion.invalidate('Launch direction changed.');
-    }
+    flatSample();
     syncBackgroundBilliardControls();
+    publishBall();
     updateReport(false);
     return true;
   }
@@ -8511,23 +5795,12 @@
 
   function backgroundBilliardStatusText() {
     if (!isBackgroundBilliardAction()) return '';
-    if (state.backgroundMetric === 'hyperbolic' && state.hyperbolicMetricStatus === 'computing') {
-      return 'geodesic: computing hyperbolic metric…';
-    }
-    if (state.hyperbolicMetricStatus === 'error' && state.hyperbolicMetricMessage) {
-      return `geodesic: ${state.hyperbolicMetricMessage}`;
-    }
     const billiard = backgroundBilliardState();
-    if (!billiard.position) return 'geodesic: click inside an existing tile to place the point';
-    if (!billiard.direction) return 'geodesic: click a second point to choose direction';
-    if (state.backgroundMetric === 'complete-interior') return `Complete interior (approximation): ${completeMotion.condition || (completeMotion.playing ? 'playing' : completeMotion.status)} · s=${(completeMotion.length || 0).toFixed(2)}`;
-    const boundaryHits = backgroundBilliardBoundaryHitCount(billiard);
-    return `geodesic: ${billiard.playing ? 'playing' : 'ready'}, ${boundaryHits} hit${boundaryHits === 1 ? '' : 's'}`;
-  }
-
-  function backgroundBilliardBoundaryHitCount(billiard) {
-    const hits = billiard && Array.isArray(billiard.hitPoints) ? billiard.hitPoints : [];
-    return hits.filter((point) => point.kind === 'boundary').length;
+    if (spaceView.session && spaceView.session.action !== 'billiard' && !billiard.direction) return '';
+    if (spaceView.session?.placing || !billiard.position) return 'Click a tile to place the ball.';
+    if (billiard.hitCusp) return 'The ball hit a cusp. A straight line ends there.';
+    if (!billiard.direction) return 'Click again to choose a direction.';
+    return billiard.playing ? 'Playing.' : 'Ready.';
   }
 
   function syncBackgroundBilliardStatusLine() {
@@ -8540,7 +5813,6 @@
   }
 
   function advanceBackgroundBilliard(distance) {
-    if (state.backgroundMetric === 'complete-interior') { completeMotion.advance(distance); return; }
     if (
       state.backgroundMetric === 'hyperbolic'
       && state.hyperbolicMetricResult
@@ -8550,7 +5822,12 @@
       return;
     }
     const billiard = backgroundBilliardState();
-    if (!billiard.position || !billiard.direction || billiard.tileIndex < 0 || !Number.isFinite(distance) || distance <= 0) return;
+    if (billiard.hitCusp || !billiard.position || !billiard.direction || billiard.tileIndex < 0 || !Number.isFinite(distance) || distance <= 0) return;
+    advanceFlatBilliard(billiard,distance);
+    flatSample();
+  }
+
+  function advanceFlatBilliard(billiard,distance) {
     appendBackgroundBilliardTrailPoint(billiard.position);
     let remaining = distance;
     let guard = 0;
@@ -8578,6 +5855,18 @@
         y: hit.point.y
       };
       appendBackgroundBilliardTrailPoint(billiard.position);
+      if (hit.edgeT < 1e-7 || hit.edgeT > 1 - 1e-7) {
+        const corners = orientedBoundaryEdgeCorners(hit.index, hit.dir);
+        const vertex = hit.edgeT < 0.5 ? corners.start : corners.end;
+        const cusp = computeDisplayedBackgroundCuspVertices().some(v => isBackgroundConeCusp(v) &&
+          v.corners.some(c => c.index === hit.index && c.vertex === vertex));
+        if (cusp) {
+          billiard.hitCusp = true;
+          stopBackgroundBilliard(false);
+          return;
+        }
+      }
+      flatSample();
       const transitioned = applyBackgroundBilliardBoundaryHit(billiard, hit);
       remaining -= Math.max(hit.distance, 0);
       if (!transitioned) {
@@ -8733,10 +6022,12 @@
     const lattice = getLattice();
     let best = null;
     for (let dir = 0; dir < lattice.sides; dir += 1) {
+      // At a regular vertex the next outward edge can be at zero distance.
+      const angle = lattice.angles[dir];
+      if (billiard.direction.x * Math.cos(angle) + billiard.direction.y * Math.sin(angle) <= 1e-10) continue;
       const segment = edgeSegmentPoints(cell.x, cell.y, dir, geometry.radius);
       const rayHit = raySegmentIntersection(billiard.position, billiard.direction, segment.start, segment.end);
       if (!rayHit) continue;
-      if (rayHit.rayDistance < 0.0008) continue;
       if (!best || rayHit.rayDistance < best.distance) {
         best = {
           index: billiard.tileIndex,
@@ -8752,16 +6043,15 @@
   }
 
   function applyBackgroundBilliardBoundaryHit(billiard, hit) {
-    const lattice = getLattice();
+    const epsilon = state.backgroundMetric === 'flat' ? 0 : Math.max(0.02, geometry.radius * 0.0008);
     const next = backgroundBilliardNeighbor(hit.index, hit.dir);
     if (next) {
-      const epsilon = Math.max(0.02, geometry.radius * 0.0008);
-      if (poincareView) poincareView.cross(next.index, poincareLocalPoint(next.index, hit.point), billiard.trailColorMode);
       billiard.tileIndex = next.index;
       billiard.position = {
         x: hit.point.x + billiard.direction.x * epsilon,
         y: hit.point.y + billiard.direction.y * epsilon
       };
+      flatSample(hit.dir);
       return true;
     }
 
@@ -8781,12 +6071,10 @@
         hitIsFirst ? secondReverse : firstReverse
       );
       if (!transfer) return false;
-      const epsilon = Math.max(0.02, geometry.radius * 0.0008);
-      if (poincareView) poincareView.cross(partner.index, poincareLocalPoint(partner.index, transfer.point), billiard.trailColorMode);
-      recordBackgroundBilliardHit(hit.point, 'glued');
       billiard.tileIndex = partner.index;
       appendBackgroundBilliardTrailPoint(transfer.point, true);
       if (firstReverse === secondReverse) {
+        billiard.lastReversedGroup = pair.group;
         billiard.trailColorMode = billiard.trailColorMode === 'purple' ? 'blue' : 'purple';
       }
       billiard.position = {
@@ -8794,14 +6082,12 @@
         y: transfer.point.y + transfer.direction.y * epsilon
       };
       billiard.direction = transfer.direction;
-      recordBackgroundBilliardHit(transfer.point, 'glued');
+      flatSample(hit.dir);
       return true;
     }
 
     recordBackgroundBilliardHit(hit.point, 'boundary');
-    if (poincareView) poincareView.reflect();
     billiard.direction = reflectVectorAcrossSegment(billiard.direction, hit.segment);
-    const epsilon = Math.max(0.02, geometry.radius * 0.0008);
     billiard.position = {
       x: hit.point.x + billiard.direction.x * epsilon,
       y: hit.point.y + billiard.direction.y * epsilon
@@ -8884,7 +6170,7 @@
     const qy = start.y - origin.y;
     const rayDistance = ((qx * sy) - (qy * sx)) / cross;
     const segmentT = ((qx * direction.y) - (qy * direction.x)) / cross;
-    if (rayDistance < 0 || segmentT < -0.000001 || segmentT > 1.000001) return null;
+    if (rayDistance < -1e-8 || segmentT < -0.000001 || segmentT > 1.000001) return null;
     return {
       rayDistance,
       segmentT: clamp(segmentT, 0, 1),
@@ -8898,17 +6184,11 @@
   function appendBackgroundBilliardTrailPoint(point, breakBefore = false) {
     const billiard = backgroundBilliardState();
     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
-    if (poincareView && state.backgroundMetric === 'hyperbolic') {
-      const previous = poincareLastSample;
-      const length = !breakBefore && previous && previous.tileIndex === billiard.tileIndex
-        ? Math.hypot(previous.x - point.x, previous.y - point.y) : 0;
-      poincareView.sample(billiard.tileIndex, poincareLocalPoint(billiard.tileIndex, point), billiard.trailColorMode, length);
-      poincareLastSample = { ...point, tileIndex: billiard.tileIndex };
-    }
     if (!Array.isArray(billiard.trailPoints)) billiard.trailPoints = [];
     const last = billiard.trailPoints[billiard.trailPoints.length - 1];
     if (!breakBefore && last && Math.hypot(last.x - point.x, last.y - point.y) < 0.25) return;
     billiard.trailPoints.push({
+      tileIndex: billiard.tileIndex,
       x: point.x,
       y: point.y,
       breakBefore: !!breakBefore,
@@ -8925,7 +6205,7 @@
     let remaining = trailLength;
     if (remaining <= 0) {
       billiard.trailPoints = billiard.position
-        ? [{ x: billiard.position.x, y: billiard.position.y, colorMode: billiard.trailColorMode === 'purple' ? 'purple' : 'blue' }]
+        ? [{ tileIndex: billiard.tileIndex, x: billiard.position.x, y: billiard.position.y, colorMode: billiard.trailColorMode === 'purple' ? 'purple' : 'blue' }]
         : [];
       return;
     }
@@ -8942,6 +6222,7 @@
       if (segmentLength > 0.001 && remaining > 0) {
         const ratio = remaining / segmentLength;
         kept.push({
+          tileIndex: current.tileIndex,
           x: next.x + (current.x - next.x) * ratio,
           y: next.y + (current.y - next.y) * ratio,
           colorMode: next.colorMode || current.colorMode || 'blue'
@@ -8956,7 +6237,7 @@
   function recordBackgroundBilliardHit(point, kind = 'boundary') {
     const billiard = backgroundBilliardState();
     if (!point) return;
-    billiard.hitPoints.push({ x: point.x, y: point.y, kind });
+    billiard.hitPoints.push({ tileIndex: billiard.tileIndex, x: point.x, y: point.y, kind });
     if (billiard.hitPoints.length > BACKGROUND_BILLIARD_MAX_HITS) {
       billiard.hitPoints.splice(0, billiard.hitPoints.length - BACKGROUND_BILLIARD_MAX_HITS);
     }
@@ -9949,10 +7230,6 @@
     state.pickedComponent = component;
     state.pickedAnchor = hit ? pickHoverHitFromEdgeHit(hit, component) : null;
     state.pickHoverHit = hit ? pickHoverHitFromEdgeHit(hit, component) : null;
-    if (hit && component != null && state.homologyKnotPickInputLocked) {
-      finishHomologyKnotPickCapture();
-      return;
-    }
     if (hit && state.displayPickInputLocked) {
       finishDisplayPickCapture(true);
       return;
@@ -10154,59 +7431,21 @@
   }
 
   function isBackgroundBoundaryAction() {
-    if (state.wanderSelectingStart) return false;
     return state.backgroundAction === 'boundary'
       || state.backgroundAction === 'glue-boundary'
       || state.backgroundAction === 'reverse-glue';
   }
 
   function isBackgroundGlueAction() {
-    if (state.wanderSelectingStart) return false;
     return state.backgroundAction === 'glue-boundary';
   }
 
   function isBackgroundReverseGlueAction() {
-    if (state.wanderSelectingStart) return false;
     return state.backgroundAction === 'reverse-glue';
   }
 
   function isBackgroundBilliardAction() {
-    if (state.wanderSelectingStart) return false;
     return state.backgroundAction === 'billiard';
-  }
-
-  function isBackgroundHomologyTraceAction() {
-    if (state.wanderSelectingStart) return false;
-    return state.backgroundAction === 'homology-circle';
-  }
-
-  function isBackgroundHomologyRepresentativeAction() {
-    if (state.wanderSelectingStart) return false;
-    return state.backgroundAction === 'homology-representative';
-  }
-
-  function isBackgroundInputHoleAction() {
-    if (state.wanderSelectingStart) return false;
-    return state.backgroundAction === 'decoration'
-      && normalizeBackgroundDecorationKind(state.backgroundDecorationKind) === 'input-hole';
-  }
-
-  function isBackgroundDecorationAction() {
-    if (state.wanderSelectingStart) return false;
-    return state.backgroundAction === 'decoration';
-  }
-
-  function isBilliardsRackDirectionAction() {
-    const descriptor = billiardsDecorationDescriptor(state.backgroundDecorationKind);
-    return isBackgroundDecorationAction() && !!state.billiardsRack && descriptor && descriptor.kind === 'rack';
-  }
-
-  function isBilliardsDecorationInteraction() {
-    if (!isBackgroundDecorationAction()) return false;
-    const kind = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
-    return !!billiardsDecorationDescriptor(kind)
-      || (kind === 'clear' && billiardsDecorationsPresent())
-      || !!(state.drag && state.drag.type === 'billiards-decoration');
   }
 
   function isClosedBackgroundSurface(report = null) {
@@ -10246,28 +7485,7 @@
   function handlePointerDown(event) {
     const reverseClick = event.button === 2 && state.inputMode === 'draw' && !isDualGraph();
     if (event.pointerType === 'mouse' && event.button !== 0 && !reverseClick) return;
-    const localCanvasAction = homologyLocalCanvasPointerAction();
-    if (localCanvasAction === 'pick' && inspectBackgroundHomologyLocalVertex(event)) {
-      event.preventDefault();
-      return;
-    }
-    if (localCanvasAction === 'drag') {
-      if (beginBackgroundHomologyCordDrag(event)) {
-        event.preventDefault();
-        return;
-      }
-    } else {
-      if (inspectBackgroundHomologyCordOptimization(event)) {
-        event.preventDefault();
-        return;
-      }
-      if (beginBackgroundHomologyCordDrag(event)) {
-        event.preventDefault();
-        return;
-      }
-    }
-    if (state.wanderSelectingStart) {
-      handleWanderStartPointerDown(event);
+    if (beginBackgroundHomologyCordDrag(event) || state.backgroundAction === 'loops') {
       event.preventDefault();
       return;
     }
@@ -10484,28 +7702,10 @@
 
   function beginBackgroundGesture(event) {
     const isBilliard = isBackgroundBilliardAction();
-    const isHomologyTrace = isBackgroundHomologyTraceAction();
-    const isHomologyRepresentative = isBackgroundHomologyRepresentativeAction();
-    const cusp = isBilliard
-      ? null
-      : (isHomologyTrace ? backgroundHomologyCornerHitTest(event.clientX, event.clientY) : (isHomologyRepresentative ? null : backgroundCuspHitTest(event.clientX, event.clientY)));
-    const edge = !isBilliard && (isBackgroundBoundaryAction() || isHomologyTrace || isHomologyRepresentative)
-      ? ((isHomologyTrace || isHomologyRepresentative) ? edgeHitTest(event.clientX, event.clientY, 0.10) : backgroundEdgeHitTest(event.clientX, event.clientY))
-      : null;
-    const hit = isBilliard
-      ? backgroundTileHitIndex(event.clientX, event.clientY)
-      : ((isBackgroundBoundaryAction() || isHomologyTrace || isHomologyRepresentative)
-      ? -1
-      : hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: isBilliardsDecorationInteraction() ? 1 : 0.96 }));
-    const decoration = isBackgroundDecorationAction() && hit >= 0
-      ? backgroundDecorationDragDescriptorAtIndex(hit)
-      : null;
-    const billiardsDecoration = isBackgroundDecorationAction()
-      ? billiardsDecorationDragDescriptorAtClientPoint(event.clientX, event.clientY)
-      : null;
-    const billiardsHoverChanged = isBackgroundDecorationAction()
-      ? updateBilliardsDecorationHover(event.clientX, event.clientY, !!event.ctrlKey)
-      : false;
+    const cusp = isBilliard ? null : backgroundCuspHitTest(event.clientX, event.clientY);
+    const edge = !isBilliard && isBackgroundBoundaryAction() ? backgroundEdgeHitTest(event.clientX, event.clientY) : null;
+    const hit = isBilliard || isBackgroundBoundaryAction() ? -1
+      : hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: 0.96 });
     pointerState = {
       id: event.pointerId,
       index: hit,
@@ -10517,21 +7717,12 @@
       lastY: event.clientY,
       moved: false
     };
-    state.drag = isBilliardsRackDirectionAction() ? null : billiardsDecoration ? {
-      type: 'billiards-decoration',
-      decoration: billiardsDecoration,
-      active: false
-    } : (decoration ? {
-      type: 'background-decoration',
-      sourceIndex: hit,
-      decoration,
-      active: false
-    } : null);
+    state.drag = null;
     clearDrawPreviewHit(false);
     if (isBilliard) updateBackgroundBilliardAim(event.clientX, event.clientY, false);
     const edgeChanged = !sameBackgroundEdgeHit(edge, state.backgroundHoverEdge);
     const cuspChanged = !sameBackgroundCuspHit(cusp, state.backgroundHoverCusp);
-    if (hit !== state.hoverIndex || edgeChanged || cuspChanged || billiardsHoverChanged) {
+    if (hit !== state.hoverIndex || edgeChanged || cuspChanged) {
       state.hoverIndex = hit;
       state.backgroundHoverEdge = edge;
       state.backgroundHoverCusp = cusp;
@@ -10543,44 +7734,18 @@
 
   function updateBackgroundGesture(event) {
     if (!pointerState || event.pointerId !== pointerState.id) return;
-    const billiardsHoverChanged = isBackgroundDecorationAction()
-      ? updateBilliardsDecorationHover(event.clientX, event.clientY, !!event.ctrlKey)
-      : false;
     const dx = event.clientX - pointerState.x;
     const dy = event.clientY - pointerState.y;
     if (Math.hypot(dx, dy) > 10) pointerState.moved = true;
-    if (state.drag && state.drag.type === 'background-decoration' && pointerState.moved) {
-      const wasActive = state.drag.active;
-      state.drag.active = true;
-      if (!wasActive) startBackgroundDecorationDragGhost(event.clientX, event.clientY, state.drag.decoration);
-      moveTileDragGhost(event.clientX, event.clientY);
-      updateDragPreview(event.clientX, event.clientY);
-      draw(analyze());
-      return;
-    }
-    if (state.drag && state.drag.type === 'billiards-decoration' && pointerState.moved) {
-      state.drag.active = true;
-      draw(analyze());
-      return;
-    }
     const isBilliard = isBackgroundBilliardAction();
-    const isHomologyTrace = isBackgroundHomologyTraceAction();
-    const isHomologyRepresentative = isBackgroundHomologyRepresentativeAction();
-    const cusp = isBilliard
-      ? null
-      : (isHomologyTrace ? backgroundHomologyCornerHitTest(event.clientX, event.clientY) : (isHomologyRepresentative ? null : backgroundCuspHitTest(event.clientX, event.clientY)));
-    const edge = !isBilliard && (isBackgroundBoundaryAction() || isHomologyTrace || isHomologyRepresentative)
-      ? ((isHomologyTrace || isHomologyRepresentative) ? edgeHitTest(event.clientX, event.clientY, 0.10) : backgroundEdgeHitTest(event.clientX, event.clientY))
-      : null;
-    const hit = isBilliard
-      ? backgroundTileHitIndex(event.clientX, event.clientY)
-      : ((isBackgroundBoundaryAction() || isHomologyTrace || isHomologyRepresentative)
-      ? -1
-      : hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: isBilliardsDecorationInteraction() ? 1 : 0.96 }));
+    const cusp = isBilliard ? null : backgroundCuspHitTest(event.clientX, event.clientY);
+    const edge = !isBilliard && isBackgroundBoundaryAction() ? backgroundEdgeHitTest(event.clientX, event.clientY) : null;
+    const hit = isBilliard || isBackgroundBoundaryAction() ? -1
+      : hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: 0.96 });
     const aimChanged = isBilliard ? updateBackgroundBilliardAim(event.clientX, event.clientY, false) : false;
     const edgeChanged = !sameBackgroundEdgeHit(edge, state.backgroundHoverEdge);
     const cuspChanged = !sameBackgroundCuspHit(cusp, state.backgroundHoverCusp);
-    if (hit !== state.hoverIndex || edgeChanged || cuspChanged || aimChanged || billiardsHoverChanged) {
+    if (hit !== state.hoverIndex || edgeChanged || cuspChanged || aimChanged) {
       state.hoverIndex = hit;
       state.backgroundHoverEdge = edge;
       state.backgroundHoverCusp = cusp;
@@ -10591,73 +7756,9 @@
 
   function finishBackgroundGesture(event) {
     if (!pointerState || event.pointerId !== pointerState.id) return;
-    if (isBilliardsRackDirectionAction()) {
-      if (!pointerState.moved && isOverCanvas(event.clientX, event.clientY)) {
-        toggleBackgroundDecoration(state.billiardsRack.tileIndex, { clientX: event.clientX, clientY: event.clientY, snapDisabled: !!event.ctrlKey });
-      }
-      return;
-    }
-    if (state.drag && state.drag.type === 'background-decoration' && state.drag.active) {
-      const hit = isOverCanvas(event.clientX, event.clientY)
-        ? hitTest(event.clientX, event.clientY)
-        : -1;
-      moveBackgroundDecoration(state.drag.sourceIndex, hit, state.drag.decoration, {
-        removeWhenOutside: !isOverCanvas(event.clientX, event.clientY)
-      });
-      clearEditorDrag();
-      return;
-    }
-    if (state.drag && state.drag.type === 'billiards-decoration' && state.drag.active) {
-      const changed = isOverCanvas(event.clientX, event.clientY)
-        ? moveBilliardsDecoration(state.drag.decoration, event.clientX, event.clientY, !!event.ctrlKey)
-        : removeBilliardsDecoration(state.drag.decoration);
-      if (changed) {
-        state.edits += 1;
-        updateReport(false);
-      }
-      clearEditorDrag();
-      return;
-    }
-    // Selecting an existing ball or pocket starts a potential drag. A
-    // stationary click still needs to carry out the explicit Pocket and Clear
-    // actions advertised by their hover labels; other swatches remain inert.
-    if (state.drag && state.drag.type === 'billiards-decoration') {
-      const kind = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
-      const descriptor = billiardsDecorationDescriptor(kind);
-      const executesClickAction = kind === 'clear' || (descriptor && descriptor.kind === 'pocket');
-      const hit = !pointerState.moved && executesClickAction && isOverCanvas(event.clientX, event.clientY)
-        ? hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: 1 })
-        : -1;
-      if (hit >= 0) toggleBackgroundDecoration(hit, { clientX: event.clientX, clientY: event.clientY, snapDisabled: !!event.ctrlKey });
-      clearEditorDrag();
-      return;
-    }
     if (isBackgroundBilliardAction()) {
       if (!pointerState.moved && isOverCanvas(event.clientX, event.clientY)) {
         handleBackgroundBilliardClick(event.clientX, event.clientY);
-      }
-      return;
-    }
-    if (isBackgroundHomologyRepresentativeAction()) {
-      const edge = isOverCanvas(event.clientX, event.clientY)
-        ? edgeHitTest(event.clientX, event.clientY, 0.10)
-        : null;
-      if (!pointerState.moved && edge && sameBackgroundEdgeHit(edge, pointerState.backgroundEdge)) {
-        selectBackgroundHomologyRepresentative(edge);
-      }
-      return;
-    }
-    if (isBackgroundHomologyTraceAction()) {
-      const cusp = isOverCanvas(event.clientX, event.clientY)
-        ? backgroundHomologyCornerHitTest(event.clientX, event.clientY)
-        : null;
-      const edge = isOverCanvas(event.clientX, event.clientY)
-        ? edgeHitTest(event.clientX, event.clientY, 0.10)
-        : null;
-      if (!pointerState.moved && cusp && sameBackgroundCuspHit(cusp, pointerState.backgroundCusp)) {
-        selectBackgroundHomologyTraceStart(cusp);
-      } else if (!pointerState.moved && edge && sameBackgroundEdgeHit(edge, pointerState.backgroundEdge)) {
-        appendBackgroundHomologyTraceEdge(edge);
       }
       return;
     }
@@ -10668,7 +7769,7 @@
       ? backgroundEdgeHitTest(event.clientX, event.clientY)
       : null;
     const hit = isOverCanvas(event.clientX, event.clientY) && !isBackgroundBoundaryAction()
-      ? hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: isBilliardsDecorationInteraction() ? 1 : 0.96 })
+      ? hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: 0.96 })
       : -1;
     if (!pointerState.moved && cusp && sameBackgroundCuspHit(cusp, pointerState.backgroundCusp)) {
       selectBackgroundCusp(cusp);
@@ -10681,8 +7782,7 @@
       }
       else toggleBackgroundBoundary(edge);
     } else if (!pointerState.moved && hit === pointerState.index && hit >= 0) {
-      if (isBackgroundDecorationAction()) toggleBackgroundDecoration(hit, { clientX: event.clientX, clientY: event.clientY, snapDisabled: !!event.ctrlKey });
-      else toggleBackgroundTile(hit);
+      toggleBackgroundTile(hit);
     }
   }
 
@@ -10695,7 +7795,7 @@
     }
     pointerState = null;
     syncMainCanvasCursor();
-    if (!state.drag || state.drag.type === 'canvas' || state.drag.type === 'background-decoration' || state.drag.type === 'billiards-decoration') clearEditorDrag();
+    if (!state.drag || state.drag.type === 'canvas') clearEditorDrag();
     longPressFired = false;
   }
 
@@ -11078,7 +8178,8 @@
       if (tileExists(index)) componentRoots.add(find(parent, index));
     }
 
-    const boundaryComponents = countBackgroundBoundaryComponents();
+    const complex = isGluedBoundaryMode() && currentBackgroundCellComplex();
+    const boundaryComponents = complex ? complex.boundaryComponents : Number(!!unmatchedBoundaries);
     const backgroundBase = {
       total,
       existing,
@@ -11086,7 +8187,7 @@
       boundaryComponents,
       components: componentRoots.size
     };
-    const surface = analyzeBackgroundSurface(backgroundBase);
+    const surface = analyzeBackgroundSurface(backgroundBase, complex);
 
     return {
       total,
@@ -11107,44 +8208,6 @@
       cusps: surface.cusps,
       eulerCharacteristic: surface.eulerCharacteristic
     };
-  }
-
-  function countBackgroundBoundaryComponents() {
-    const lattice = getLattice();
-    const boundaryEdges = [];
-    for (let index = 0; index < state.rows * state.cols; index += 1) {
-      if (!tileExists(index)) continue;
-      for (let dir = 0; dir < lattice.sides; dir += 1) {
-        const edge = { index, dir };
-        if (isUngluedBackgroundBoundaryEdge(edge)) boundaryEdges.push(edge);
-      }
-    }
-    const unvisited = new Set(boundaryEdges.map(boundaryEdgeKey));
-    const maxSteps = Math.max(1, state.rows * state.cols * lattice.sides + cloneGluedEdges().length * 2);
-    let components = 0;
-    boundaryEdges.forEach((start) => {
-      const startKey = boundaryEdgeKey(start);
-      if (!unvisited.has(startKey)) return;
-      components += 1;
-      let current = cloneBoundaryEdge(start);
-      const localVisited = new Set();
-      for (let guard = 0; current && guard < maxSteps; guard += 1) {
-        const currentKey = boundaryEdgeKey(current);
-        if (!currentKey || localVisited.has(currentKey)) break;
-        localVisited.add(currentKey);
-        unvisited.delete(currentKey);
-        const next = nextBackgroundBoundaryComponentEdge(current);
-        if (!next) break;
-        const nextKey = boundaryEdgeKey(next);
-        if (nextKey === startKey) {
-          unvisited.delete(nextKey);
-          break;
-        }
-        if (!unvisited.has(nextKey)) break;
-        current = next;
-      }
-    });
-    return components;
   }
 
   function countUngluedBackgroundBoundaryEdges() {
@@ -11261,7 +8324,7 @@
     };
   }
 
-  function analyzeBackgroundSurface(background) {
+  function analyzeBackgroundSurface(background, complex) {
     const connectedSurface = !!(
       background
       && isGluedBoundaryMode()
@@ -11285,7 +8348,7 @@
       };
     }
 
-    const quotient = computeBackgroundQuotientVertices();
+    const quotient = computeBackgroundQuotientVertices(complex);
     const faces = background.existing;
     const edges = countBackgroundSurfaceEdges(background);
     const vertices = quotient.vertices.length;
@@ -11481,8 +8544,7 @@
       .replace(/>/g, '&gt;');
   }
 
-  function computeBackgroundQuotientVertices() {
-    const complex = currentBackgroundCellComplex();
+  function computeBackgroundQuotientVertices(complex = currentBackgroundCellComplex()) {
     if (complex) {
       const cornerAngle = tileCornerAngle();
       const vertices = complex.vertices.map((vertex) => {
@@ -11822,10 +8884,6 @@
     };
   }
 
-  function backgroundHomologyTopologyKey(snapshot = backgroundHomologySnapshot()) {
-    return JSON.stringify(snapshot);
-  }
-
   function currentBackgroundCellComplex() {
     const homology = backgroundHomologyApi();
     return homology && typeof homology.buildCellComplex === 'function'
@@ -11833,57 +8891,10 @@
       : null;
   }
 
-  function invalidateBackgroundHomology(reason = '') {
-    state.homologyRequestId += 1;
-    state.homologyAnalysis = null;
-    state.homologyTopologyKey = '';
-    state.homologyComputing = false;
-    state.homologyLocalChartTopologyAnalysis = null;
-    state.homologyLocalChartTopologyKey = '';
-    state.homologyLocalChartSelection = null;
-    state.homologyLocalChartParticleSelection = null;
-    state.homologyLocalChartFailures = {};
-    clearBackgroundHomologyDisplay();
-    clearBackgroundHomologyTrace(false);
-    state.homologyStatus = reason;
-  }
-
-  function clearBackgroundHomologyDisplay() {
-    state.showHomology = false;
-    state.homologyGeneratorVisibility = {};
-    state.homologySideSelections = {};
-    state.homologyEditingGeneratorId = '';
-    state.homologyCordMode = false;
-    resetBackgroundHomologyCords(false);
-    clearBackgroundHomologyKnot(false);
-  }
-
   function isBackgroundHomologySupported(report = null) {
     if (!isGluedBoundaryMode() || !backgroundHomologyApi()) return false;
     const background = report && report.background ? report.background : analyzeBackgroundSpace();
     return !!background && background.existing > 0 && background.components === 1;
-  }
-
-  function currentBackgroundHomologyAnalysis() {
-    const key = backgroundHomologyTopologyKey();
-    return state.homologyAnalysis && state.homologyTopologyKey === key
-      ? state.homologyAnalysis
-      : null;
-  }
-
-  function homologyLocalChartTopologyAnalysis() {
-    const computed = currentBackgroundHomologyAnalysis();
-    if (computed) return computed;
-    const key = backgroundHomologyTopologyKey();
-    if (state.homologyLocalChartTopologyAnalysis && state.homologyLocalChartTopologyKey === key) {
-      return state.homologyLocalChartTopologyAnalysis;
-    }
-    const complex = currentBackgroundCellComplex();
-    if (!complex) return null;
-    const analysis = { complex, generators: [] };
-    state.homologyLocalChartTopologyAnalysis = analysis;
-    state.homologyLocalChartTopologyKey = key;
-    return analysis;
   }
 
   // Public programmatic entry point.  It has no UI side effects, so callers
@@ -11903,12 +8914,8 @@
     if (!homology || typeof homology.classifyPath !== 'function') {
       return { valid: false, reason: 'The background homology module is unavailable.' };
     }
-    const analysis = currentBackgroundHomologyAnalysis() || analyzeBackgroundHomology();
-    return homology.classifyPath(analysis, Array.isArray(path) ? path : state.homologyTrace);
-  }
-
-  function backgroundKnotLineworkKey() {
-    return JSON.stringify({ diagramType: state.diagramType, tiles: state.tiles });
+    const analysis = loopState().analysis || analyzeBackgroundHomology();
+    return homology.classifyPath(analysis, Array.isArray(path) ? path : []);
   }
 
   function knotComponentArcLoop(component, report = analyze()) {
@@ -11964,7 +8971,7 @@
   // Public programmatic entry point for the component selected by the normal
   // canvas picker.  It deliberately leaves UI state untouched.
   function classifySelectedBackgroundKnot() {
-    const analysis = currentBackgroundHomologyAnalysis();
+    const analysis = loopState().analysis;
     if (!analysis) return { valid: false, reason: 'Compute H₁ before classifying a knot.' };
     const report = analyze();
     const loop = knotComponentArcLoop(state.pickedComponent, report);
@@ -11976,675 +8983,69 @@
     return homology.classifyArcLoop(analysis, loop.arcLoop);
   }
 
-  function clearBackgroundHomologyKnot(redraw = false) {
-    const wasLocked = state.homologyKnotPickInputLocked;
-    const returnMode = state.homologyKnotPickReturnMode || 'draw';
-    state.homologyKnotPick = false;
-    state.homologyKnotPickInputLocked = false;
-    state.homologyKnotPickReturnMode = 'draw';
-    state.homologyKnotResult = null;
-    state.homologyKnotLineworkKey = '';
-    if (!state.displayPick) {
-      state.pickedComponent = null;
-      state.pickedAnchor = null;
-      state.pickHoverHit = null;
-    }
-    if (wasLocked) setInputMode(returnMode, { clearPick: false });
-    if (redraw) updateReport(false);
-  }
-
-  function setHomologyKnotPick(enabled) {
-    const analysis = currentBackgroundHomologyAnalysis();
-    if (!enabled) {
-      clearBackgroundHomologyKnot(true);
-      return;
-    }
-    if (isDualGraph() || !analysis) {
-      state.homologyStatus = isDualGraph()
-        ? 'Knot homology is available only for knot/link linework.'
-        : 'Compute H₁ before picking a knot.';
-      clearBackgroundHomologyKnot(false);
-      updateReport(false);
-      return;
-    }
-    if (state.displayPickInputLocked) {
-      state.homologyStatus = 'Finish the display Pick selection before picking a knot for homology.';
-      clearBackgroundHomologyKnot(false);
-      updateReport(false);
-      return;
-    }
-    state.homologyKnotPick = true;
-    state.homologyKnotPickInputLocked = true;
-    state.homologyKnotPickReturnMode = state.inputMode;
-    state.homologyKnotResult = null;
-    state.homologyStatus = 'Click a knot component to identify its H₁ class.';
-    setInputMode('pick', { clearPick: false });
-    updateInputModeLock();
-    updateReport(false);
-  }
-
-  function finishHomologyKnotPickCapture() {
-    const wasLocked = state.homologyKnotPickInputLocked;
-    const returnMode = state.homologyKnotPickReturnMode || 'draw';
-    state.homologyKnotPickInputLocked = false;
-    state.homologyKnotPickReturnMode = 'draw';
-    state.homologyKnotResult = classifySelectedBackgroundKnot();
-    state.homologyKnotLineworkKey = backgroundKnotLineworkKey();
-    state.homologyStatus = state.homologyKnotResult.valid
-      ? `Knot identified as ${state.homologyKnotResult.expression}; the marked point and arrow give its orientation.`
-      : state.homologyKnotResult.reason;
-    updateInputModeLock();
-    if (wasLocked) setInputMode(returnMode, { clearPick: false });
-    else updateReport(false);
-  }
-
   function requestBackgroundHomology() {
+    const session = spaceView.session, loops = loopState();
+    if (!session || loops.computing || loops.analysis || !isBackgroundHomologySupported(boardReport)) return;
     const snapshot = backgroundHomologySnapshot();
-    const key = backgroundHomologyTopologyKey(snapshot);
-    if (!isBackgroundHomologySupported()) {
-      state.homologyStatus = isGluedBoundaryMode()
-        ? 'A single connected glued background is required.'
-        : 'Switch to glued boundary mode to compute background homology.';
-      updateReport(false);
-      return;
-    }
-    const homology = backgroundHomologyApi();
-    const requestId = state.homologyRequestId + 1;
-    state.homologyRequestId = requestId;
-    state.homologyAnalysis = null;
-    state.homologyTopologyKey = key;
-    state.homologyComputing = true;
-    clearBackgroundHomologyDisplay();
-    clearBackgroundHomologyTrace(false);
-    state.homologyStatus = 'Computing integral cellular H₁…';
-    updateReport(false);
-
-    const finish = (analysis, error = '') => {
-      if (requestId !== state.homologyRequestId || key !== backgroundHomologyTopologyKey()) return;
-      state.homologyComputing = false;
-      if (error || !analysis) {
-        state.homologyAnalysis = null;
-        state.homologyTopologyKey = '';
-        state.homologyStatus = error || 'Could not compute background homology.';
-      } else {
-        state.homologyAnalysis = analysis;
-        state.homologyTopologyKey = key;
-        // A newly computed basis should be immediately useful: all of its
-        // individual generators default to visible unless the user hides one.
-        state.showHomology = true;
-        state.homologyStatus = `Computed ${analysis.group}.`;
+    loops.computing = true;
+    loops.error = false;
+    redrawLoops();
+    function finish(analysis) {
+      if (session.loops !== loops) return;
+      loops.computing = false;
+      loops.error = !analysis;
+      if (analysis) {
+        loops.analysis = analysis;
+        loops.basis = basisCurves(loopSurface(loops, analysis.complex), analysis);
+        if (loops.drawn) loops.drawn.classText = loopClass(loops.surface, analysis, loops.drawn.sides);
       }
-      updateReport(false);
-    };
-
-    if (typeof Worker !== 'undefined') {
-      try {
-        const worker = new Worker('js/background_homology_worker.js?v=20260827-1');
-        worker.onmessage = (event) => {
-          const message = event && event.data ? event.data : {};
-          worker.terminate();
-          if (message.id !== requestId) return;
-          finish(message.ok ? message.analysis : null, message.ok ? '' : (message.error || 'Homology worker failed.'));
-        };
-        worker.onerror = () => {
-          worker.terminate();
-          // The synchronous fallback keeps local/file deployments useful when
-          // a browser refuses Worker loading.
-          try { finish(homology.analyze(snapshot)); } catch (error) { finish(null, error.message); }
-        };
-        worker.postMessage({ id: requestId, snapshot });
-        return;
-      } catch (_) {
-        // Fall through to the small-board synchronous calculation below.
-      }
+      session.emit('loops');
     }
-    const compute = () => {
-      try { finish(homology.analyze(snapshot)); } catch (error) { finish(null, error.message); }
-    };
-    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') window.setTimeout(compute, 0);
-    else compute();
-  }
-
-  function traceStepInfo(step, analysis = currentBackgroundHomologyAnalysis()) {
-    if (!analysis || !analysis.complex || !step) return null;
-    const lattice = getLattice();
-    const index = Number(step.index);
-    const dir = modulo(Number(step.dir), lattice.sides);
-    const side = analysis.complex.sideToEdge.get(`${index}:${dir}`);
-    if (!side) return null;
-    const direction = step.direction === -1 || step.reverse === true ? -1 : 1;
-    return {
-      index,
-      dir,
-      direction,
-      edge: side.edge,
-      coefficient: BigInt(side.sign * direction),
-      start: direction > 0 ? side.localStart : side.localEnd,
-      end: direction > 0 ? side.localEnd : side.localStart
-    };
-  }
-
-  function backgroundHomologyCornerHitTest(clientX, clientY) {
-    const analysis = currentBackgroundHomologyAnalysis();
-    if (!analysis || !geometry) return null;
-    const point = clientPointToBoardPoint(clientX, clientY);
-    const threshold = Math.max(7, geometry.radius * 0.19);
-    let closest = null;
-    analysis.complex.vertices.forEach((vertex) => {
-      (vertex.corners || []).forEach((corner) => {
-        const cornerPoint = tileCornerPoint(corner.index, corner.vertex);
-        if (!cornerPoint) return;
-        const distance = Math.hypot(point.x - cornerPoint.x, point.y - cornerPoint.y);
-        if (distance <= threshold && (!closest || distance < closest.distance)) {
-          closest = { id: vertex.id, point: cornerPoint, distance };
-        }
-      });
-    });
-    return closest;
-  }
-
-  function selectBackgroundHomologyTraceStart(corner) {
-    if (!corner || !currentBackgroundHomologyAnalysis()) return;
-    state.homologyTrace = [];
-    state.homologyTraceStartVertex = corner.id;
-    state.homologyTraceCurrentVertex = corner.id;
-    state.homologyTraceResult = null;
-    state.homologyStatus = `Start quotient corner ${corner.id} selected; choose an incident tile edge.`;
-    updateReport(false);
-  }
-
-  function appendBackgroundHomologyTraceEdge(hit) {
-    const analysis = currentBackgroundHomologyAnalysis();
-    if (!analysis || !hit) return;
-    if (state.homologyTraceStartVertex < 0 || state.homologyTraceCurrentVertex < 0) {
-      state.homologyStatus = 'First click a quotient corner, then choose an incident tile edge.';
-      updateReport(false);
-      return;
+    function fallback() {
+      let analysis;
+      try { analysis = BackgroundHomology.analyze(snapshot); } catch (error) { console.warn(error); }
+      finish(analysis);
     }
-    const preferred = state.homologyTraceReverse ? -1 : 1;
-    const choices = preferred === 1 ? [1, -1] : [-1, 1];
-    const step = choices
-      .map((direction) => traceStepInfo({ index: hit.index, dir: hit.dir, direction }, analysis))
-      .find((entry) => entry && entry.start === state.homologyTraceCurrentVertex);
-    if (!step) {
-      state.homologyStatus = 'That tile edge is not incident to the current quotient corner.';
-      updateReport(false);
-      return;
-    }
-    state.homologyTrace.push({ index: step.index, dir: step.dir, direction: step.direction });
-    state.homologyTraceCurrentVertex = step.end;
-    state.homologyTraceResult = null;
-    state.homologyTraceReverse = false;
-    state.homologyStatus = isBackgroundHomologyTraceClosed()
-      ? 'Closed quotient path; identify it to obtain its homology class.'
-      : `Trace has ${state.homologyTrace.length} edge${state.homologyTrace.length === 1 ? '' : 's'}; choose an incident edge.`;
-    updateReport(false);
-  }
-
-  function recomputeBackgroundHomologyTraceEndpoints() {
-    const analysis = currentBackgroundHomologyAnalysis();
-    if (!analysis || !state.homologyTrace.length) {
-      state.homologyTraceCurrentVertex = state.homologyTraceStartVertex;
-      return;
-    }
-    const first = traceStepInfo(state.homologyTrace[0], analysis);
-    if (!first) return clearBackgroundHomologyTrace(false);
-    state.homologyTraceStartVertex = first.start;
-    state.homologyTraceCurrentVertex = first.end;
-    for (let index = 1; index < state.homologyTrace.length; index += 1) {
-      const step = traceStepInfo(state.homologyTrace[index], analysis);
-      if (!step || step.start !== state.homologyTraceCurrentVertex) return clearBackgroundHomologyTrace(false);
-      state.homologyTraceCurrentVertex = step.end;
-    }
-  }
-
-  function isBackgroundHomologyTraceClosed() {
-    return state.homologyTrace.length > 0
-      && state.homologyTraceStartVertex >= 0
-      && state.homologyTraceStartVertex === state.homologyTraceCurrentVertex;
-  }
-
-  function clearBackgroundHomologyTrace(redraw = false) {
-    state.homologyTrace = [];
-    state.homologyTraceStartVertex = -1;
-    state.homologyTraceCurrentVertex = -1;
-    state.homologyTraceResult = null;
-    state.homologyTraceReverse = false;
-    if (redraw) {
-      state.homologyStatus = 'Trace cleared. Click a quotient corner to start another circle.';
-      updateReport(false);
-    }
-  }
-
-  function undoBackgroundHomologyTrace() {
-    if (!state.homologyTrace.length) return;
-    state.homologyTrace.pop();
-    state.homologyTraceResult = null;
-    recomputeBackgroundHomologyTraceEndpoints();
-    state.homologyStatus = state.homologyTrace.length
-      ? 'Last tile edge removed.'
-      : 'Trace empty; click a quotient corner to choose its start.';
-    updateReport(false);
-  }
-
-  function startBackgroundHomologyTrace() {
-    if (!currentBackgroundHomologyAnalysis()) {
-      state.homologyStatus = 'Compute H₁ before tracing a circle.';
-      updateReport(false);
-      return;
-    }
-    clearBackgroundHomologyTrace(false);
-    state.homologyEditingGeneratorId = '';
-    state.inputMode = 'background';
-    state.backgroundAction = 'homology-circle';
-    state.homologyStatus = 'Click a quotient corner, then trace incident tile edges. A seam continues at its identified corner.';
-    if (refs.inputMode) refs.inputMode.value = 'background';
-    if (refs.backgroundAction) refs.backgroundAction.value = 'homology-circle';
-    syncBackgroundModeControls();
-    syncMainCanvasCursor();
-    updateReport(false);
-  }
-
-  function identifyBackgroundHomologyTrace() {
-    if (!isBackgroundHomologyTraceClosed()) {
-      state.homologyStatus = 'Return to the selected quotient corner before identifying the path.';
-      updateReport(false);
-      return;
-    }
-    state.homologyTraceResult = classifyBackgroundCircle(state.homologyTrace);
-    state.homologyStatus = state.homologyTraceResult.valid
-      ? `Circle identified as ${state.homologyTraceResult.expression}.`
-      : state.homologyTraceResult.reason;
-    updateReport(false);
-  }
-
-  function homologyGeneratorById(analysis, generatorId) {
-    return analysis && Array.isArray(analysis.generators)
-      ? analysis.generators.find((generator) => generator.id === generatorId) || null
-      : null;
-  }
-
-  function homologyGeneratorVisible(generatorId) {
-    return state.homologyGeneratorVisibility[generatorId] !== false;
-  }
-
-  function homologyRepresentativeKey(generatorId, edgeId) {
-    return `${generatorId}:${edgeId}`;
-  }
-
-  function orderedHomologyEdgeSides(edge) {
-    return (edge && Array.isArray(edge.sides) ? edge.sides : [])
-      .slice()
-      .sort((left, right) => left.index - right.index || left.dir - right.dir);
-  }
-
-  function selectedHomologyEdgeSide(generatorId, edge) {
-    const sides = orderedHomologyEdgeSides(edge);
-    if (!sides.length) return null;
-    const saved = state.homologySideSelections[homologyRepresentativeKey(generatorId, edge.id)];
-    const selected = saved && sides.find((side) => side.index === saved.index && side.dir === saved.dir);
-    return selected || sides[0];
-  }
-
-  function generatorUsesHomologyEdge(generator, edgeId) {
-    const raw = generator && Array.isArray(generator.edgeChain) ? generator.edgeChain[edgeId] : 0n;
-    return (typeof raw === 'bigint' ? raw : BigInt(raw || 0)) !== 0n;
-  }
-
-  function setHomologyGeneratorVisible(generatorId, visible) {
-    state.homologyGeneratorVisibility[generatorId] = !!visible;
-    if (!visible && state.homologyEditingGeneratorId === generatorId) stopEditingHomologyRepresentatives(false);
-    if (!visible) resetBackgroundHomologyCords(false, generatorId);
-    if (state.homologyCordMode && !hasVisibleHomologyGenerators()) setBackgroundHomologyCordMode(false);
-    syncMainCanvasCursor();
-    updateReport(false);
-  }
-
-  function startEditingHomologyRepresentatives(generatorId) {
-    const analysis = currentBackgroundHomologyAnalysis();
-    const generator = homologyGeneratorById(analysis, generatorId);
-    if (!generator) return;
-    if (state.homologyEditingGeneratorId === generatorId) {
-      stopEditingHomologyRepresentatives(true);
-      return;
-    }
-    state.homologyEditingGeneratorId = generatorId;
-    state.homologyGeneratorVisibility[generatorId] = true;
-    state.showHomology = true;
-    state.inputMode = 'background';
-    state.backgroundAction = 'homology-representative';
-    state.homologyStatus = `Editing ${generatorId}: click a solid or dashed tile-side fragment to choose its displayed representative.`;
-    if (refs.inputMode) refs.inputMode.value = 'background';
-    if (refs.backgroundAction) refs.backgroundAction.value = 'homology-representative';
-    syncBackgroundModeControls();
-    syncMainCanvasCursor();
-    updateReport(false);
-  }
-
-  function stopEditingHomologyRepresentatives(redraw = true) {
-    if (!state.homologyEditingGeneratorId) return;
-    state.homologyEditingGeneratorId = '';
-    if (isBackgroundHomologyRepresentativeAction()) {
-      state.backgroundAction = 'tile';
-      if (refs.backgroundAction) refs.backgroundAction.value = 'tile';
-    }
-    state.homologyStatus = 'Representative editing finished.';
-    if (redraw) updateReport(false);
-  }
-
-  function selectBackgroundHomologyRepresentative(hit) {
-    const analysis = currentBackgroundHomologyAnalysis();
-    const generator = homologyGeneratorById(analysis, state.homologyEditingGeneratorId);
-    if (!analysis || !generator || !hit) return;
-    const side = analysis.complex.sideToEdge.get(`${hit.index}:${hit.dir}`);
-    if (!side || !generatorUsesHomologyEdge(generator, side.edge)) {
-      state.homologyStatus = `That edge is not part of ${generator.id}.`;
-      updateReport(false);
-      return;
-    }
-    const quotientEdge = analysis.complex.edges[side.edge];
-    const clicked = orderedHomologyEdgeSides(quotientEdge)
-      .find((entry) => entry.index === hit.index && entry.dir === hit.dir);
-    if (!clicked) return;
-    state.homologySideSelections[homologyRepresentativeKey(generator.id, side.edge)] = {
-      index: clicked.index,
-      dir: clicked.dir
-    };
-    resetBackgroundHomologyCords(false, generator.id);
-    state.homologyStatus = `Selected tile side ${clicked.index}:${clicked.dir} for ${generator.id}.`;
-    updateReport(false);
-  }
-
-  function renderHomologyGeneratorList(analysis) {
-    if (!refs.homologyGeneratorList) return;
-    refs.homologyGeneratorList.textContent = '';
-    if (!analysis || !analysis.generators.length) return;
-    analysis.generators.forEach((generator) => {
-      const item = document.createElement('li');
-      const visibility = document.createElement('input');
-      visibility.type = 'checkbox';
-      visibility.checked = homologyGeneratorVisible(generator.id);
-      visibility.title = `show ${generator.id}`;
-      visibility.addEventListener('change', () => setHomologyGeneratorVisible(generator.id, visibility.checked));
-      const description = document.createElement('span');
-      description.textContent = generator.kind === 'torsion'
-        ? ` ${generator.id}: order ${generator.order.toString()} `
-        : ` ${generator.id}: free generator `;
-      const edit = document.createElement('button');
-      edit.type = 'button';
-      edit.className = 'btn btn-ghost';
-      edit.textContent = state.homologyEditingGeneratorId === generator.id ? 'done sides' : 'edit sides';
-      edit.title = `choose tile-side representatives for ${generator.id}`;
-      edit.addEventListener('click', () => startEditingHomologyRepresentatives(generator.id));
-      item.append(visibility, description, edit);
-      refs.homologyGeneratorList.appendChild(item);
-    });
-  }
-
-  function backgroundHomologyGroupLatex(analysis) {
-    if (!analysis) return '\\(\\text{not computed}\\)';
-    const terms = [];
-    if (analysis.freeRank === 1) terms.push('\\mathbb{Z}');
-    else if (analysis.freeRank > 1) terms.push(`\\mathbb{Z}^{${analysis.freeRank}}`);
-    (analysis.torsion || []).forEach((order) => {
-      terms.push(`\\mathbb{Z}/${BigInt(order).toString()}\\mathbb{Z}`);
-    });
-    return `\\(${terms.length ? terms.join('\\oplus') : '0'}\\)`;
-  }
-
-  function setBackgroundHomologyGroupDisplay(analysis) {
-    if (!refs.homologyGroup) return;
-    const latex = backgroundHomologyGroupLatex(analysis);
-    if (refs.homologyGroup.dataset.latex === latex) return;
-    refs.homologyGroup.dataset.latex = latex;
-    refs.homologyGroup.innerHTML = latex;
-    queueBackgroundHomologyMathTypeset(refs.homologyGroup);
-  }
-
-  function queueBackgroundHomologyMathTypeset(target) {
-    if (target) homologyMathTypesetTargets.add(target);
-    if (typeof window === 'undefined' || !homologyMathTypesetTargets.size || homologyMathTypesetTimer) return;
-    homologyMathTypesetTimer = window.setTimeout(() => {
-      homologyMathTypesetTimer = null;
-      const math = window.MathJax;
-      if (!math || typeof math.typesetPromise !== 'function') {
-        if (homologyMathTypesetAttempts++ < 40) queueBackgroundHomologyMathTypeset();
-        return;
-      }
-      homologyMathTypesetAttempts = 0;
-      const targets = Array.from(homologyMathTypesetTargets);
-      homologyMathTypesetTargets.clear();
-      const run = () => {
-        if (math.typesetClear) math.typesetClear(targets);
-        math.typesetPromise(targets).catch(() => {});
-      };
-      if (math.startup && math.startup.promise) math.startup.promise.then(run).catch(() => {});
-      else run();
-    }, 0);
-  }
-
-  function homologyExpressionLatex(expression) {
-    return String(expression || '0').replace(/([at])(\d+)/g, '$1_{$2}');
-  }
-
-  function setBackgroundHomologyKnotResult(result) {
-    if (!refs.homologyKnotResult) return;
-    if (!result) {
-      refs.homologyKnotResult.textContent = '';
-      delete refs.homologyKnotResult.dataset.latex;
-      return;
-    }
-    if (!result.valid) {
-      refs.homologyKnotResult.textContent = `Selected knot: ${result.reason}`;
-      delete refs.homologyKnotResult.dataset.latex;
-      return;
-    }
-    const latex = `\\(\\text{Selected knot: } [K] = ${homologyExpressionLatex(result.expression)}\\)`;
-    if (refs.homologyKnotResult.dataset.latex === latex) return;
-    refs.homologyKnotResult.dataset.latex = latex;
-    refs.homologyKnotResult.innerHTML = latex;
-    queueBackgroundHomologyMathTypeset(refs.homologyKnotResult);
-  }
-
-  function normalizeHomologyLocalCanvasAction(value) {
-    return ['pick', 'drag', 'none'].includes(value) ? value : 'drag';
-  }
-
-  function homologyLocalCanvasPointerAction(action = state.homologyLocalCanvasAction,
-    inspectOptimization = state.inspectHomologyCordOptimization) {
-    const normalized = normalizeHomologyLocalCanvasAction(action);
-    if (normalized !== 'none') return normalized;
-    return inspectOptimization ? 'optimization' : 'default';
-  }
-
-  function syncHomologyLocalChartViewControls() {
-    if (refs.homologyLocalChartRadiusControls) refs.homologyLocalChartRadiusControls.hidden = false;
-    const mode = state.homologyLocalChartMode === 'conformal' ? 'conformal' : 'radial';
-    (refs.homologyLocalChartModeButtons || []).forEach((button) => {
-      const active = button.dataset.homologyLocalChartMode === mode;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', String(active));
-    });
-    state.homologyLocalCanvasAction = normalizeHomologyLocalCanvasAction(state.homologyLocalCanvasAction);
-    (refs.homologyLocalCanvasActionButtons || []).forEach((button) => {
-      const active = button.dataset.homologyLocalCanvasAction === state.homologyLocalCanvasAction;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', String(active));
-    });
-    const radius = clamp(Number(state.homologyLocalChartRadius) || 1, 0.25, 2);
-    if (refs.homologyLocalChartRadiusValue) {
-      refs.homologyLocalChartRadiusValue.textContent = radius.toFixed(2);
-    }
-    state.homologyLocalPhysicsMode = normalizeHomologyLocalPhysicsMode(state.homologyLocalPhysicsMode);
-    (refs.homologyLocalPhysicsModeButtons || []).forEach((button) => {
-      const active = button.dataset.homologyLocalPhysicsMode === state.homologyLocalPhysicsMode;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', String(active));
-    });
-    const physicsRadii = normalizeHomologyLocalPhysicsRadii(
-      state.homologyLocalPhysicsCoreRadius,
-      state.homologyLocalPhysicsOuterRadius
-    );
-    state.homologyLocalPhysicsCoreRadius = physicsRadii.coreRadius;
-    state.homologyLocalPhysicsOuterRadius = physicsRadii.outerRadius;
-    if (refs.homologyLocalPhysicsCoreRadius) {
-      refs.homologyLocalPhysicsCoreRadius.value = String(physicsRadii.coreRadius);
-    }
-    if (refs.homologyLocalPhysicsOuterRadius) {
-      refs.homologyLocalPhysicsOuterRadius.value = String(physicsRadii.outerRadius);
-    }
-    if (refs.homologyLocalPhysicsCoreRadiusValue) {
-      refs.homologyLocalPhysicsCoreRadiusValue.textContent = physicsRadii.coreRadius.toFixed(2);
-    }
-    if (refs.homologyLocalPhysicsOuterRadiusValue) {
-      refs.homologyLocalPhysicsOuterRadiusValue.textContent = physicsRadii.outerRadius.toFixed(2);
-    }
-    (refs.homologyLocalChartLayerInputs || []).forEach((input) => {
-      const layer = input.dataset.homologyLocalChartLayer;
-      input.checked = state.homologyLocalChartLayers[layer] !== false;
-    });
+    try {
+      const worker = new Worker('js/background_homology_worker.js?v=20270101-basis-1');
+      worker.onmessage = ({data}) => { worker.terminate(); finish(data.analysis); };
+      worker.onerror = () => { worker.terminate(); fallback(); };
+      worker.postMessage({snapshot});
+    } catch (_) { fallback(); }
   }
 
   function syncBackgroundHomologyCard(report) {
-    const visible = isGluedBoundaryMode();
-    const snapshotKey = backgroundHomologyTopologyKey();
-    if (refs.homologyLocalChartCard) refs.homologyLocalChartCard.hidden = !visible;
-    if (!visible) {
-      state.showHomologyLocalVertexSelection = false;
-      state.homologyLocalChartSelection = null;
-      state.homologyLocalChartParticleSelection = null;
-      if (state.homologyTopologyKey || state.homologyTrace.length || state.homologyComputing) invalidateBackgroundHomology();
-      if (refs.homologyCard) refs.homologyCard.hidden = true;
-      return;
-    }
-    if (refs.homologyCard) refs.homologyCard.hidden = !visible;
-    if (state.homologyTopologyKey && state.homologyTopologyKey !== snapshotKey) {
-      invalidateBackgroundHomology('Background topology changed; recompute H₁.');
-    }
+    if (spaceView.role !== 'mosaic-homology') return;
+    const {analysis, drawn, drawing, relaxed, show, computing, error, surface, drag} = loopState();
     const supported = isBackgroundHomologySupported(report);
-    const analysis = currentBackgroundHomologyAnalysis();
-    const hasKnotLinework = !isDualGraph() && !!(report.arcComponents || []).some((components) => components.some((component) => component >= 0));
-    const knotPickAvailable = !!analysis && hasKnotLinework;
-    if (state.homologyKnotResult && state.homologyKnotLineworkKey !== backgroundKnotLineworkKey()) {
-      clearBackgroundHomologyKnot(false);
-    }
-    if (!knotPickAvailable && state.homologyKnotPick) clearBackgroundHomologyKnot(false);
-    const traceClosed = isBackgroundHomologyTraceClosed();
-    const cordAvailable = !!analysis && !!state.showHomology && hasVisibleHomologyGenerators();
-    setBackgroundHomologyGroupDisplay(analysis);
-    if (refs.computeHomology) refs.computeHomology.disabled = !supported || state.homologyComputing;
-    if (refs.showHomology) {
-      refs.showHomology.disabled = !analysis;
-      refs.showHomology.checked = !!(analysis && state.showHomology);
-    }
-    if (!cordAvailable && state.homologyCordMode) setBackgroundHomologyCordMode(false);
-    if (refs.relaxHomologyCords) {
-      refs.relaxHomologyCords.disabled = !cordAvailable;
-      refs.relaxHomologyCords.checked = !!(cordAvailable && state.homologyCordMode);
-    }
-    if (refs.resetHomologyCords) refs.resetHomologyCords.disabled = !cordAvailable;
-    if (refs.homologyCordDebugCard) refs.homologyCordDebugCard.hidden = !cordAvailable;
-    if (refs.showHomologyCordParticles) {
-      refs.showHomologyCordParticles.disabled = !cordAvailable;
-      refs.showHomologyCordParticles.checked = !!(cordAvailable && state.showHomologyCordParticles);
-    }
-    if (refs.inspectHomologyCordOptimization) {
-      refs.inspectHomologyCordOptimization.disabled = !cordAvailable;
-      refs.inspectHomologyCordOptimization.checked = !!(cordAvailable && state.inspectHomologyCordOptimization);
-      if (!cordAvailable) state.homologyCordOptimizationSelection = null;
-    }
-    if (refs.showHomologyLocalVertexSelection) {
-      refs.showHomologyLocalVertexSelection.disabled = false;
-      refs.showHomologyLocalVertexSelection.checked = !!state.showHomologyLocalVertexSelection;
-    }
-    state.homologyLocalChartRadius = clamp(Number(state.homologyLocalChartRadius) || 1, 0.25, 2);
-    if (refs.homologyLocalChartRadius) {
-      refs.homologyLocalChartRadius.disabled = false;
-      refs.homologyLocalChartRadius.value = String(state.homologyLocalChartRadius);
-    }
-    (refs.homologyLocalChartLayerInputs || []).forEach((input) => {
-      input.disabled = false;
-    });
-    (refs.homologyLocalChartModeButtons || []).forEach((button) => {
-      button.disabled = false;
-    });
-    (refs.homologyLocalCanvasActionButtons || []).forEach((button) => {
-      button.disabled = false;
-    });
-    (refs.homologyLocalPhysicsModeButtons || []).forEach((button) => {
-      button.disabled = false;
-    });
-    if (refs.homologyLocalPhysicsCoreRadius) refs.homologyLocalPhysicsCoreRadius.disabled = false;
-    if (refs.homologyLocalPhysicsOuterRadius) refs.homologyLocalPhysicsOuterRadius.disabled = false;
-    if (refs.homologyLocalStraightenVertexBridges) {
-      refs.homologyLocalStraightenVertexBridges.disabled = false;
-      refs.homologyLocalStraightenVertexBridges.checked = !!state.homologyLocalStraightenVertexBridges;
-    }
-    syncHomologyLocalChartViewControls();
-    [
-      ['homologyCordRelaxSpeed', 'homologyCordRelaxSpeedValue', normalizeHomologyCordRelaxSpeed],
-      ['homologyCordPointSpacing', 'homologyCordPointSpacingValue', normalizeHomologyCordPointSpacing]
-    ].forEach(([stateKey, outputKey, normalize]) => {
-      const input = refs[stateKey];
-      const value = normalize(state[stateKey]);
-      state[stateKey] = value;
-      if (input) {
-        input.disabled = !cordAvailable;
-        input.value = String(value);
+    const primaryDraw = !drawn || !!analysis;
+    const button = (node,key,primary) => {
+      if (node.dataset.i18n !== key || node.textContent !== tk(key)) {
+        node.dataset.i18n = key;
+        node.textContent = tk(key);
       }
-      if (refs[outputKey]) refs[outputKey].textContent = String(value);
-    });
-    [
-      ['homologyCordDragDrive', 'homologyCordDragDriveValue', normalizeHomologyCordDragDrive, (value) => value.toFixed(2)],
-      ['homologyCordGlideDamping', 'homologyCordGlideDampingValue', normalizeHomologyCordGlideDamping, (value) => value.toFixed(1)]
-    ].forEach(([stateKey, outputKey, normalize, format]) => {
-      const input = refs[stateKey];
-      const value = normalize(state[stateKey]);
-      state[stateKey] = value;
-      if (input) {
-        input.disabled = !cordAvailable;
-        input.value = String(value);
-      }
-      if (refs[outputKey]) refs[outputKey].textContent = format(value);
-    });
-    if (refs.pickHomologyKnot) {
-      refs.pickHomologyKnot.disabled = !knotPickAvailable;
-      refs.pickHomologyKnot.checked = !!(knotPickAvailable && state.homologyKnotPick);
-    }
-    if (refs.homologyLabelPosition) {
-      refs.homologyLabelPosition.disabled = !analysis;
-      refs.homologyLabelPosition.value = state.homologyLabelPosition;
-    }
-    if (refs.traceHomologyCircle) refs.traceHomologyCircle.disabled = !analysis;
-    if (refs.homologyTraceUndo) refs.homologyTraceUndo.disabled = !state.homologyTrace.length;
-    if (refs.homologyTraceClear) refs.homologyTraceClear.disabled = !state.homologyTrace.length && state.homologyTraceStartVertex < 0;
-    if (refs.homologyTraceReverse) refs.homologyTraceReverse.checked = !!state.homologyTraceReverse;
-    if (refs.identifyHomologyCircle) refs.identifyHomologyCircle.disabled = !analysis || !traceClosed;
-    renderHomologyGeneratorList(analysis);
-    setBackgroundHomologyKnotResult(state.homologyKnotResult);
-    if (refs.homologyTraceResult) {
-      if (state.homologyTraceResult) {
-        refs.homologyTraceResult.textContent = state.homologyTraceResult.valid
-          ? `[circle] = ${state.homologyTraceResult.expression}`
-          : state.homologyTraceResult.reason;
-      } else if (state.homologyTrace.length) {
-        refs.homologyTraceResult.textContent = traceClosed
-          ? 'Closed path ready to identify.'
-          : `${state.homologyTrace.length} traced edge${state.homologyTrace.length === 1 ? '' : 's'}; path is not closed.`;
-      } else {
-        refs.homologyTraceResult.textContent = '';
-      }
-    }
-    if (refs.homologyStatus) {
-      refs.homologyStatus.textContent = state.homologyStatus || (!supported
-        ? 'A single connected glued background is required.'
-        : (analysis ? 'Trace a background loop to classify another loop.' : 'Compute the integral cellular H₁ on demand.'));
-    }
+      node.classList.toggle('btn-ghost', !primary);
+      node.toggleAttribute('data-shortcut-primary', primary);
+    };
+    button(refs.drawHomologyLoop, drawing ? 'cancel' : 'draw', primaryDraw);
+    button(refs.relaxHomologyCords, relaxed ? 'reset' : 'relax', false);
+    button(refs.computeHomology, computing ? 'computing' : 'compute', !primaryDraw);
+    refs.computeHomology.hidden = !!analysis;
+    refs.computeHomology.disabled = !supported || computing;
+    refs.drawHomologyLoop.disabled = !supported;
+    refs.relaxHomologyCords.disabled = !drawn && !(show && analysis?.generators.length);
+    refs.showHomology.disabled = !analysis?.generators.length;
+    refs.showHomology.checked = show && !refs.showHomology.disabled;
+    const group = analysis ? homologyGroupText(analysis) : '';
+    if (refs.homologyGroup.textContent !== group) refs.homologyGroup.textContent = group;
+    const status = !supported ? tk('connected') : error ? tk('failed')
+      : drawing && surface?.pen.p.length && !drag ? tk('resume') : '';
+    if (refs.homologyStatus.textContent !== status) refs.homologyStatus.textContent = status;
   }
 
   function updateReport(manualCheck) {
+    if (typeof document === 'undefined') return;
     pruneVertexDecorations();
-    validateWanderBoardState();
     const report = analyze();
     if (isDualGraph()) pruneHalfEdgeDecorations();
     normalizePickedComponent(report);
@@ -12690,7 +9091,6 @@
     updatePickControls();
     updateDisplayControls();
     updateSeifertSurfaceChart(report);
-    syncBackgroundHomologyCard(report);
     if (!isDualGraph()) updateKnotCard(report);
     else updateDualGraphCard(report);
     refreshExport();
@@ -12791,7 +9191,7 @@
   }
 
   function isPickDisplayActive() {
-    return state.inputMode === 'pick' || state.displayPick || state.homologyKnotPick;
+    return state.inputMode === 'pick' || state.displayPick;
   }
 
   function beginDisplayPickCapture() {
@@ -12818,7 +9218,7 @@
 
   function updateInputModeLock() {
     if (!refs.inputMode) return;
-    refs.inputMode.disabled = !!state.displayPickInputLocked || !!state.homologyKnotPickInputLocked || !!state.wanderSelectingStart;
+    refs.inputMode.disabled = !!state.displayPickInputLocked;
   }
 
   function updateKnotCard(report) {
@@ -14233,6 +10633,14 @@
     return value < 0.5
       ? 4 * value * value * value
       : 1 - Math.pow(-2 * value + 2, 3) / 2;
+  }
+
+  function lerpPoint(from, to, amount) {
+    if (!from || !to) return from || to || { x: 0, y: 0 };
+    return {
+      x: from.x + ((to.x - from.x) * amount),
+      y: from.y + ((to.y - from.y) * amount)
+    };
   }
 
   function stepGraphLayout(layout, damping = 0.85, margin = 16, stopAtBoundary = false) {
@@ -16831,13 +13239,17 @@
       periodB,
       cells
     };
+    if (spaceView.session && spaceView.role === 'mosaic-view') {
+      spaceView.session.boardRadius=radius*geometry.cssScale;
+      if (spaceView.session.ball) projectBall(spaceView.session.ball);
+    }
   }
 
   function draw(report) {
-    poincareReport = report;
-    if (wanderDiskView) wanderDiskView.sync();
-    if (poincareView) poincareView.sync();
+    boardReport = report;
     if (!geometry) resizeCanvas();
+    if (spaceView.role === 'mosaic-homology') return drawLoopInfo();
+    if (spaceView.role === 'mosaic-billiards' || spaceView.role === 'mosaic-poincare') return;
     const canvas = refs.canvas;
     const ctx = canvas.getContext('2d');
     const palette = getPalette();
@@ -16858,13 +13270,11 @@
       });
       if (shouldDrawSeifertBackground() && graphData && graphData.isValid) drawHalfEdgeDecorationLabels(ctx, graphData, palette);
       drawPreviewOverlay(ctx, palette, report);
+      drawBackgroundBilliardOverlay(ctx, palette);
+      drawBackgroundHomologyOverlay(ctx);
       drawPickHoverOverlay(ctx, palette, report);
-      offsets.forEach((offset) => drawHomologyLocalVertexSelection(ctx, offset));
       ctx.restore();
       drawDragGhost(ctx, palette);
-      drawMainWanderMarker(ctx, palette);
-      renderWanderChart();
-      renderHomologyLocalChart();
       return;
     }
 
@@ -16876,12 +13286,8 @@
     drawBackgroundCuspOverlay(ctx, palette, report);
     drawBackgroundBilliardOverlay(ctx, palette);
     drawBackgroundHomologyOverlay(ctx);
-    drawHomologyLocalVertexSelection(ctx);
     drawPickHoverOverlay(ctx, palette, report);
     drawDragGhost(ctx, palette);
-    drawMainWanderMarker(ctx, palette);
-    renderWanderChart();
-    renderHomologyLocalChart();
   }
 
   function drawHyperbolicMetricHeatmap(ctx) {
@@ -16924,99 +13330,20 @@
     ctx.restore();
   }
 
-  function bindHomologyLocalChartResize() {
-    const canvas = refs.homologyLocalChartCanvas;
-    if (!canvas || typeof ResizeObserver === 'undefined') return;
-    let frame = null;
-    const observer = new ResizeObserver(() => {
-      if (frame != null || typeof requestAnimationFrame !== 'function') return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
-        renderHomologyLocalChart();
-      });
-    });
-    observer.observe(canvas);
-  }
-
-  function drawBoardCopy(ctx, report, palette, offset, pickedLift, options = {}) {
+  function drawBoardCopy(ctx, report, palette, offset, pickedLift) {
     ctx.save();
     ctx.translate(offset.x, offset.y);
     for (let index = 0; index < state.tiles.length; index += 1) {
-      drawTile(ctx, index, report, palette, offset, pickedLift, options);
+      drawTile(ctx, index, report, palette, offset, pickedLift);
     }
     drawSeifertBoundaryComponents(ctx);
-    if (!options.artwork) drawBackgroundBoundaries(ctx);
+    drawBackgroundBoundaries(ctx);
     drawInputHoleMarkers(ctx, palette);
-    drawLianliankanEmptyMarkers(ctx);
-    drawHexSeedMarkers(ctx);
-    drawSokobanDecorationMarkers(ctx);
-    drawPresetPieceMarkers(ctx);
-    drawBilliardsDecorationMarkers(ctx, options);
-    ctx.restore();
-  }
-
-  function drawHomologyLocalVertexSelection(ctx, offset = null) {
-    const selection = state.homologyLocalChartSelection;
-    if (!selection || !state.showHomologyLocalVertexSelection || !geometry) return;
-    const cell = geometry.cells[selection.tileIndex];
-    if (!cell) return;
-    const corners = tilePoints(cell.x, cell.y, geometry.radius);
-    const corner = modulo(selection.corner, corners.length);
-    const apex = corners[corner];
-    const next = corners[(corner + 1) % corners.length];
-    if (!apex || !next) return;
-    const shift = offset || { x: 0, y: 0 };
-    const point = { x: apex.x + shift.x, y: apex.y + shift.y };
-    const startAngle = Math.atan2(next.y - apex.y, next.x - apex.x);
-    const endAngle = startAngle + tileCornerAngle();
-    const physicsRadii = normalizeHomologyLocalPhysicsRadii(
-      state.homologyLocalPhysicsCoreRadius,
-      state.homologyLocalPhysicsOuterRadius
-    );
-    const rings = [
-      {
-        ratio: clamp(Number(state.homologyLocalChartRadius) || 1, 0.25, 2),
-        color: 'rgba(95,91,85,0.82)',
-        dash: [2, 3],
-        lineWidth: 1.25
-      },
-      {
-        ratio: physicsRadii.coreRadius,
-        color: 'rgba(31,122,140,0.9)',
-        dash: [],
-        lineWidth: 1.6
-      },
-      {
-        ratio: physicsRadii.outerRadius,
-        color: 'rgba(196,127,23,0.92)',
-        dash: [5, 4],
-        lineWidth: 1.6
-      }
-    ];
-    ctx.save();
-    ctx.lineCap = 'round';
-    rings.forEach((ring) => {
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, ring.ratio * geometry.radius, startAngle, endAngle);
-      ctx.strokeStyle = ring.color;
-      ctx.lineWidth = ring.lineWidth;
-      ctx.setLineDash(ring.dash);
-      ctx.stroke();
-    });
-    ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(224,108,38,0.22)';
-    ctx.strokeStyle = '#e06c26';
-    ctx.lineWidth = Math.max(1.4, geometry.radius * 0.025);
-    ctx.beginPath();
-    ctx.arc(point.x, point.y, Math.max(4, geometry.radius * 0.08), 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.stroke();
     ctx.restore();
   }
 
   function drawBackgroundHoverOverlay(ctx, palette) {
     if (!isGluedBoundaryMode() || state.inputMode !== 'background') return;
-    if (state.wanderSelectingStart) return;
     drawPendingGlueChains(ctx);
     if (state.pendingGlueEdge) {
       const pendingSegment = boundaryEdgeSegment(state.pendingGlueEdge);
@@ -17066,7 +13393,7 @@
   }
 
   function drawBackgroundBilliardOverlay(ctx, palette) {
-    if (!isGluedBoundaryMode() || state.inputMode !== 'background' || !isBackgroundBilliardAction()) return;
+    if (state.inputMode !== 'background' || (!spaceView.session && !isBackgroundBilliardAction())) return;
     const billiard = backgroundBilliardState();
     const radius = geometry.radius;
     ctx.save();
@@ -17080,9 +13407,9 @@
     }
     if (billiard.position) {
       if (billiard.direction) {
-        drawBackgroundBilliardDirectionArrow(ctx, billiard, radius);
+        drawBackgroundBilliardDirectionArrow(ctx, billiard, radius, geometry.cssScale);
       } else if (billiard.aimPoint) {
-        ctx.strokeStyle = 'rgba(31,122,140,0.58)';
+        ctx.strokeStyle = BALL_COLOR;
         ctx.lineWidth = Math.max(1.1, radius * 0.032);
         ctx.setLineDash([Math.max(3, radius * 0.09), Math.max(3, radius * 0.09)]);
         ctx.beginPath();
@@ -17091,7 +13418,7 @@
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      ctx.fillStyle = '#111111';
+      ctx.fillStyle = BALL_COLOR;
       circle(ctx, billiard.position.x, billiard.position.y, Math.max(2.6, radius * 0.07));
       ctx.strokeStyle = '#fffdf8';
       ctx.lineWidth = Math.max(1, radius * 0.028);
@@ -17101,3193 +13428,10 @@
   }
 
   function drawBackgroundHomologyOverlay(ctx) {
-    const analysis = currentBackgroundHomologyAnalysis();
-    if (!analysis || !geometry || !isGluedBoundaryMode()) return;
+    if (!loopState().surface || !geometry) return;
     ctx.save();
-    if (state.showHomology) {
-      (analysis.generators || []).forEach((generator, index) => {
-        if (!homologyGeneratorVisible(generator.id)) return;
-        const color = HOMOLOGY_COLORS[index % HOMOLOGY_COLORS.length];
-        if (state.homologyCordMode) drawBackgroundHomologyCords(ctx, analysis, generator, color);
-        else drawBackgroundHomologyChain(ctx, analysis, generator, color);
-      });
-    }
-    if (state.homologyTrace.length) {
-      state.homologyTrace.forEach((step) => {
-        const info = traceStepInfo(step, analysis);
-        if (!info) return;
-        const edge = analysis.complex.edges[info.edge];
-        (edge && edge.sides ? edge.sides : [info]).forEach((side) => {
-          const local = analysis.complex.sideToEdge.get(`${side.index}:${side.dir}`);
-          const segment = boundaryEdgeSegment(side, 0.94);
-          if (!local || !segment) return;
-          const reverse = (info.coefficient * BigInt(local.sign)) < 0n;
-          drawBackgroundHomologySegment(ctx, segment, reverse, '#e06c26', Math.max(2.2, geometry.radius * 0.058));
-        });
-      });
-    }
-    if (state.homologyTraceStartVertex >= 0) {
-      const vertex = analysis.complex.vertices.find((entry) => entry.id === state.homologyTraceStartVertex);
-      const corner = vertex && vertex.corners && vertex.corners[0];
-      const point = corner && tileCornerPoint(corner.index, corner.vertex);
-      if (point) {
-        ctx.fillStyle = '#e06c26';
-        circle(ctx, point.x, point.y, Math.max(3.2, geometry.radius * 0.085));
-      }
-    }
+    drawBackgroundHomologyCords(ctx);
     ctx.restore();
-  }
-
-  function homologyChainDisplayEntries(analysis, generator) {
-    if (!generator || !Array.isArray(generator.edgeChain)) return [];
-    const entries = [];
-    generator.edgeChain.forEach((rawCoefficient, edgeIndex) => {
-      const coefficient = typeof rawCoefficient === 'bigint' ? rawCoefficient : BigInt(rawCoefficient || 0);
-      if (coefficient === 0n) return;
-      const edge = analysis.complex.edges[edgeIndex];
-      if (!edge) return;
-      const side = selectedHomologyEdgeSide(generator.id, edge);
-      const local = side && analysis.complex.sideToEdge.get(`${side.index}:${side.dir}`);
-      const segment = side && boundaryEdgeSegment(side, 0.94);
-      if (!local || !segment) return;
-      entries.push({
-        edge,
-        side,
-        coefficient,
-        reverse: (coefficient * BigInt(local.sign)) < 0n,
-        segment
-      });
-    });
-    return entries;
-  }
-
-  function homologyLabelEntry(entries) {
-    if (!entries.length) return null;
-    return state.homologyLabelPosition === 'middle'
-      ? (entries.find((candidate) => candidate.edge.kind === 'internal') || entries[0])
-      : entries[0];
-  }
-
-  function homologyLabelAnchor(entries) {
-    const entry = homologyLabelEntry(entries);
-    if (!entry) return null;
-    return {
-      x: (entry.segment.start.x + entry.segment.end.x) * 0.5,
-      y: (entry.segment.start.y + entry.segment.end.y) * 0.5
-    };
-  }
-
-  // A cord is a freely moving visual copy of one selected physical expression
-  // of a quotient edge.  The immutable signed cellular chain remains the
-  // generator's exact H_1 representative while the visible cord relaxes.
-  function homologyCordKey(generatorId, edgeId) {
-    return `${generatorId}:${edgeId}`;
-  }
-
-  function hasVisibleHomologyGenerators() {
-    const analysis = currentBackgroundHomologyAnalysis();
-    return !!(analysis && (analysis.generators || []).some((generator) => homologyGeneratorVisible(generator.id)));
-  }
-
-  function resetBackgroundHomologyCords(redraw = false, generatorId = '') {
-    if (generatorId) {
-      delete state.homologyCordChains[generatorId];
-      if (state.homologyCordDrag && state.homologyCordDrag.generatorId === generatorId) state.homologyCordDrag = null;
-      if (state.homologyCordOptimizationSelection && state.homologyCordOptimizationSelection.generatorId === generatorId) state.homologyCordOptimizationSelection = null;
-    } else {
-      state.homologyCordChains = {};
-      state.homologyCordDrag = null;
-      state.homologyCordOptimizationSelection = null;
-    }
-    if (state.homologyCordAnimation != null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(state.homologyCordAnimation);
-      state.homologyCordAnimation = null;
-    }
-    if (state.homologyCordStartTimer != null && typeof clearTimeout === 'function') {
-      clearTimeout(state.homologyCordStartTimer);
-      state.homologyCordStartTimer = null;
-    }
-    if (redraw) {
-      state.homologyStatus = 'Basis cords reset to their selected cellular sides.';
-      updateReport(false);
-      if (state.homologyCordMode) scheduleBackgroundHomologyCordAnimation();
-    }
-  }
-
-  function setBackgroundHomologyCordMode(enabled) {
-    const available = !!state.showHomology && hasVisibleHomologyGenerators();
-    state.homologyCordMode = !!enabled && available;
-    if (!state.homologyCordMode) {
-      state.homologyLocalChartFailures = {};
-      resetBackgroundHomologyCords(false);
-    }
-    if (state.homologyCordMode) {
-      const preparation = prepareBackgroundHomologyCordChains();
-      if (preparation.ready && preparation.relaxable === 0) {
-        state.homologyCordMode = false;
-        state.homologyStatus = 'No visible basis generator forms one continuous elastic cord on this quotient surface; the exact cellular representative remains visible.';
-      } else {
-        state.homologyStatus = preparation.unsupported > 0
-          ? `Drag any point on an elastic cord. ${preparation.unsupported} generator${preparation.unsupported === 1 ? '' : 's'} remain${preparation.unsupported === 1 ? 's' : ''} in exact cellular form because they do not make one supported circuit.`
-          : 'Drag any point on a cord.';
-        scheduleBackgroundHomologyCordAnimation();
-      }
-    }
-    if (refs.relaxHomologyCords) refs.relaxHomologyCords.checked = state.homologyCordMode;
-    syncMainCanvasCursor();
-    updateReport(false);
-  }
-
-  // A directed circuit is required for one relaxable material curve.  The
-  // cellular generator remains valid when this returns null (for example at a
-  // branching non-manifold representative) and is then rendered exactly.
-  function orderedHomologyCordEntries(entries) {
-    const records = [];
-    entries.forEach((entry) => {
-      const count = Number(entry.coefficient < 0n ? -entry.coefficient : entry.coefficient);
-      if (!Number.isSafeInteger(count) || count < 1 || count > 64) return;
-      for (let copy = 0; copy < count; copy += 1) {
-        const forward = entry.coefficient > 0n;
-        records.push({
-          entry,
-          copy,
-          startVertex: forward ? entry.edge.source : entry.edge.target,
-          endVertex: forward ? entry.edge.target : entry.edge.source
-        });
-      }
-    });
-    if (!records.length) return null;
-    const outgoing = new Map();
-    const incoming = new Map();
-    records.forEach((record) => {
-      const out = outgoing.get(record.startVertex) || [];
-      out.push(record);
-      outgoing.set(record.startVertex, out);
-      const input = incoming.get(record.endVertex) || [];
-      input.push(record);
-      incoming.set(record.endVertex, input);
-    });
-    if (Array.from(outgoing.values()).some((items) => items.length !== 1)
-      || Array.from(incoming.values()).some((items) => items.length !== 1)) return null;
-    const seed = records.slice().sort((left, right) => left.entry.edge.id - right.entry.edge.id || left.copy - right.copy)[0];
-    const ordered = [];
-    let current = seed;
-    for (let step = 0; step <= records.length; step += 1) {
-      if (!current || ordered.includes(current)) break;
-      ordered.push(current);
-      current = (outgoing.get(current.endVertex) || [])[0];
-    }
-    return current === seed && ordered.length === records.length ? ordered : null;
-  }
-
-  function homologyCordTransitions(entries, cords) {
-    const ordered = orderedHomologyCordEntries(entries);
-    if (!ordered) return [];
-    const items = ordered.map((record) => ({ ...record, cord: cords.get(record.entry.edge.id) })).filter((item) => item.cord);
-    const outgoing = new Map();
-    items.forEach((item) => {
-      const bucket = outgoing.get(item.startVertex) || [];
-      bucket.push(item);
-      outgoing.set(item.startVertex, bucket);
-    });
-    return items.map((item) => {
-      const choices = outgoing.get(item.endVertex) || [];
-      const next = choices.find((candidate) => candidate.entry.edge.id !== item.entry.edge.id) || choices[0];
-      return next ? { from: item, to: next } : null;
-    }).filter(Boolean);
-  }
-
-  function homologyCordChainFingerprint(generator, entries) {
-    return `${generator.id}|${geometry.radius.toFixed(3)}|${normalizeHomologyCordPointSpacing(state.homologyCordPointSpacing)}|${entries.map((entry) => (
-      `${entry.edge.id}:${entry.coefficient}:${entry.side.index}:${entry.side.dir}:${entry.reverse ? 1 : 0}`
-    )).join('|')}`;
-  }
-
-  function homologyCordPortalSameOrientation(analysis, fromEntry, toEntry) {
-    const fromSide = fromEntry && fromEntry.side;
-    const toSide = toEntry && toEntry.side;
-    if (!fromSide || !toSide) return false;
-    const pair = gluedPairForBoundaryEdge(fromSide);
-    if (pair) {
-      const partner = sameBoundaryEdge(fromSide, pair.first) ? pair.second : pair.first;
-      if (sameBoundaryEdge(partner, toSide)) return !!pair.reversed;
-    }
-
-    const sideToEdge = analysis && analysis.complex && analysis.complex.sideToEdge;
-    const sourceInfo = sideToEdge && sideToEdge.get(`${fromSide.index}:${fromSide.dir}`);
-    const targetInfo = sideToEdge && sideToEdge.get(`${toSide.index}:${toSide.dir}`);
-    if (sourceInfo && targetInfo
-      && (sourceInfo.sign === 1 || sourceInfo.sign === -1)
-      && (targetInfo.sign === 1 || targetInfo.sign === -1)) {
-      return sourceInfo.sign === targetInfo.sign;
-    }
-
-    // A missing complex is only possible in isolated test helpers.  Keep the
-    // geometric default used by ordinary opposite sides rather than inferring
-    // orientation from quotient corner ids, which can coincide on a torus.
-    return false;
-  }
-
-  function homologyCordPortalFrame(analysis, fromEntry, toEntry) {
-    const source = edgeSegmentPoints(geometry.cells[fromEntry.side.index].x, geometry.cells[fromEntry.side.index].y, fromEntry.side.dir, geometry.radius);
-    const target = edgeSegmentPoints(geometry.cells[toEntry.side.index].x, geometry.cells[toEntry.side.index].y, toEntry.side.dir, geometry.radius);
-    const sameOrientation = homologyCordPortalSameOrientation(analysis, fromEntry, toEntry);
-    return homologyCordAffinePortalTransform(source, target, sameOrientation, geometry.cells[fromEntry.side.index], geometry.cells[toEntry.side.index]).affine;
-  }
-
-  function homologyCordSelectedPortalTransition(analysis, entry) {
-    const neighbor = connectedSurfaceNeighbor(entry.side.index, entry.side.dir);
-    if (!neighbor) return null;
-    const target = { side: { index: neighbor.index, dir: neighbor.dir } };
-    const gluedPartner = gluedBoundaryPartner(entry.side.index, entry.side.dir);
-    return {
-      frame: homologyCordPortalFrame(analysis, entry, target),
-      fromSide: cloneBoundaryEdge(entry.side),
-      toSide: cloneBoundaryEdge(target.side),
-      crossing: gluedPartner
-        ? { fromTile: entry.side.index, fromDir: entry.side.dir, toTile: neighbor.index, toDir: neighbor.dir }
-        : null
-    };
-  }
-
-  function homologyCordEntryTransition(analysis, entry) {
-    const transition = homologyCordSelectedPortalTransition(analysis, entry);
-    if (transition) return transition;
-    // A cellular cycle may legitimately run along an unpaired boundary (for
-    // example around a hole). Traversing that edge does not cross a portal,
-    // so initial polyline construction continues in the current chart.
-    if (entry && entry.edge && entry.edge.kind === 'boundary') {
-      return {
-        frame: homologyCordAffineIdentity(),
-        crossing: null,
-        fromSide: cloneBoundaryEdge(entry.side),
-        toSide: null
-      };
-    }
-    return null;
-  }
-
-  function homologyCordCoordinateSignature(classification) {
-    if (!classification || !classification.valid || !Array.isArray(classification.coordinates)) return '';
-    return classification.coordinates.map((entry) => (
-      `${entry.id}:${BigInt(entry.coefficient || 0).toString()}`
-    )).join('|');
-  }
-
-  function homologyCordInitializationCertificate(generator, ordered, analysis) {
-    const homology = backgroundHomologyApi();
-    if (!generator || !Array.isArray(generator.edgeChain) || !analysis
-      || !analysis.graph || !analysis.snf || !homology || typeof homology.classifyChain !== 'function') return null;
-    const constructionChain = Array.from({ length: analysis.complex.edges.length }, () => 0n);
-    let constructionValid = true;
-    (ordered || []).forEach((record) => {
-      const edgeId = record && record.entry && record.entry.edge && record.entry.edge.id;
-      if (!Number.isInteger(edgeId) || edgeId < 0 || edgeId >= constructionChain.length) {
-        constructionValid = false;
-        return;
-      }
-      constructionChain[edgeId] += record.entry.coefficient > 0n ? 1n : -1n;
-    });
-    const target = homology.classifyChain(analysis, generator.edgeChain);
-    const construction = homology.classifyChain(analysis, constructionChain);
-    const targetHomologySignature = homologyCordCoordinateSignature(target);
-    const constructionHomologySignature = homologyCordCoordinateSignature(construction);
-    return {
-      valid: constructionValid && !!target.valid && !!construction.valid
-        && targetHomologySignature === constructionHomologySignature,
-      targetHomologySignature,
-      constructionHomologySignature,
-      constructionChain
-    };
-  }
-
-  function homologyCordInitializationCertificateValid(certificate) {
-    return !!certificate && certificate.valid
-      && certificate.targetHomologySignature === certificate.constructionHomologySignature;
-  }
-
-  function homologyCordRecordEndpointCorner(record, endpoint) {
-    const entry = record && record.entry;
-    if (!entry || !entry.side) return -1;
-    const corners = orientedBoundaryEdgeCorners(entry.side.index, entry.side.dir);
-    const reversed = !!entry.reverse;
-    if (endpoint === 'start') return reversed ? corners.end : corners.start;
-    return reversed ? corners.start : corners.end;
-  }
-
-  function homologyCordMaterialSegment(entry, insetRealBoundary = false) {
-    const side = entry && entry.side;
-    const cell = side && geometry && geometry.cells[side.index];
-    if (!cell) return null;
-    const segment = edgeSegmentPoints(cell.x, cell.y, side.dir, geometry.radius);
-    if (!insetRealBoundary || !entry.edge || entry.edge.kind !== 'boundary') return segment;
-    const tangent = homologyCordNormalize({
-      x: segment.end.x - segment.start.x,
-      y: segment.end.y - segment.start.y
-    });
-    const midpoint = {
-      x: (segment.start.x + segment.end.x) * 0.5,
-      y: (segment.start.y + segment.end.y) * 0.5
-    };
-    const inward = homologyCordNormalize({ x: cell.x - midpoint.x, y: cell.y - midpoint.y });
-    const inset = geometry.radius * HOMOLOGY_CORD_REAL_BOUNDARY_INSET_RATIO;
-    return {
-      start: {
-        x: segment.start.x + (tangent.x * inset) + (inward.x * inset),
-        y: segment.start.y + (tangent.y * inset) + (inward.y * inset)
-      },
-      end: {
-        x: segment.end.x - (tangent.x * inset) + (inward.x * inset),
-        y: segment.end.y - (tangent.y * inset) + (inward.y * inset)
-      }
-    };
-  }
-
-  // Develop the initial circuit in a lifted chart. The planar band adapter
-  // below discards this construction-only frame and deck metadata.
-  function makeHomologyCordChain(generator, entries, analysisOverride = null) {
-    const ordered = orderedHomologyCordEntries(entries);
-    if (!ordered) return null;
-    const insetSingleBoundary = ordered.filter((record) => record.entry.edge.kind === 'boundary').length === 1;
-    const points = [];
-    const analysis = analysisOverride || currentBackgroundHomologyAnalysis();
-    const initializationCertificate = homologyCordInitializationCertificate(generator, ordered, analysis);
-    const certificationRequired = !!(analysis && analysis.graph && analysis.snf);
-    if ((certificationRequired || initializationCertificate)
-      && !homologyCordInitializationCertificateValid(initializationCertificate)) return null;
-    const transitions = ordered.map((record) => homologyCordEntryTransition(analysis, record.entry));
-    if (transitions.some((transition) => !transition)) return null;
-    let frame = homologyCordAffineIdentity();
-    let finalDevelopedEnd = null;
-    ordered.forEach((record, recordIndex) => {
-      const { entry } = record;
-      const materialSegment = homologyCordMaterialSegment(entry, insetSingleBoundary);
-      if (!materialSegment) return;
-      const start = entry.reverse ? materialSegment.end : materialSegment.start;
-      const end = entry.reverse ? materialSegment.start : materialSegment.end;
-      const samples = clamp(Math.ceil(Math.hypot(end.x - start.x, end.y - start.y) /
-        Math.max(1, geometry.radius * normalizeHomologyCordPointSpacing(state.homologyCordPointSpacing))), 5, 24);
-      for (let index = 0; index < samples; index += 1) {
-        const t = index / (samples - 1);
-        const tangentX = end.x - start.x;
-        const tangentY = end.y - start.y;
-        const local = {
-          x: start.x + (tangentX * t),
-          y: start.y + (tangentY * t)
-        };
-        const developed = applyHomologyCordAffine(frame, local);
-        const point = {
-          x: developed.x,
-          y: developed.y,
-          frame: { matrix: { ...frame.matrix }, offset: { ...frame.offset } },
-          // This temporary second chart view is discarded by the planar
-          // adapter instead of becoming another physical particle.
-          portal: recordIndex > 0 && index === 0,
-          tileIndex: entry.side.index,
-          chartVertex: -1,
-          constructionRecordIndex: recordIndex,
-          constructionSampleIndex: index
-        };
-        point.chartVertex = nearestHomologyCordChartVertex(
-          analysis,
-          point.tileIndex,
-          local
-        );
-        points.push(point);
-      }
-      const transition = transitions[recordIndex];
-      const inverse = invertHomologyCordAffine(transition.frame);
-      if (!inverse) return;
-      const developedEnd = applyHomologyCordAffine(frame, end);
-      finalDevelopedEnd = developedEnd;
-      frame = composeHomologyCordAffine(frame, inverse);
-      const nextRecord = ordered[recordIndex + 1];
-      if (nextRecord) {
-        const nextEntry = nextRecord.entry;
-        const nextSegment = homologyCordMaterialSegment(nextEntry, insetSingleBoundary);
-        if (!nextSegment) return;
-        const nextStart = nextEntry.reverse ? nextSegment.end : nextSegment.start;
-        const developedNextStart = applyHomologyCordAffine(frame, nextStart);
-        frame = composeHomologyCordAffine({
-          matrix: { a: 1, b: 0, c: 0, d: 1 },
-          offset: { x: developedEnd.x - developedNextStart.x, y: developedEnd.y - developedNextStart.y }
-        }, frame);
-      }
-    });
-    if (points.length < 3) return null;
-    const first = points[0];
-    if (!transitions[transitions.length - 1].crossing && finalDevelopedEnd) {
-      const developedFirst = applyHomologyCordAffine(frame, homologyCordPointLocal(first));
-      frame = composeHomologyCordAffine({
-        matrix: { a: 1, b: 0, c: 0, d: 1 },
-        offset: { x: finalDevelopedEnd.x - developedFirst.x, y: finalDevelopedEnd.y - developedFirst.y }
-      }, frame);
-    }
-    const last = points[points.length - 1];
-    const closed = applyHomologyCordAffine(frame, first);
-    last.x = closed.x;
-    last.y = closed.y;
-    last.frame = { matrix: { ...frame.matrix }, offset: { ...frame.offset } };
-    last.tileIndex = first.tileIndex;
-    last.chartVertex = first.chartVertex;
-    last.constructionClosure = true;
-    const deck = { x: closed.x - first.x, y: closed.y - first.y };
-    const chain = {
-      generatorId: generator.id,
-      fingerprint: homologyCordChainFingerprint(generator, entries),
-      points,
-      deck,
-      closure: {
-        matrix: { ...frame.matrix },
-        offset: { ...frame.offset }
-      },
-      closurePortalItinerary: transitions.map((transition) => transition.crossing).filter(Boolean),
-      constructionTransitions: transitions.map((transition, index) => {
-        const record = ordered[index];
-        const nextRecord = ordered[(index + 1) % ordered.length];
-        return {
-          index,
-          fromSide: transition.fromSide ? { ...transition.fromSide } : null,
-          toSide: transition.toSide ? { ...transition.toSide } : null,
-          crossing: transition.crossing ? { ...transition.crossing } : null,
-          vertexId: record.endVertex,
-          fromTile: record.entry.side.index,
-          fromCorner: homologyCordRecordEndpointCorner(record, 'end'),
-          toTile: nextRecord.entry.side.index,
-          toCorner: homologyCordRecordEndpointCorner(nextRecord, 'start')
-        };
-      }),
-      initializationCertificate: initializationCertificate ? {
-        valid: initializationCertificate.valid,
-        targetHomologySignature: initializationCertificate.targetHomologySignature,
-        constructionHomologySignature: initializationCertificate.constructionHomologySignature,
-        constructionChain: [...initializationCertificate.constructionChain]
-      } : null
-    };
-    if (!homologyCordCandidateItinerary(chain, homologyCordMaterialSnapshot(chain), analysis)) return null;
-    return chain;
-  }
-
-  function homologyCordChainForGenerator(generator, entries, analysisOverride = null) {
-    const fingerprint = homologyCordChainFingerprint(generator, entries);
-    const current = state.homologyCordChains[generator.id];
-    if (current && current.fingerprint === fingerprint) return current;
-    const analysis = analysisOverride || currentBackgroundHomologyAnalysis();
-    const next = makeHomologyCordRuntimeChain(
-      makeHomologyCordChain(generator, entries, analysis),
-      analysis
-    );
-    if (next) state.homologyCordChains[generator.id] = next;
-    else delete state.homologyCordChains[generator.id];
-    return next;
-  }
-
-  function prepareBackgroundHomologyCordChains(analysisOverride = null) {
-    const analysis = analysisOverride || currentBackgroundHomologyAnalysis();
-    const visible = analysis
-      ? (analysis.generators || []).filter((generator) => homologyGeneratorVisible(generator.id))
-      : [];
-    if (!analysis || !geometry) return { ready: false, visible: visible.length, relaxable: 0, unsupported: 0 };
-    let relaxable = 0;
-    visible.forEach((generator) => {
-      const entries = homologyChainDisplayEntries(analysis, generator);
-      if (homologyCordChainForGenerator(generator, entries, analysis)) relaxable += 1;
-    });
-    return { ready: true, visible: visible.length, relaxable, unsupported: visible.length - relaxable };
-  }
-
-  function projectedHomologyCordChainPoint(point) {
-    return homologyCordPointLocal(point);
-  }
-
-  // The first elastic-band milestone deliberately lives in one Euclidean
-  // optimization plane. Tile charts remain construction metadata until the
-  // later quotient-surface integration is reintroduced.
-  function displayedHomologyCordChainPoint(point) {
-    return { x: point.x, y: point.y };
-  }
-
-  // Portal entries are a second chart view of the preceding material point,
-  // not a second optimizer particle.
-  function homologyCordPhysicalIndices(chain) {
-    return chain.points.reduce((indices, point, index) => {
-      if (!point.portal) indices.push(index);
-      return indices;
-    }, []);
-  }
-
-  function homologyCordMaterialSnapshot(chain) {
-    return homologyCordPhysicalIndices(chain).map((index) => ({ index, ...chain.points[index] }));
-  }
-
-  function homologyCordPortalId(fromTile, fromDir, toTile, toDir) {
-    return `${fromTile}:${fromDir}>${toTile}:${toDir}`;
-  }
-
-  function homologyCordAffineClose(left, right, tolerance = HOMOLOGY_CORD_QUOTIENT_INVARIANT_TOLERANCE) {
-    if (!left || !right) return false;
-    return Math.abs(left.matrix.a - right.matrix.a) <= tolerance
-      && Math.abs(left.matrix.b - right.matrix.b) <= tolerance
-      && Math.abs(left.matrix.c - right.matrix.c) <= tolerance
-      && Math.abs(left.matrix.d - right.matrix.d) <= tolerance
-      && Math.abs(left.offset.x - right.offset.x) <= tolerance
-      && Math.abs(left.offset.y - right.offset.y) <= tolerance;
-  }
-
-  function quotientVertexIdForCorner(analysis, tileIndex, vertex) {
-    const complex = analysis && analysis.complex;
-    const cornerToVertex = complex && complex.cornerToVertex;
-    const sides = getLattice().sides;
-    const flatIndex = tileIndex * sides + modulo(vertex, sides);
-    const value = Array.isArray(cornerToVertex) ? cornerToVertex[flatIndex] : -1;
-    return Number.isInteger(value) ? value : -1;
-  }
-
-  function quotientCornerIncidentDirs(vertex) {
-    const result = [];
-    for (let dir = 0; dir < getLattice().sides; dir += 1) {
-      const corners = orientedBoundaryEdgeCorners(0, dir);
-      if (corners.start === vertex || corners.end === vertex) result.push(dir);
-    }
-    return result;
-  }
-
-  function buildHomologyCordVertexStar(analysis, vertex) {
-    const gluePairs = cloneGluedEdges();
-    const sectors = (vertex && vertex.corners ? vertex.corners : []).map((corner, sectorIndex) => ({
-      id: sectorIndex,
-      tileIndex: corner.index,
-      vertex: corner.vertex,
-      point: geometry && geometry.cells[corner.index]
-        ? tilePoints(
-          geometry.cells[corner.index].x,
-          geometry.cells[corner.index].y,
-          geometry.radius
-        )[modulo(corner.vertex, getLattice().sides)]
-        : null,
-      angle: tileCornerAngle(),
-      neighbors: [],
-      links: []
-    }));
-    const sectorByCorner = new Map(sectors.map((sector) => [`${sector.tileIndex}:${sector.vertex}`, sector]));
-    sectors.forEach((sector) => {
-      quotientCornerIncidentDirs(sector.vertex).forEach((dir) => {
-        const neighbor = connectedSurfaceNeighbor(sector.tileIndex, dir);
-        if (!neighbor) return;
-        const sourceCorners = orientedBoundaryEdgeCorners(sector.tileIndex, dir);
-        const targetCorners = orientedBoundaryEdgeCorners(neighbor.index, neighbor.dir);
-        const sameOrientation = homologyCordPortalSameOrientation(
-          analysis,
-          { side: { index: sector.tileIndex, dir } },
-          { side: { index: neighbor.index, dir: neighbor.dir } }
-        );
-        const sourceAtStart = sourceCorners.start === sector.vertex;
-        const sourceEdge = { index: sector.tileIndex, dir };
-        const sourceEdgeKey = boundaryEdgeKey(sourceEdge);
-        const pairIndex = gluePairs.findIndex((pair) => (
-          boundaryEdgeKey(pair.first) === sourceEdgeKey || boundaryEdgeKey(pair.second) === sourceEdgeKey
-        ));
-        const gluePair = pairIndex >= 0 ? gluePairs[pairIndex] : null;
-        const sourceIsFirst = !!gluePair && boundaryEdgeKey(gluePair.first) === sourceEdgeKey;
-        const targetVertex = sourceAtStart
-          ? (sameOrientation ? targetCorners.start : targetCorners.end)
-          : (sameOrientation ? targetCorners.end : targetCorners.start);
-        const candidates = [sectorByCorner.get(`${neighbor.index}:${targetVertex}`)]
-          .filter((candidate) => candidate && quotientVertexIdForCorner(
-            analysis,
-            candidate.tileIndex,
-            candidate.vertex
-          ) === vertex.id);
-        candidates.forEach((candidate) => {
-          if (!sector.neighbors.includes(candidate.id)) sector.neighbors.push(candidate.id);
-          if (!sector.links.some((link) => link.neighborId === candidate.id && link.dir === dir)) {
-            sector.links.push({
-              neighborId: candidate.id,
-              dir,
-              boundary: sourceAtStart ? 'start' : 'end',
-              glued: !!gluePair,
-              glueGroup: gluePair ? gluePairGroup(gluePair, pairIndex) : null,
-              color: gluePair ? gluedBoundaryColor(gluePairGroup(gluePair, pairIndex)) : null,
-              arrowReversed: gluePair
-                ? (sourceIsFirst
-                  ? gluePairFirstArrowReversed(gluePair)
-                  : gluePairSecondArrowReversed(gluePair))
-                : false
-            });
-          }
-        });
-      });
-    });
-    const components = [];
-    const visited = new Set();
-    sectors.forEach((sector) => {
-      if (visited.has(sector.id)) return;
-      const component = [];
-      const queue = [sector.id];
-      visited.add(sector.id);
-      for (let cursor = 0; cursor < queue.length; cursor += 1) {
-        const id = queue[cursor];
-        component.push(id);
-        (sectors[id].neighbors || []).forEach((neighborId) => {
-          if (visited.has(neighborId)) return;
-          visited.add(neighborId);
-          queue.push(neighborId);
-        });
-      }
-      components.push(component);
-    });
-    const orderedComponents = components.map((component) => {
-      if (component.length <= 1) return component.slice();
-      const componentSet = new Set(component);
-      const endpoint = component.find((id) => (
-        (sectors[id].neighbors || []).filter((neighborId) => componentSet.has(neighborId)).length === 1
-      ));
-      const start = endpoint == null ? Math.min(...component) : endpoint;
-      const ordered = [];
-      let previous = -1;
-      let current = start;
-      while (current != null && !ordered.includes(current)) {
-        ordered.push(current);
-        const next = (sectors[current].neighbors || [])
-          .filter((neighborId) => componentSet.has(neighborId) && neighborId !== previous)
-          .sort((left, right) => left - right)[0];
-        previous = current;
-        current = next;
-      }
-      return ordered.length === component.length ? ordered : component.slice().sort((left, right) => left - right);
-    });
-    const degrees = sectors.map((sector) => new Set(sector.neighbors).size);
-    const endpoints = degrees.filter((degree) => degree === 1).length;
-    const manifold = sectors.length > 0
-      && components.length === 1
-      && (sectors.length === 1
-        ? degrees[0] === 0
-        : (degrees.every((degree) => degree === 1 || degree === 2)
-          && (endpoints === 0 || endpoints === 2)));
-    return {
-      vertexId: vertex.id,
-      sectors,
-      cyclicComponents: orderedComponents,
-      totalAngle: sectors.reduce((sum, sector) => sum + sector.angle, 0),
-      manifold,
-      boundary: sectors.length === 1 || endpoints === 2
-    };
-  }
-
-  function homologyLocalChartComponent(vertexStar, selectedSectorId) {
-    if (!vertexStar || !Array.isArray(vertexStar.sectors)) return null;
-    const sectorsById = new Map(vertexStar.sectors.map((sector) => [sector.id, sector]));
-    const sourceComponent = (vertexStar.cyclicComponents || []).find((component) => (
-      component.includes(selectedSectorId)
-    ));
-    if (!sourceComponent || !sourceComponent.length) return null;
-    let sectorIds = sourceComponent.filter((id) => sectorsById.has(id));
-    const componentSet = new Set(sectorIds);
-    const degrees = sectorIds.map((id) => ({
-      id,
-      degree: new Set((sectorsById.get(id).neighbors || []).filter((neighborId) => componentSet.has(neighborId))).size
-    }));
-    const endpoints = degrees.filter((entry) => entry.degree === 1).map((entry) => entry.id);
-    const open = sectorIds.length === 1
-      ? degrees[0].degree === 0
-      : endpoints.length === 2 && degrees.every((entry) => entry.degree === 1 || entry.degree === 2);
-    const closed = sectorIds.length > 1
-      && endpoints.length === 0
-      && degrees.every((entry) => entry.degree === 2);
-    let valid = open || closed;
-    if (open && sectorIds.length > 1 && !endpoints.includes(sectorIds[0])) sectorIds = sectorIds.slice().reverse();
-    if (closed) {
-      const offset = sectorIds.indexOf(selectedSectorId);
-      if (offset > 0) sectorIds = sectorIds.slice(offset).concat(sectorIds.slice(0, offset));
-    }
-    const totalAngle = sectorIds.reduce((sum, id) => sum + (Number(sectorsById.get(id).angle) || 0), 0);
-    const targetAngle = open ? Math.PI : 2 * Math.PI;
-    const alpha = totalAngle > HOMOLOGY_CORD_EPSILON ? targetAngle / totalAngle : 1;
-    let sourceAngle = 0;
-    const frames = sectorIds.map((id, index) => {
-      const sector = sectorsById.get(id);
-      const previousId = index > 0 ? sectorIds[index - 1] : (closed ? sectorIds[sectorIds.length - 1] : null);
-      const nextId = index + 1 < sectorIds.length ? sectorIds[index + 1] : (closed ? sectorIds[0] : null);
-      const previousLink = previousId == null ? null : (sector.links || []).find((link) => link.neighborId === previousId);
-      const nextLink = nextId == null ? null : (sector.links || []).find((link) => link.neighborId === nextId);
-      let reverse = false;
-      if (previousId != null) {
-        if (!previousLink) valid = false;
-        else reverse = previousLink.boundary === 'end';
-      } else if (nextId != null) {
-        if (!nextLink) valid = false;
-        else reverse = nextLink.boundary === 'start';
-      }
-      const chartBoundary = (link) => {
-        if (!link) return null;
-        return reverse
-          ? (link.boundary === 'start' ? 'end' : 'start')
-          : link.boundary;
-      };
-      if ((previousId != null && chartBoundary(previousLink) !== 'start')
-        || (nextId != null && chartBoundary(nextLink) !== 'end')) valid = false;
-      const frame = {
-        sector,
-        sectorId: id,
-        index,
-        previousId,
-        nextId,
-        reverse,
-        sourceStart: sourceAngle,
-        sourceEnd: sourceAngle + sector.angle,
-        targetStart: sourceAngle * alpha,
-        targetEnd: (sourceAngle + sector.angle) * alpha,
-        alpha
-      };
-      sourceAngle += sector.angle;
-      return frame;
-    });
-    if (!valid) {
-      const gap = Math.min(0.12, (2 * Math.PI) / Math.max(24, frames.length * 8));
-      const available = Math.max(Math.PI, (2 * Math.PI) - (gap * frames.length));
-      let targetCursor = 0;
-      frames.forEach((frame) => {
-        const span = totalAngle > HOMOLOGY_CORD_EPSILON
-          ? available * ((frame.sourceEnd - frame.sourceStart) / totalAngle)
-          : available / Math.max(1, frames.length);
-        frame.targetStart = targetCursor;
-        frame.targetEnd = targetCursor + span;
-        frame.alpha = span / Math.max(HOMOLOGY_CORD_EPSILON, frame.sourceEnd - frame.sourceStart);
-        targetCursor += span + gap;
-      });
-    }
-    return {
-      vertexId: vertexStar.vertexId,
-      selectedSectorId,
-      sectorIds,
-      frames,
-      totalAngle,
-      targetAngle,
-      alpha,
-      open,
-      closed,
-      valid,
-      reason: valid ? '' : 'non-manifold sector adjacency'
-    };
-  }
-
-  function mapHomologyLocalChartPolar(radius, theta, alpha, mode = 'radial', radiusLimit = 1) {
-    const safeRadius = Math.max(0, Number(radius) || 0);
-    const safeAlpha = Number.isFinite(alpha) && alpha > 0 ? alpha : 1;
-    const limit = Math.max(HOMOLOGY_CORD_EPSILON, Number(radiusLimit) || 1);
-    const conformal = mode === 'conformal';
-    const mappedRadius = conformal
-      ? Math.pow(safeRadius, safeAlpha) / Math.pow(limit, safeAlpha)
-      : safeRadius / limit;
-    const mappedAngle = safeAlpha * theta;
-    return {
-      x: mappedRadius * Math.cos(mappedAngle),
-      y: -mappedRadius * Math.sin(mappedAngle),
-      radius: mappedRadius,
-      angle: mappedAngle,
-      alpha: safeAlpha,
-      valid: Number.isFinite(mappedRadius) && Number.isFinite(mappedAngle)
-    };
-  }
-
-  function mapHomologyLocalChartVector(radius, theta, radial, tangential, alpha, mode = 'radial', radiusLimit = 1) {
-    const safeAlpha = Number.isFinite(alpha) && alpha > 0 ? alpha : 1;
-    const limit = Math.max(HOMOLOGY_CORD_EPSILON, Number(radiusLimit) || 1);
-    const mappedAngle = safeAlpha * theta;
-    let radialScale = 1 / limit;
-    let tangentialScale = safeAlpha / limit;
-    if (mode === 'conformal') {
-      if (radius <= HOMOLOGY_CORD_EPSILON && Math.abs(safeAlpha - 1) > HOMOLOGY_CORD_EPSILON) {
-        return { x: 0, y: 0, valid: false, reason: 'singular at cone apex' };
-      }
-      const derivative = safeAlpha * Math.pow(Math.max(radius, HOMOLOGY_CORD_EPSILON), safeAlpha - 1)
-        / Math.pow(limit, safeAlpha);
-      radialScale = derivative;
-      tangentialScale = derivative;
-    }
-    const radialBasis = { x: Math.cos(mappedAngle), y: -Math.sin(mappedAngle) };
-    const tangentBasis = { x: -Math.sin(mappedAngle), y: -Math.cos(mappedAngle) };
-    const x = (radialBasis.x * radial * radialScale) + (tangentBasis.x * tangential * tangentialScale);
-    const y = (radialBasis.y * radial * radialScale) + (tangentBasis.y * tangential * tangentialScale);
-    return { x, y, valid: Number.isFinite(x) && Number.isFinite(y), reason: '' };
-  }
-
-  function normalizeHomologyLocalPhysicsMode(value) {
-    if (value === 'intrinsic' || value === 'conformal') return value;
-    return 'radial';
-  }
-
-  function normalizeHomologyLocalPhysicsRadii(coreValue, outerValue) {
-    let coreRadius = clamp(
-      Number.isFinite(Number(coreValue)) ? Number(coreValue) : HOMOLOGY_LOCAL_PHYSICS_DEFAULT_CORE_RADIUS,
-      0.05,
-      0.40
-    );
-    let outerRadius = clamp(
-      Number.isFinite(Number(outerValue)) ? Number(outerValue) : HOMOLOGY_LOCAL_PHYSICS_DEFAULT_OUTER_RADIUS,
-      0.10,
-      0.49
-    );
-    if (coreRadius + HOMOLOGY_LOCAL_PHYSICS_MIN_RADIUS_GAP > outerRadius) {
-      coreRadius = Math.max(0.05, outerRadius - HOMOLOGY_LOCAL_PHYSICS_MIN_RADIUS_GAP);
-    }
-    return { coreRadius, outerRadius };
-  }
-
-  function normalizeHomologyLocalPhysicsConfig(config) {
-    const radii = normalizeHomologyLocalPhysicsRadii(
-      config && config.coreRadius,
-      config && config.outerRadius
-    );
-    return {
-      enabled: !!(config && config.enabled),
-      mode: normalizeHomologyLocalPhysicsMode(config && config.mode),
-      coreRadius: radii.coreRadius,
-      outerRadius: radii.outerRadius,
-      apexRadius: clamp(
-        Number(config && config.apexRadius) || HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS,
-        0.001,
-        Math.max(0.001, radii.coreRadius * 0.5)
-      )
-    };
-  }
-
-  function homologyLocalPhysicsSmootherstep(value) {
-    const t = clamp(Number(value) || 0, 0, 1);
-    return t * t * t * ((t * ((t * 6) - 15)) + 10);
-  }
-
-  function homologyLocalPhysicsWeight(radius, coreRadius, outerRadius, apexRadius = HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS) {
-    const safeRadius = Math.max(0, Number(radius) || 0);
-    const radii = normalizeHomologyLocalPhysicsRadii(coreRadius, outerRadius);
-    let outerWeight = 1;
-    if (safeRadius >= radii.outerRadius) outerWeight = 0;
-    else if (safeRadius > radii.coreRadius) {
-      const t = (safeRadius - radii.coreRadius) / (radii.outerRadius - radii.coreRadius);
-      outerWeight = 1 - homologyLocalPhysicsSmootherstep(t);
-    }
-    const safeApex = Math.max(HOMOLOGY_CORD_EPSILON, Number(apexRadius) || HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS);
-    const apexWeight = safeRadius >= safeApex
-      ? 1
-      : homologyLocalPhysicsSmootherstep(safeRadius / safeApex);
-    return outerWeight * apexWeight;
-  }
-
-  function mapHomologyLocalPhysicsPolar(radius, theta, alpha, mode = 'radial') {
-    const safeRadius = Math.max(0, Number(radius) || 0);
-    const safeAlpha = Number.isFinite(alpha) && alpha > 0 ? alpha : 1;
-    const safeMode = normalizeHomologyLocalPhysicsMode(mode);
-    const angularScale = safeMode === 'intrinsic' ? 1 : safeAlpha;
-    const mappedRadius = safeMode === 'conformal'
-      ? Math.pow(safeRadius, safeAlpha)
-      : safeRadius;
-    const angle = angularScale * (Number(theta) || 0);
-    return {
-      x: mappedRadius * Math.cos(angle),
-      y: -mappedRadius * Math.sin(angle),
-      radius: mappedRadius,
-      angle,
-      valid: Number.isFinite(mappedRadius) && Number.isFinite(angle)
-    };
-  }
-
-  function invertHomologyLocalPhysicsVector(radius, theta, vector, alpha, mode = 'radial', apexRadius = HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS) {
-    const safeRadius = Math.max(0, Number(radius) || 0);
-    const safeAlpha = Number.isFinite(alpha) && alpha > 0 ? alpha : 1;
-    const safeMode = normalizeHomologyLocalPhysicsMode(mode);
-    const angularScale = safeMode === 'intrinsic' ? 1 : safeAlpha;
-    const mappedAngle = angularScale * (Number(theta) || 0);
-    const radialBasis = { x: Math.cos(mappedAngle), y: -Math.sin(mappedAngle) };
-    const tangentBasis = { x: -Math.sin(mappedAngle), y: -Math.cos(mappedAngle) };
-    const mappedRadial = ((Number(vector && vector.x) || 0) * radialBasis.x)
-      + ((Number(vector && vector.y) || 0) * radialBasis.y);
-    const mappedTangential = ((Number(vector && vector.x) || 0) * tangentBasis.x)
-      + ((Number(vector && vector.y) || 0) * tangentBasis.y);
-    let radialScale = 1;
-    let tangentialScale = angularScale;
-    if (safeMode === 'conformal') {
-      const regularizedRadius = Math.hypot(
-        safeRadius,
-        Math.max(HOMOLOGY_CORD_EPSILON, Number(apexRadius) || HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS)
-      );
-      const derivative = safeAlpha * Math.pow(regularizedRadius, safeAlpha - 1);
-      radialScale = derivative;
-      tangentialScale = derivative;
-    }
-    if (Math.abs(radialScale) <= HOMOLOGY_CORD_EPSILON
-      || Math.abs(tangentialScale) <= HOMOLOGY_CORD_EPSILON) {
-      return { radial: 0, tangential: 0, valid: false, reason: 'singular local-chart differential' };
-    }
-    const radial = mappedRadial / radialScale;
-    const tangential = mappedTangential / tangentialScale;
-    return {
-      radial,
-      tangential,
-      valid: Number.isFinite(radial) && Number.isFinite(tangential),
-      reason: ''
-    };
-  }
-
-  function clipHomologyLocalChartSegment(start, end, center, radius) {
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const fx = start.x - center.x;
-    const fy = start.y - center.y;
-    const a = (dx * dx) + (dy * dy);
-    const limit = Math.max(0, radius);
-    if (a <= HOMOLOGY_CORD_EPSILON) {
-      return Math.hypot(fx, fy) <= limit
-        ? { start: { ...start }, end: { ...end }, t0: 0, t1: 1 }
-        : null;
-    }
-    const b = 2 * ((fx * dx) + (fy * dy));
-    const c = (fx * fx) + (fy * fy) - (limit * limit);
-    const discriminant = (b * b) - (4 * a * c);
-    if (discriminant < 0) {
-      return c <= 0 ? { start: { ...start }, end: { ...end }, t0: 0, t1: 1 } : null;
-    }
-    const root = Math.sqrt(Math.max(0, discriminant));
-    const first = (-b - root) / (2 * a);
-    const second = (-b + root) / (2 * a);
-    const t0 = Math.max(0, Math.min(first, second));
-    const t1 = Math.min(1, Math.max(first, second));
-    if (t1 < t0 || t1 < 0 || t0 > 1) return null;
-    return {
-      start: { x: start.x + (dx * t0), y: start.y + (dy * t0) },
-      end: { x: start.x + (dx * t1), y: start.y + (dy * t1) },
-      t0,
-      t1
-    };
-  }
-
-  function makeHomologyCordQuotientAtlas(analysisOverride = null) {
-    const analysis = analysisOverride || currentBackgroundHomologyAnalysis();
-    if (!analysis || !geometry) return null;
-    const cacheKey = `${backgroundHomologyTopologyKey()}|${geometry.radius.toFixed(8)}`;
-    const cached = state.homologyCordQuotientAtlas;
-    if (cached && cached.cacheKey === cacheKey && cached.analysis === analysis) return cached;
-    const portals = new Map();
-    const gluePairs = cloneGluedEdges();
-    let valid = true;
-    gluePairs.forEach((pair, pairIndex) => {
-      const addPortal = (sourceSide, targetSide) => {
-        const sourceCell = geometry.cells[sourceSide.index];
-        const targetCell = geometry.cells[targetSide.index];
-        if (!sourceCell || !targetCell) return false;
-        const source = edgeSegmentPoints(sourceCell.x, sourceCell.y, sourceSide.dir, geometry.radius);
-        const target = edgeSegmentPoints(targetCell.x, targetCell.y, targetSide.dir, geometry.radius);
-        const sameOrientation = homologyCordPortalSameOrientation(
-          analysis,
-          { side: sourceSide },
-          { side: targetSide }
-        );
-        const portalTransform = homologyCordAffinePortalTransform(
-          source,
-          target,
-          sameOrientation,
-          sourceCell,
-          targetCell
-        );
-        const inverse = invertHomologyCordAffine(portalTransform.affine);
-        if (!inverse) return false;
-        const id = homologyCordPortalId(sourceSide.index, sourceSide.dir, targetSide.index, targetSide.dir);
-        const inverseId = homologyCordPortalId(targetSide.index, targetSide.dir, sourceSide.index, sourceSide.dir);
-        portals.set(id, {
-          id,
-          inverseId,
-          pairIndex,
-          fromTile: sourceSide.index,
-          fromDir: sourceSide.dir,
-          toTile: targetSide.index,
-          toDir: targetSide.dir,
-          forward: portalTransform.affine,
-          inverse,
-          sameOrientation,
-          source,
-          target,
-          bounds: planarElasticBandBounds([source.start, source.end])
-        });
-        return true;
-      };
-      if (!addPortal(pair.first, pair.second) || !addPortal(pair.second, pair.first)) valid = false;
-    });
-    if (portals.size !== gluePairs.length * 2) valid = false;
-    portals.forEach((portal) => {
-      const inversePortal = portals.get(portal.inverseId);
-      if (!inversePortal
-        || inversePortal.inverseId !== portal.id
-        || !homologyCordAffineClose(
-          composeHomologyCordAffine(inversePortal.forward, portal.forward),
-          homologyCordAffineIdentity()
-        )) valid = false;
-    });
-    const vertexStars = new Map();
-    ((analysis.complex && analysis.complex.vertices) || []).forEach((vertex) => {
-      vertexStars.set(vertex.id, buildHomologyCordVertexStar(analysis, vertex));
-    });
-    const atlas = {
-      cacheKey,
-      analysis,
-      portals,
-      vertexStars,
-      valid,
-      hasPortals: portals.size > 0
-    };
-    state.homologyCordQuotientAtlas = atlas;
-    return atlas;
-  }
-
-  function homologyLocalChartFrameGeometry(frame) {
-    const sector = frame && frame.sector;
-    const cell = sector && geometry && geometry.cells[sector.tileIndex];
-    if (!cell) return null;
-    const points = tilePoints(cell.x, cell.y, geometry.radius);
-    const corner = modulo(sector.vertex, points.length);
-    const apex = points[corner];
-    const next = points[(corner + 1) % points.length];
-    return {
-      ...frame,
-      apex,
-      naturalStartAngle: Math.atan2(next.y - apex.y, next.x - apex.x)
-    };
-  }
-
-  function homologyLocalChartFramePolar(frame, point, mode, radiusLimit) {
-    if (!frame || !frame.apex || !point || !geometry) return null;
-    const dx = point.x - frame.apex.x;
-    const dy = point.y - frame.apex.y;
-    const radius = Math.hypot(dx, dy) / Math.max(HOMOLOGY_CORD_EPSILON, geometry.radius);
-    let naturalAngle = Math.atan2(dy, dx) - frame.naturalStartAngle;
-    naturalAngle = modulo(naturalAngle, 2 * Math.PI);
-    const sectorAngle = frame.sourceEnd - frame.sourceStart;
-    if (radius > HOMOLOGY_CORD_EPSILON && naturalAngle > sectorAngle + 1e-5) return null;
-    naturalAngle = clamp(naturalAngle, 0, sectorAngle);
-    const localAngle = frame.reverse ? sectorAngle - naturalAngle : naturalAngle;
-    const sourceTheta = frame.sourceStart + localAngle;
-    const mappingTheta = (frame.targetStart / frame.alpha) + localAngle;
-    const mapped = mapHomologyLocalChartPolar(radius, mappingTheta, frame.alpha, mode, radiusLimit);
-    return { radius, naturalAngle, localAngle, sourceTheta, mapped };
-  }
-
-  function homologyLocalChartVectorForLift(frame, particle, polar, mode, radiusLimit, vectorOverride = null) {
-    const vector = vectorOverride || particle.optimizationDirection || { x: 0, y: 0 };
-    const dx = particle.x - frame.apex.x;
-    const dy = particle.y - frame.apex.y;
-    const length = Math.hypot(dx, dy);
-    if (length <= HOMOLOGY_CORD_EPSILON) {
-      return mapHomologyLocalChartVector(0, 0, 0, 0, frame.alpha, mode, radiusLimit);
-    }
-    const radialBasis = { x: dx / length, y: dy / length };
-    const orientation = frame.reverse ? -1 : 1;
-    const tangentBasis = { x: -radialBasis.y * orientation, y: radialBasis.x * orientation };
-    const radial = ((vector.x * radialBasis.x) + (vector.y * radialBasis.y)) / geometry.radius;
-    const tangential = ((vector.x * tangentBasis.x) + (vector.y * tangentBasis.y)) / geometry.radius;
-    const mappingTheta = (frame.targetStart / frame.alpha) + polar.localAngle;
-    return mapHomologyLocalChartVector(
-      polar.radius,
-      mappingTheta,
-      radial,
-      tangential,
-      frame.alpha,
-      mode,
-      radiusLimit
-    );
-  }
-
-  function homologyLocalChartCornerHit(clientX, clientY) {
-    const analysis = homologyLocalChartTopologyAnalysis();
-    const atlas = analysis && makeHomologyCordQuotientAtlas(analysis);
-    if (!analysis || !atlas || !geometry) return null;
-    const point = clientPointToBoardPoint(clientX, clientY);
-    const host = tileHitAtBoardPoint(point, 1.08);
-    const threshold = geometry.radius * 0.3;
-    let best = null;
-    const considerTile = (tileIndex, localPoint) => {
-      const cell = geometry.cells[tileIndex];
-      if (!cell || !tileExists(tileIndex)) return;
-      tilePoints(cell.x, cell.y, geometry.radius).forEach((cornerPoint, corner) => {
-        const distance = Math.hypot(localPoint.x - cornerPoint.x, localPoint.y - cornerPoint.y);
-        if (distance <= threshold && (!best || distance < best.distance - 1e-8)) {
-          best = { tileIndex, corner, distance };
-        }
-      });
-    };
-    if (host) considerTile(host.index, host.local);
-    if (!best) {
-      const offsets = state.wrapped ? getBoardCopyOffsets() : [{ x: 0, y: 0 }];
-      offsets.forEach((offset) => {
-        const localPoint = { x: point.x - offset.x, y: point.y - offset.y };
-        geometry.cells.forEach((cell, tileIndex) => considerTile(tileIndex, localPoint));
-      });
-    }
-    if (!best) return null;
-    const vertexId = quotientVertexIdForCorner(analysis, best.tileIndex, best.corner);
-    const star = atlas.vertexStars.get(vertexId);
-    const sector = star && star.sectors.find((entry) => (
-      entry.tileIndex === best.tileIndex && entry.vertex === best.corner
-    ));
-    if (!star || !sector) return null;
-    const componentIndex = (star.cyclicComponents || []).findIndex((component) => component.includes(sector.id));
-    if (componentIndex < 0) return null;
-    return {
-      topologyKey: backgroundHomologyTopologyKey(),
-      vertexId,
-      sectorId: sector.id,
-      componentIndex,
-      tileIndex: best.tileIndex,
-      corner: best.corner
-    };
-  }
-
-  function inspectBackgroundHomologyLocalVertex(event) {
-    if (state.homologyLocalCanvasAction !== 'pick' || !isGluedBoundaryMode()) return false;
-    state.homologyLocalChartSelection = homologyLocalChartCornerHit(event.clientX, event.clientY);
-    state.homologyLocalChartParticleSelection = null;
-    draw(analyze());
-    return true;
-  }
-
-  function homologyLocalChartFailureRecords(generatorId) {
-    const records = state.homologyLocalChartFailures[generatorId];
-    return Array.isArray(records) ? records : [];
-  }
-
-  function homologyLocalChartLiftFrames(frames, tileIndex) {
-    return (frames || []).filter((frame) => frame && frame.sector && frame.sector.tileIndex === tileIndex);
-  }
-
-  function homologyLocalChartGlueArrows(frames) {
-    const arrows = [];
-    (frames || []).forEach((frame) => {
-      (frame && frame.sector && frame.sector.links || []).forEach((link) => {
-        if (!link.glued || (link.boundary !== 'start' && link.boundary !== 'end')) return;
-        const chartBoundary = frame.reverse
-          ? (link.boundary === 'start' ? 'end' : 'start')
-          : link.boundary;
-        arrows.push({
-          sectorId: frame.sectorId,
-          neighborId: link.neighborId,
-          dir: link.dir,
-          boundary: chartBoundary,
-          angle: chartBoundary === 'start' ? frame.targetStart : frame.targetEnd,
-          outward: (link.boundary === 'start') !== !!link.arrowReversed,
-          glueGroup: link.glueGroup,
-          color: link.color
-        });
-      });
-    });
-    const coincident = new Map();
-    arrows.forEach((arrow) => {
-      const normalized = modulo(arrow.angle, 2 * Math.PI);
-      const key = `${Math.round(Math.cos(normalized) * 1e6)}:${Math.round(Math.sin(normalized) * 1e6)}`;
-      if (!coincident.has(key)) coincident.set(key, []);
-      coincident.get(key).push(arrow);
-    });
-    coincident.forEach((group) => {
-      group.sort((left, right) => (
-        (Number(left.glueGroup) || 0) - (Number(right.glueGroup) || 0)
-        || left.sectorId - right.sectorId
-        || Number(left.outward) - Number(right.outward)
-      ));
-      group.forEach((arrow, index) => {
-        arrow.displayAngle = arrow.angle + ((index - ((group.length - 1) / 2)) * 0.018);
-      });
-    });
-    return arrows;
-  }
-
-  function buildHomologyLocalChartModel() {
-    const selection = state.homologyLocalChartSelection;
-    const analysis = homologyLocalChartTopologyAnalysis();
-    const atlas = analysis && makeHomologyCordQuotientAtlas(analysis);
-    if (!selection || !analysis || !atlas || selection.topologyKey !== backgroundHomologyTopologyKey()) return null;
-    const star = atlas.vertexStars.get(selection.vertexId);
-    const component = homologyLocalChartComponent(star, selection.sectorId);
-    if (!component || component.sectorIds.indexOf(selection.sectorId) < 0) return null;
-    const frames = component.frames.map(homologyLocalChartFrameGeometry).filter(Boolean);
-    if (frames.length !== component.frames.length) return null;
-    const mode = state.homologyLocalChartMode === 'conformal' ? 'conformal' : 'radial';
-    const radiusLimit = clamp(Number(state.homologyLocalChartRadius) || 1, 0.25, 2);
-    const physicsConfig = normalizeHomologyLocalPhysicsConfig({
-      enabled: true,
-      mode: state.homologyLocalPhysicsMode,
-      coreRadius: state.homologyLocalPhysicsCoreRadius,
-      outerRadius: state.homologyLocalPhysicsOuterRadius,
-      apexRadius: HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS
-    });
-    const particles = [];
-    const cords = [];
-    const globalFailures = [];
-    const generators = (analysis.generators || []).filter((generator) => homologyGeneratorVisible(generator.id));
-    generators.forEach((generator) => {
-      const generatorIndex = (analysis.generators || []).findIndex((entry) => entry.id === generator.id);
-      const color = HOMOLOGY_COLORS[modulo(generatorIndex, HOMOLOGY_COLORS.length)];
-      const chain = state.homologyCordChains[generator.id];
-      if (!chain || chain.solverSpace !== 'quotient') return;
-      const failures = homologyLocalChartFailureRecords(generator.id);
-      failures.filter((failure) => failure.index < 0).forEach((failure) => {
-        globalFailures.push({ generatorId: generator.id, reason: failure.reason });
-      });
-      const failureByIndex = new Map(failures.map((failure) => [failure.index, failure]));
-      const logicalCount = Math.max(0, chain.points.length - 1);
-      for (let particleIndex = 0; particleIndex < logicalCount; particleIndex += 1) {
-        const particle = chain.points[particleIndex];
-        const localCarrier = chain.localCarriers && chain.localCarriers[particleIndex];
-        const physicsDiagnostic = chain.lastHomologyLocalPhysicsDiagnostics
-          && chain.lastHomologyLocalPhysicsDiagnostics[particleIndex];
-        homologyLocalChartLiftFrames(frames, particle.tileIndex).forEach((frame) => {
-          const polar = homologyLocalChartFramePolar(frame, particle, mode, radiusLimit);
-          if (!polar || polar.radius > radiusLimit + 1e-7 || !polar.mapped.valid) return;
-          const matchingPhysics = physicsDiagnostic
-            && physicsDiagnostic.vertexId === selection.vertexId
-            && physicsDiagnostic.sectorId === frame.sectorId
-            ? {
-              ...physicsDiagnostic,
-              mappedBaseVector: physicsDiagnostic.baseVector
-                ? homologyLocalChartVectorForLift(
-                  frame, particle, polar, mode, radiusLimit, physicsDiagnostic.baseVector
-                ) : null,
-              mappedLocalVector: physicsDiagnostic.localVector
-                ? homologyLocalChartVectorForLift(
-                  frame, particle, polar, mode, radiusLimit, physicsDiagnostic.localVector
-                ) : null,
-              mappedBlendedVector: physicsDiagnostic.blendedVector
-                ? homologyLocalChartVectorForLift(
-                  frame, particle, polar, mode, radiusLimit, physicsDiagnostic.blendedVector
-                ) : null
-            }
-            : null;
-          particles.push({
-            generatorId: generator.id,
-            particleIndex,
-            tileIndex: particle.tileIndex,
-            corner: frame.sector.vertex,
-            sectorId: frame.sectorId,
-            frame,
-            polar,
-            mapped: polar.mapped,
-            vector: homologyLocalChartVectorForLift(frame, particle, polar, mode, radiusLimit),
-            physics: matchingPhysics,
-            localCarrier: localCarrier
-              && localCarrier.vertexId === selection.vertexId
-              && localCarrier.sectorId === frame.sectorId
-              ? { ...localCarrier } : null,
-            failure: failureByIndex.get(particleIndex) || null,
-            color
-          });
-        });
-      }
-      for (let springIndex = 0; springIndex < logicalCount; springIndex += 1) {
-        const trace = traceQuotientSegment(
-          chain.points[springIndex],
-          chain.points[(springIndex + 1) % logicalCount],
-          chain.springs[springIndex],
-          chain
-        );
-        if (!trace.valid) continue;
-        trace.segments.forEach((segment) => {
-          homologyLocalChartLiftFrames(frames, segment.tileIndex).forEach((frame) => {
-            const clipped = clipHomologyLocalChartSegment(
-              segment.start,
-              segment.end,
-              frame.apex,
-              radiusLimit * geometry.radius
-            );
-            if (!clipped) return;
-            const points = [];
-            const samples = 16;
-            for (let sample = 0; sample <= samples; sample += 1) {
-              const ratio = sample / samples;
-              const source = {
-                x: clipped.start.x + ((clipped.end.x - clipped.start.x) * ratio),
-                y: clipped.start.y + ((clipped.end.y - clipped.start.y) * ratio)
-              };
-              const polar = homologyLocalChartFramePolar(frame, source, mode, radiusLimit);
-              if (polar && polar.mapped.valid) points.push(polar.mapped);
-            }
-            if (points.length > 1) cords.push({ generatorId: generator.id, springIndex, sectorId: frame.sectorId, points, color });
-          });
-        });
-      }
-    });
-    const glueArrows = homologyLocalChartGlueArrows(frames);
-    return {
-      selection,
-      star,
-      component,
-      frames,
-      mode,
-      radiusLimit,
-      physicsConfig,
-      particles,
-      cords,
-      glueArrows,
-      globalFailures
-    };
-  }
-
-  function homologyLocalChartCanvasPoint(center, plotRadius, point) {
-    return { x: center.x + (point.x * plotRadius), y: center.y + (point.y * plotRadius) };
-  }
-
-  function homologyLocalChartTargetPoint(center, plotRadius, radius, angle) {
-    return {
-      x: center.x + (Math.cos(angle) * radius * plotRadius),
-      y: center.y - (Math.sin(angle) * radius * plotRadius)
-    };
-  }
-
-  function drawHomologyLocalChartArrow(ctx, start, end, color, options = {}) {
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const length = Math.hypot(dx, dy);
-    if (length < 1) return;
-    const size = Math.min(7, Math.max(3.5, length * 0.3));
-    const ux = dx / length;
-    const uy = dy / length;
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.globalAlpha = Number.isFinite(options.alpha) ? options.alpha : 1;
-    ctx.lineWidth = Number.isFinite(options.lineWidth) ? options.lineWidth : 1.25;
-    ctx.setLineDash(Array.isArray(options.dash) ? options.dash : []);
-    ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    ctx.lineTo(end.x, end.y);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(end.x, end.y);
-    ctx.lineTo(end.x - (ux * size) - (uy * size * 0.55), end.y - (uy * size) + (ux * size * 0.55));
-    ctx.lineTo(end.x - (ux * size) + (uy * size * 0.55), end.y - (uy * size) - (ux * size * 0.55));
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawHomologyLocalPhysicsRegion(ctx, model, center, plotRadius) {
-    if (!model.component.valid) return;
-    const core = mapHomologyLocalChartPolar(
-      model.physicsConfig.coreRadius, 0, model.component.alpha, model.mode, model.radiusLimit
-    ).radius;
-    const outer = mapHomologyLocalChartPolar(
-      model.physicsConfig.outerRadius, 0, model.component.alpha, model.mode, model.radiusLimit
-    ).radius;
-    if (!Number.isFinite(core) || !Number.isFinite(outer) || outer <= 0) return;
-    const startAngle = 0;
-    const endAngle = model.component.targetAngle;
-    const samples = 96;
-    ctx.save();
-    ctx.beginPath();
-    for (let sample = 0; sample <= samples; sample += 1) {
-      const angle = startAngle + ((endAngle - startAngle) * sample / samples);
-      const point = homologyLocalChartTargetPoint(center, plotRadius, outer, angle);
-      if (sample === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    }
-    for (let sample = samples; sample >= 0; sample -= 1) {
-      const angle = startAngle + ((endAngle - startAngle) * sample / samples);
-      const point = homologyLocalChartTargetPoint(center, plotRadius, core, angle);
-      ctx.lineTo(point.x, point.y);
-    }
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(196,127,23,0.075)';
-    ctx.fill();
-    [
-      { radius: core, dash: [], color: 'rgba(31,122,140,0.72)' },
-      { radius: outer, dash: [5, 4], color: 'rgba(196,127,23,0.82)' }
-    ].forEach((ring) => {
-      ctx.beginPath();
-      for (let sample = 0; sample <= samples; sample += 1) {
-        const angle = startAngle + ((endAngle - startAngle) * sample / samples);
-        const point = homologyLocalChartTargetPoint(center, plotRadius, ring.radius, angle);
-        if (sample === 0) ctx.moveTo(point.x, point.y);
-        else ctx.lineTo(point.x, point.y);
-      }
-      ctx.strokeStyle = ring.color;
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash(ring.dash);
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  function setHomologyLocalChartDetail(lift) {
-    if (!refs.homologyLocalChartDetail) return;
-    if (!lift) {
-      refs.homologyLocalChartDetail.textContent = '-';
-      return;
-    }
-    const vector = lift.vector && lift.vector.valid
-      ? `mapped vector (${lift.vector.x.toFixed(4)}, ${lift.vector.y.toFixed(4)})`
-      : `mapped vector unavailable${lift.vector && lift.vector.reason ? `: ${lift.vector.reason}` : ''}`;
-    const physics = lift.physics;
-    const physicsVector = (value) => value
-      ? `(${(value.x / geometry.radius).toFixed(5)}, ${(value.y / geometry.radius).toFixed(5)})R`
-      : 'unavailable';
-    const physicsDetail = physics
-      ? [
-        `physics ${physics.mode}, weight ${physics.weight.toFixed(5)}`,
-        `base ${physicsVector(physics.baseVector)}`,
-        `local ${physicsVector(physics.localVector)}`,
-        `blended ${physicsVector(physics.blendedVector)}`,
-        physics.fallback ? `fallback: ${physics.reason || 'local physics unavailable'}` : `carrier ${physics.previousSectorId}->${physics.sectorId}->${physics.nextSectorId}`
-      ]
-      : ['physics inactive at this lift'];
-    const localCarrierDetail = lift.localCarrier
-      ? `local carrier v${lift.localCarrier.vertexId}/c${lift.localCarrier.componentIndex}/s${lift.localCarrier.sectorId}, theta ${lift.localCarrier.theta.toFixed(5)}, hysteresis active`
-      : 'local carrier inactive';
-    const failure = lift.failure ? `failure: ${lift.failure.reason || 'local motion rejected'}` : 'failure: none';
-    refs.homologyLocalChartDetail.textContent = [
-      `${lift.generatorId} particle ${lift.particleIndex}`,
-      `tile ${lift.tileIndex}, corner ${lift.corner}, sector ${lift.sectorId}`,
-      `r/R ${lift.polar.radius.toFixed(5)}, theta ${lift.polar.sourceTheta.toFixed(5)} rad`,
-      vector,
-      ...physicsDetail,
-      localCarrierDetail,
-      failure
-    ].join(' | ');
-  }
-
-  function renderHomologyLocalChart() {
-    const canvas = refs.homologyLocalChartCanvas;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) return;
-    const dpr = clamp(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 1, 2.5);
-    const width = Math.max(1, Math.round(rect.width));
-    const height = Math.max(1, Math.round(rect.height));
-    const pixelWidth = Math.max(1, Math.round(width * dpr));
-    const pixelHeight = Math.max(1, Math.round(height * dpr));
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-    }
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = '#fffdf8';
-    ctx.fillRect(0, 0, width, height);
-    state.homologyLocalChartHits = [];
-    if (!state.showHomologyLocalVertexSelection) {
-      if (refs.homologyLocalChartStatus) refs.homologyLocalChartStatus.textContent = 'Selected vertex display is hidden.';
-      setHomologyLocalChartDetail(null);
-      ctx.fillStyle = '#77736c';
-      ctx.font = '12px JetBrains Mono, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('Show selected vertex to display the local chart', width / 2, height / 2);
-      return;
-    }
-    const model = buildHomologyLocalChartModel();
-    if (!model) {
-      if (state.homologyLocalChartSelection) {
-        state.homologyLocalChartSelection = null;
-        state.homologyLocalChartParticleSelection = null;
-      }
-      if (refs.homologyLocalChartStatus) refs.homologyLocalChartStatus.textContent = 'No vertex selected.';
-      setHomologyLocalChartDetail(null);
-      ctx.fillStyle = '#77736c';
-      ctx.font = '12px JetBrains Mono, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('No vertex selected', width / 2, height / 2);
-      return;
-    }
-    const open = model.component.open && model.component.valid;
-    const center = open
-      ? { x: width * 0.5, y: height * 0.82 }
-      : { x: width * 0.5, y: height * 0.53 };
-    const plotRadius = Math.max(40, Math.min(width * 0.43, height * (open ? 0.72 : 0.42)));
-    const layers = state.homologyLocalChartLayers;
-    if (layers.geometry !== false) {
-      model.frames.forEach((frame, frameIndex) => {
-        const samples = 24;
-        ctx.beginPath();
-        ctx.moveTo(center.x, center.y);
-        for (let sample = 0; sample <= samples; sample += 1) {
-          const angle = frame.targetStart + ((frame.targetEnd - frame.targetStart) * sample / samples);
-          const point = homologyLocalChartTargetPoint(center, plotRadius, 1, angle);
-          ctx.lineTo(point.x, point.y);
-        }
-        ctx.closePath();
-        ctx.fillStyle = frameIndex % 2 ? 'rgba(31,122,140,0.055)' : 'rgba(196,127,23,0.06)';
-        ctx.fill();
-        ctx.strokeStyle = model.component.valid ? 'rgba(47,52,55,0.32)' : 'rgba(178,58,72,0.72)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash(model.component.valid ? [] : [5, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        const labelPoint = homologyLocalChartTargetPoint(
-          center,
-          plotRadius,
-          0.68,
-          (frame.targetStart + frame.targetEnd) * 0.5
-        );
-        ctx.fillStyle = '#5f5b55';
-        ctx.font = '10px JetBrains Mono, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`t${frame.sector.tileIndex}:c${frame.sector.vertex} / s${frame.sectorId}`, labelPoint.x, labelPoint.y);
-      });
-      ctx.beginPath();
-      const boundarySamples = 96;
-      const boundaryStart = 0;
-      const boundaryEnd = model.component.valid ? model.component.targetAngle : 2 * Math.PI;
-      for (let sample = 0; sample <= boundarySamples; sample += 1) {
-        const point = homologyLocalChartTargetPoint(
-          center,
-          plotRadius,
-          1,
-          boundaryStart + ((boundaryEnd - boundaryStart) * sample / boundarySamples)
-        );
-        if (sample === 0) ctx.moveTo(point.x, point.y);
-        else ctx.lineTo(point.x, point.y);
-      }
-      ctx.strokeStyle = '#817b72';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      model.glueArrows.forEach((arrow) => {
-        const angle = Number.isFinite(arrow.displayAngle) ? arrow.displayAngle : arrow.angle;
-        const inner = homologyLocalChartTargetPoint(center, plotRadius, 0.14, angle);
-        const outer = homologyLocalChartTargetPoint(center, plotRadius, 0.92, angle);
-        drawHomologyLocalChartArrow(
-          ctx,
-          arrow.outward ? inner : outer,
-          arrow.outward ? outer : inner,
-          arrow.color || '#817b72'
-        );
-      });
-      drawHomologyLocalPhysicsRegion(ctx, model, center, plotRadius);
-    }
-    if (layers.cords !== false) {
-      model.cords.forEach((cord) => {
-        ctx.beginPath();
-        cord.points.forEach((point, index) => {
-          const canvasPoint = homologyLocalChartCanvasPoint(center, plotRadius, point);
-          if (index === 0) ctx.moveTo(canvasPoint.x, canvasPoint.y);
-          else ctx.lineTo(canvasPoint.x, canvasPoint.y);
-        });
-        ctx.strokeStyle = cord.color;
-        ctx.globalAlpha = 0.76;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      });
-    }
-    if (layers.vectors !== false) {
-      model.particles.forEach((lift) => {
-        const start = homologyLocalChartCanvasPoint(center, plotRadius, lift.mapped);
-        const physicsVectors = lift.physics ? [
-          { vector: lift.physics.mappedBaseVector, color: '#77736c', options: { dash: [3, 3], alpha: 0.85 } },
-          { vector: lift.physics.mappedLocalVector, color: '#c47f17', options: { alpha: 0.9 } },
-          { vector: lift.physics.mappedBlendedVector, color: lift.color, options: { lineWidth: 2 } }
-        ].filter((entry) => entry.vector && entry.vector.valid) : [];
-        const vectors = physicsVectors.length
-          ? physicsVectors
-          : (lift.vector && lift.vector.valid
-            ? [{ vector: lift.vector, color: lift.color, options: {} }]
-            : []);
-        const maximum = Math.max(0.02, ...vectors.map((entry) => Math.hypot(entry.vector.x, entry.vector.y)));
-        const scale = Math.min(1, 0.16 / maximum);
-        vectors.forEach((entry) => {
-          const end = {
-            x: start.x + (entry.vector.x * plotRadius * scale),
-            y: start.y + (entry.vector.y * plotRadius * scale)
-          };
-          drawHomologyLocalChartArrow(ctx, start, end, entry.color, entry.options);
-        });
-      });
-    }
-    if (layers.cords !== false || layers.failures !== false) {
-      model.particles.forEach((lift) => {
-        const point = homologyLocalChartCanvasPoint(center, plotRadius, lift.mapped);
-        const selected = state.homologyLocalChartParticleSelection
-          && state.homologyLocalChartParticleSelection.generatorId === lift.generatorId
-          && state.homologyLocalChartParticleSelection.particleIndex === lift.particleIndex
-          && state.homologyLocalChartParticleSelection.sectorId === lift.sectorId;
-        if (layers.cords !== false) {
-          ctx.fillStyle = lift.color;
-          ctx.beginPath();
-          ctx.arc(point.x, point.y, selected ? 5.5 : 4, 0, 2 * Math.PI);
-          ctx.fill();
-          ctx.strokeStyle = '#fffdf8';
-          ctx.lineWidth = 1.2;
-          ctx.stroke();
-          if (lift.localCarrier) {
-            ctx.strokeStyle = '#1f7a8c';
-            ctx.lineWidth = 1.6;
-            ctx.beginPath();
-            ctx.arc(point.x, point.y, selected ? 8 : 6.5, 0, 2 * Math.PI);
-            ctx.stroke();
-          }
-        }
-        if (layers.failures !== false && lift.failure) {
-          ctx.strokeStyle = '#d11f1f';
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.arc(point.x, point.y, 8, 0, 2 * Math.PI);
-          ctx.stroke();
-        }
-        state.homologyLocalChartHits.push({ ...lift, canvasX: point.x, canvasY: point.y });
-      });
-    }
-    if (layers.metadata !== false) {
-      ctx.fillStyle = '#45413c';
-      ctx.font = '11px JetBrains Mono, monospace';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(
-        `v${model.selection.vertexId}  display=${model.mode}  physics=${model.physicsConfig.mode}  alpha=${model.component.alpha.toFixed(5)}`,
-        10,
-        10
-      );
-      if (!model.component.valid) {
-        ctx.fillStyle = '#b23a48';
-        ctx.fillText(model.component.reason, 10, 27);
-      }
-    }
-    const statusParts = [
-      `vertex ${model.selection.vertexId}`,
-      `tile ${model.selection.tileIndex} corner ${model.selection.corner}`,
-      `component ${model.selection.componentIndex}`,
-      `${model.component.open ? 'boundary' : 'closed'}`,
-      `sectors ${model.frames.length}`,
-      `Theta ${model.component.totalAngle.toFixed(5)}`,
-      `alpha ${model.component.alpha.toFixed(5)}`,
-      `radius ${model.radiusLimit.toFixed(2)}R`,
-      `physics ${model.physicsConfig.mode}`,
-      `core ${model.physicsConfig.coreRadius.toFixed(2)}R`,
-      `outer ${model.physicsConfig.outerRadius.toFixed(2)}R`,
-      model.component.valid ? 'valid chart' : model.component.reason,
-      model.globalFailures.length
-        ? `failure ${model.globalFailures.map((failure) => `${failure.generatorId}: ${failure.reason}`).join(', ')}`
-        : 'failure none'
-    ];
-    if (refs.homologyLocalChartStatus) {
-      refs.homologyLocalChartStatus.textContent = layers.metadata === false ? '' : statusParts.join(' | ');
-    }
-    const selectedLift = model.particles.find((lift) => (
-      state.homologyLocalChartParticleSelection
-      && state.homologyLocalChartParticleSelection.generatorId === lift.generatorId
-      && state.homologyLocalChartParticleSelection.particleIndex === lift.particleIndex
-      && state.homologyLocalChartParticleSelection.sectorId === lift.sectorId
-    ));
-    if (state.homologyLocalChartParticleSelection && !selectedLift) state.homologyLocalChartParticleSelection = null;
-    setHomologyLocalChartDetail(selectedLift || null);
-  }
-
-  function handleHomologyLocalChartPointerDown(event) {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    const canvas = refs.homologyLocalChartCanvas;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    const hit = (state.homologyLocalChartHits || []).reduce((best, candidate) => {
-      const distance = Math.hypot(point.x - candidate.canvasX, point.y - candidate.canvasY);
-      return distance <= 14 && (!best || distance < best.distance) ? { candidate, distance } : best;
-    }, null);
-    state.homologyLocalChartParticleSelection = hit ? {
-      generatorId: hit.candidate.generatorId,
-      particleIndex: hit.candidate.particleIndex,
-      sectorId: hit.candidate.sectorId
-    } : null;
-    renderHomologyLocalChart();
-    event.preventDefault();
-  }
-
-  function homologyCordPortalForCrossing(atlas, crossing) {
-    if (!atlas || !crossing) return null;
-    return atlas.portals.get(homologyCordPortalId(
-      crossing.fromTile,
-      crossing.fromDir,
-      crossing.toTile,
-      crossing.toDir
-    )) || null;
-  }
-
-  function reduceHomologyCordPortalWord(word, atlas) {
-    const reduced = [];
-    (word || []).forEach((portalId) => {
-      const previous = reduced[reduced.length - 1];
-      const portal = atlas && atlas.portals.get(portalId);
-      if (portal && previous === portal.inverseId) reduced.pop();
-      else reduced.push(portalId);
-    });
-    return reduced;
-  }
-
-  function homologyCordPortalWordTransform(word, atlas) {
-    let transform = homologyCordAffineIdentity();
-    for (const portalId of word || []) {
-      const portal = atlas && atlas.portals.get(portalId);
-      if (!portal) return null;
-      transform = composeHomologyCordAffine(portal.forward, transform);
-    }
-    return transform;
-  }
-
-  function homologyCordCyclicPortalWord(chain) {
-    const word = [];
-    (chain && chain.springs || []).forEach((spring) => word.push(...(spring.word || [])));
-    const atlas = chain && chain.atlas;
-    const reduced = reduceHomologyCordPortalWord(word, atlas);
-    while (reduced.length > 1) {
-      const first = atlas && atlas.portals.get(reduced[0]);
-      if (!first || first.inverseId !== reduced[reduced.length - 1]) break;
-      reduced.shift();
-      reduced.pop();
-    }
-    return reduced;
-  }
-
-  function canonicalHomologyCordCyclicWord(word) {
-    if (!word || !word.length) return '';
-    let best = null;
-    for (let offset = 0; offset < word.length; offset += 1) {
-      const candidate = word.slice(offset).concat(word.slice(0, offset)).join('|');
-      if (best == null || candidate < best) best = candidate;
-    }
-    return best || '';
-  }
-
-  function homologyCordCyclicHolonomy(chain) {
-    return homologyCordPortalWordTransform(homologyCordCyclicPortalWord(chain), chain && chain.atlas);
-  }
-
-  function makePlanarElasticBandObstacles() {
-    if (!geometry || !isGluedBoundaryMode()) return { polygons: [], barriers: [] };
-    const clearance = geometry.radius * HOMOLOGY_CORD_BOUNDARY_OBSTACLE_RATIO;
-    const removed = state.removedTiles instanceof Set ? state.removedTiles : new Set();
-    const polygons = [];
-    removed.forEach((index) => {
-      const cell = geometry.cells[index];
-      if (!cell) return;
-      const points = tilePoints(cell.x, cell.y, geometry.radius * (1 + HOMOLOGY_CORD_BOUNDARY_OBSTACLE_RATIO));
-      const edges = points.map((start, edgeIndex) => ({
-        start,
-        end: points[(edgeIndex + 1) % points.length]
-      }));
-      polygons.push({
-        tileIndex: index,
-        center: { x: cell.x, y: cell.y },
-        points,
-        edges,
-        bounds: planarElasticBandBounds(points)
-      });
-    });
-    const barriers = [];
-    const lattice = getLattice();
-    for (let index = 0; index < state.rows * state.cols; index += 1) {
-      if (!tileExists(index)) continue;
-      const cell = geometry.cells[index];
-      if (!cell) continue;
-      const row = Math.floor(index / state.cols);
-      const col = index % state.cols;
-      for (let dir = 0; dir < lattice.sides; dir += 1) {
-        if (!isBackgroundBoundaryEdge(index, dir) || isGluedBoundaryEdge(index, dir)) continue;
-        const next = neighbor(row, col, dir, state.rows, state.cols, lattice, state.wrapped);
-        if (next && removed.has(indexOf(next.row, next.col, state.cols))) continue;
-        const segment = edgeSegmentPoints(cell.x, cell.y, dir, geometry.radius);
-        const tangent = homologyCordNormalize({
-          x: segment.end.x - segment.start.x,
-          y: segment.end.y - segment.start.y
-        });
-        const midpoint = {
-          x: (segment.start.x + segment.end.x) * 0.5,
-          y: (segment.start.y + segment.end.y) * 0.5
-        };
-        const inward = homologyCordNormalize({ x: cell.x - midpoint.x, y: cell.y - midpoint.y });
-        const start = {
-          x: segment.start.x + (inward.x * clearance) - (tangent.x * clearance),
-          y: segment.start.y + (inward.y * clearance) - (tangent.y * clearance)
-        };
-        const end = {
-          x: segment.end.x + (inward.x * clearance) + (tangent.x * clearance),
-          y: segment.end.y + (inward.y * clearance) + (tangent.y * clearance)
-        };
-        barriers.push({
-          tileIndex: index,
-          dir,
-          inward,
-          start,
-          end,
-          bounds: planarElasticBandBounds([start, end])
-        });
-      }
-    }
-    return { polygons, barriers };
-  }
-
-  function planarElasticBandBounds(points) {
-    const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-    (points || []).forEach((point) => {
-      bounds.minX = Math.min(bounds.minX, point.x);
-      bounds.minY = Math.min(bounds.minY, point.y);
-      bounds.maxX = Math.max(bounds.maxX, point.x);
-      bounds.maxY = Math.max(bounds.maxY, point.y);
-    });
-    return bounds;
-  }
-
-  function planarElasticBandBoundsOverlap(left, right, tolerance = 0) {
-    return left.maxX + tolerance >= right.minX
-      && right.maxX + tolerance >= left.minX
-      && left.maxY + tolerance >= right.minY
-      && right.maxY + tolerance >= left.minY;
-  }
-
-  function planarElasticBandHasObstacles(obstacles) {
-    return !!obstacles && ((obstacles.polygons || []).length > 0 || (obstacles.barriers || []).length > 0);
-  }
-
-  function planarElasticBandPolygonEdges(polygon) {
-    if (Array.isArray(polygon.edges)) return polygon.edges;
-    const edges = polygon.points.map((start, index) => ({
-      start,
-      end: polygon.points[(index + 1) % polygon.points.length]
-    }));
-    polygon.edges = edges;
-    if (!polygon.bounds) polygon.bounds = planarElasticBandBounds(polygon.points);
-    return edges;
-  }
-
-  function planarElasticBandPolygonProjection(point, polygon, requestedClearance = null) {
-    const epsilon = geometry ? geometry.radius * 1e-6 : 1e-6;
-    const clearance = Number.isFinite(requestedClearance)
-      ? Math.max(epsilon, requestedClearance)
-      : epsilon;
-    const direction = homologyCordNormalize({
-      x: point.x - polygon.center.x,
-      y: point.y - polygon.center.y
-    });
-    const span = Math.max(1, ...polygon.points.map((vertex) => (
-      Math.hypot(vertex.x - polygon.center.x, vertex.y - polygon.center.y)
-    )));
-    const rayDirection = Math.hypot(direction.x, direction.y) > 0
-      ? direction
-      : homologyCordNormalize({
-        x: polygon.points[0].x - polygon.center.x,
-        y: polygon.points[0].y - polygon.center.y
-      });
-    const rayEnd = {
-      x: polygon.center.x + (rayDirection.x * span * 4),
-      y: polygon.center.y + (rayDirection.y * span * 4)
-    };
-    let best = null;
-    planarElasticBandPolygonEdges(polygon).forEach((edge) => {
-      const hit = segmentIntersectionParameters(polygon.center, rayEnd, edge.start, edge.end);
-      if (!hit || hit.pathT <= 0 || hit.edgeT < -1e-8 || hit.edgeT > 1 + 1e-8) return;
-      if (!best || hit.pathT < best.pathT) best = { ...hit, edge };
-    });
-    if (!best) {
-      planarElasticBandPolygonEdges(polygon).forEach((edge) => {
-        const projection = projectPointToSegment(point, edge.start, edge.end);
-        if (!best || projection.distance < best.distance) best = { ...projection, edge };
-      });
-      if (!best) return { ...point };
-      const outward = homologyCordNormalize({
-        x: best.point.x - polygon.center.x,
-        y: best.point.y - polygon.center.y
-      });
-      return { x: best.point.x + (outward.x * clearance), y: best.point.y + (outward.y * clearance) };
-    }
-    const boundary = {
-      x: polygon.center.x + ((rayEnd.x - polygon.center.x) * best.pathT),
-      y: polygon.center.y + ((rayEnd.y - polygon.center.y) * best.pathT)
-    };
-    return {
-      x: boundary.x + (rayDirection.x * clearance),
-      y: boundary.y + (rayDirection.y * clearance)
-    };
-  }
-
-  function planarElasticBandFirstPolygonHit(start, end, polygon, endpointTolerance = 0, metrics = null) {
-    if (metrics) metrics.polygonQueries = (metrics.polygonQueries || 0) + 1;
-    const pathBounds = planarElasticBandBounds([start, end]);
-    const polygonBounds = polygon.bounds || planarElasticBandBounds(polygon.points);
-    polygon.bounds = polygonBounds;
-    if (!planarElasticBandBoundsOverlap(pathBounds, polygonBounds, HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE)) return null;
-    let first = null;
-    planarElasticBandPolygonEdges(polygon).forEach((edge) => {
-      if (metrics) metrics.narrowPhaseChecks = (metrics.narrowPhaseChecks || 0) + 1;
-      const hit = segmentIntersectionParameters(start, end, edge.start, edge.end);
-      if (!hit
-        || hit.pathT <= endpointTolerance
-        || hit.pathT > 1 - endpointTolerance
-        || hit.edgeT < -HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE
-        || hit.edgeT > 1 + HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE) return;
-      if (!first || hit.pathT < first.pathT) first = { ...hit, edge };
-    });
-    return first;
-  }
-
-  function constrainPlanarElasticBandPoint(previous, proposed, obstacles, metrics = null) {
-    if (!obstacles) return { ...proposed };
-    if (metrics) metrics.pointConstraintCalls = (metrics.pointConstraintCalls || 0) + 1;
-    const epsilon = geometry ? geometry.radius * 1e-6 : 1e-6;
-    let constrained = { ...proposed };
-    for (let pass = 0; pass < 4; pass += 1) {
-      let changed = false;
-      for (const polygon of obstacles.polygons || []) {
-        if (!pointInPolygon(previous, polygon.points)) {
-          const hit = planarElasticBandFirstPolygonHit(previous, constrained, polygon, 0, metrics);
-          if (hit) {
-            const contact = {
-              x: previous.x + ((constrained.x - previous.x) * hit.pathT),
-              y: previous.y + ((constrained.y - previous.y) * hit.pathT)
-            };
-            const edgeVector = {
-              x: hit.edge.end.x - hit.edge.start.x,
-              y: hit.edge.end.y - hit.edge.start.y
-            };
-            const tangent = homologyCordNormalize(edgeVector);
-            const remaining = { x: constrained.x - contact.x, y: constrained.y - contact.y };
-            const slideAmount = (remaining.x * tangent.x) + (remaining.y * tangent.y);
-            const projection = projectPointToSegment({
-              x: contact.x + (tangent.x * slideAmount),
-              y: contact.y + (tangent.y * slideAmount)
-            }, hit.edge.start, hit.edge.end).point;
-            const outward = homologyCordNormalize({
-              x: ((hit.edge.start.x + hit.edge.end.x) * 0.5) - polygon.center.x,
-              y: ((hit.edge.start.y + hit.edge.end.y) * 0.5) - polygon.center.y
-            });
-            constrained = {
-              x: projection.x + (outward.x * epsilon),
-              y: projection.y + (outward.y * epsilon)
-            };
-            changed = true;
-            continue;
-          }
-        }
-        if (pointInPolygon(constrained, polygon.points)) {
-          constrained = planarElasticBandPolygonProjection(constrained, polygon);
-          changed = true;
-        }
-      }
-      let firstBarrier = null;
-      const motionBounds = planarElasticBandBounds([previous, constrained]);
-      for (const barrier of obstacles.barriers || []) {
-        if (barrier.bounds && !planarElasticBandBoundsOverlap(motionBounds, barrier.bounds, epsilon)) continue;
-        if (metrics) metrics.narrowPhaseChecks = (metrics.narrowPhaseChecks || 0) + 1;
-        const oldDistance = ((previous.x - barrier.start.x) * barrier.inward.x)
-          + ((previous.y - barrier.start.y) * barrier.inward.y);
-        const newDistance = ((constrained.x - barrier.start.x) * barrier.inward.x)
-          + ((constrained.y - barrier.start.y) * barrier.inward.y);
-        if (oldDistance < -epsilon || newDistance >= 0 || oldDistance === newDistance) continue;
-        const pathT = oldDistance / (oldDistance - newDistance);
-        const contact = {
-          x: previous.x + ((constrained.x - previous.x) * pathT),
-          y: previous.y + ((constrained.y - previous.y) * pathT)
-        };
-        const edgeVector = {
-          x: barrier.end.x - barrier.start.x,
-          y: barrier.end.y - barrier.start.y
-        };
-        const lengthSquared = (edgeVector.x * edgeVector.x) + (edgeVector.y * edgeVector.y);
-        const edgeT = lengthSquared > 0
-          ? (((contact.x - barrier.start.x) * edgeVector.x) + ((contact.y - barrier.start.y) * edgeVector.y)) / lengthSquared
-          : -1;
-        if (edgeT < -1e-8 || edgeT > 1 + 1e-8) continue;
-        if (!firstBarrier || pathT < firstBarrier.pathT) firstBarrier = { barrier, contact, pathT };
-      }
-      if (firstBarrier) {
-        const { barrier, contact } = firstBarrier;
-        const tangent = homologyCordNormalize({
-          x: barrier.end.x - barrier.start.x,
-          y: barrier.end.y - barrier.start.y
-        });
-        const remaining = { x: constrained.x - contact.x, y: constrained.y - contact.y };
-        const slideAmount = (remaining.x * tangent.x) + (remaining.y * tangent.y);
-        const projection = projectPointToSegment({
-          x: contact.x + (tangent.x * slideAmount),
-          y: contact.y + (tangent.y * slideAmount)
-        }, barrier.start, barrier.end).point;
-        constrained = {
-          x: projection.x + (barrier.inward.x * epsilon),
-          y: projection.y + (barrier.inward.y * epsilon)
-        };
-        changed = true;
-      }
-      if (!changed) break;
-    }
-    return constrained;
-  }
-
-  function planarElasticBandSegmentCrossesObstacle(start, end, obstacles, metrics = null) {
-    if (!obstacles) return false;
-    if (metrics) metrics.segmentQueries = (metrics.segmentQueries || 0) + 1;
-    const segmentBounds = planarElasticBandBounds([start, end]);
-    const midpoint = { x: (start.x + end.x) * 0.5, y: (start.y + end.y) * 0.5 };
-    for (const polygon of obstacles.polygons || []) {
-      const polygonBounds = polygon.bounds || planarElasticBandBounds(polygon.points);
-      polygon.bounds = polygonBounds;
-      if (!planarElasticBandBoundsOverlap(segmentBounds, polygonBounds, HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE)) continue;
-      if (pointInPolygon(start, polygon.points) || pointInPolygon(end, polygon.points)
-        || pointInPolygon(midpoint, polygon.points)) return true;
-      if (planarElasticBandFirstPolygonHit(
-        start,
-        end,
-        polygon,
-        HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE,
-        metrics
-      )) return true;
-    }
-    for (const barrier of obstacles.barriers || []) {
-      if (barrier.bounds && !planarElasticBandBoundsOverlap(segmentBounds, barrier.bounds, HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE)) continue;
-      if (metrics) metrics.narrowPhaseChecks = (metrics.narrowPhaseChecks || 0) + 1;
-      const startDistance = ((start.x - barrier.start.x) * barrier.inward.x)
-        + ((start.y - barrier.start.y) * barrier.inward.y);
-      const endDistance = ((end.x - barrier.start.x) * barrier.inward.x)
-        + ((end.y - barrier.start.y) * barrier.inward.y);
-      if (startDistance * endDistance >= 0) continue;
-      const hit = segmentIntersectionParameters(start, end, barrier.start, barrier.end);
-      if (hit
-        && hit.pathT > HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE
-        && hit.pathT < 1 - HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE
-        && hit.edgeT >= -HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE
-        && hit.edgeT <= 1 + HOMOLOGY_CORD_OBSTACLE_CONTACT_TOLERANCE) return true;
-    }
-    return false;
-  }
-
-  function constrainInitialPlanarElasticBandPoint(point, tileIndex, obstacles) {
-    const initialGap = geometry
-      ? geometry.radius * HOMOLOGY_CORD_INITIAL_BOUNDARY_GAP_RATIO
-      : HOMOLOGY_CORD_INITIAL_BOUNDARY_GAP_RATIO;
-    const tileIndices = new Set(Array.isArray(tileIndex) ? tileIndex : [tileIndex]);
-    let constrained = { ...point };
-    for (const barrier of obstacles.barriers || []) {
-      const edgeVector = { x: barrier.end.x - barrier.start.x, y: barrier.end.y - barrier.start.y };
-      const lengthSquared = (edgeVector.x * edgeVector.x) + (edgeVector.y * edgeVector.y);
-      if (lengthSquared <= 0) continue;
-      const cornerMargin = geometry
-        ? (geometry.radius * (HOMOLOGY_CORD_BOUNDARY_OBSTACLE_RATIO
-          + HOMOLOGY_CORD_INITIAL_BOUNDARY_GAP_RATIO)) / Math.sqrt(lengthSquared)
-        : 0;
-      const rawT = (((constrained.x - barrier.start.x) * edgeVector.x)
-        + ((constrained.y - barrier.start.y) * edgeVector.y)) / lengthSquared;
-      const clampedT = clamp(rawT, 0, 1);
-      const finiteBarrierDistance = Math.hypot(
-        constrained.x - barrier.start.x - (edgeVector.x * clampedT),
-        constrained.y - barrier.start.y - (edgeVector.y * clampedT)
-      );
-      const nearNeighboringCorner = geometry
-        && finiteBarrierDistance <= geometry.radius * (
-          HOMOLOGY_CORD_BOUNDARY_OBSTACLE_RATIO + HOMOLOGY_CORD_INITIAL_BOUNDARY_GAP_RATIO
-        );
-      if (!tileIndices.has(barrier.tileIndex) && !nearNeighboringCorner) continue;
-      const distance = ((constrained.x - barrier.start.x) * barrier.inward.x)
-        + ((constrained.y - barrier.start.y) * barrier.inward.y);
-      if (rawT < -cornerMargin || rawT > 1 + cornerMargin || distance >= initialGap) continue;
-      constrained.x += barrier.inward.x * (initialGap - distance);
-      constrained.y += barrier.inward.y * (initialGap - distance);
-    }
-    for (const polygon of obstacles.polygons || []) {
-      let boundaryDistance = Infinity;
-      planarElasticBandPolygonEdges(polygon).forEach((edge) => {
-        boundaryDistance = Math.min(
-          boundaryDistance,
-          projectPointToSegment(constrained, edge.start, edge.end).distance
-        );
-      });
-      if (pointInPolygon(constrained, polygon.points) || boundaryDistance < initialGap) {
-        constrained = planarElasticBandPolygonProjection(constrained, polygon, initialGap);
-      }
-    }
-    return constrained;
-  }
-
-  function makePlanarElasticBandChain(surfaceChain) {
-    if (!surfaceChain || !Array.isArray(surfaceChain.points)) return null;
-    const material = homologyCordPhysicalIndices(surfaceChain);
-    if (material.length < 3) return null;
-    const obstacles = makePlanarElasticBandObstacles();
-    const logicalCount = Math.max(1, material.length - 1);
-    const projectedPoints = material.map((index) => projectedHomologyCordChainPoint(surfaceChain.points[index]));
-    const points = material.map((index, materialIndex) => {
-      const canonicalIndex = materialIndex === material.length - 1 ? 0 : materialIndex;
-      const neighboringMaterialIndices = [
-        (canonicalIndex + logicalCount - 1) % logicalCount,
-        canonicalIndex,
-        (canonicalIndex + 1) % logicalCount
-      ];
-      const neighboringTileIndices = neighboringMaterialIndices.map((neighborIndex) => (
-        surfaceChain.points[material[neighborIndex]].tileIndex
-      ));
-      const constrained = constrainInitialPlanarElasticBandPoint(
-        projectedPoints[materialIndex],
-        neighboringTileIndices,
-        obstacles
-      );
-      return {
-        x: constrained.x,
-        y: constrained.y,
-        initialTileIndices: neighboringTileIndices,
-        optimizationDirection: { x: 0, y: 0 }
-      };
-    });
-    if (points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
-    points[points.length - 1] = {
-      x: points[0].x,
-      y: points[0].y,
-      initialTileIndices: [...points[0].initialTileIndices],
-      optimizationDirection: { x: 0, y: 0 }
-    };
-    const maximumInitialRefinements = Math.max(4, material.length * 4);
-    let initialRefinements = 0;
-    let segmentIndex = 0;
-    while (segmentIndex < points.length - 1) {
-      const start = points[segmentIndex];
-      const end = points[segmentIndex + 1];
-      if (!planarElasticBandSegmentCrossesObstacle(start, end, obstacles)) {
-        segmentIndex += 1;
-        continue;
-      }
-      if (planarElasticBandSegmentCrossesObstacle(start, end, {
-        polygons: obstacles.polygons,
-        barriers: []
-      })) return null;
-      if (initialRefinements >= maximumInitialRefinements) return null;
-      const tileIndices = [...new Set([
-        ...(start.initialTileIndices || []),
-        ...(end.initialTileIndices || [])
-      ])];
-      const waypoint = constrainInitialPlanarElasticBandPoint({
-        x: (start.x + end.x) * 0.5,
-        y: (start.y + end.y) * 0.5
-      }, tileIndices, obstacles);
-      if (!Number.isFinite(waypoint.x) || !Number.isFinite(waypoint.y)
-        || Math.hypot(waypoint.x - start.x, waypoint.y - start.y) <= 1e-10
-        || Math.hypot(waypoint.x - end.x, waypoint.y - end.y) <= 1e-10) return null;
-      points.splice(segmentIndex + 1, 0, {
-        x: waypoint.x,
-        y: waypoint.y,
-        initialTileIndices: tileIndices,
-        optimizationDirection: { x: 0, y: 0 }
-      });
-      initialRefinements += 1;
-    }
-    points.forEach((point) => { delete point.initialTileIndices; });
-    return {
-      generatorId: surfaceChain.generatorId,
-      fingerprint: surfaceChain.fingerprint,
-      solverSpace: 'planar',
-      points,
-      obstacles,
-      deck: { x: 0, y: 0 },
-      closure: homologyCordAffineIdentity(),
-      settled: false,
-      stableMacroSteps: 0,
-      relaxationNotBefore: homologyCordNow() + HOMOLOGY_CORD_INITIAL_PAUSE_MS,
-      solverScratch: null
-    };
-  }
-
-  function constrainInitialQuotientElasticBandPoint(point, tileIndex, obstacles) {
-    // Quotient particles live in one tile chart. A barrier belonging only to
-    // another on-screen chart copy must not push this particle out of its own
-    // polygon merely because the two copies meet at a displayed corner.
-    const localObstacles = {
-      polygons: ((obstacles && obstacles.polygons) || []).filter((polygon) => {
-        if (!Number.isInteger(polygon.tileIndex)) return true;
-        const row = Math.floor(tileIndex / state.cols);
-        const col = tileIndex % state.cols;
-        for (let dir = 0; dir < getLattice().sides; dir += 1) {
-          if (!gluedBoundaryPartner(tileIndex, dir)) continue;
-          const adjacent = neighbor(row, col, dir, state.rows, state.cols, getLattice(), false);
-          if (adjacent && indexOf(adjacent.row, adjacent.col, state.cols) === polygon.tileIndex) return false;
-        }
-        return true;
-      }),
-      barriers: ((obstacles && obstacles.barriers) || []).filter((barrier) => (
-        barrier.tileIndex === tileIndex
-      ))
-    };
-    let constrained = constrainInitialPlanarElasticBandPoint(point, tileIndex, localObstacles);
-    const cell = geometry && geometry.cells[tileIndex];
-    if (!cell) return constrained;
-    const initialGap = geometry.radius * HOMOLOGY_CORD_INITIAL_BOUNDARY_GAP_RATIO;
-    // Finish with a convex half-plane projection against every side, not only
-    // portals. Besides providing the requested initial safety gap, this keeps
-    // a vertex sample inside its declared tile after two boundary constraints
-    // act near the same cusp.
-    for (let pass = 0; pass < 3; pass += 1) {
-      for (let dir = 0; dir < getLattice().sides; dir += 1) {
-        const edge = edgeSegmentPoints(cell.x, cell.y, dir, geometry.radius);
-        const requiredGap = gluedBoundaryPartner(tileIndex, dir)
-          ? initialGap
-          : geometry.radius * 1e-6;
-        const midpoint = {
-          x: (edge.start.x + edge.end.x) * 0.5,
-          y: (edge.start.y + edge.end.y) * 0.5
-        };
-        const inward = homologyCordNormalize({ x: cell.x - midpoint.x, y: cell.y - midpoint.y });
-        const signedDistance = ((constrained.x - edge.start.x) * inward.x)
-          + ((constrained.y - edge.start.y) * inward.y);
-        if (signedDistance >= requiredGap) continue;
-        constrained = {
-          x: constrained.x + (inward.x * (requiredGap - signedDistance)),
-          y: constrained.y + (inward.y * (requiredGap - signedDistance))
-        };
-      }
-    }
-    return constrained;
-  }
-
-  function homologyCordApexRouteAllowed(totalAngle, sideAngle, tolerance = 1e-9) {
-    return Number.isFinite(totalAngle)
-      && Number.isFinite(sideAngle)
-      && sideAngle >= Math.PI - tolerance
-      && totalAngle - sideAngle >= Math.PI - tolerance;
-  }
-
-  function quotientVertexNearPoint(analysis, tileIndex, point, tolerance) {
-    let best = null;
-    for (let vertex = 0; vertex < getLattice().sides; vertex += 1) {
-      const cell = geometry && geometry.cells[tileIndex];
-      const corner = cell
-        ? tilePoints(cell.x, cell.y, geometry.radius)[modulo(vertex, getLattice().sides)]
-        : null;
-      if (!corner) continue;
-      const distance = Math.hypot(point.x - corner.x, point.y - corner.y);
-      if (distance > tolerance || (best && best.distance <= distance)) continue;
-      best = {
-        vertexId: quotientVertexIdForCorner(analysis, tileIndex, vertex),
-        tileIndex,
-        vertex,
-        point: corner,
-        distance
-      };
-    }
-    return best;
-  }
-
-  function homologyCordApexSideAngle(apex, left, right) {
-    if (!apex || !left || !right) return 0;
-    const incoming = homologyCordNormalize({ x: left.x - apex.x, y: left.y - apex.y });
-    const outgoing = homologyCordNormalize({ x: right.x - apex.x, y: right.y - apex.y });
-    const dot = clamp((incoming.x * outgoing.x) + (incoming.y * outgoing.y), -1, 1);
-    return Math.acos(dot);
-  }
-
-  function quotientPortalEndpointEvent(atlas, portal, hit, left, rightInSourceChart) {
-    if (!atlas || !portal || !hit || hit.pathT < -HOMOLOGY_CORD_EPSILON
-      || hit.pathT > 1 + HOMOLOGY_CORD_EPSILON) return null;
-    const edgeLength = Math.hypot(
-      portal.source.end.x - portal.source.start.x,
-      portal.source.end.y - portal.source.start.y
-    );
-    const endpointIndex = hit.edgeT < 0 ? 0 : 1;
-    const overshoot = Math.abs(hit.edgeT - endpointIndex) * edgeLength;
-    if (overshoot > geometry.radius * HOMOLOGY_CORD_VERTEX_EXIT_RATIO) return null;
-    const point = endpointIndex === 0 ? portal.source.start : portal.source.end;
-    const near = quotientVertexNearPoint(
-      atlas.analysis,
-      portal.fromTile,
-      point,
-      geometry.radius * HOMOLOGY_CORD_VERTEX_EXIT_RATIO
-    );
-    const star = near && atlas.vertexStars.get(near.vertexId);
-    if (!star) return null;
-    const sideAngle = homologyCordApexSideAngle(point, left, rightInSourceChart);
-    const ordinaryVertex = Math.abs(star.totalAngle - (Math.PI * 2)) <= 1e-7;
-    return {
-      vertexId: star.vertexId,
-      totalAngle: star.totalAngle,
-      sideAngle,
-      allowed: star.manifold && (ordinaryVertex
-        || homologyCordApexRouteAllowed(star.totalAngle, sideAngle, 0.08)),
-      manifold: star.manifold,
-      endpointIndex,
-      point,
-      overshoot
-    };
-  }
-
-  function traceQuotientSegment(start, end, spring, chain, options = {}) {
-    const atlas = options.atlas || (chain && chain.atlas);
-    if (!atlas || !start || !end) return { valid: false, segments: [], crossings: [], vertexEvents: [] };
-    const word = (spring && spring.word) || [];
-    const segments = [];
-    const crossings = [];
-    const vertexEvents = [];
-    let current = { x: start.x, y: start.y };
-    let currentTile = start.tileIndex;
-    const maxInternalTransitions = Number.isInteger(options.maxInternalTransitions)
-      ? Math.max(1, options.maxInternalTransitions)
-      : Math.max(HOMOLOGY_CORD_MAX_PORTAL_CROSSINGS, state.rows + state.cols + word.length);
-    if (spring && spring.vertexEvent
-      && (spring.vertexEvent.active || spring.vertexEvent.constructionBridge)) {
-      const star = atlas.vertexStars.get(spring.vertexEvent.vertexId);
-      const analyticApex = !!spring.vertexEvent.active;
-      if (!star || !star.manifold
-        || (analyticApex && Math.abs(star.totalAngle - (Math.PI * 2)) > 1e-7
-          && !homologyCordApexRouteAllowed(
-            star.totalAngle,
-            Number.isFinite(spring.vertexEvent.sideAngle) ? spring.vertexEvent.sideAngle : star.totalAngle * 0.5,
-            0.08
-          ))) {
-        return { valid: false, segments, crossings, vertexEvents, reason: 'invalid-apex-event' };
-      }
-      const leftApex = quotientVertexEventPointForParticle(star, spring.vertexEvent, start, 'left');
-      const rightApex = quotientVertexEventPointForParticle(star, spring.vertexEvent, end, 'right');
-      if (!leftApex || !rightApex) {
-        return { valid: false, segments, crossings, vertexEvents, reason: 'missing-apex-sector' };
-      }
-      segments.push({ tileIndex: start.tileIndex, start: { x: start.x, y: start.y }, end: { ...leftApex } });
-      segments.push({ tileIndex: end.tileIndex, start: { ...rightApex }, end: { x: end.x, y: end.y } });
-      vertexEvents.push({
-        vertexId: star.vertexId,
-        totalAngle: star.totalAngle,
-        allowed: analyticApex,
-        virtual: analyticApex,
-        constructionBridge: !analyticApex,
-        point: leftApex
-      });
-      return { valid: true, segments, crossings, vertexEvents, reason: '' };
-    }
-    const traceInternalToTile = (targetPoint, desiredTile) => {
-      for (let attempt = 0; attempt <= maxInternalTransitions; attempt += 1) {
-        if (currentTile === desiredTile) return true;
-        // A cellular representative often changes tile labels while running
-        // exactly along their common edge or through its endpoint. Standard
-        // segment intersection is singular in that collinear case, so split
-        // it with signed half-plane distances instead of rejecting the chart
-        // switch as a missing portal.
-        let directInternal = null;
-        for (let dir = 0; dir < getLattice().sides; dir += 1) {
-          const neighbor = connectedSurfaceNeighbor(currentTile, dir);
-          if (!neighbor || neighbor.index !== desiredTile || atlas.portals.get(homologyCordPortalId(
-            currentTile,
-            dir,
-            neighbor.index,
-            neighbor.dir
-          ))) continue;
-          const cell = geometry.cells[currentTile];
-          const edge = edgeSegmentPoints(cell.x, cell.y, dir, geometry.radius);
-          const midpoint = {
-            x: (edge.start.x + edge.end.x) * 0.5,
-            y: (edge.start.y + edge.end.y) * 0.5
-          };
-          const inward = homologyCordNormalize({ x: cell.x - midpoint.x, y: cell.y - midpoint.y });
-          const startDistance = ((current.x - edge.start.x) * inward.x)
-            + ((current.y - edge.start.y) * inward.y);
-          const targetDistance = ((targetPoint.x - edge.start.x) * inward.x)
-            + ((targetPoint.y - edge.start.y) * inward.y);
-          const tolerance = geometry.radius * 1e-3;
-          if (startDistance < -tolerance || targetDistance > tolerance) continue;
-          const denominator = startDistance - targetDistance;
-          const pathT = Math.abs(denominator) > HOMOLOGY_CORD_EPSILON
-            ? clamp(startDistance / denominator, 0, 1)
-            : 0.5;
-          const contact = {
-            x: current.x + ((targetPoint.x - current.x) * pathT),
-            y: current.y + ((targetPoint.y - current.y) * pathT)
-          };
-          const projection = projectPointToSegment(contact, edge.start, edge.end);
-          if (projection.distance > tolerance
-            || projection.t < -HOMOLOGY_CORD_EPSILON
-            || projection.t > 1 + HOMOLOGY_CORD_EPSILON) continue;
-          directInternal = { neighbor, contact };
-          break;
-        }
-        if (directInternal) {
-          segments.push({ tileIndex: currentTile, start: { ...current }, end: { ...directInternal.contact } });
-          const targetCell = geometry.cells[directInternal.neighbor.index];
-          const targetInward = homologyCordNormalize({
-            x: targetCell.x - directInternal.contact.x,
-            y: targetCell.y - directInternal.contact.y
-          });
-          current = {
-            x: directInternal.contact.x + (targetInward.x * geometry.radius * 1e-6),
-            y: directInternal.contact.y + (targetInward.y * geometry.radius * 1e-6)
-          };
-          currentTile = directInternal.neighbor.index;
-          continue;
-        }
-        const choices = quotientTileExitCandidates(current, targetPoint, currentTile)
-          .map((exit) => ({ exit, neighbor: connectedSurfaceNeighbor(currentTile, exit.dir) }))
-          .filter((choice) => choice.neighbor && !atlas.portals.get(homologyCordPortalId(
-            currentTile,
-            choice.exit.dir,
-            choice.neighbor.index,
-            choice.neighbor.dir
-          )))
-          .sort((left, right) => (
-            Number(right.neighbor.index === desiredTile) - Number(left.neighbor.index === desiredTile)
-            || Math.hypot(
-              targetPoint.x - geometry.cells[left.neighbor.index].x,
-              targetPoint.y - geometry.cells[left.neighbor.index].y
-            ) - Math.hypot(
-              targetPoint.x - geometry.cells[right.neighbor.index].x,
-              targetPoint.y - geometry.cells[right.neighbor.index].y
-            )
-            || left.exit.dir - right.exit.dir
-          ));
-        if (!choices.length) return false;
-        const { exit, neighbor } = choices[0];
-        const contact = {
-          x: current.x + ((targetPoint.x - current.x) * clamp(exit.pathT, 0, 1)),
-          y: current.y + ((targetPoint.y - current.y) * clamp(exit.pathT, 0, 1))
-        };
-        segments.push({ tileIndex: currentTile, start: { ...current }, end: contact });
-        const targetCell = geometry.cells[neighbor.index];
-        const inward = homologyCordNormalize({ x: targetCell.x - contact.x, y: targetCell.y - contact.y });
-        current = {
-          x: contact.x + (inward.x * geometry.radius * 1e-6),
-          y: contact.y + (inward.y * geometry.radius * 1e-6)
-        };
-        currentTile = neighbor.index;
-      }
-      return false;
-    };
-    for (let wordIndex = 0; wordIndex < word.length; wordIndex += 1) {
-      const portal = atlas.portals.get(word[wordIndex]);
-      if (!portal) {
-        return { valid: false, segments, crossings, vertexEvents, reason: 'portal-word-chart' };
-      }
-      const suffix = homologyCordPortalWordTransform(word.slice(wordIndex), atlas);
-      const suffixInverse = suffix && invertHomologyCordAffine(suffix);
-      if (!suffixInverse) return { valid: false, segments, crossings, vertexEvents, reason: 'portal-word-transform' };
-      const targetInCurrent = applyHomologyCordAffine(suffixInverse, end);
-      if (!traceInternalToTile(targetInCurrent, portal.fromTile)) {
-        return { valid: false, segments, crossings, vertexEvents, reason: 'portal-word-chart' };
-      }
-      const hit = segmentIntersectionParameters(current, targetInCurrent, portal.source.start, portal.source.end);
-      const endpointEvent = hit && (hit.edgeT < -HOMOLOGY_CORD_EPSILON || hit.edgeT > 1 + HOMOLOGY_CORD_EPSILON)
-        ? quotientPortalEndpointEvent(atlas, portal, hit, current, targetInCurrent)
-        : null;
-      if (!hit || hit.pathT < -HOMOLOGY_CORD_EPSILON || hit.pathT > 1 + HOMOLOGY_CORD_EPSILON
-        || ((hit.edgeT < -HOMOLOGY_CORD_EPSILON || hit.edgeT > 1 + HOMOLOGY_CORD_EPSILON) && !endpointEvent)) {
-        return { valid: false, segments, crossings, vertexEvents, reason: 'portal-word-miss' };
-      }
-      if (endpointEvent && !endpointEvent.manifold) {
-        return { valid: false, segments, crossings, vertexEvents, reason: 'non-manifold-vertex' };
-      }
-      const contact = endpointEvent
-        ? { ...endpointEvent.point }
-        : {
-          x: current.x + ((targetInCurrent.x - current.x) * clamp(hit.pathT, 0, 1)),
-          y: current.y + ((targetInCurrent.y - current.y) * clamp(hit.pathT, 0, 1))
-        };
-      segments.push({ tileIndex: currentTile, start: { ...current }, end: contact });
-      const mapped = applyHomologyCordAffine(portal.forward, contact);
-      crossings.push({
-        portalId: portal.id,
-        parameter: endpointEvent ? endpointEvent.endpointIndex : clamp(hit.edgeT, 0, 1),
-        point: contact,
-        mapped
-      });
-      if (endpointEvent) vertexEvents.push({ ...endpointEvent, virtual: endpointEvent.allowed });
-      if (Math.min(hit.edgeT, 1 - hit.edgeT) * Math.hypot(
-        portal.source.end.x - portal.source.start.x,
-        portal.source.end.y - portal.source.start.y
-      ) <= geometry.radius * HOMOLOGY_CORD_VERTEX_ENTER_RATIO) {
-        const near = quotientVertexNearPoint(atlas.analysis, currentTile, contact,
-          geometry.radius * HOMOLOGY_CORD_VERTEX_EXIT_RATIO);
-        const star = near && atlas.vertexStars.get(near.vertexId);
-        if (star && !star.manifold) {
-          return { valid: false, segments, crossings, vertexEvents, reason: 'non-manifold-vertex' };
-        }
-        if (star && !vertexEvents.some((event) => event.vertexId === star.vertexId)) vertexEvents.push({
-          vertexId: star.vertexId,
-          totalAngle: star.totalAngle,
-          sideAngle: star.totalAngle * 0.5,
-          allowed: homologyCordApexRouteAllowed(star.totalAngle, star.totalAngle * 0.5),
-          point: near.point
-        });
-      }
-      const targetCell = geometry.cells[portal.toTile];
-      const targetMidpoint = {
-        x: (portal.target.start.x + portal.target.end.x) * 0.5,
-        y: (portal.target.start.y + portal.target.end.y) * 0.5
-      };
-      const targetInward = homologyCordNormalize({
-        x: targetCell.x - targetMidpoint.x,
-        y: targetCell.y - targetMidpoint.y
-      });
-      current = {
-        x: mapped.x + (targetInward.x * geometry.radius * 1e-6),
-        y: mapped.y + (targetInward.y * geometry.radius * 1e-6)
-      };
-      currentTile = portal.toTile;
-    }
-    if (!traceInternalToTile(end, end.tileIndex)) {
-      return { valid: false, segments, crossings, vertexEvents, reason: 'portal-word-target-chart' };
-    }
-    segments.push({ tileIndex: currentTile, start: { ...current }, end: { x: end.x, y: end.y } });
-    const valid = segments.every((segment) => {
-      const cell = geometry.cells[segment.tileIndex];
-      if (!cell || !tileExists(segment.tileIndex)) return false;
-      const tile = tilePoints(cell.x, cell.y, geometry.radius * 1.002);
-      const midpoint = {
-        x: (segment.start.x + segment.end.x) * 0.5,
-        y: (segment.start.y + segment.end.y) * 0.5
-      };
-      return pointInPolygon(segment.start, tile)
-        && pointInPolygon(segment.end, tile)
-        && pointInPolygon(midpoint, tile);
-    });
-    return { valid, segments, crossings, vertexEvents, reason: valid ? '' : 'tile-segment' };
-  }
-
-  // A cellular circuit can change tile charts exactly at a quotient vertex.
-  // When those two sectors are the endpoints of one explicit gluing, retain
-  // that portal in the spring word even though the geometric intersection is
-  // at edge parameter 0 or 1.  Treating it as a wordless vertex event would
-  // compare two distant on-screen chart copies and reject a valid cord (the
-  // usual-strip preset is the smallest such example).
-  function homologyCordDirectPortalAtVertex(atlas, fromTile, toTile, vertexId) {
-    if (!atlas || !Number.isInteger(vertexId) || vertexId < 0) return null;
-    const analysis = atlas.analysis;
-    const candidates = [];
-    atlas.portals.forEach((portal) => {
-      if (portal.fromTile !== fromTile || portal.toTile !== toTile) return;
-      const sourceCorners = orientedBoundaryEdgeCorners(fromTile, portal.fromDir);
-      const targetCorners = orientedBoundaryEdgeCorners(toTile, portal.toDir);
-      const touchesSource = [sourceCorners.start, sourceCorners.end].some((corner) => (
-        quotientVertexIdForCorner(analysis, fromTile, corner) === vertexId
-      ));
-      const touchesTarget = [targetCorners.start, targetCorners.end].some((corner) => (
-        quotientVertexIdForCorner(analysis, toTile, corner) === vertexId
-      ));
-      if (touchesSource && touchesTarget) candidates.push(portal);
-    });
-    return candidates.sort((left, right) => left.id.localeCompare(right.id))[0] || null;
-  }
-
-  function homologyCordConstructionTransitionForSpring(surfaceChain, leftSource, rightSource) {
-    const transitions = surfaceChain && surfaceChain.constructionTransitions;
-    if (!Array.isArray(transitions) || !transitions.length || !leftSource || !rightSource) return null;
-    if (rightSource.constructionClosure) return transitions[transitions.length - 1] || null;
-    const leftRecord = Number(leftSource.constructionRecordIndex);
-    const rightRecord = Number(rightSource.constructionRecordIndex);
-    if (!Number.isInteger(leftRecord) || !Number.isInteger(rightRecord) || leftRecord === rightRecord) return null;
-    return transitions[leftRecord] || null;
-  }
-
-  function homologyCordConstructionSectors(atlas, transition) {
-    if (!atlas || !transition || !Number.isInteger(transition.vertexId)) return null;
-    const star = atlas.vertexStars.get(transition.vertexId);
-    if (!star || !star.manifold) return null;
-    const from = star.sectors.find((sector) => (
-      sector.tileIndex === transition.fromTile && sector.vertex === transition.fromCorner
-    ));
-    const to = star.sectors.find((sector) => (
-      sector.tileIndex === transition.toTile && sector.vertex === transition.toCorner
-    ));
-    return from && to ? { star, from, to } : null;
-  }
-
-  function homologyCordConstructionHasWordlessVertexPath(sectors) {
-    if (!sectors) return false;
-    const { star, from, to } = sectors;
-    const byId = new Map(star.sectors.map((sector) => [sector.id, sector]));
-    const visited = new Set([from.id]);
-    const queue = [from.id];
-    for (let index = 0; index < queue.length; index += 1) {
-      const sector = byId.get(queue[index]);
-      if (!sector) continue;
-      for (const link of sector.links || []) {
-        if (link.glued || visited.has(link.neighborId)) continue;
-        if (link.neighborId === to.id) return true;
-        visited.add(link.neighborId);
-        queue.push(link.neighborId);
-      }
-    }
-    return from.id === to.id;
-  }
-
-  function homologyCordConstructionLinkPortal(atlas, star, sector, link) {
-    if (!link || !link.glued) return null;
-    const neighborSector = star && star.sectors[link.neighborId];
-    if (!neighborSector) return null;
-    return Array.from(atlas.portals.values()).find((portal) => (
-      portal.fromTile === sector.tileIndex
-      && portal.fromDir === link.dir
-      && portal.toTile === neighborSector.tileIndex
-    )) || null;
-  }
-
-  function homologyCordConstructionRoute(atlas, transition) {
-    if (!atlas || !transition) return { valid: true, sectorIds: [], word: [] };
-    const sectors = homologyCordConstructionSectors(atlas, transition);
-    if (!sectors) return { valid: false, sectorIds: [], word: [], reason: 'sectors' };
-    const { star, from, to } = sectors;
-    if (transition.crossing) {
-      const link = (from.links || []).find((candidate) => {
-        const neighborSector = star.sectors[candidate.neighborId];
-        return candidate.dir === transition.fromSide.dir
-          && neighborSector && neighborSector.tileIndex === transition.toSide.index;
-      }) || null;
-      if (!link) return { valid: false, sectorIds: [from.id], word: [], reason: 'first-link' };
-      const portal = homologyCordConstructionLinkPortal(atlas, star, from, link);
-      if (!portal || portal.id !== homologyCordPortalId(
-        transition.crossing.fromTile,
-        transition.crossing.fromDir,
-        transition.crossing.toTile,
-        transition.crossing.toDir
-      )) return { valid: false, sectorIds: [from.id], word: [], reason: 'crossing' };
-      const sectorIds = [from.id];
-      if (link.neighborId !== from.id) sectorIds.push(link.neighborId);
-      if (to.id !== sectorIds[sectorIds.length - 1]) sectorIds.push(to.id);
-      return { valid: true, sectorIds, word: [portal.id] };
-    }
-    const best = new Map([[from.id, {
-      portalCount: 0,
-      hops: 0,
-      key: String(from.id).padStart(4, '0'),
-      sectorIds: [from.id],
-      word: []
-    }]]);
-    const queue = [from.id];
-    while (queue.length) {
-      queue.sort((leftId, rightId) => {
-        const left = best.get(leftId);
-        const right = best.get(rightId);
-        return left.portalCount - right.portalCount || left.hops - right.hops || left.key.localeCompare(right.key);
-      });
-      const sectorId = queue.shift();
-      const current = star.sectors[sectorId];
-      const route = best.get(sectorId);
-      if (sectorId === to.id) return { valid: true, sectorIds: route.sectorIds, word: route.word };
-      const links = (current.links || []).slice().sort((left, right) => (
-        Number(left.glued) - Number(right.glued)
-        || left.neighborId - right.neighborId
-        || left.dir - right.dir
-      ));
-      links.forEach((link) => {
-        const portal = homologyCordConstructionLinkPortal(atlas, star, current, link);
-        if (link.glued && !portal) return;
-        const next = {
-          portalCount: route.portalCount + Number(!!portal),
-          hops: route.hops + 1,
-          key: `${route.key}:${String(link.neighborId).padStart(4, '0')}`,
-          sectorIds: route.sectorIds.concat(link.neighborId),
-          word: portal ? route.word.concat(portal.id) : route.word.slice()
-        };
-        const previous = best.get(link.neighborId);
-        if (previous && (previous.portalCount < next.portalCount
-          || (previous.portalCount === next.portalCount && previous.hops < next.hops)
-          || (previous.portalCount === next.portalCount && previous.hops === next.hops
-            && previous.key <= next.key))) return;
-        best.set(link.neighborId, next);
-        if (!queue.includes(link.neighborId)) queue.push(link.neighborId);
-      });
-    }
-    return { valid: false, sectorIds: [from.id], word: [], reason: 'component' };
-  }
-
-  function homologyCordConstructionPortalForTransition(atlas, transition) {
-    const route = homologyCordConstructionRoute(atlas, transition);
-    return {
-      valid: route.valid,
-      portal: route.valid && route.word.length === 1 ? atlas.portals.get(route.word[0]) || null : null,
-      word: [...route.word],
-      sectorIds: [...route.sectorIds],
-      reason: route.reason || ''
-    };
-  }
-
-  function homologyCordConstructionVertexEvent(atlas, transition, routeOverride = null) {
-    if (!transition) return null;
-    const sectors = homologyCordConstructionSectors(atlas, transition);
-    const route = routeOverride && Array.isArray(routeOverride.sectorIds)
-      ? routeOverride
-      : homologyCordConstructionRoute(atlas, transition);
-    if (!sectors || !route.valid || route.sectorIds.length < 2) return null;
-    return {
-      vertexId: sectors.star.vertexId,
-      totalAngle: sectors.star.totalAngle,
-      sideAngle: sectors.star.totalAngle * 0.5,
-      active: false,
-      constructionBridge: true,
-      constructionSectorIds: [...route.sectorIds]
-    };
-  }
-
-  function homologyCordConstructionPortalSignature(surfaceChain, atlas) {
-    if (!surfaceChain || !Array.isArray(surfaceChain.constructionTransitions)) return null;
-    const word = [];
-    for (const transition of surfaceChain.constructionTransitions) {
-      const route = homologyCordConstructionRoute(atlas, transition);
-      if (!route.valid) return null;
-      word.push(...route.word);
-    }
-    return canonicalHomologyCordCyclicWord(reduceHomologyCordPortalWord(word, atlas));
-  }
-
-  function makeQuotientElasticBandChain(surfaceChain, analysisOverride = null) {
-    const analysis = analysisOverride || currentBackgroundHomologyAnalysis();
-    if (!surfaceChain || !analysis || !geometry) return null;
-    const rejectInitialization = (reason) => {
-      surfaceChain.initializationFailureReason = reason;
-      return null;
-    };
-    surfaceChain.initializationFailureReason = '';
-    const atlas = makeHomologyCordQuotientAtlas(analysis);
-    if (!atlas || !atlas.valid || !atlas.hasPortals) return null;
-    const material = homologyCordPhysicalIndices(surfaceChain);
-    if (material.length < 3) return null;
-    const logicalCount = material.length - 1;
-    const obstacles = makePlanarElasticBandObstacles();
-    const points = material.map((surfaceIndex) => {
-      const source = surfaceChain.points[surfaceIndex];
-      const local = constrainInitialQuotientElasticBandPoint(
-        projectedHomologyCordChainPoint(source),
-        source.tileIndex,
-        obstacles
-      );
-      return {
-        x: local.x,
-        y: local.y,
-        tileIndex: source.tileIndex,
-        optimizationDirection: { x: 0, y: 0 }
-      };
-    });
-    if (points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y)
-      || !tileExists(point.tileIndex))) return null;
-    points[logicalCount] = {
-      x: points[0].x,
-      y: points[0].y,
-      tileIndex: points[0].tileIndex,
-      optimizationDirection: { x: 0, y: 0 }
-    };
-    const springs = [];
-    const hasConstructionTransitions = Array.isArray(surfaceChain.constructionTransitions);
-    for (let index = 0; index < logicalCount; index += 1) {
-      const leftSource = surfaceChain.points[material[index]];
-      const rightSource = surfaceChain.points[material[index + 1]];
-      const constructionTransition = homologyCordConstructionTransitionForSpring(
-        surfaceChain,
-        leftSource,
-        rightSource
-      );
-      if (hasConstructionTransitions) {
-        if (!constructionTransition && leftSource.tileIndex !== rightSource.tileIndex) {
-          return rejectInitialization(`construction-record:${index}`);
-        }
-        const route = homologyCordConstructionRoute(atlas, constructionTransition);
-        if (!route.valid) {
-          return rejectInitialization(`construction-route:${index}:${route.reason || 'invalid'}`);
-        }
-        const word = reduceHomologyCordPortalWord(route.word, atlas);
-        const directTrace = traceQuotientSegment(
-          points[index],
-          points[(index + 1) % logicalCount],
-          { word, transform: null, vertexEvent: null },
-          { atlas }
-        );
-        const vertexEvent = directTrace.valid
-          ? null
-          : homologyCordConstructionVertexEvent(atlas, constructionTransition, route);
-        if (!directTrace.valid && !vertexEvent) {
-          return rejectInitialization(`construction-trace:${index}:${directTrace.reason || 'invalid'}`);
-        }
-        springs.push({
-          word,
-          transform: null,
-          vertexEvent,
-          constructionTransitionIndex: constructionTransition ? constructionTransition.index : null
-        });
-        continue;
-      }
-      const trace = homologyCordSegmentTrace(leftSource, rightSource, analysis);
-      if (!trace) return rejectInitialization(`construction-segment:${index}`);
-      const word = [];
-      let vertexEvent = null;
-      (trace.crossings || []).forEach((crossing) => {
-        if (crossing.kind === 'vertex') {
-          const directPortal = homologyCordDirectPortalAtVertex(
-            atlas,
-            crossing.fromTile,
-            crossing.toTile,
-            crossing.vertex
-          );
-          if (directPortal) {
-            word.push(directPortal.id);
-            return;
-          }
-          const star = atlas.vertexStars.get(crossing.vertex);
-          if (!star || !star.manifold) vertexEvent = { invalid: true };
-          else {
-            const active = Math.abs(star.totalAngle - (Math.PI * 2)) <= 1e-7
-              || homologyCordApexRouteAllowed(star.totalAngle, star.totalAngle * 0.5);
-            vertexEvent = {
-              vertexId: star.vertexId,
-              totalAngle: star.totalAngle,
-              sideAngle: star.totalAngle * 0.5,
-              active,
-              // This is not an apex shortcut. It only records the exact
-              // cellular chart switch until an ordinary inset path becomes
-              // valid, at which point refreshQuotientSpringVertexEvents drops
-              // it atomically.
-              constructionBridge: !active
-            };
-          }
-          return;
-        }
-        const portal = homologyCordPortalForCrossing(atlas, crossing);
-        if (portal) word.push(portal.id);
-      });
-      if (vertexEvent && vertexEvent.invalid) {
-        return rejectInitialization(`construction-topology:${index}`);
-      }
-      springs.push({
-        word: reduceHomologyCordPortalWord(word, atlas),
-        transform: null,
-        vertexEvent,
-        constructionTransitionIndex: constructionTransition ? constructionTransition.index : null
-      });
-    }
-    if (!hasConstructionTransitions) {
-      const closingWord = (surfaceChain.closurePortalItinerary || [])
-        .map((crossing) => homologyCordPortalForCrossing(atlas, crossing))
-        .filter(Boolean)
-        .map((portal) => portal.id);
-      if (closingWord.length && springs.length && !springs[springs.length - 1].word.length) {
-        springs[springs.length - 1].word = reduceHomologyCordPortalWord(closingWord, atlas);
-      }
-    }
-    for (const spring of springs) {
-      spring.transform = homologyCordPortalWordTransform(spring.word, atlas);
-      if (!spring.transform) return rejectInitialization('construction-transform');
-    }
-    const chain = {
-      generatorId: surfaceChain.generatorId,
-      fingerprint: surfaceChain.fingerprint,
-      solverSpace: 'quotient',
-      points,
-      springs,
-      atlas,
-      obstacles,
-      initialCyclicWord: null,
-      initialFreeHomotopySignature: '',
-      expectedHolonomy: null,
-      quotientFailureCount: 0,
-      lastQuotientLocalFailures: [],
-      lastHomologyLocalPhysicsDiagnostics: [],
-      lastHomologyLocalCarrierTransitions: [],
-      localCarriers: Array.from({ length: logicalCount }, () => null),
-      fallbackToCellular: false,
-      discreteStateVersion: 0,
-      stableDiscreteStateVersion: 0,
-      deck: surfaceChain.deck || { x: 0, y: 0 },
-      closure: surfaceChain.closure || homologyCordAffineIdentity(),
-      settled: false,
-      stableMacroSteps: 0,
-      relaxationNotBefore: homologyCordNow() + HOMOLOGY_CORD_INITIAL_PAUSE_MS,
-      solverScratch: null
-    };
-    chain.initialCyclicWord = homologyCordCyclicPortalWord(chain);
-    chain.initialFreeHomotopySignature = canonicalHomologyCordCyclicWord(chain.initialCyclicWord);
-    const expectedPortalSignature = homologyCordConstructionPortalSignature(surfaceChain, atlas);
-    if (expectedPortalSignature != null && chain.initialFreeHomotopySignature !== expectedPortalSignature) {
-      return rejectInitialization('construction-portal-signature');
-    }
-    chain.initializationCertificate = surfaceChain.initializationCertificate ? {
-      ...surfaceChain.initializationCertificate,
-      constructionChain: [...surfaceChain.initializationCertificate.constructionChain],
-      expectedPortalSignature
-    } : null;
-    chain.expectedHolonomy = homologyCordCyclicHolonomy(chain) || homologyCordAffineIdentity();
-    for (let index = 0; index < logicalCount; index += 1) {
-      const trace = traceQuotientSegment(points[index], points[(index + 1) % logicalCount], springs[index], chain);
-      if (!trace.valid) return rejectInitialization(`construction-trace:${index}:${trace.reason || 'invalid'}`);
-      if (!springs[index].vertexEvent?.constructionBridge
-        && trace.vertexEvents.some((event) => !event.allowed && event.totalAngle < Math.PI * 2 - 1e-9)) {
-        springs[index].vertexEvent = null;
-      }
-    }
-    const straightening = straightenSameTileVertexBridges(chain);
-    if (!straightening.valid || !validateQuotientElasticBand(chain)) {
-      return rejectInitialization('construction-straightening');
-    }
-    return chain;
-  }
-
-  function makeHomologyCordRuntimeChain(surfaceChain, analysisOverride = null) {
-    if (!surfaceChain) return null;
-    const analysis = analysisOverride || currentBackgroundHomologyAnalysis();
-    if (analysis && analysis.graph && analysis.snf
-      && !homologyCordInitializationCertificateValid(surfaceChain.initializationCertificate)) return null;
-    const atlas = makeHomologyCordQuotientAtlas(analysis);
-    if (atlas && atlas.hasPortals) {
-      return atlas.valid ? makeQuotientElasticBandChain(surfaceChain, analysis) : null;
-    }
-    return makePlanarElasticBandChain(surfaceChain);
-  }
-
-  function quotientTileExitCandidates(start, target, tileIndex) {
-    const cell = geometry && geometry.cells[tileIndex];
-    if (!cell) return [];
-    const polygon = tilePoints(cell.x, cell.y, geometry.radius * 1.000001);
-    if (pointInPolygon(target, polygon)) return [];
-    const hits = [];
-    let firstPathT = Infinity;
-    for (let dir = 0; dir < getLattice().sides; dir += 1) {
-      const edge = edgeSegmentPoints(cell.x, cell.y, dir, geometry.radius);
-      const hit = segmentIntersectionParameters(start, target, edge.start, edge.end);
-      if (!hit || hit.pathT < -HOMOLOGY_CORD_EPSILON || hit.pathT > 1 + HOMOLOGY_CORD_EPSILON
-        || hit.edgeT < -HOMOLOGY_CORD_EPSILON || hit.edgeT > 1 + HOMOLOGY_CORD_EPSILON) continue;
-      if (hit.pathT < firstPathT - HOMOLOGY_CORD_EPSILON) {
-        firstPathT = hit.pathT;
-        hits.length = 0;
-      }
-      if (Math.abs(hit.pathT - firstPathT) <= HOMOLOGY_CORD_EPSILON) hits.push({ ...hit, dir, edge });
-    }
-    if (!hits.length) {
-      // Recover a crossing when the motion starts numerically on an edge and
-      // then leaves almost parallel to it. The determinant-based intersection
-      // above is ill-conditioned there, but convex signed distances still
-      // identify the first crossed half-plane unambiguously.
-      for (let dir = 0; dir < getLattice().sides; dir += 1) {
-        const edge = edgeSegmentPoints(cell.x, cell.y, dir, geometry.radius);
-        const midpoint = {
-          x: (edge.start.x + edge.end.x) * 0.5,
-          y: (edge.start.y + edge.end.y) * 0.5
-        };
-        const inward = homologyCordNormalize({ x: cell.x - midpoint.x, y: cell.y - midpoint.y });
-        const startDistance = ((start.x - edge.start.x) * inward.x)
-          + ((start.y - edge.start.y) * inward.y);
-        const targetDistance = ((target.x - edge.start.x) * inward.x)
-          + ((target.y - edge.start.y) * inward.y);
-        if (targetDistance >= -HOMOLOGY_CORD_EPSILON || startDistance < -geometry.radius * 1e-3) continue;
-        const denominator = startDistance - targetDistance;
-        if (denominator <= HOMOLOGY_CORD_EPSILON) continue;
-        const pathT = clamp(startDistance / denominator, 0, 1);
-        const contact = {
-          x: start.x + ((target.x - start.x) * pathT),
-          y: start.y + ((target.y - start.y) * pathT)
-        };
-        const projection = projectPointToSegment(contact, edge.start, edge.end);
-        if (projection.distance > geometry.radius * 1e-3
-          || projection.t < -HOMOLOGY_CORD_EPSILON
-          || projection.t > 1 + HOMOLOGY_CORD_EPSILON) continue;
-        if (pathT < firstPathT - HOMOLOGY_CORD_EPSILON) {
-          firstPathT = pathT;
-          hits.length = 0;
-        }
-        if (Math.abs(pathT - firstPathT) <= HOMOLOGY_CORD_EPSILON) {
-          hits.push({ pathT, edgeT: clamp(projection.t, 0, 1), dir, edge });
-        }
-      }
-    }
-    return hits.sort((left, right) => left.dir - right.dir);
-  }
-
-  function quotientTileExit(start, target, tileIndex) {
-    return quotientTileExitCandidates(start, target, tileIndex)[0] || null;
-  }
-
-  function traceQuotientMotion(chain, particleIndex, start, proposed, options = {}) {
-    const atlas = options.atlas || (chain && chain.atlas);
-    if (!atlas || !start || !Number.isFinite(proposed.x) || !Number.isFinite(proposed.y)) {
-      return { valid: false, point: { ...start }, crossings: [], vertexEvents: [], reason: 'invalid-motion' };
-    }
-    const epsilon = geometry.radius * 1e-6;
-    let current = { x: start.x, y: start.y };
-    let target = { x: proposed.x, y: proposed.y };
-    let tileIndex = start.tileIndex;
-    const crossings = [];
-    const vertexEvents = [];
-    let intrinsicDisplacement = 0;
-    for (let attempt = 0; attempt <= HOMOLOGY_CORD_MAX_PORTAL_CROSSINGS; attempt += 1) {
-      const exitChoices = quotientTileExitCandidates(current, target, tileIndex);
-      if (!exitChoices.length) {
-        intrinsicDisplacement += Math.hypot(target.x - current.x, target.y - current.y);
-        return {
-          valid: true,
-          point: { x: target.x, y: target.y, tileIndex },
-          crossings,
-          vertexEvents,
-          intrinsicDisplacement,
-          discreteChanged: crossings.length > 0 || vertexEvents.length > 0
-        };
-      }
-      if (attempt >= HOMOLOGY_CORD_MAX_PORTAL_CROSSINGS) {
-        return { valid: false, point: { ...start }, crossings, vertexEvents, reason: 'portal-crossing-limit' };
-      }
-      const rankedExits = exitChoices.map((exit) => {
-        const neighbor = connectedSurfaceNeighbor(tileIndex, exit.dir);
-        if (!neighbor) return { exit, neighbor: null, score: Infinity };
-        const portal = atlas.portals.get(homologyCordPortalId(
-          tileIndex,
-          exit.dir,
-          neighbor.index,
-          neighbor.dir
-        ));
-        const mappedTarget = portal ? applyHomologyCordAffine(portal.forward, target) : target;
-        const targetCell = geometry.cells[neighbor.index];
-        const inside = targetCell && pointInPolygon(
-          mappedTarget,
-          tilePoints(targetCell.x, targetCell.y, geometry.radius * 1.000001)
-        );
-        return {
-          exit,
-          neighbor,
-          portal,
-          score: inside ? -1 : Math.hypot(mappedTarget.x - targetCell.x, mappedTarget.y - targetCell.y)
-        };
-      }).sort((left, right) => (
-        Number(!left.neighbor) - Number(!right.neighbor)
-        || left.score - right.score
-        || left.exit.dir - right.exit.dir
-      ));
-      const selected = rankedExits[0];
-      const exit = selected.exit;
-      const contact = {
-        x: current.x + ((target.x - current.x) * clamp(exit.pathT, 0, 1)),
-        y: current.y + ((target.y - current.y) * clamp(exit.pathT, 0, 1))
-      };
-      intrinsicDisplacement += Math.hypot(contact.x - current.x, contact.y - current.y);
-      const edgeLength = Math.hypot(exit.edge.end.x - exit.edge.start.x, exit.edge.end.y - exit.edge.start.y);
-      const nearApex = Math.min(Math.abs(exit.edgeT), Math.abs(1 - exit.edgeT)) * edgeLength
-        <= geometry.radius * HOMOLOGY_CORD_VERTEX_ENTER_RATIO;
-      if (nearApex) {
-        const near = quotientVertexNearPoint(
-          atlas.analysis,
-          tileIndex,
-          contact,
-          geometry.radius * HOMOLOGY_CORD_VERTEX_EXIT_RATIO
-        );
-        const star = near && atlas.vertexStars.get(near.vertexId);
-        if (star && !star.manifold) {
-          return { valid: false, point: { ...start }, crossings, vertexEvents, reason: 'non-manifold-vertex' };
-        }
-        if (star) {
-          const allowed = homologyCordApexRouteAllowed(star.totalAngle, star.totalAngle * 0.5);
-          if (!vertexEvents.some((event) => event.vertexId === star.vertexId)) vertexEvents.push({
-            vertexId: star.vertexId,
-            totalAngle: star.totalAngle,
-            sideAngle: star.totalAngle * 0.5,
-            allowed,
-            point: near.point,
-            enterThreshold: geometry.radius * HOMOLOGY_CORD_APEX_ENTER_IMPROVEMENT_RATIO,
-            exitThreshold: geometry.radius * HOMOLOGY_CORD_APEX_EXIT_IMPROVEMENT_RATIO
-          });
-          if (!allowed) {
-            const cell = geometry.cells[tileIndex];
-            const inward = homologyCordNormalize({ x: cell.x - contact.x, y: cell.y - contact.y });
-            return {
-              valid: true,
-              point: {
-                x: contact.x + (inward.x * epsilon),
-                y: contact.y + (inward.y * epsilon),
-                tileIndex
-              },
-              crossings,
-              vertexEvents,
-              intrinsicDisplacement,
-              blocked: true,
-              discreteChanged: vertexEvents.length > 0
-            };
-          }
-        }
-      }
-      const neighbor = selected.neighbor;
-      if (!neighbor) {
-        const cell = geometry.cells[tileIndex];
-        const midpoint = {
-          x: (exit.edge.start.x + exit.edge.end.x) * 0.5,
-          y: (exit.edge.start.y + exit.edge.end.y) * 0.5
-        };
-        const inward = homologyCordNormalize({ x: cell.x - midpoint.x, y: cell.y - midpoint.y });
-        return {
-          valid: true,
-          point: {
-            x: contact.x + (inward.x * epsilon),
-            y: contact.y + (inward.y * epsilon),
-            tileIndex
-          },
-          crossings,
-          vertexEvents,
-          intrinsicDisplacement,
-          blocked: true,
-          discreteChanged: vertexEvents.length > 0
-        };
-      }
-      const portal = selected.portal || atlas.portals.get(homologyCordPortalId(
-        tileIndex,
-        exit.dir,
-        neighbor.index,
-        neighbor.dir
-      ));
-      if (portal) {
-        const mappedContact = applyHomologyCordAffine(portal.forward, contact);
-        target = applyHomologyCordAffine(portal.forward, target);
-        const targetCell = geometry.cells[portal.toTile];
-        const targetMidpoint = {
-          x: (portal.target.start.x + portal.target.end.x) * 0.5,
-          y: (portal.target.start.y + portal.target.end.y) * 0.5
-        };
-        const inward = homologyCordNormalize({
-          x: targetCell.x - targetMidpoint.x,
-          y: targetCell.y - targetMidpoint.y
-        });
-        current = {
-          x: mappedContact.x + (inward.x * epsilon),
-          y: mappedContact.y + (inward.y * epsilon)
-        };
-        tileIndex = portal.toTile;
-        crossings.push({ portalId: portal.id, inverseId: portal.inverseId, point: contact, mapped: mappedContact });
-      } else {
-        const targetCell = geometry.cells[neighbor.index];
-        const inward = homologyCordNormalize({ x: targetCell.x - contact.x, y: targetCell.y - contact.y });
-        current = { x: contact.x + (inward.x * epsilon), y: contact.y + (inward.y * epsilon) };
-        tileIndex = neighbor.index;
-      }
-    }
-    return { valid: false, point: { ...start }, crossings, vertexEvents, reason: 'portal-crossing-limit' };
-  }
-
-  function updateQuotientSpringTransform(spring, atlas) {
-    spring.word = reduceHomologyCordPortalWord(spring.word, atlas);
-    spring.transform = homologyCordPortalWordTransform(spring.word, atlas);
-    return !!spring.transform;
-  }
-
-  function quotientVertexEventPointForParticle(star, event, particle, role) {
-    if (!star || !event || !particle) return null;
-    const carrier = event.carrier;
-    const sectorId = carrier && carrier.resolved
-      ? carrier[role === 'left' ? 'leftSectorId' : 'rightSectorId']
-      : -1;
-    const exact = Number.isInteger(sectorId) ? star.sectors[sectorId] : null;
-    if (exact && exact.tileIndex === particle.tileIndex && exact.point) return exact.point;
-    const choices = star.sectors
-      .filter((sector) => sector.tileIndex === particle.tileIndex && sector.point)
-      .map((sector) => ({
-        point: sector.point,
-        distance: Math.hypot(particle.x - sector.point.x, particle.y - sector.point.y)
-      }))
-      .sort((left, right) => left.distance - right.distance);
-    return choices.length ? choices[0].point : null;
-  }
-
-  function rebaseQuotientElasticBandTopology(chain) {
-    if (!chain || !chain.atlas) return false;
-    const cyclicWord = homologyCordCyclicPortalWord(chain);
-    const signature = canonicalHomologyCordCyclicWord(cyclicWord);
-    const holonomy = homologyCordPortalWordTransform(cyclicWord, chain.atlas);
-    if (!holonomy) return false;
-    chain.initialCyclicWord = [...cyclicWord];
-    chain.initialFreeHomotopySignature = signature;
-    chain.expectedHolonomy = holonomy;
-    if (chain.initializationCertificate && chain.initializationCertificate.expectedPortalSignature != null) {
-      chain.initializationCertificate.expectedPortalSignature = signature;
-    }
-    return true;
-  }
-
-  function cloneStraightenedSameTileVertexBridgeFallback(fallback) {
-    if (!fallback) return null;
-    return {
-      word: [...(fallback.word || [])],
-      vertexEvent: cloneQuotientVertexEvent(fallback.vertexEvent),
-      constructionTransitionIndex: fallback.constructionTransitionIndex == null
-        ? null : fallback.constructionTransitionIndex
-    };
   }
 
   function mainCanvasRenderMetrics(logicalWidth, logicalHeight, displayedWidth, devicePixelRatio) {
@@ -20306,2755 +13450,594 @@
     };
   }
 
-  function resumeStraightenedSameTileVertexBridge(chain, spring) {
-    if (!spring || !spring.straightenedSameTileVertexBridge) return true;
-    const fallback = cloneStraightenedSameTileVertexBridgeFallback(
-      spring.straightenedSameTileVertexBridgeFallback
-    );
-    if (fallback) {
-      spring.word = fallback.word;
-      spring.vertexEvent = fallback.vertexEvent;
-      spring.constructionTransitionIndex = fallback.constructionTransitionIndex;
-    }
-    delete spring.straightenedSameTileVertexBridge;
-    delete spring.straightenedSameTileVertexBridgeFallback;
-    return updateQuotientSpringTransform(spring, chain.atlas)
-      && rebaseQuotientElasticBandTopology(chain);
+  // A native editor is a projection. The session, including its animation
+  // clock, belongs to the space. Snapshots contain just the curve data.
+  const spaceView = { session: null, cover: null, role: '', showBoard: null };
+  const localLoops = { surface: null, basis: [], drawn: null, cusp: null, drawing: false,
+    drag: null, hover: null, animation: null };
+  function loopState() { return spaceView.session?.loops || localLoops; }
+
+  function redrawLoops() {
+    spaceView.session?.emit('loops', syncSpaceView);
+    draw(boardReport);
   }
 
-  function straightenSameTileVertexBridges(chain, options = {}) {
-    const enabled = options.enabled == null
-      ? !!state.homologyLocalStraightenVertexBridges
-      : !!options.enabled;
-    if (!enabled || !chain || !chain.atlas || !geometry || !Array.isArray(chain.springs)) {
-      return { changed: false, valid: true };
-    }
-    const logicalCount = Math.max(0, chain.points.length - 1);
-    if (logicalCount !== chain.springs.length) return { changed: false, valid: false };
-    const coreRadius = clamp(
-      Number.isFinite(Number(options.coreRadius)) ? Number(options.coreRadius) : state.homologyLocalPhysicsCoreRadius,
-      0.05,
-      0.40
-    );
-    const coreDistance = geometry.radius * coreRadius;
-    let changed = false;
-    for (let index = 0; index < logicalCount; index += 1) {
-      const spring = chain.springs[index];
-      const event = spring && spring.vertexEvent;
-      const left = chain.points[index];
-      const right = chain.points[(index + 1) % logicalCount];
-      if (!event || !left || !right || left.tileIndex !== right.tileIndex) continue;
-      const star = chain.atlas.vertexStars.get(event.vertexId);
-      const leftVertex = quotientVertexEventPointForParticle(star, event, left, 'left');
-      const rightVertex = quotientVertexEventPointForParticle(star, event, right, 'right');
-      if (!star || !leftVertex || !rightVertex
-        || Math.hypot(leftVertex.x - rightVertex.x, leftVertex.y - rightVertex.y) > HOMOLOGY_CORD_EPSILON
-        || Math.hypot(left.x - leftVertex.x, left.y - leftVertex.y) <= coreDistance
-        || Math.hypot(right.x - rightVertex.x, right.y - rightVertex.y) <= coreDistance) continue;
-      spring.straightenedSameTileVertexBridgeFallback = {
-        word: [...spring.word],
-        vertexEvent: cloneQuotientVertexEvent(spring.vertexEvent),
-        constructionTransitionIndex: spring.constructionTransitionIndex == null
-          ? null : spring.constructionTransitionIndex
-      };
-      spring.word = [];
-      spring.vertexEvent = null;
-      spring.constructionTransitionIndex = null;
-      spring.straightenedSameTileVertexBridge = true;
-      if (!updateQuotientSpringTransform(spring, chain.atlas)) return { changed, valid: false };
-      changed = true;
-    }
-    if (!changed) return { changed: false, valid: true };
-    chain.discreteStateVersion += 1;
-    return { changed: true, valid: rebaseQuotientElasticBandTopology(chain) };
+  // Flat collision detection and drawing use the editor's logical geometry.
+  // Exchange only tile-local samples, including both ends of a seam crossing.
+  function localBall() {
+    const ball = backgroundBilliardState();
+    const sample = ({ tileIndex = ball.tileIndex, x, y, ...rest }) =>
+      ({ ...rest, tileIndex, local: tileLocalPoint(tileIndex, { x, y }) });
+    return { tileIndex: ball.tileIndex, local: tileLocalPoint(ball.tileIndex, ball.position),
+      direction: ball.direction, launch: ball.launch, playing: ball.playing, hitCusp: ball.hitCusp,
+      lastReversedGroup: ball.lastReversedGroup, trailColorMode: ball.trailColorMode,
+      speed: state.backgroundBilliardSpeed, trailLength: state.backgroundBilliardTrailLength,
+      trail: ball.trailPoints.map(sample), hits: ball.hitPoints.map(sample) };
   }
 
-  function straightenBackgroundHomologyVertexBridges() {
-    let changed = false;
-    Object.values(state.homologyCordChains || {}).forEach((chain) => {
-      if (!chain || chain.solverSpace !== 'quotient') return;
-      const snapshot = snapshotQuotientElasticBand(chain);
-      const result = straightenSameTileVertexBridges(chain);
-      if (!result.valid || (result.changed && !validateQuotientElasticBand(chain))) {
-        restoreQuotientElasticBand(chain, snapshot);
-        return;
-      }
-      changed = changed || result.changed;
-    });
-    return changed;
-  }
-
-  function applyQuotientGaugeCrossings(chain, particleIndex, crossings) {
-    const logicalCount = chain.points.length - 1;
-    if (!logicalCount || !crossings || !crossings.length) return true;
-    const previousSpring = chain.springs[modulo(particleIndex - 1, logicalCount)];
-    const nextSpring = chain.springs[particleIndex % logicalCount];
-    for (const crossing of crossings) {
-      const portal = chain.atlas.portals.get(crossing.portalId);
-      if (!portal) return false;
-      previousSpring.word.push(portal.id);
-      nextSpring.word.unshift(portal.inverseId);
-      if (particleIndex === 0) {
-        chain.expectedHolonomy = composeHomologyCordAffine(
-          portal.forward,
-          composeHomologyCordAffine(chain.expectedHolonomy, portal.inverse)
-        );
-      }
-    }
-    if (!updateQuotientSpringTransform(previousSpring, chain.atlas)
-      || !updateQuotientSpringTransform(nextSpring, chain.atlas)) return false;
-    chain.discreteStateVersion += 1;
-    return true;
-  }
-
-  function quotientElasticBandLength(chain) {
-    const logicalCount = Math.max(0, chain.points.length - 1);
-    let length = 0;
-    for (let index = 0; index < logicalCount; index += 1) {
-      const trace = traceQuotientSegment(
-        chain.points[index],
-        chain.points[(index + 1) % logicalCount],
-        chain.springs[index],
-        chain
-      );
-      if (!trace.valid) return Infinity;
-      trace.segments.forEach((segment) => {
-        length += Math.hypot(segment.end.x - segment.start.x, segment.end.y - segment.start.y);
-      });
-    }
-    return length;
-  }
-
-  function validateQuotientElasticBand(chain) {
-    const fail = (reason) => {
-      if (chain) chain.lastQuotientInvariantFailure = reason;
-      return false;
+  function projectBall(ball) {
+    const point = ({ tileIndex, local, ...rest }) => {
+      const cell = geometry.cells[tileIndex];
+      return { ...rest, tileIndex, x: cell.x + local.x * geometry.radius, y: cell.y + local.y * geometry.radius };
     };
-    if (!chain || chain.solverSpace !== 'quotient' || !chain.atlas) return fail('chain');
-    const logicalCount = Math.max(0, chain.points.length - 1);
-    if (chain.springs.length !== logicalCount || logicalCount < 2) return fail('count');
-    for (let index = 0; index < logicalCount; index += 1) {
-      const point = chain.points[index];
-      const cell = geometry.cells[point.tileIndex];
-      if (!cell || !tileExists(point.tileIndex) || !Number.isFinite(point.x) || !Number.isFinite(point.y)
-        || !pointInPolygon(point, tilePoints(cell.x, cell.y, geometry.radius * 1.002))) return fail(`point:${index}`);
-      const spring = chain.springs[index];
-      if (!spring.transform) return fail(`transform:${index}`);
-      const localCarrier = chain.localCarriers && chain.localCarriers[index];
-      if (localCarrier) {
-        const star = chain.atlas.vertexStars.get(localCarrier.vertexId);
-        const component = star && star.cyclicComponents[localCarrier.componentIndex];
-        const sector = star && star.sectors[localCarrier.sectorId];
-        const carrierRadius = sector && sector.point
-          ? Math.hypot(point.x - sector.point.x, point.y - sector.point.y)
-            / Math.max(HOMOLOGY_CORD_EPSILON, geometry.radius)
-          : Infinity;
-        if (!star || !star.manifold || !component || !component.includes(localCarrier.sectorId)
-          || !sector || sector.tileIndex !== point.tileIndex
-          || carrierRadius > (Number(localCarrier.outerRadius) || 0.49) + 1e-6) {
-          return fail(`local-carrier:${index}`);
+    const view = backgroundBilliardState();
+    if (!ball) {
+      Object.assign(view, resetBackgroundBilliardState());
+      return;
+    }
+    const { local, trail, hits, speed, trailLength, ...fields } = ball;
+    state.backgroundBilliardSpeed = speed;
+    state.backgroundBilliardTrailLength = trailLength;
+    Object.assign(view, fields, { aimPoint: null, position: local && point({ tileIndex: ball.tileIndex, local }),
+      trailPoints: trail.map(point), hitPoints: hits.map(point) });
+  }
+
+  // The native snapshot enumerates state. Save a moving ball only with
+  // its driver, never with the canvas that merely draws its trail.
+  function syncBallSnapshot() {
+    const { session, role } = spaceView;
+    const enumerable = role !== 'mosaic-view' && (!session.driver || session.driver === stepBackgroundBilliardAnimation);
+    if (state.propertyIsEnumerable('backgroundBilliard') !== enumerable) {
+      Object.defineProperty(state, 'backgroundBilliard', { enumerable });
+    }
+  }
+
+  function publishBall(reset=false) {
+    const { session } = spaceView;
+    if (!session) return;
+    session.ball = localBall();
+    if (reset || !session.ball.local) {
+      const {cover,ball}=session;
+      cover.ball=null;
+      cover.pending.length=0;
+      if (cover.model && ball.local) {
+        const view=cover.picture==='conformal' ? cover.model.disc : cover.model;
+        cover.cam=C.camera(view,cover.model.sigma?.length ? 2*ball.tileIndex : ball.tileIndex);
+        cover.pan={x:0,y:0};
+      }
+    }
+    syncLift(session);
+    spaceView.cover?.sync();
+    if (!session.ball.playing) session.driver = null;
+    syncBallSnapshot();
+    session.emit('ball', syncSpaceView);
+  }
+
+  function syncSpaceView(change) {
+    const { session, role } = spaceView;
+    if (!session || !geometry) return;
+    const board = role === 'mosaic-view', homology = role === 'mosaic-homology';
+    if (board && change!=='ball') session.boardRadius=geometry.radius*geometry.cssScale;
+    if (homology && change === 'ball' || !homology && !board && change === 'loops') return;
+    if (!homology && change !== 'loops' && change !== 'action') {
+      syncBallSnapshot();
+      projectBall(session.ball);
+      if (!board) syncBackgroundBilliardControls();
+    }
+    if ((homology || board) && change !== 'ball') {
+      const loops = session.loops;
+      if (loops.relaxed) animateLoops();
+      if (board && change !== 'loops') {
+        for (const [value, label] of [['loops', 'Draw or drag loops'], ['billiard', 'Place the ball']]) {
+          const option = refs.backgroundAction.querySelector('option[value="' + value + '"]');
+          if (session.has(value) && !option) refs.backgroundAction.add(new Option(label, value));
+          if (!session.has(value)) option?.remove();
+        }
+        state.backgroundAction = session.action;
+        if (state.backgroundAction !== 'loops') loops.hover = null;
+        if (!isBackgroundBilliardAction()) backgroundBilliardState().aimPoint = null;
+        state.hoverIndex = -1;
+        state.backgroundHoverEdge = state.backgroundHoverCusp = null;
+        clearGluedBoundaryHover();
+        if (!isBackgroundGlueAction()) clearPendingGlueEdge();
+        syncBackgroundModeControls();
+      }
+    }
+    spaceView.cover?.sync();
+    if (!board && !homology && change === 'action') syncBackgroundBilliardControls();
+    syncMainCanvasCursor();
+    draw(boardReport);
+  }
+  const LOOP_INK = '#22302e';
+
+  function homologyLabel(index) {
+    return 'a' + String(index + 1).replace(/\d/g, d => '₀₁₂₃₄₅₆₇₈₉'[d]);
+  }
+
+  function homologyGroupText({ freeRank, torsion }) {
+    const terms = torsion.map(order => 'ℤ/' + order);
+    if (freeRank) terms.unshift('ℤ' + (freeRank === 1 ? '' : String(freeRank).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d])));
+    return 'H₁ = ' + (terms.join(' ⊕ ') || '0');
+  }
+
+  function loopClass(surface, analysis, sides) {
+    if (!sides.length) return '0';
+    const arcs = sides.map((id, i) => {
+      const { t, s } = surface.glue.get(id);
+      const toDir = Number(sides[(i + 1) % sides.length].split(':')[1]);
+      return { index: t, fromDir: s, toDir };
+    });
+    const result = backgroundHomologyApi().classifyArcLoop(analysis, arcs);
+    if (!result.valid) throw new Error(result.reason);
+    let text = '';
+    result.coordinates.forEach(({ coefficient: n }, i) => {
+      if (!n) return;
+      const magnitude = n < 0n ? -n : n;
+      text += (n < 0n ? (text ? ' − ' : '−') : (text ? ' + ' : ''))
+        + (magnitude === 1n ? '' : magnitude.toString()) + homologyLabel(i);
+    });
+    return text || '0';
+  }
+
+  function basisCurves(surface, analysis) {
+    return surface.strands(analysis.generators).map((p,i) => ({
+      p, original:p.slice(), held:-1, still:0, label:homologyLabel(i), color:HOMOLOGY_COLORS[i % HOMOLOGY_COLORS.length]
+    }));
+  }
+
+  function loopSurface(loops = loopState(), complex) {
+    if (!loops.surface) {
+      loops.surface = SurfaceLoops.make(SurfaceLoops.fromComplex(complex || currentBackgroundCellComplex()));
+      loops.cusp = loops.surface.cusps[0];
+    }
+    return loops.surface;
+  }
+
+  function loopSnapshot() {
+    const {surface,analysis,show,relaxed,basis,drawn,cusp,drawing} = loopState();
+    if (!surface) return null;
+    const {p,hand} = surface.pen;
+    const input = analysis ? null : {lattice:surface.lattice,rows:surface.rows,cols:surface.cols,tiles:surface.tiles,glue:surface.glue};
+    return structuredClone({input,analysis,show,relaxed,basis,drawn,cusp:cusp?.v,drawing,pen:drawing && {p,hand}});
+  }
+
+  function restoreLoops(saved) {
+    const session = spaceView.session;
+    session.resetLoops();
+    if (saved) {
+      const {input,analysis,show,relaxed,basis,drawn,cusp,drawing,pen} = structuredClone(saved);
+      const surface = SurfaceLoops.make(input || SurfaceLoops.fromComplex(analysis.complex));
+      if (pen) Object.assign(surface.pen,pen);
+      for (const curve of [...basis,drawn]) if (curve) curve.held = -1;
+      Object.assign(session.loops,{surface,analysis,show,relaxed,basis,drawn,drawing,
+        cusp:surface.cusps.find(c=>c.v===cusp)});
+    }
+    session.emit('loops');
+  }
+
+  function toggleRelax() {
+    const loops = loopState();
+    loops.relaxed = !loops.relaxed;
+    if (loops.relaxed) return;
+    spaceView.session?.jobs.delete(loops.animation);
+    loops.animation = null;
+    if (loops.drag?.curve) loops.drag = null;
+    for (const curve of [...loops.basis,loops.drawn]) if (curve) {
+      Object.assign(curve,{p:curve.original.slice(),held:-1,still:0,vanished:false});
+      delete curve.mark;
+    }
+  }
+
+  function startLoopDrawing(drawing = true) {
+    loopSurface().pen.p = [];
+    if (loopState().drag?.curve) loopState().drag.curve.held = -1;
+    Object.assign(loopState(), { drawing, drag: null, hover: null });
+    syncMainCanvasCursor();
+    redrawLoops();
+  }
+
+  function visibleLoops() {
+    const {basis,show,drawn} = loopState();
+    const curves = show ? basis : [];
+    return drawn && !drawn.vanished ? [...curves,drawn] : curves;
+  }
+
+  function loopLength(curve) {
+    const {surface} = loopState();
+    return curve.p.reduce((sum,p,i) => sum + surface.dist(p,curve.p[(i+1)%curve.p.length]),0);
+  }
+
+  function animateLoops() {
+    if (!loopState().relaxed || loopState().animation != null || typeof requestAnimationFrame !== 'function') return;
+    if (!visibleLoops().some(curve => curve.still < 30)) return;
+    const session = spaceView.session;
+    const step = () => {
+      if (session !== spaceView.session) return;
+      loopState().animation = null;
+      const { surface, drag } = loopState();
+      for (const curve of visibleLoops()) {
+        if (curve.still >= 30) continue;
+        const motion = surface.frame(curve, drag?.hold);
+        curve.still = curve.held < 0 && motion < 1e-5 ? curve.still + 1 : 0;
+        if (curve === loopState().drawn && curve.held < 0 && loopLength(curve) < .2) {
+          curve.vanished = true;
+          if (loopState().hover === curve) loopState().hover = null;
+          syncMainCanvasCursor();
         }
       }
-      const trace = traceQuotientSegment(point, chain.points[(index + 1) % logicalCount], spring, chain);
-      if (!trace.valid) {
-        chain.lastQuotientInvariantDetail = {
-          index,
-          point: { x: point.x, y: point.y, tileIndex: point.tileIndex },
-          next: {
-            x: chain.points[(index + 1) % logicalCount].x,
-            y: chain.points[(index + 1) % logicalCount].y,
-            tileIndex: chain.points[(index + 1) % logicalCount].tileIndex
-          },
-          word: [...spring.word],
-          reason: trace.reason
-        };
-        return fail(`segment:${index}:${trace.reason}`);
-      }
-    }
-    const signature = canonicalHomologyCordCyclicWord(homologyCordCyclicPortalWord(chain));
-    if (signature !== chain.initialFreeHomotopySignature) return fail('free-homotopy');
-    const certificate = chain.initializationCertificate;
-    if (certificate && !homologyCordInitializationCertificateValid(certificate)) {
-      return fail('initial-homology-certificate');
-    }
-    if (certificate && certificate.expectedPortalSignature != null
-      && signature !== certificate.expectedPortalSignature) return fail('initial-portal-certificate');
-    const holonomy = homologyCordCyclicHolonomy(chain);
-    if (!holonomy || !homologyCordAffineClose(holonomy, chain.expectedHolonomy)) return fail('holonomy');
-    chain.lastQuotientInvariantFailure = '';
-    return true;
-  }
-
-  function cloneQuotientVertexEvent(event) {
-    if (!event) return null;
-    return {
-      ...event,
-      constructionSectorIds: Array.isArray(event.constructionSectorIds)
-        ? [...event.constructionSectorIds] : event.constructionSectorIds,
-      carrier: event.carrier ? {
-        ...event.carrier,
-        sectorIds: Array.isArray(event.carrier.sectorIds)
-          ? [...event.carrier.sectorIds] : []
-      } : null
+      redrawLoops();
+      animateLoops();
     };
+    if (session) {
+      loopState().animation = step;
+      session.schedule(step);
+    } else loopState().animation = requestAnimationFrame(step);
   }
 
-  function snapshotQuotientElasticBand(chain) {
-    return {
-      points: chain.points.map((point) => ({
-        x: point.x,
-        y: point.y,
-        tileIndex: point.tileIndex,
-        optimizationDirection: { ...(point.optimizationDirection || { x: 0, y: 0 }) }
-      })),
-      springs: chain.springs.map((spring) => ({
-        word: [...spring.word],
-        transform: {
-          matrix: { ...spring.transform.matrix },
-          offset: { ...spring.transform.offset }
-        },
-        vertexEvent: cloneQuotientVertexEvent(spring.vertexEvent),
-        constructionTransitionIndex: spring.constructionTransitionIndex == null
-          ? null : spring.constructionTransitionIndex,
-        straightenedSameTileVertexBridge: spring.straightenedSameTileVertexBridge ? true : undefined,
-        straightenedSameTileVertexBridgeFallback: spring.straightenedSameTileVertexBridgeFallback
-          ? cloneStraightenedSameTileVertexBridgeFallback(spring.straightenedSameTileVertexBridgeFallback)
-          : undefined
-      })),
-      expectedHolonomy: {
-        matrix: { ...chain.expectedHolonomy.matrix },
-        offset: { ...chain.expectedHolonomy.offset }
-      },
-      initialCyclicWord: [...(chain.initialCyclicWord || [])],
-      initialFreeHomotopySignature: chain.initialFreeHomotopySignature || '',
-      initializationCertificateExpectedPortalSignature: chain.initializationCertificate
-        ? chain.initializationCertificate.expectedPortalSignature : undefined,
-      discreteStateVersion: chain.discreteStateVersion,
-      settled: !!chain.settled,
-      stableMacroSteps: chain.stableMacroSteps || 0,
-      quotientFailureCount: chain.quotientFailureCount || 0,
-      lastQuotientInvariantFailure: chain.lastQuotientInvariantFailure || '',
-      lastQuotientInvariantDetail: chain.lastQuotientInvariantDetail ? {
-        ...chain.lastQuotientInvariantDetail,
-        point: chain.lastQuotientInvariantDetail.point
-          ? { ...chain.lastQuotientInvariantDetail.point } : null,
-        next: chain.lastQuotientInvariantDetail.next
-          ? { ...chain.lastQuotientInvariantDetail.next } : null,
-        word: [...(chain.lastQuotientInvariantDetail.word || [])]
-      } : null,
-      lastQuotientLocalFailures: [...(chain.lastQuotientLocalFailures || [])],
-      localCarriers: (chain.localCarriers || []).map((carrier) => carrier ? { ...carrier } : null)
-    };
-  }
-
-  function restoreQuotientElasticBand(chain, snapshot) {
-    chain.points = snapshot.points.map((point) => ({
-      ...point,
-      optimizationDirection: { ...point.optimizationDirection }
-    }));
-    chain.springs = snapshot.springs.map((spring) => ({
-      word: [...spring.word],
-      transform: {
-        matrix: { ...spring.transform.matrix },
-        offset: { ...spring.transform.offset }
-      },
-      vertexEvent: cloneQuotientVertexEvent(spring.vertexEvent),
-      constructionTransitionIndex: spring.constructionTransitionIndex == null
-        ? null : spring.constructionTransitionIndex,
-      straightenedSameTileVertexBridge: spring.straightenedSameTileVertexBridge ? true : undefined,
-      straightenedSameTileVertexBridgeFallback: spring.straightenedSameTileVertexBridgeFallback
-        ? cloneStraightenedSameTileVertexBridgeFallback(spring.straightenedSameTileVertexBridgeFallback)
-        : undefined
-    }));
-    chain.expectedHolonomy = {
-      matrix: { ...snapshot.expectedHolonomy.matrix },
-      offset: { ...snapshot.expectedHolonomy.offset }
-    };
-    chain.initialCyclicWord = [...(snapshot.initialCyclicWord || [])];
-    chain.initialFreeHomotopySignature = snapshot.initialFreeHomotopySignature || '';
-    if (chain.initializationCertificate && Object.prototype.hasOwnProperty.call(
-      snapshot, 'initializationCertificateExpectedPortalSignature'
-    )) {
-      chain.initializationCertificate.expectedPortalSignature = snapshot.initializationCertificateExpectedPortalSignature;
+  // The engine measures lengths in tile sides. Square origins are upper
+  // left corners, hexagon origins are centres. Both views use the same
+  // projections for rendering and hit testing.
+  function loopProjection(inset) {
+    const { surface, cusp } = loopState();
+    if (inset) {
+      const center = refs.homologyDisc.clientWidth / 2, radius = center - 6;
+      const scale = radius / (0.6 ** (1 / surface.caps[cusp.v].b));
+      return { center, radius, scale, unit: 1, project: ([x, y]) => ({ x: center + x * scale, y: center + y * scale }) };
     }
-    chain.discreteStateVersion = snapshot.discreteStateVersion;
-    chain.settled = snapshot.settled;
-    chain.stableMacroSteps = snapshot.stableMacroSteps;
-    chain.quotientFailureCount = snapshot.quotientFailureCount;
-    chain.lastQuotientInvariantFailure = snapshot.lastQuotientInvariantFailure;
-    chain.lastQuotientInvariantDetail = snapshot.lastQuotientInvariantDetail ? {
-      ...snapshot.lastQuotientInvariantDetail,
-      point: snapshot.lastQuotientInvariantDetail.point
-        ? { ...snapshot.lastQuotientInvariantDetail.point } : null,
-      next: snapshot.lastQuotientInvariantDetail.next
-        ? { ...snapshot.lastQuotientInvariantDetail.next } : null,
-      word: [...(snapshot.lastQuotientInvariantDetail.word || [])]
-    } : null;
-    chain.lastQuotientLocalFailures = [...(snapshot.lastQuotientLocalFailures || [])];
-    chain.localCarriers = (snapshot.localCarriers || []).map((carrier) => carrier ? { ...carrier } : null);
+    const half = surface.m === 4 ? geometry.radius : 0, scale = geometry.radius + half;
+    const project = p => ({ x: geometry.cells[p.t].x - half + p.x * scale, y: geometry.cells[p.t].y - half + p.y * scale });
+    return { scale, project, unit: 1 / geometry.cssScale };
   }
 
-  function snapshotPlanarElasticBand(chain) {
-    if (!chain || !Array.isArray(chain.points)) return [];
-    return chain.points.map((point, index) => ({ index, x: point.x, y: point.y }));
-  }
-
-  function computePlanarElasticBandDirections(snapshot, heldIndex = -1) {
-    const directions = snapshot.map(() => ({ x: 0, y: 0 }));
-    const logicalCount = Math.max(0, snapshot.length - 1);
-    if (logicalCount < 2) return directions;
-    const held = heldIndex === logicalCount ? 0 : heldIndex;
-    for (let index = 0; index < logicalCount; index += 1) {
-      if (index === held) continue;
-      const previous = snapshot[(index + logicalCount - 1) % logicalCount];
-      const current = snapshot[index];
-      const next = snapshot[(index + 1) % logicalCount];
-      const incomingLength = Math.hypot(previous.x - current.x, previous.y - current.y);
-      const outgoingLength = Math.hypot(next.x - current.x, next.y - current.y);
-      const incoming = incomingLength > 0 && Number.isFinite(incomingLength)
-        ? { x: (previous.x - current.x) / incomingLength, y: (previous.y - current.y) / incomingLength }
-        : { x: 0, y: 0 };
-      const outgoing = outgoingLength > 0 && Number.isFinite(outgoingLength)
-        ? { x: (next.x - current.x) / outgoingLength, y: (next.y - current.y) / outgoingLength }
-        : { x: 0, y: 0 };
-      directions[index] = { x: incoming.x + outgoing.x, y: incoming.y + outgoing.y };
+  function eachCuspDot(view, visit) {
+    const { surface } = loopState();
+    for (const cusp of surface.cusps) for (const { t, c } of surface.list[cusp.v]) {
+      const [x, y] = surface.C[c];
+      visit(cusp, view.project({ t, x, y }));
     }
-    return directions;
   }
 
-  function planarElasticBandPointLerp(start, end, amount) {
-    return {
-      x: start.x + ((end.x - start.x) * amount),
-      y: start.y + ((end.y - start.y) * amount)
-    };
-  }
-
-  function planarElasticBandPositionsLength(positions, logicalCount = Math.max(0, positions.length - 1)) {
-    let length = 0;
-    for (let index = 0; index < logicalCount; index += 1) {
-      const next = (index + 1) % logicalCount;
-      length += Math.hypot(positions[next].x - positions[index].x, positions[next].y - positions[index].y);
-    }
-    return length;
-  }
-
-  function planarElasticBandMaximumEndpointFraction(start, end, other, movingFirst, obstacles, metrics) {
-    const validAt = (amount) => {
-      const point = planarElasticBandPointLerp(start, end, amount);
-      return !planarElasticBandSegmentCrossesObstacle(
-        movingFirst ? point : other,
-        movingFirst ? other : point,
-        obstacles,
-        metrics
-      );
-    };
-    if (!validAt(0)) return 0;
-    if (validAt(1)) return 1;
-    let low = 0;
-    let high = 1;
-    for (let attempt = 0; attempt < HOMOLOGY_CORD_COLLISION_BACKTRACK_STEPS; attempt += 1) {
-      const middle = (low + high) * 0.5;
-      if (validAt(middle)) low = middle;
-      else high = middle;
-    }
-    if (metrics) metrics.collisionBacktracks = (metrics.collisionBacktracks || 0) + 1;
-    return low;
-  }
-
-  function planarElasticBandMaximumSharedFraction(oldLeft, nextLeft, oldRight, nextRight, obstacles, metrics) {
-    const validAt = (amount) => !planarElasticBandSegmentCrossesObstacle(
-      planarElasticBandPointLerp(oldLeft, nextLeft, amount),
-      planarElasticBandPointLerp(oldRight, nextRight, amount),
-      obstacles,
-      metrics
-    );
-    if (!validAt(0)) return 0;
-    if (validAt(1)) return 1;
-    let low = 0;
-    let high = 1;
-    for (let attempt = 0; attempt < HOMOLOGY_CORD_COLLISION_BACKTRACK_STEPS; attempt += 1) {
-      const middle = (low + high) * 0.5;
-      if (validAt(middle)) low = middle;
-      else high = middle;
-    }
-    if (metrics) metrics.collisionBacktracks = (metrics.collisionBacktracks || 0) + 1;
-    return low;
-  }
-
-  function resolvePlanarElasticBandCandidate(snapshot, nextPositions, obstacles, options = {}) {
-    const logicalCount = Math.max(0, snapshot.length - 1);
-    const heldIndex = options.heldIndex === logicalCount ? 0 : options.heldIndex;
-    const metrics = options.metrics || null;
-    if (!planarElasticBandHasObstacles(obstacles) || logicalCount < 2) return { resolved: true, adjustments: 0 };
-    if (metrics) metrics.fullCollisionPasses = (metrics.fullCollisionPasses || 0) + 1;
-
-    for (let index = 0; index < logicalCount; index += 1) {
-      if (index === heldIndex) continue;
-      nextPositions[index] = constrainPlanarElasticBandPoint(
-        snapshot[index],
-        nextPositions[index],
-        obstacles,
-        metrics
-      );
-    }
-
-    const queued = new Uint8Array(logicalCount);
-    const queue = [];
-    const enqueue = (segmentIndex) => {
-      const canonical = modulo(segmentIndex, logicalCount);
-      if (queued[canonical]) return;
-      queued[canonical] = 1;
-      queue.push(canonical);
-    };
-    for (let index = 0; index < logicalCount; index += 1) enqueue(index);
-    const adjustmentLimit = Math.max(4, logicalCount * 4);
-    let cursor = 0;
-    let adjustments = 0;
-    let resolutionAborted = false;
-
-    while (cursor < queue.length && adjustments < adjustmentLimit) {
-      const leftIndex = queue[cursor];
-      cursor += 1;
-      queued[leftIndex] = 0;
-      const rightIndex = (leftIndex + 1) % logicalCount;
-      const left = nextPositions[leftIndex];
-      const right = nextPositions[rightIndex];
-      if (!planarElasticBandSegmentCrossesObstacle(left, right, obstacles, metrics)) continue;
-
-      const oldLeft = snapshot[leftIndex];
-      const oldRight = snapshot[rightIndex];
-      if (planarElasticBandSegmentCrossesObstacle(oldLeft, oldRight, obstacles, metrics)) {
-        resolutionAborted = true;
-        break;
-      }
-      const leftHeld = leftIndex === heldIndex;
-      const rightHeld = rightIndex === heldIndex;
-      let changedLeft = false;
-      let changedRight = false;
-
-      const restrictLeft = () => {
-        if (leftHeld) return false;
-        const amount = planarElasticBandMaximumEndpointFraction(oldLeft, left, nextPositions[rightIndex], true, obstacles, metrics);
-        const replacement = planarElasticBandPointLerp(oldLeft, left, amount);
-        changedLeft = Math.hypot(replacement.x - left.x, replacement.y - left.y) > HOMOLOGY_CORD_EPSILON;
-        nextPositions[leftIndex] = replacement;
-        return changedLeft;
-      };
-      const restrictRight = () => {
-        if (rightHeld) return false;
-        const amount = planarElasticBandMaximumEndpointFraction(oldRight, right, nextPositions[leftIndex], false, obstacles, metrics);
-        const replacement = planarElasticBandPointLerp(oldRight, right, amount);
-        changedRight = Math.hypot(replacement.x - right.x, replacement.y - right.y) > HOMOLOGY_CORD_EPSILON;
-        nextPositions[rightIndex] = replacement;
-        return changedRight;
-      };
-
-      if (leftHeld) {
-        restrictRight();
-      } else if (rightHeld) {
-        restrictLeft();
-      } else {
-        const leftAloneInvalid = planarElasticBandSegmentCrossesObstacle(left, oldRight, obstacles, metrics);
-        const rightAloneInvalid = planarElasticBandSegmentCrossesObstacle(oldLeft, right, obstacles, metrics);
-        if (leftAloneInvalid && !rightAloneInvalid) {
-          restrictLeft();
-        } else if (!leftAloneInvalid && rightAloneInvalid) {
-          restrictRight();
-        } else {
-          const amount = planarElasticBandMaximumSharedFraction(oldLeft, left, oldRight, right, obstacles, metrics);
-          const replacementLeft = planarElasticBandPointLerp(oldLeft, left, amount);
-          const replacementRight = planarElasticBandPointLerp(oldRight, right, amount);
-          changedLeft = Math.hypot(replacementLeft.x - left.x, replacementLeft.y - left.y) > HOMOLOGY_CORD_EPSILON;
-          changedRight = Math.hypot(replacementRight.x - right.x, replacementRight.y - right.y) > HOMOLOGY_CORD_EPSILON;
-          nextPositions[leftIndex] = replacementLeft;
-          nextPositions[rightIndex] = replacementRight;
-        }
-      }
-
-      if (!changedLeft && !changedRight) {
-        resolutionAborted = true;
-        break;
-      }
-      adjustments += 1;
-      if (changedLeft) {
-        enqueue(leftIndex - 1);
-        enqueue(leftIndex);
-      }
-      if (changedRight) {
-        enqueue(rightIndex - 1);
-        enqueue(rightIndex);
-      }
-    }
-
-    if (!resolutionAborted && cursor >= queue.length) return { resolved: true, adjustments };
-
-    const unresolved = [];
-    for (let index = 0; index < logicalCount; index += 1) {
-      const next = (index + 1) % logicalCount;
-      if (planarElasticBandSegmentCrossesObstacle(nextPositions[index], nextPositions[next], obstacles, metrics)) unresolved.push(index);
-    }
-    if (unresolved.length) {
-      const fallbackQueue = [];
-      const fallbackQueued = new Uint8Array(logicalCount);
-      const enqueueFallback = (segmentIndex) => {
-        const canonical = modulo(segmentIndex, logicalCount);
-        if (fallbackQueued[canonical]) return;
-        fallbackQueued[canonical] = 1;
-        fallbackQueue.push(canonical);
-      };
-      unresolved.forEach(enqueueFallback);
-      let fallbackCursor = 0;
-      while (fallbackCursor < fallbackQueue.length) {
-        const leftIndex = fallbackQueue[fallbackCursor];
-        fallbackCursor += 1;
-        fallbackQueued[leftIndex] = 0;
-        const rightIndex = (leftIndex + 1) % logicalCount;
-        if (!planarElasticBandSegmentCrossesObstacle(
-          nextPositions[leftIndex],
-          nextPositions[rightIndex],
-          obstacles,
-          metrics
-        )) continue;
-        [leftIndex, rightIndex].forEach((index) => {
-          if (index === heldIndex) return;
-          if (Math.hypot(
-            nextPositions[index].x - snapshot[index].x,
-            nextPositions[index].y - snapshot[index].y
-          ) <= HOMOLOGY_CORD_EPSILON) return;
-          nextPositions[index] = { x: snapshot[index].x, y: snapshot[index].y };
-          enqueueFallback(index - 1);
-          enqueueFallback(index);
-        });
-      }
-    }
-    const resolved = Array.from({ length: logicalCount }, (_, index) => {
-      const next = (index + 1) % logicalCount;
-      return !planarElasticBandSegmentCrossesObstacle(nextPositions[index], nextPositions[next], obstacles, metrics);
-    }).every(Boolean);
-    return { resolved, adjustments };
-  }
-
-  function applyPlanarElasticBandCandidate(chain, snapshot, nextPositions, options = {}) {
-    const logicalCount = Math.max(0, snapshot.length - 1);
-    const obstacles = options.obstacles || chain.obstacles;
-    const collision = resolvePlanarElasticBandCandidate(snapshot, nextPositions, obstacles, options);
-    if (snapshot.length) nextPositions[snapshot.length - 1] = { ...nextPositions[0] };
-    const oldLength = planarElasticBandPositionsLength(snapshot, logicalCount);
-    const nextLength = planarElasticBandPositionsLength(nextPositions, logicalCount);
-    let maximumDisplacement = 0;
-    nextPositions.forEach((position, index) => {
-      maximumDisplacement = Math.max(maximumDisplacement, Math.hypot(
-        position.x - snapshot[index].x,
-        position.y - snapshot[index].y
-      ));
-      chain.points[index].x = position.x;
-      chain.points[index].y = position.y;
-      chain.points[index].optimizationDirection = index < logicalCount
-        ? { x: position.x - snapshot[index].x, y: position.y - snapshot[index].y }
-        : { x: 0, y: 0 };
-    });
-    return {
-      ...collision,
-      oldLength,
-      length: nextLength,
-      relativeLengthChange: Math.abs(oldLength - nextLength) / Math.max(1, oldLength),
-      maximumDisplacement
-    };
-  }
-
-  function stepPlanarElasticBand(chain, options = {}) {
-    const snapshot = snapshotPlanarElasticBand(chain);
-    const logicalCount = Math.max(0, snapshot.length - 1);
-    const configuredStep = Math.max(0, Number(options.stepSize) || 0);
-    const configuredContraction = Number(options.contractionRatio);
-    const contractionRatio = Number.isFinite(configuredContraction)
-      ? clamp(configuredContraction, 0.01, 0.2)
-      : 0.05;
-    const configuredDistanceContraction = Number(options.distanceContraction);
-    const distanceContraction = Number.isFinite(configuredDistanceContraction)
-      ? clamp(configuredDistanceContraction, 0, 0.8)
-      : null;
-    const heldIndex = Number.isInteger(options.heldIndex) ? options.heldIndex : -1;
-    const held = heldIndex === logicalCount ? 0 : heldIndex;
-    const nextPositions = snapshot.map((point) => ({ x: point.x, y: point.y }));
-    let shortestNonzeroEdge = Infinity;
-    let safeStep = 0;
-
-    if (distanceContraction != null) {
-      for (let index = 0; index < logicalCount; index += 1) {
-        if (index === held) continue;
-        const previous = snapshot[(index + logicalCount - 1) % logicalCount];
-        const next = snapshot[(index + 1) % logicalCount];
-        nextPositions[index] = {
-          x: snapshot[index].x + ((((previous.x + next.x) * 0.5) - snapshot[index].x) * distanceContraction),
-          y: snapshot[index].y + ((((previous.y + next.y) * 0.5) - snapshot[index].y) * distanceContraction)
-        };
-      }
-    } else {
-      const directions = computePlanarElasticBandDirections(snapshot, heldIndex);
-      for (let index = 0; index < logicalCount; index += 1) {
-        const next = (index + 1) % logicalCount;
-        const length = Math.hypot(snapshot[next].x - snapshot[index].x, snapshot[next].y - snapshot[index].y);
-        if (length > 0 && Number.isFinite(length) && length < shortestNonzeroEdge) shortestNonzeroEdge = length;
-      }
-      safeStep = shortestNonzeroEdge === Infinity ? 0 : Math.min(configuredStep, contractionRatio * shortestNonzeroEdge);
-      for (let index = 0; index < logicalCount; index += 1) {
-        if (index === held) continue;
-        nextPositions[index] = {
-          x: snapshot[index].x + (directions[index].x * safeStep),
-          y: snapshot[index].y + (directions[index].y * safeStep)
-        };
-      }
-    }
-
-    return {
-      safeStep,
-      contractionRatio,
-      distanceContraction,
-      shortestNonzeroEdge: shortestNonzeroEdge === Infinity ? 0 : shortestNonzeroEdge,
-      ...applyPlanarElasticBandCandidate(chain, snapshot, nextPositions, {
-        ...options,
-        heldIndex: held
-      })
-    };
-  }
-
-  function planarElasticBandJacobiKernel(distanceContraction, substeps) {
-    const cache = planarElasticBandJacobiKernel.cache || (planarElasticBandJacobiKernel.cache = new Map());
-    const cacheKey = `${distanceContraction}:${substeps}`;
-    if (cache.has(cacheKey)) return cache.get(cacheKey);
-    const side = distanceContraction * 0.5;
-    const center = 1 - distanceContraction;
-    let kernel = [1];
-    for (let pass = 0; pass < substeps; pass += 1) {
-      const next = Array(kernel.length + 2).fill(0);
-      kernel.forEach((coefficient, index) => {
-        next[index] += coefficient * side;
-        next[index + 1] += coefficient * center;
-        next[index + 2] += coefficient * side;
-      });
-      kernel = next;
-    }
-    cache.set(cacheKey, kernel);
-    return kernel;
-  }
-
-  function homologyCordRelaxationWeight(options, index) {
-    const weights = options && options.relaxationWeights;
-    if (!weights) return 1;
-    const value = weights[index];
-    return Number.isFinite(Number(value)) ? clamp(Number(value), 0, 1) : 1;
-  }
-
-  function ensurePlanarElasticBandScratch(chain, logicalCount) {
-    if (chain.solverScratch && chain.solverScratch.logicalCount === logicalCount) return chain.solverScratch;
-    chain.solverScratch = {
-      logicalCount,
-      xA: new Float64Array(logicalCount),
-      yA: new Float64Array(logicalCount),
-      xB: new Float64Array(logicalCount),
-      yB: new Float64Array(logicalCount),
-      snapshot: Array.from({ length: logicalCount + 1 }, (_, index) => ({ index, x: 0, y: 0 })),
-      candidate: Array.from({ length: logicalCount + 1 }, () => ({ x: 0, y: 0 }))
-    };
-    return chain.solverScratch;
-  }
-
-  function stepPlanarElasticBandMacro(chain, options = {}) {
-    const logicalCount = Math.max(0, (chain.points || []).length - 1);
-    const scratch = ensurePlanarElasticBandScratch(chain, logicalCount);
-    const snapshot = scratch.snapshot;
-    const nextPositions = scratch.candidate;
-    for (let index = 0; index <= logicalCount; index += 1) {
-      snapshot[index].index = index;
-      snapshot[index].x = chain.points[index].x;
-      snapshot[index].y = chain.points[index].y;
-      nextPositions[index].x = chain.points[index].x;
-      nextPositions[index].y = chain.points[index].y;
-    }
-    const configured = Number(options.distanceContraction);
-    const distanceContraction = Number.isFinite(configured) ? clamp(configured, 0, 0.8) : 0.05;
-    const substeps = Math.max(1, Math.floor(options.substeps || HOMOLOGY_CORD_MACRO_SUBSTEPS));
-    const heldIndex = Number.isInteger(options.heldIndex)
-      ? (options.heldIndex === logicalCount ? 0 : options.heldIndex)
-      : -1;
-    if (logicalCount < 2) return applyPlanarElasticBandCandidate(chain, snapshot, nextPositions, options);
-
-    if (heldIndex < 0 && !options.relaxationWeights) {
-      const kernel = planarElasticBandJacobiKernel(distanceContraction, substeps);
-      const radius = substeps;
-      for (let index = 0; index < logicalCount; index += 1) {
-        scratch.xA[index] = snapshot[index].x;
-        scratch.yA[index] = snapshot[index].y;
-      }
-      if (radius === 4) {
-        const center = kernel[4];
-        const one = kernel[5];
-        const two = kernel[6];
-        const three = kernel[7];
-        const four = kernel[8];
-        for (let index = 0; index < logicalCount; index += 1) {
-          const left1 = index === 0 ? logicalCount - 1 : index - 1;
-          const right1 = index + 1 === logicalCount ? 0 : index + 1;
-          const left2 = left1 === 0 ? logicalCount - 1 : left1 - 1;
-          const right2 = right1 + 1 === logicalCount ? 0 : right1 + 1;
-          const left3 = left2 === 0 ? logicalCount - 1 : left2 - 1;
-          const right3 = right2 + 1 === logicalCount ? 0 : right2 + 1;
-          const left4 = left3 === 0 ? logicalCount - 1 : left3 - 1;
-          const right4 = right3 + 1 === logicalCount ? 0 : right3 + 1;
-          nextPositions[index].x = (center * scratch.xA[index])
-            + (one * (scratch.xA[left1] + scratch.xA[right1]))
-            + (two * (scratch.xA[left2] + scratch.xA[right2]))
-            + (three * (scratch.xA[left3] + scratch.xA[right3]))
-            + (four * (scratch.xA[left4] + scratch.xA[right4]));
-          nextPositions[index].y = (center * scratch.yA[index])
-            + (one * (scratch.yA[left1] + scratch.yA[right1]))
-            + (two * (scratch.yA[left2] + scratch.yA[right2]))
-            + (three * (scratch.yA[left3] + scratch.yA[right3]))
-            + (four * (scratch.yA[left4] + scratch.yA[right4]));
+  function eachLoopSegment(curve, view, visit) {
+    const { surface: s, cusp } = loopState();
+    curve.p.forEach((q, i, points) => {
+      const next = points[(i + 1) % points.length];
+      if (view.radius) {
+        for (let c = 0; c < s.m; c++) {
+          if (s.at.get(s.key(q.t, c)).v !== cusp.v) continue;
+          const w = s.toW(q, c);
+          if (Math.hypot(...w) ** s.caps[cusp.v].b > 0.8) continue;
+          if (!s.list[cusp.v].some(wedge => wedge.t === next.t)) continue;
+          visit(view.project(w), view.project(s.lift(cusp.v, w, next)), i, 0, 1);
         }
       } else {
-        for (let index = 0; index < logicalCount; index += 1) {
-          let x = kernel[radius] * scratch.xA[index];
-          let y = kernel[radius] * scratch.yA[index];
-          let leftIndex = index;
-          let rightIndex = index;
-          for (let offset = 1; offset <= radius; offset += 1) {
-            const coefficient = kernel[radius + offset];
-            leftIndex = leftIndex === 0 ? logicalCount - 1 : leftIndex - 1;
-            rightIndex = rightIndex + 1 === logicalCount ? 0 : rightIndex + 1;
-            x += coefficient * (scratch.xA[leftIndex] + scratch.xA[rightIndex]);
-            y += coefficient * (scratch.yA[leftIndex] + scratch.yA[rightIndex]);
-          }
-          nextPositions[index].x = x;
-          nextPositions[index].y = y;
-        }
-      }
-    } else {
-      for (let index = 0; index < logicalCount; index += 1) {
-        scratch.xA[index] = snapshot[index].x;
-        scratch.yA[index] = snapshot[index].y;
-      }
-      let sourceX = scratch.xA;
-      let sourceY = scratch.yA;
-      let targetX = scratch.xB;
-      let targetY = scratch.yB;
-      for (let pass = 0; pass < substeps; pass += 1) {
-        for (let index = 0; index < logicalCount; index += 1) {
-          if (index === heldIndex) {
-            targetX[index] = snapshot[index].x;
-            targetY[index] = snapshot[index].y;
-            continue;
-          }
-          const previous = (index + logicalCount - 1) % logicalCount;
-          const next = (index + 1) % logicalCount;
-          const contraction = distanceContraction * homologyCordRelaxationWeight(options, index);
-          targetX[index] = sourceX[index] + ((((sourceX[previous] + sourceX[next]) * 0.5) - sourceX[index]) * contraction);
-          targetY[index] = sourceY[index] + ((((sourceY[previous] + sourceY[next]) * 0.5) - sourceY[index]) * contraction);
-        }
-        [sourceX, targetX] = [targetX, sourceX];
-        [sourceY, targetY] = [targetY, sourceY];
-      }
-      for (let index = 0; index < logicalCount; index += 1) {
-        nextPositions[index].x = sourceX[index];
-        nextPositions[index].y = sourceY[index];
-      }
-    }
-    return {
-      distanceContraction,
-      substeps,
-      ...applyPlanarElasticBandCandidate(chain, snapshot, nextPositions, {
-        ...options,
-        heldIndex
-      })
-    };
-  }
-
-  function quotientParticleInActiveZone(chain, particle) {
-    const threshold = geometry.radius * HOMOLOGY_CORD_PORTAL_ACTIVE_RATIO;
-    for (const portal of chain.atlas.portals.values()) {
-      if (portal.fromTile !== particle.tileIndex) continue;
-      if (projectPointToSegment(particle, portal.source.start, portal.source.end).distance <= threshold) return true;
-    }
-    return !!quotientVertexNearPoint(chain.atlas.analysis, particle.tileIndex, particle, threshold);
-  }
-
-  function ensureQuotientElasticBandScratch(chain, logicalCount) {
-    if (chain.solverScratch && chain.solverScratch.kind === 'quotient'
-      && chain.solverScratch.logicalCount === logicalCount) return chain.solverScratch;
-    chain.solverScratch = {
-      kind: 'quotient',
-      logicalCount,
-      source: Array.from({ length: logicalCount }, () => ({ x: 0, y: 0, tileIndex: -1 })),
-      target: Array.from({ length: logicalCount }, () => ({ x: 0, y: 0, tileIndex: -1 }))
-    };
-    return chain.solverScratch;
-  }
-
-  function buildQuotientVertexEventCarrier(chain, springIndex, event) {
-    const logicalCount = Math.max(0, chain && chain.points ? chain.points.length - 1 : 0);
-    const spring = logicalCount ? chain.springs[springIndex] : null;
-    const star = event && chain.atlas && chain.atlas.vertexStars.get(event.vertexId);
-    const left = logicalCount ? chain.points[springIndex] : null;
-    const right = logicalCount ? chain.points[(springIndex + 1) % logicalCount] : null;
-    if (!spring || !star || !left || !right || !star.manifold) {
-      return { resolved: false, reason: 'invalid vertex star' };
-    }
-    const componentIndex = (star.cyclicComponents || []).findIndex((ids) => ids.length
-      && ids.some((id) => star.sectors[id] && star.sectors[id].tileIndex === left.tileIndex)
-      && ids.some((id) => star.sectors[id] && star.sectors[id].tileIndex === right.tileIndex));
-    if (componentIndex < 0) return { resolved: false, reason: 'disconnected endpoint lifts' };
-    const component = homologyLocalChartComponent(star, star.cyclicComponents[componentIndex][0]);
-    if (!component || !component.valid) return { resolved: false, reason: 'invalid local component' };
-    const frames = component.frames.map(homologyLocalChartFrameGeometry).filter(Boolean);
-    if (frames.length !== component.frames.length) return { resolved: false, reason: 'missing local frame' };
-    const lifts = (point) => frames.filter((frame) => frame.sector.tileIndex === point.tileIndex)
-      .map((frame) => ({ frame, polar: homologyLocalChartFramePolar(frame, point, 'radial', 2) }))
-      .filter((entry) => entry.polar);
-    const leftLifts = lifts(left);
-    const rightLifts = lifts(right);
-    const matches = [];
-    leftLifts.forEach((leftLift) => rightLifts.forEach((rightLift) => {
-      [-1, 1].forEach((direction) => {
-        const path = homologyLocalPhysicsSectorPath(
-          component,
-          leftLift.frame.sectorId,
-          rightLift.frame.sectorId,
-          direction
-        );
-        if (!path) return;
-        const pathWord = homologyLocalPhysicsPathWord(chain.atlas, star, path);
-        if (pathWord == null || !homologyLocalPhysicsWordEqual(pathWord, spring.word, chain.atlas)) return;
-        const positiveAngle = modulo(
-          rightLift.polar.sourceTheta - leftLift.polar.sourceTheta,
-          component.totalAngle
-        );
-        const sideAngle = path.direction < 0
-          ? modulo(component.totalAngle - positiveAngle, component.totalAngle)
-          : positiveAngle;
-        const candidate = {
-          resolved: true,
-          componentIndex,
-          sectorIds: [...path.sectorIds],
-          direction: path.direction,
-          leftSectorId: leftLift.frame.sectorId,
-          rightSectorId: rightLift.frame.sectorId,
-          leftTileIndex: left.tileIndex,
-          rightTileIndex: right.tileIndex,
-          leftLocalAngle: leftLift.polar.localAngle,
-          rightLocalAngle: rightLift.polar.localAngle,
-          leftTheta: leftLift.polar.sourceTheta,
-          rightTheta: rightLift.polar.sourceTheta,
-          sideAngle
-        };
-        const key = JSON.stringify([
-          candidate.leftSectorId,
-          candidate.rightSectorId,
-          candidate.direction,
-          candidate.sectorIds
-        ]);
-        if (!matches.some((entry) => entry.key === key)) matches.push({ key, carrier: candidate });
-      });
-    }));
-    if (matches.length !== 1) {
-      return { resolved: false, reason: matches.length ? 'ambiguous local lift' : 'missing portal-equivalent lift' };
-    }
-    return matches[0].carrier;
-  }
-
-  function quotientVertexEventInvariant(chain) {
-    const certificate = chain.initializationCertificate;
-    return {
-      springWords: JSON.stringify(chain.springs.map((spring) => reduceHomologyCordPortalWord(
-        spring.word || [], chain.atlas
-      ))),
-      cyclicSignature: canonicalHomologyCordCyclicWord(homologyCordCyclicPortalWord(chain)),
-      targetHomologySignature: certificate && certificate.targetHomologySignature,
-      constructionHomologySignature: certificate && certificate.constructionHomologySignature,
-      expectedHolonomy: {
-        matrix: { ...chain.expectedHolonomy.matrix },
-        offset: { ...chain.expectedHolonomy.offset }
-      }
-    };
-  }
-
-  function quotientVertexEventInvariantEqual(chain, invariant) {
-    const current = quotientVertexEventInvariant(chain);
-    return current.springWords === invariant.springWords
-      && current.cyclicSignature === invariant.cyclicSignature
-      && current.targetHomologySignature === invariant.targetHomologySignature
-      && current.constructionHomologySignature === invariant.constructionHomologySignature
-      && homologyCordAffineClose(current.expectedHolonomy, invariant.expectedHolonomy);
-  }
-
-  function quotientTraceAvoidsVertex(trace, star) {
-    const clearance = geometry.radius * HOMOLOGY_CORD_VERTEX_ENTER_RATIO;
-    return !!trace && trace.valid && !trace.segments.some((segment) => star.sectors.some((sector) => (
-      sector.tileIndex === segment.tileIndex
-      && sector.point
-      && projectPointToSegment(sector.point, segment.start, segment.end).distance <= clearance
-    )));
-  }
-
-  function tryRemoveMigratedQuotientVertexEvent(chain, springIndex) {
-    const spring = chain.springs[springIndex];
-    const event = spring && spring.vertexEvent;
-    const carrier = event && event.carrier;
-    const star = event && chain.atlas.vertexStars.get(event.vertexId);
-    const component = carrier && carrier.resolved
-      ? homologyLocalChartComponent(star, carrier.leftSectorId) : null;
-    if (!event || !event.gaugeMigrated || !carrier || !carrier.resolved
-      || !star || !star.manifold || star.boundary
-      || Math.abs(star.totalAngle - (Math.PI * 2)) > 1e-7
-      || !component || !component.valid || !component.closed
-      || (star.cyclicComponents || []).length !== 1) return false;
-    const logicalCount = chain.points.length - 1;
-    const ordinary = traceQuotientSegment(
-      chain.points[springIndex],
-      chain.points[(springIndex + 1) % logicalCount],
-      { ...spring, vertexEvent: null },
-      chain
-    );
-    if (!ordinary.valid
-      || ordinary.vertexEvents.some((candidate) => candidate.vertexId === event.vertexId)
-      || !homologyLocalPhysicsWordEqual(
-        ordinary.crossings.map((crossing) => crossing.portalId),
-        spring.word,
-        chain.atlas
-      )
-      || !quotientTraceAvoidsVertex(ordinary, star)) return false;
-    const rollback = snapshotQuotientElasticBand(chain);
-    const invariant = quotientVertexEventInvariant(chain);
-    spring.vertexEvent = null;
-    chain.discreteStateVersion += 1;
-    if (!rebuildQuotientElasticBandCarrier(chain, { refreshVertexEvents: false })
-      || chain.springs[springIndex].vertexEvent
-      || !quotientVertexEventInvariantEqual(chain, invariant)) {
-      restoreQuotientElasticBand(chain, rollback);
-      return false;
-    }
-    return true;
-  }
-
-  function migrateAdjacentQuotientVertexEvents(chain, particleIndex, crossings, before) {
-    const logicalCount = chain.points.length - 1;
-    if (!logicalCount || !crossings || !crossings.length) return true;
-    const indices = [...new Set([
-      modulo(particleIndex - 1, logicalCount),
-      particleIndex % logicalCount
-    ])];
-    indices.forEach((springIndex) => {
-      const previousEvent = before.springs[springIndex].vertexEvent;
-      const event = chain.springs[springIndex].vertexEvent || previousEvent;
-      if (!event) return;
-      const carrier = buildQuotientVertexEventCarrier(chain, springIndex, event);
-      chain.springs[springIndex].vertexEvent = {
-        ...cloneQuotientVertexEvent(event),
-        sideAngle: carrier.resolved ? carrier.sideAngle : event.sideAngle,
-        gaugeMigrated: true,
-        carrier
-      };
-    });
-    return true;
-  }
-
-  function updateQuotientVertexEvent(chain, springIndex, events) {
-    const spring = chain.springs[springIndex];
-    const logicalCount = Math.max(0, chain.points.length - 1);
-    if (spring && spring.straightenedSameTileVertexBridge) {
-      const left = chain.points[springIndex];
-      const right = chain.points[(springIndex + 1) % logicalCount];
-      if (left && right && left.tileIndex === right.tileIndex) return;
-      if (!resumeStraightenedSameTileVertexBridge(chain, spring)) return;
-    }
-    const allowed = (events || []).find((event) => event.allowed);
-    if (allowed) {
-      const pathInfo = quotientVertexEventPathInfo(chain, springIndex, allowed.vertexId);
-      const enterImprovement = geometry.radius * HOMOLOGY_CORD_APEX_ENTER_IMPROVEMENT_RATIO;
-      const ordinaryVertex = Math.abs(allowed.totalAngle - (Math.PI * 2)) <= 1e-7;
-      if (!ordinaryVertex && pathInfo && Number.isFinite(pathInfo.ordinaryLength)
-        && pathInfo.ordinaryLength - pathInfo.apexLength < enterImprovement
-        && !(spring.vertexEvent && spring.vertexEvent.active)) return;
-      const previousId = spring.vertexEvent && spring.vertexEvent.vertexId;
-      spring.vertexEvent = {
-        vertexId: allowed.vertexId,
-        totalAngle: allowed.totalAngle,
-        sideAngle: allowed.sideAngle,
-        active: true,
-        virtual: true,
-        enterImprovement,
-        exitImprovement: geometry.radius * HOMOLOGY_CORD_APEX_EXIT_IMPROVEMENT_RATIO
-      };
-      if (previousId !== allowed.vertexId) chain.discreteStateVersion += 1;
-      return;
-    }
-    if (spring.vertexEvent && spring.vertexEvent.gaugeMigrated) {
-      tryRemoveMigratedQuotientVertexEvent(chain, springIndex);
-      return;
-    }
-    if (spring.vertexEvent && spring.vertexEvent.constructionBridge) {
-      const logicalCount = Math.max(0, chain.points.length - 1);
-      const ordinaryProbe = traceQuotientSegment(
-        chain.points[springIndex],
-        chain.points[(springIndex + 1) % logicalCount],
-        { ...spring, vertexEvent: null },
-        chain
-      );
-      if (ordinaryProbe.valid) {
-        spring.vertexEvent = null;
-        chain.discreteStateVersion += 1;
-      }
-      return;
-    }
-    if (!spring.vertexEvent || !spring.vertexEvent.active) return;
-    const star = chain.atlas.vertexStars.get(spring.vertexEvent.vertexId);
-    const corners = star && star.sectors.map((sector) => sector.point).filter(Boolean);
-    const left = chain.points[springIndex];
-    const right = chain.points[(springIndex + 1) % (chain.points.length - 1)];
-    const distance = corners && corners.length
-      ? Math.min(...corners.flatMap((corner) => [
-        Math.hypot(left.x - corner.x, left.y - corner.y),
-        Math.hypot(right.x - corner.x, right.y - corner.y)
-      ]))
-      : Infinity;
-    const pathInfo = quotientVertexEventPathInfo(chain, springIndex, spring.vertexEvent.vertexId);
-    const alternativeWins = pathInfo && Number.isFinite(pathInfo.ordinaryLength)
-      && pathInfo.apexLength - pathInfo.ordinaryLength
-        >= geometry.radius * HOMOLOGY_CORD_APEX_EXIT_IMPROVEMENT_RATIO;
-    const ordinaryProbe = traceQuotientSegment(
-      left,
-      right,
-      { ...spring, vertexEvent: null },
-      chain
-    );
-    const ordinaryStillTouchesVertex = ordinaryProbe.valid && ordinaryProbe.vertexEvents.some((event) => (
-      event.vertexId === spring.vertexEvent.vertexId
-    ));
-    const leftActiveZone = distance > geometry.radius * HOMOLOGY_CORD_VERTEX_EXIT_RATIO
-      && ordinaryProbe.valid
-      && !ordinaryStillTouchesVertex;
-    if (leftActiveZone || alternativeWins) {
-      spring.vertexEvent = null;
-      chain.discreteStateVersion += 1;
-    }
-  }
-
-  function quotientVertexEventPathInfo(chain, springIndex, vertexId) {
-    const logicalCount = Math.max(0, chain && chain.points ? chain.points.length - 1 : 0);
-    if (!logicalCount) return null;
-    const spring = chain.springs[springIndex];
-    const star = chain.atlas.vertexStars.get(vertexId);
-    const left = chain.points[springIndex];
-    const right = chain.points[(springIndex + 1) % logicalCount];
-    if (!spring || !star || !left || !right) return null;
-    const nearest = (particle) => star.sectors
-      .filter((sector) => sector.tileIndex === particle.tileIndex && sector.point)
-      .map((sector) => ({
-        point: sector.point,
-        distance: Math.hypot(particle.x - sector.point.x, particle.y - sector.point.y)
-      }))
-      .sort((a, b) => a.distance - b.distance)[0] || null;
-    const leftApex = nearest(left);
-    const rightApex = nearest(right);
-    if (!leftApex || !rightApex) return null;
-    const apexLength = leftApex.distance + rightApex.distance;
-    const ordinarySpring = { ...spring, vertexEvent: null };
-    const ordinary = traceQuotientSegment(left, right, ordinarySpring, chain);
-    const ordinaryLength = ordinary.valid
-      ? ordinary.segments.reduce((sum, segment) => (
-        sum + Math.hypot(segment.end.x - segment.start.x, segment.end.y - segment.start.y)
-      ), 0)
-      : Infinity;
-    return { apexLength, ordinaryLength };
-  }
-
-  function refreshQuotientSpringVertexEvents(chain) {
-    const logicalCount = Math.max(0, chain.points.length - 1);
-    for (let index = 0; index < logicalCount; index += 1) {
-      const spring = chain.springs[index];
-      if (spring.straightenedSameTileVertexBridge) {
-        const left = chain.points[index];
-        const right = chain.points[(index + 1) % logicalCount];
-        if (left && right && left.tileIndex === right.tileIndex) continue;
-        if (!resumeStraightenedSameTileVertexBridge(chain, spring)) continue;
-      }
-      if (spring.vertexEvent && spring.vertexEvent.constructionBridge) {
-        updateQuotientVertexEvent(chain, index, []);
-        continue;
-      }
-      if (spring.vertexEvent && spring.vertexEvent.active) {
-        updateQuotientVertexEvent(chain, index, []);
-        continue;
-      }
-      const probe = traceQuotientSegment(
-        chain.points[index],
-        chain.points[(index + 1) % logicalCount],
-        { ...spring, vertexEvent: null },
-        chain
-      );
-      if (probe.valid && probe.vertexEvents.length) updateQuotientVertexEvent(chain, index, probe.vertexEvents);
-    }
-  }
-
-  function closeQuotientElasticBand(chain) {
-    const logicalCount = Math.max(0, chain.points.length - 1);
-    if (!logicalCount) return;
-    chain.points[logicalCount] = {
-      x: chain.points[0].x,
-      y: chain.points[0].y,
-      tileIndex: chain.points[0].tileIndex,
-      optimizationDirection: { x: 0, y: 0 }
-    };
-  }
-
-  function rebuildQuotientElasticBandCarrier(chain, options = {}) {
-    if (!chain || !chain.atlas || !Array.isArray(chain.springs)) return false;
-    for (const spring of chain.springs) {
-      if (!updateQuotientSpringTransform(spring, chain.atlas)) return false;
-    }
-    closeQuotientElasticBand(chain);
-    if (options.refreshVertexEvents !== false) refreshQuotientSpringVertexEvents(chain);
-    const straightening = straightenSameTileVertexBridges(chain);
-    if (!straightening.valid) return false;
-    return validateQuotientElasticBand(chain);
-  }
-
-  function applyQuotientElasticBandMotion(chain, index, motion, origin) {
-    const transaction = snapshotQuotientElasticBand(chain);
-    const logicalCount = chain.points.length - 1;
-    const particle = chain.points[index];
-    if (!particle || !motion || !motion.valid
-      || !applyQuotientGaugeCrossings(chain, index, motion.crossings)) {
-      restoreQuotientElasticBand(chain, transaction);
-      return false;
-    }
-    if (particle.tileIndex !== motion.point.tileIndex && !motion.crossings.length) {
-      chain.discreteStateVersion += 1;
-    }
-    particle.x = motion.point.x;
-    particle.y = motion.point.y;
-    particle.tileIndex = motion.point.tileIndex;
-    particle.optimizationDirection = {
-      x: motion.point.x - origin.x,
-      y: motion.point.y - origin.y
-    };
-    if (Object.prototype.hasOwnProperty.call(motion, 'localCarrier')) {
-      if (!Array.isArray(chain.localCarriers) || chain.localCarriers.length !== logicalCount) {
-        chain.localCarriers = Array.from({ length: logicalCount }, () => null);
-      }
-      const previousCarrier = chain.localCarriers[index];
-      const nextCarrier = motion.localCarrier;
-      const carrierChanged = !!previousCarrier !== !!nextCarrier
-        || (!!previousCarrier && !!nextCarrier && (
-          previousCarrier.vertexId !== nextCarrier.vertexId
-          || previousCarrier.componentIndex !== nextCarrier.componentIndex
-          || previousCarrier.sectorId !== nextCarrier.sectorId
-        ));
-      chain.localCarriers[index] = motion.localCarrier ? { ...motion.localCarrier } : null;
-      if (carrierChanged && !(motion.crossings || []).length) chain.discreteStateVersion += 1;
-    }
-    if (motion.crossings && motion.crossings.length) {
-      if ((motion.vertexEvents || []).some((event) => event.allowed)) {
-        updateQuotientVertexEvent(chain, index, motion.vertexEvents);
-      }
-      if (!migrateAdjacentQuotientVertexEvents(chain, index, motion.crossings, transaction)) {
-        restoreQuotientElasticBand(chain, transaction);
-        return false;
-      }
-    } else {
-      updateQuotientVertexEvent(chain, index, motion.vertexEvents);
-    }
-    if (index === 0) closeQuotientElasticBand(chain);
-    return logicalCount > 1;
-  }
-
-  function homologyLocalPhysicsWordEqual(left, right, atlas) {
-    const leftWord = reduceHomologyCordPortalWord(left || [], atlas);
-    const rightWord = reduceHomologyCordPortalWord(right || [], atlas);
-    return leftWord.length === rightWord.length
-      && leftWord.every((portalId, index) => portalId === rightWord[index]);
-  }
-
-  function homologyLocalPhysicsSectorPath(component, fromSectorId, toSectorId, direction) {
-    const sectorIds = component && component.sectorIds || [];
-    const fromIndex = sectorIds.indexOf(fromSectorId);
-    const toIndex = sectorIds.indexOf(toSectorId);
-    if (fromIndex < 0 || toIndex < 0) return null;
-    if (fromIndex === toIndex) return { sectorIds: [fromSectorId], direction: 0 };
-    const path = [fromSectorId];
-    let cursor = fromIndex;
-    for (let count = 0; count < sectorIds.length; count += 1) {
-      cursor += direction;
-      if (component.closed) cursor = modulo(cursor, sectorIds.length);
-      else if (cursor < 0 || cursor >= sectorIds.length) return null;
-      path.push(sectorIds[cursor]);
-      if (cursor === toIndex) return { sectorIds: path, direction };
-    }
-    return null;
-  }
-
-  function homologyLocalPhysicsPathWord(atlas, star, path) {
-    if (!path || !Array.isArray(path.sectorIds)) return null;
-    const word = [];
-    for (let index = 1; index < path.sectorIds.length; index += 1) {
-      const from = star.sectors[path.sectorIds[index - 1]];
-      const toId = path.sectorIds[index];
-      const link = from && (from.links || []).find((candidate) => candidate.neighborId === toId);
-      if (!link) return null;
-      if (!link.glued) continue;
-      const portal = homologyCordConstructionLinkPortal(atlas, star, from, link);
-      if (!portal) return null;
-      word.push(portal.id);
-    }
-    return word;
-  }
-
-  function homologyLocalPhysicsComponentData(atlas, star, selectedSectorId) {
-    if (!atlas || !star) return null;
-    if (!atlas.localPhysicsComponents) atlas.localPhysicsComponents = new Map();
-    const key = `${star.vertexId}:${selectedSectorId}`;
-    if (atlas.localPhysicsComponents.has(key)) return atlas.localPhysicsComponents.get(key);
-    const component = homologyLocalChartComponent(star, selectedSectorId);
-    const frames = component
-      ? component.frames.map(homologyLocalChartFrameGeometry).filter(Boolean)
-      : [];
-    const data = component && frames.length === component.frames.length
-      ? { star, component, frames }
-      : null;
-    atlas.localPhysicsComponents.set(key, data);
-    return data;
-  }
-
-  function homologyLocalPhysicsAnchor(chain, point, config) {
-    if (!chain || !chain.atlas || !point || !geometry || !tileExists(point.tileIndex)) return null;
-    const cell = geometry.cells[point.tileIndex];
-    const corners = tilePoints(cell.x, cell.y, geometry.radius);
-    const candidates = [];
-    corners.forEach((apex, corner) => {
-      const radius = Math.hypot(point.x - apex.x, point.y - apex.y) / geometry.radius;
-      if (radius > config.outerRadius + 1e-8) return;
-      const vertexId = quotientVertexIdForCorner(chain.atlas.analysis, point.tileIndex, corner);
-      const star = chain.atlas.vertexStars.get(vertexId);
-      const sector = star && star.sectors.find((entry) => (
-        entry.tileIndex === point.tileIndex && entry.vertex === corner
-      ));
-      if (star && sector) candidates.push({ radius, vertexId, star, sector });
-    });
-    candidates.sort((left, right) => left.radius - right.radius || left.sector.id - right.sector.id);
-    const selected = candidates[0];
-    if (!selected) return null;
-    const data = homologyLocalPhysicsComponentData(chain.atlas, selected.star, selected.sector.id);
-    if (!data) return { ...selected, valid: false, reason: 'missing local-chart component' };
-    const frame = data.frames.find((entry) => entry.sectorId === selected.sector.id);
-    const polar = frame && homologyLocalChartFramePolar(frame, point, 'radial', 1);
-    if (!selected.star.manifold || !data.component.valid) {
-      return { ...selected, ...data, frame, polar, valid: false, reason: 'non-manifold local vertex' };
-    }
-    if (!frame || !polar) {
-      return { ...selected, ...data, frame, polar, valid: false, reason: 'missing local particle lift' };
-    }
-    return { ...selected, ...data, frame, polar, valid: true, reason: '' };
-  }
-
-  function homologyLocalPhysicsLiftCandidates(data, point) {
-    return (data && data.frames || []).filter((frame) => (
-      frame.sector && frame.sector.tileIndex === point.tileIndex
-    )).map((frame) => ({
-      frame,
-      polar: homologyLocalChartFramePolar(frame, point, 'radial', 1)
-    })).filter((entry) => entry.polar);
-  }
-
-  function homologyLocalPhysicsPathDirection(component, sectorIds) {
-    if (!component || !Array.isArray(sectorIds) || sectorIds.length < 2) return 0;
-    const first = component.sectorIds.indexOf(sectorIds[0]);
-    const second = component.sectorIds.indexOf(sectorIds[1]);
-    if (first < 0 || second < 0) return 0;
-    if (modulo(first + 1, component.sectorIds.length) === second) return 1;
-    if (modulo(first - 1, component.sectorIds.length) === second) return -1;
-    return 0;
-  }
-
-  function homologyLocalPhysicsNeighborLift(chain, data, anchor, point, pointInCurrent, spring, role) {
-    const candidates = homologyLocalPhysicsLiftCandidates(data, point);
-    const constructionRoute = spring && spring.vertexEvent
-      && spring.vertexEvent.vertexId === anchor.vertexId
-      && Array.isArray(spring.vertexEvent.constructionSectorIds)
-      ? spring.vertexEvent.constructionSectorIds
-      : null;
-    if (constructionRoute) {
-      const expectedId = role === 'next'
-        ? constructionRoute[constructionRoute.length - 1]
-        : constructionRoute[0];
-      const candidate = candidates.find((entry) => entry.frame.sectorId === expectedId);
-      if (candidate) {
-        const centralRoute = role === 'next' ? constructionRoute : constructionRoute.slice().reverse();
-        const direction = homologyLocalPhysicsPathDirection(data.component, centralRoute);
-        return {
-          ...candidate,
-          theta: candidate.polar.sourceTheta
-            - (data.component.closed && direction < 0 ? data.component.totalAngle : 0),
-          route: centralRoute
-        };
-      }
-    }
-    if (pointInCurrent && spring && !spring.vertexEvent) {
-      const polar = homologyLocalChartFramePolar(anchor.frame, pointInCurrent, 'radial', 1);
-      if (polar) return { frame: anchor.frame, polar, theta: polar.sourceTheta, route: [anchor.sector.id] };
-    }
-    const matches = [];
-    candidates.forEach((candidate) => {
-      [-1, 1].forEach((centralDirection) => {
-        const centralPath = homologyLocalPhysicsSectorPath(
-          data.component,
-          anchor.sector.id,
-          candidate.frame.sectorId,
-          centralDirection
-        );
-        if (!centralPath) return;
-        const springPath = role === 'next'
-          ? centralPath
-          : { sectorIds: centralPath.sectorIds.slice().reverse(), direction: -centralPath.direction };
-        const word = homologyLocalPhysicsPathWord(chain.atlas, data.star, springPath);
-        if (word == null || !homologyLocalPhysicsWordEqual(word, spring && spring.word, chain.atlas)) return;
-        matches.push({
-          ...candidate,
-          theta: candidate.polar.sourceTheta
-            - (data.component.closed && centralDirection < 0 ? data.component.totalAngle : 0),
-          route: centralPath.sectorIds
+        let last;
+        s.sub(q, next, 6).forEach(({ v, w }, j) => {
+          const point = view.project(s.fromW(v, w));
+          if (last && Math.hypot(last.x - point.x, last.y - point.y) < view.scale * 0.3)
+            visit(last, point, i, (j - 1) / 6, 1 / 6);
+          last = point;
         });
-      });
-    });
-    const uniqueMatches = matches.filter((entry, index) => !matches.slice(0, index).some((other) => (
-      entry.frame.sectorId === other.frame.sectorId
-      && Math.abs(entry.theta - other.theta) <= 1e-9
-      && entry.route.length === other.route.length
-      && entry.route.every((sectorId, routeIndex) => sectorId === other.route[routeIndex])
-    )));
-    if (uniqueMatches.length === 1) return uniqueMatches[0];
-    return null;
-  }
-
-  function homologyLocalCarrierRawPolar(frame, point, referenceNaturalAngle = 0) {
-    if (!frame || !frame.apex || !point || !geometry) return null;
-    const dx = point.x - frame.apex.x;
-    const dy = point.y - frame.apex.y;
-    const radius = Math.hypot(dx, dy) / Math.max(HOMOLOGY_CORD_EPSILON, geometry.radius);
-    let naturalAngle = Math.atan2(dy, dx) - frame.naturalStartAngle;
-    while (naturalAngle - referenceNaturalAngle > Math.PI) naturalAngle -= 2 * Math.PI;
-    while (naturalAngle - referenceNaturalAngle < -Math.PI) naturalAngle += 2 * Math.PI;
-    const sectorAngle = frame.sourceEnd - frame.sourceStart;
-    const localAngle = frame.reverse ? sectorAngle - naturalAngle : naturalAngle;
-    return {
-      radius,
-      naturalAngle,
-      localAngle,
-      sourceTheta: frame.sourceStart + localAngle,
-      valid: Number.isFinite(radius) && Number.isFinite(localAngle)
-    };
-  }
-
-  function homologyLocalCarrierFrameAtTheta(data, theta, direction) {
-    const frames = data && data.frames || [];
-    const component = data && data.component;
-    if (!frames.length || !component || component.totalAngle <= HOMOLOGY_CORD_EPSILON) return null;
-    const totalAngle = component.totalAngle;
-    const epsilon = 1e-9;
-    let normalizedTheta = component.closed
-      ? modulo(theta, totalAngle)
-      : clamp(theta, 0, totalAngle);
-    let probe = normalizedTheta;
-    if (component.closed) probe = modulo(probe + ((direction < 0 ? -1 : 1) * epsilon), totalAngle);
-    else probe = clamp(probe + ((direction < 0 ? -1 : 1) * epsilon), 0, totalAngle);
-    let frame = frames.find((candidate) => (
-      probe >= candidate.sourceStart - epsilon && probe <= candidate.sourceEnd + epsilon
-    ));
-    if (!frame) frame = direction < 0 ? frames[frames.length - 1] : frames[0];
-    let frameTheta = normalizedTheta;
-    if (component.closed) {
-      while (frameTheta < frame.sourceStart - epsilon) frameTheta += totalAngle;
-      while (frameTheta > frame.sourceEnd + epsilon) frameTheta -= totalAngle;
-    }
-    return { frame, theta: clamp(frameTheta, frame.sourceStart, frame.sourceEnd), normalizedTheta };
-  }
-
-  function homologyLocalCarrierPoint(frame, radius, theta) {
-    if (!frame || !frame.apex || !geometry) return null;
-    const sectorAngle = frame.sourceEnd - frame.sourceStart;
-    const localAngle = clamp(theta - frame.sourceStart, 0, sectorAngle);
-    const naturalAngle = frame.reverse ? sectorAngle - localAngle : localAngle;
-    const angle = frame.naturalStartAngle + naturalAngle;
-    return {
-      x: frame.apex.x + (radius * geometry.radius * Math.cos(angle)),
-      y: frame.apex.y + (radius * geometry.radius * Math.sin(angle)),
-      tileIndex: frame.sector.tileIndex
-    };
-  }
-
-  function homologyLocalCarrierSegmentApexDistance(frame, start, proposed) {
-    if (!frame || !frame.apex || !geometry) return Infinity;
-    const scale = Math.max(HOMOLOGY_CORD_EPSILON, geometry.radius);
-    const left = { x: (start.x - frame.apex.x) / scale, y: (start.y - frame.apex.y) / scale };
-    const right = { x: (proposed.x - frame.apex.x) / scale, y: (proposed.y - frame.apex.y) / scale };
-    return projectPointToSegment({ x: 0, y: 0 }, left, right).distance;
-  }
-
-  function traceHomologyLocalCarrierMotion(chain, particleIndex, start, proposed, config) {
-    if (!chain || !start || !proposed || !config || !config.enabled) return null;
-    const existing = chain.localCarriers && chain.localCarriers[particleIndex];
-    const anchor = homologyLocalPhysicsAnchor(chain, start, config);
-    if (!anchor || !anchor.valid || !anchor.component || !anchor.component.valid) return null;
-    if (Math.abs(anchor.component.alpha - 1) <= 1e-10) return null;
-    const componentIndex = (anchor.star.cyclicComponents || []).findIndex((component) => (
-      component.includes(anchor.sector.id)
-    ));
-    if (componentIndex < 0) return null;
-    if (existing && (existing.vertexId !== anchor.vertexId || existing.componentIndex !== componentIndex)) return null;
-    if (!existing && anchor.radius > config.coreRadius + 1e-8) return null;
-    if (existing && anchor.radius > config.outerRadius + 1e-8) return null;
-    if (homologyLocalCarrierSegmentApexDistance(anchor.frame, start, proposed) <= config.apexRadius) return null;
-    const targetPolar = homologyLocalCarrierRawPolar(
-      anchor.frame,
-      proposed,
-      anchor.polar.naturalAngle
-    );
-    if (!targetPolar || !targetPolar.valid) return null;
-    let targetTheta = targetPolar.sourceTheta;
-    let boundaryBlocked = false;
-    if (anchor.component.open) {
-      boundaryBlocked = targetTheta < 0 || targetTheta > anchor.component.totalAngle;
-      targetTheta = clamp(targetTheta, 0, anchor.component.totalAngle);
-    }
-    const thetaDelta = targetTheta - anchor.polar.sourceTheta;
-    const direction = thetaDelta < -1e-10 ? -1 : 1;
-    const targetFrameData = homologyLocalCarrierFrameAtTheta(anchor, targetTheta, direction);
-    if (!targetFrameData) return null;
-    if (targetFrameData.frame.sectorId === anchor.sector.id
-      && Math.abs(thetaDelta) > (anchor.frame.sourceEnd - anchor.frame.sourceStart) + 1e-8) return null;
-    const sectorPath = homologyLocalPhysicsSectorPath(
-      anchor.component,
-      anchor.sector.id,
-      targetFrameData.frame.sectorId,
-      direction
-    );
-    if (!sectorPath) return null;
-    const word = homologyLocalPhysicsPathWord(chain.atlas, anchor.star, sectorPath);
-    if (word == null) return null;
-    const crossings = [];
-    for (const portalId of word) {
-      const portal = chain.atlas.portals.get(portalId);
-      if (!portal) return null;
-      crossings.push({
-        portalId: portal.id,
-        inverseId: portal.inverseId,
-        point: portal.source.start,
-        mapped: portal.target.start,
-        localCarrier: true
-      });
-    }
-    const acceptedRadius = Math.min(targetPolar.radius, config.outerRadius);
-    const point = homologyLocalCarrierPoint(targetFrameData.frame, acceptedRadius, targetFrameData.theta);
-    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
-    const targetCell = geometry.cells[point.tileIndex];
-    if (!targetCell || !pointInPolygon(
-      point,
-      tilePoints(targetCell.x, targetCell.y, geometry.radius * 1.002)
-    )) return null;
-    const exitsLocalCarrier = targetPolar.radius >= config.outerRadius - 1e-8;
-    const nextCarrier = exitsLocalCarrier ? null : {
-      vertexId: anchor.vertexId,
-      componentIndex,
-      sectorId: targetFrameData.frame.sectorId,
-      radius: acceptedRadius,
-      theta: targetFrameData.normalizedTheta,
-      outerRadius: config.outerRadius
-    };
-    const intrinsicDisplacement = geometry.radius * Math.sqrt(Math.max(0,
-      (anchor.radius * anchor.radius)
-      + (acceptedRadius * acceptedRadius)
-      - (2 * anchor.radius * acceptedRadius * Math.cos(thetaDelta))
-    ));
-    return {
-      valid: true,
-      point,
-      crossings,
-      vertexEvents: [],
-      intrinsicDisplacement,
-      blocked: boundaryBlocked || targetPolar.radius > config.outerRadius,
-      discreteChanged: crossings.length > 0 || !existing || exitsLocalCarrier,
-      localCarrier: nextCarrier,
-      localCarrierTransition: {
-        vertexId: anchor.vertexId,
-        componentIndex,
-        fromSectorId: anchor.sector.id,
-        toSectorId: targetFrameData.frame.sectorId,
-        entered: !existing,
-        exited: exitsLocalCarrier,
-        boundaryBlocked,
-        portalWord: word.slice()
-      }
-    };
-  }
-
-  function resolveQuotientElasticBandMotion(chain, particleIndex, start, proposed, options, config, resolver) {
-    const hasCustomResolver = typeof options.traceMotion === 'function';
-    if (!hasCustomResolver) {
-      const localMotion = traceHomologyLocalCarrierMotion(
-        chain,
-        particleIndex,
-        start,
-        proposed,
-        config
-      );
-      if (localMotion) return localMotion;
-    }
-    const motion = resolver(chain, particleIndex, start, proposed, options);
-    if (motion && chain.localCarriers && chain.localCarriers[particleIndex]) motion.localCarrier = null;
-    return motion;
-  }
-
-  function homologyLocalPhysicsProposal(chain, index, source, baseDelta, distanceContraction, config) {
-    const logicalCount = source.length;
-    const current = source[index];
-    const anchor = homologyLocalPhysicsAnchor(chain, current, config);
-    if (!anchor) return null;
-    const weight = homologyLocalPhysicsWeight(
-      anchor.radius,
-      config.coreRadius,
-      config.outerRadius,
-      config.apexRadius
-    );
-    const fallback = (reason) => ({
-      delta: { ...baseDelta },
-      diagnostic: {
-        vertexId: anchor.vertexId,
-        sectorId: anchor.sector.id,
-        mode: config.mode,
-        radius: anchor.radius,
-        alpha: anchor.component && anchor.component.alpha,
-        weight: 0,
-        requestedWeight: weight,
-        baseVector: { ...baseDelta },
-        localVector: null,
-        blendedVector: { ...baseDelta },
-        fallback: true,
-        reason
       }
     });
-    if (!anchor.valid) return fallback(anchor.reason);
-    if (weight <= HOMOLOGY_CORD_EPSILON) return null;
-    if (Math.abs(anchor.component.alpha - 1) <= 1e-10) {
-      return {
-        delta: { ...baseDelta },
-        diagnostic: {
-          vertexId: anchor.vertexId,
-          sectorId: anchor.sector.id,
-          mode: config.mode,
-          radius: anchor.radius,
-          alpha: anchor.component.alpha,
-          weight,
-          requestedWeight: weight,
-          baseVector: { ...baseDelta },
-          localVector: { ...baseDelta },
-          blendedVector: { ...baseDelta },
-          fallback: false,
-          reason: ''
-        }
-      };
-    }
-    const previousIndex = modulo(index - 1, logicalCount);
-    const nextIndex = (index + 1) % logicalCount;
-    const previousInCurrent = applyHomologyCordAffine(
-      chain.springs[previousIndex].transform,
-      source[previousIndex]
-    );
-    const nextInverse = invertHomologyCordAffine(chain.springs[index].transform);
-    if (!nextInverse) return fallback('invalid next carrier transform');
-    const nextInCurrent = applyHomologyCordAffine(nextInverse, source[nextIndex]);
-    const previousLift = homologyLocalPhysicsNeighborLift(
-      chain,
-      anchor,
-      anchor,
-      source[previousIndex],
-      previousInCurrent,
-      chain.springs[previousIndex],
-      'previous'
-    );
-    const nextLift = homologyLocalPhysicsNeighborLift(
-      chain,
-      anchor,
-      anchor,
-      source[nextIndex],
-      nextInCurrent,
-      chain.springs[index],
-      'next'
-    );
-    if (!previousLift || !nextLift) return fallback('ambiguous spring carrier lift');
-    const currentMapped = mapHomologyLocalPhysicsPolar(
-      anchor.polar.radius,
-      anchor.polar.sourceTheta,
-      anchor.component.alpha,
-      config.mode
-    );
-    const previousMapped = mapHomologyLocalPhysicsPolar(
-      previousLift.polar.radius,
-      previousLift.theta,
-      anchor.component.alpha,
-      config.mode
-    );
-    const nextMapped = mapHomologyLocalPhysicsPolar(
-      nextLift.polar.radius,
-      nextLift.theta,
-      anchor.component.alpha,
-      config.mode
-    );
-    if (!currentMapped.valid || !previousMapped.valid || !nextMapped.valid) {
-      return fallback('invalid local-chart point mapping');
-    }
-    const mappedDelta = {
-      x: ((((previousMapped.x + nextMapped.x) * 0.5) - currentMapped.x) * distanceContraction),
-      y: ((((previousMapped.y + nextMapped.y) * 0.5) - currentMapped.y) * distanceContraction)
-    };
-    const localPolar = invertHomologyLocalPhysicsVector(
-      anchor.polar.radius,
-      anchor.polar.sourceTheta,
-      mappedDelta,
-      anchor.component.alpha,
-      config.mode,
-      config.apexRadius
-    );
-    const dx = current.x - anchor.frame.apex.x;
-    const dy = current.y - anchor.frame.apex.y;
-    const physicalRadius = Math.hypot(dx, dy);
-    if (!localPolar.valid || physicalRadius <= HOMOLOGY_CORD_EPSILON) {
-      return fallback(localPolar.reason || 'undefined apex direction');
-    }
-    const radialBasis = { x: dx / physicalRadius, y: dy / physicalRadius };
-    const orientation = anchor.frame.reverse ? -1 : 1;
-    const tangentBasis = { x: -radialBasis.y * orientation, y: radialBasis.x * orientation };
-    const localDelta = {
-      x: geometry.radius * ((radialBasis.x * localPolar.radial) + (tangentBasis.x * localPolar.tangential)),
-      y: geometry.radius * ((radialBasis.y * localPolar.radial) + (tangentBasis.y * localPolar.tangential))
-    };
-    if (!Number.isFinite(localDelta.x) || !Number.isFinite(localDelta.y)) {
-      return fallback('non-finite local-chart displacement');
-    }
-    const blended = {
-      x: baseDelta.x + (weight * (localDelta.x - baseDelta.x)),
-      y: baseDelta.y + (weight * (localDelta.y - baseDelta.y))
-    };
-    return {
-      delta: blended,
-      diagnostic: {
-        vertexId: anchor.vertexId,
-        sectorId: anchor.sector.id,
-        mode: config.mode,
-        radius: anchor.radius,
-        alpha: anchor.component.alpha,
-        weight,
-        requestedWeight: weight,
-        baseVector: { ...baseDelta },
-        localVector: localDelta,
-        blendedVector: blended,
-        fallback: false,
-        reason: '',
-        previousSectorId: previousLift.frame.sectorId,
-        nextSectorId: nextLift.frame.sectorId
-      }
-    };
   }
 
-  function stepQuotientElasticBandMacro(chain, options = {}) {
-    const logicalCount = Math.max(0, (chain.points || []).length - 1);
-    if (logicalCount < 2 || chain.fallbackToCellular) {
-      return {
-        resolved: false,
-        oldLength: 0,
-        length: 0,
-        relativeLengthChange: 0,
-        maximumDisplacement: 0,
-        discreteChanged: false
-      };
+  function drawLoopLabel(ctx, label, color, x, y) {
+    ctx.save();
+    ctx.font = '600 ' + 15 / geometry.cssScale + 'px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = '#fffdf8';
+    ctx.lineWidth = 4 / geometry.cssScale;
+    ctx.strokeText(label, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(label, x, y);
+    ctx.restore();
+  }
+
+  // Score once, then carry the chosen sample through resampling. Re-ranking
+  // on every frame would flip the label between nearly equal clearances.
+  function placeLoopMarks(curves,view) {
+    if (curves.every(c=>!c.label || c.mark!=null)) return;
+    const obstacles = [];
+    eachCuspDot(view,(_,p)=>obstacles.push(p));
+    for (const {first,second} of state.gluedEdges) for (const side of [first,second]) {
+      const segment = boundaryEdgeSegment(side);
+      if (!segment) continue;
+      const {start,end} = segment;
+      obstacles.push({x:.4*start.x+.6*end.x,y:.4*start.y+.6*end.y});
     }
-    const rollback = snapshotQuotientElasticBand(chain);
-    const oldLength = quotientElasticBandLength(chain);
-    if (!Number.isFinite(oldLength) || !validateQuotientElasticBand(chain)) {
-      restoreQuotientElasticBand(chain, rollback);
-      return {
-        resolved: false,
-        oldLength,
-        length: oldLength,
-        relativeLengthChange: 0,
-        maximumDisplacement: 0,
-        discreteChanged: false,
-        reason: 'invalid-start'
-      };
-    }
-    const configured = Number(options.distanceContraction);
-    const distanceContraction = Number.isFinite(configured) ? clamp(configured, 0, 0.8) : 0.05;
-    const substeps = Math.max(1, Math.floor(options.substeps || HOMOLOGY_CORD_MACRO_SUBSTEPS));
-    const heldIndex = Number.isInteger(options.heldIndex)
-      ? (options.heldIndex === logicalCount ? 0 : options.heldIndex)
-      : -1;
-    const metrics = options.metrics || null;
-    const localPhysics = normalizeHomologyLocalPhysicsConfig(options.localPhysics);
-    if (metrics) metrics.fullCollisionPasses = (metrics.fullCollisionPasses || 0) + 1;
-    const scratch = ensureQuotientElasticBandScratch(chain, logicalCount);
-    for (let index = 0; index < logicalCount; index += 1) {
-      scratch.source[index].x = chain.points[index].x;
-      scratch.source[index].y = chain.points[index].y;
-      scratch.source[index].tileIndex = chain.points[index].tileIndex;
-    }
-    let source = scratch.source;
-    let target = scratch.target;
-    const localPhysicsDiagnostics = new Array(logicalCount).fill(null);
-    for (let pass = 0; pass < substeps; pass += 1) {
-      for (let index = 0; index < logicalCount; index += 1) {
-        const current = source[index];
-        target[index].tileIndex = current.tileIndex;
-        if (index === heldIndex) {
-          target[index].x = chain.points[index].x;
-          target[index].y = chain.points[index].y;
-          continue;
-        }
-        const previousIndex = modulo(index - 1, logicalCount);
-        const nextIndex = (index + 1) % logicalCount;
-        const previousInCurrent = applyHomologyCordAffine(
-          chain.springs[previousIndex].transform,
-          source[previousIndex]
-        );
-        const nextInverse = invertHomologyCordAffine(chain.springs[index].transform);
-        if (!nextInverse) {
-          restoreQuotientElasticBand(chain, rollback);
-          return { resolved: false, oldLength, length: oldLength, relativeLengthChange: 0, maximumDisplacement: 0 };
-        }
-        const nextInCurrent = applyHomologyCordAffine(nextInverse, source[nextIndex]);
-        const baseDelta = {
-          x: ((((previousInCurrent.x + nextInCurrent.x) * 0.5) - current.x) * distanceContraction),
-          y: ((((previousInCurrent.y + nextInCurrent.y) * 0.5) - current.y) * distanceContraction)
+    const samples = curves.map(c=>c.p.map(view.project));
+    curves.forEach((curve,k)=>{
+      if (!curve.label) return;
+      const points=samples[k];
+      let best=-1;
+      if (curve.mark==null) points.forEach((p,i)=>{
+        const q=points[(i+1)%points.length];
+        if (Math.hypot(p.x-q.x,p.y-q.y)>view.scale*.3) return;
+        const angle=Math.atan2(q.y-p.y,q.x-p.x);
+        const x=p.x+15*view.unit*Math.sin(angle), y=p.y-15*view.unit*Math.cos(angle);
+        let gap=Infinity;
+        const avoid=r=>{
+          gap=Math.min(gap,(r.x-p.x)**2+(r.y-p.y)**2,(r.x-x)**2+(r.y-y)**2);
         };
-        const local = localPhysics.enabled
-          ? homologyLocalPhysicsProposal(chain, index, source, baseDelta, distanceContraction, localPhysics)
-          : null;
-        const proposal = local ? local.delta : baseDelta;
-        const relaxationWeight = homologyCordRelaxationWeight(options, index);
-        const delta = {
-          x: proposal.x * relaxationWeight,
-          y: proposal.y * relaxationWeight
-        };
-        target[index].x = current.x + delta.x;
-        target[index].y = current.y + delta.y;
-        if (local && local.diagnostic) {
-          const previous = localPhysicsDiagnostics[index];
-          localPhysicsDiagnostics[index] = {
-            ...local.diagnostic,
-            baseVector: {
-              x: (previous && previous.baseVector.x || 0) + local.diagnostic.baseVector.x,
-              y: (previous && previous.baseVector.y || 0) + local.diagnostic.baseVector.y
-            },
-            localVector: local.diagnostic.localVector ? {
-              x: (previous && previous.localVector && previous.localVector.x || 0) + local.diagnostic.localVector.x,
-              y: (previous && previous.localVector && previous.localVector.y || 0) + local.diagnostic.localVector.y
-            } : null,
-            blendedVector: {
-              x: (previous && previous.blendedVector.x || 0) + local.diagnostic.blendedVector.x,
-              y: (previous && previous.blendedVector.y || 0) + local.diagnostic.blendedVector.y
-            }
-          };
-        }
-      }
-      [source, target] = [target, source];
-    }
-    chain.lastHomologyLocalPhysicsDiagnostics = localPhysicsDiagnostics;
-    const motionResolver = typeof options.traceMotion === 'function'
-      ? options.traceMotion : traceQuotientMotion;
-    const motions = new Array(logicalCount);
-    let maximumDisplacement = 0;
-    let activeParticles = 0;
-    let batchValid = true;
-    for (let index = 0; index < logicalCount; index += 1) {
-      const particle = chain.points[index];
-      const active = quotientParticleInActiveZone(chain, particle)
-        || !!(chain.localCarriers && chain.localCarriers[index])
-        || !!(chain.springs[index] && (chain.springs[index].word.length || chain.springs[index].vertexEvent))
-        || !!(chain.springs[modulo(index - 1, logicalCount)]
-          && (chain.springs[modulo(index - 1, logicalCount)].word.length
-            || chain.springs[modulo(index - 1, logicalCount)].vertexEvent));
-      const cell = geometry.cells[particle.tileIndex];
-      const proposedStaysInChart = cell && pointInPolygon(
-        source[index],
-        tilePoints(cell.x, cell.y, geometry.radius * 1.000001)
-      );
-      if (active || !proposedStaysInChart) activeParticles += 1;
-      const motion = !active && proposedStaysInChart
-        ? {
-          valid: true,
-          point: { x: source[index].x, y: source[index].y, tileIndex: particle.tileIndex },
-          crossings: [],
-          vertexEvents: [],
-          intrinsicDisplacement: Math.hypot(source[index].x - particle.x, source[index].y - particle.y),
-          discreteChanged: false
-        }
-        : resolveQuotientElasticBandMotion(
-          chain, index, particle, source[index], options, localPhysics, motionResolver
-        );
-      motions[index] = motion;
-      if (!motion || !motion.valid) batchValid = false;
-    }
-    const oldDiscreteVersion = chain.discreteStateVersion;
-    let batchCommitted = batchValid;
-    if (batchCommitted) {
-      for (let index = 0; index < logicalCount; index += 1) {
-        if (!applyQuotientElasticBandMotion(chain, index, motions[index], rollback.points[index])) {
-          batchCommitted = false;
-          break;
-        }
-      }
-      if (batchCommitted) batchCommitted = rebuildQuotientElasticBandCarrier(chain);
-    }
-    const failures = [];
-    const committedMotions = [];
-    if (!batchCommitted) {
-      restoreQuotientElasticBand(chain, rollback);
-      for (let index = 0; index < logicalCount; index += 1) {
-        if (index === heldIndex) continue;
-        const before = snapshotQuotientElasticBand(chain);
-        const particle = chain.points[index];
-        const motion = resolveQuotientElasticBandMotion(
-          chain, index, particle, source[index], options, localPhysics, motionResolver
-        );
-        if (!motion || !motion.valid) {
-          failures.push({ index, reason: motion && motion.reason || 'invalid-motion' });
-          continue;
-        }
-        const applied = applyQuotientElasticBandMotion(chain, index, motion, before.points[index]);
-        if (!applied || !rebuildQuotientElasticBandCarrier(chain)) {
-          const reason = chain.lastQuotientInvariantFailure || 'carrier-rebuild';
-          restoreQuotientElasticBand(chain, before);
-          failures.push({ index, reason });
-          continue;
-        }
-        committedMotions.push(motion);
-      }
-    } else {
-      committedMotions.push(...motions);
-    }
-    chain.lastQuotientLocalFailures = failures.map((failure) => failure.index);
-    const localCarrierTransitions = committedMotions.flatMap((motion) => (
-      motion && motion.localCarrierTransition ? [{ ...motion.localCarrierTransition }] : []
-    ));
-    chain.lastHomologyLocalCarrierTransitions = localCarrierTransitions;
-    committedMotions.forEach((motion) => {
-      maximumDisplacement = Math.max(maximumDisplacement, motion.intrinsicDisplacement || 0);
-    });
-    const length = quotientElasticBandLength(chain);
-    if (metrics) {
-      metrics.quotientActiveParticles = (metrics.quotientActiveParticles || 0) + activeParticles;
-      metrics.portalCrossings = (metrics.portalCrossings || 0)
-        + committedMotions.reduce((sum, motion) => sum + (motion.crossings || []).length, 0);
-    }
-    return {
-      resolved: Number.isFinite(length),
-      distanceContraction,
-      substeps,
-      oldLength,
-      length,
-      relativeLengthChange: Math.abs(oldLength - length) / Math.max(1, oldLength),
-      maximumDisplacement,
-      discreteChanged: chain.discreteStateVersion !== oldDiscreteVersion,
-      partial: failures.length > 0,
-      failedIndices: failures.map((failure) => failure.index),
-      failures,
-      localCarrierTransitions,
-      localPhysicsFailures: localPhysicsDiagnostics.flatMap((diagnostic, index) => (
-        diagnostic && diagnostic.fallback
-          ? [{ index, reason: diagnostic.reason || 'local physics fallback' }]
-          : []
-      ))
-    };
-  }
-
-  const HOMOLOGY_CORD_EPSILON = 1e-8;
-
-  function homologyCordAffineIdentity() {
-    return { matrix: { a: 1, b: 0, c: 0, d: 1 }, offset: { x: 0, y: 0 } };
-  }
-
-  function applyHomologyCordAffine(frame, point) {
-    const matrix = frame.matrix;
-    return {
-      x: (matrix.a * point.x) + (matrix.b * point.y) + frame.offset.x,
-      y: (matrix.c * point.x) + (matrix.d * point.y) + frame.offset.y
-    };
-  }
-
-  function composeHomologyCordAffine(outer, inner) {
-    const a = outer.matrix;
-    const b = inner.matrix;
-    return {
-      matrix: {
-        a: (a.a * b.a) + (a.b * b.c), b: (a.a * b.b) + (a.b * b.d),
-        c: (a.c * b.a) + (a.d * b.c), d: (a.c * b.b) + (a.d * b.d)
-      },
-      offset: applyHomologyCordAffine(outer, inner.offset)
-    };
-  }
-
-  function invertHomologyCordAffine(frame) {
-    const { a, b, c, d } = frame.matrix;
-    const determinant = (a * d) - (b * c);
-    if (Math.abs(determinant) < HOMOLOGY_CORD_EPSILON) return null;
-    const matrix = { a: d / determinant, b: -b / determinant, c: -c / determinant, d: a / determinant };
-    return { matrix, offset: { x: -((matrix.a * frame.offset.x) + (matrix.b * frame.offset.y)), y: -((matrix.c * frame.offset.x) + (matrix.d * frame.offset.y)) } };
-  }
-
-  function homologyCordPointLocal(point) {
-    const inverse = invertHomologyCordAffine(point.frame || homologyCordAffineIdentity());
-    return inverse ? applyHomologyCordAffine(inverse, point) : { x: point.x, y: point.y };
-  }
-
-  function homologyCordNormalize(vector) {
-    const length = Math.hypot(vector.x, vector.y);
-    return length > HOMOLOGY_CORD_EPSILON
-      ? { x: vector.x / length, y: vector.y / length }
-      : { x: 0, y: 0 };
-  }
-
-  function homologyCordClosure(chain) {
-    const closure = chain.closure || {};
-    const matrix = closure.matrix || { a: 1, b: 0, c: 0, d: 1 };
-    return {
-      matrix: {
-        a: Number.isFinite(matrix.a) ? matrix.a : 1,
-        b: Number.isFinite(matrix.b) ? matrix.b : 0,
-        c: Number.isFinite(matrix.c) ? matrix.c : 0,
-        d: Number.isFinite(matrix.d) ? matrix.d : 1
-      },
-      offset: closure.offset || chain.deck || { x: 0, y: 0 }
-    };
-  }
-
-  function applyHomologyCordClosure(chain, point) {
-    const closure = homologyCordClosure(chain);
-    return {
-      x: (closure.matrix.a * point.x) + (closure.matrix.b * point.y) + closure.offset.x,
-      y: (closure.matrix.c * point.x) + (closure.matrix.d * point.y) + closure.offset.y
-    };
-  }
-
-  function segmentIntersectionParameters(start, end, edgeStart, edgeEnd) {
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const ex = edgeEnd.x - edgeStart.x;
-    const ey = edgeEnd.y - edgeStart.y;
-    const denominator = (dx * ey) - (dy * ex);
-    if (Math.abs(denominator) < HOMOLOGY_CORD_EPSILON) return null;
-    const rx = edgeStart.x - start.x;
-    const ry = edgeStart.y - start.y;
-    const pathT = ((rx * ey) - (ry * ex)) / denominator;
-    const edgeT = ((rx * dy) - (ry * dx)) / denominator;
-    return { pathT, edgeT };
-  }
-
-  function homologyCordSegmentTrace(left, right, analysis) {
-    if (!geometry || !tileExists(left.tileIndex) || !tileExists(right.tileIndex)) return null;
-    const start = projectedHomologyCordChainPoint(left);
-    const target = projectedHomologyCordChainPoint(right);
-    if (left.tileIndex === right.tileIndex) {
-      const cell = geometry.cells[left.tileIndex];
-      return pointInPolygon(start, tilePoints(cell.x, cell.y, geometry.radius * 1.002))
-        && pointInPolygon(target, tilePoints(cell.x, cell.y, geometry.radius * 1.002))
-        ? { crossings: [] }
-        : null;
-    }
-    const lattice = getLattice();
-    for (let dir = 0; dir < lattice.sides; dir += 1) {
-      const neighbor = connectedSurfaceNeighbor(left.tileIndex, dir);
-      if (!neighbor || neighbor.index !== right.tileIndex) continue;
-      const source = edgeSegmentPoints(geometry.cells[left.tileIndex].x, geometry.cells[left.tileIndex].y, dir, geometry.radius);
-      const targetEdge = edgeSegmentPoints(geometry.cells[right.tileIndex].x, geometry.cells[right.tileIndex].y, neighbor.dir, geometry.radius);
-      const sameOrientation = homologyCordPortalSameOrientation(analysis,
-        { side: { index: left.tileIndex, dir } },
-        { side: { index: right.tileIndex, dir: neighbor.dir } });
-      const transform = homologyCordAffinePortalTransform(source, targetEdge, sameOrientation, geometry.cells[left.tileIndex], geometry.cells[right.tileIndex]);
-      const inverse = invertHomologyCordAffine(transform.affine);
-      if (!inverse) continue;
-      const targetInSource = applyHomologyCordAffine(inverse, target);
-      const hit = segmentIntersectionParameters(start, targetInSource, source.start, source.end);
-      if (!hit || hit.pathT <= HOMOLOGY_CORD_EPSILON || hit.pathT >= 1 - HOMOLOGY_CORD_EPSILON
-        || hit.edgeT < -HOMOLOGY_CORD_EPSILON || hit.edgeT > 1 + HOMOLOGY_CORD_EPSILON) continue;
-      const crossing = { x: source.start.x + ((source.end.x - source.start.x) * hit.edgeT), y: source.start.y + ((source.end.y - source.start.y) * hit.edgeT) };
-      const mapped = transform.mapPosition(crossing);
-      const targetParameter = projectPointToSegment(mapped, targetEdge.start, targetEdge.end).t;
-      const expected = sameOrientation ? hit.edgeT : 1 - hit.edgeT;
-      if (Math.abs(targetParameter - expected) > 1e-5) continue;
-      return { crossings: [{ fromTile: left.tileIndex, fromDir: dir, toTile: right.tileIndex, toDir: neighbor.dir, parameter: hit.edgeT }] };
-    }
-    const leftVertex = Number(left.chartVertex);
-    const rightVertex = Number(right.chartVertex);
-    if (Number.isInteger(leftVertex) && leftVertex >= 0 && leftVertex === rightVertex
-      && analysis && analysis.complex && Array.isArray(analysis.complex.vertices)) {
-      const vertex = analysis.complex.vertices[leftVertex];
-      const cornerDistance = (tileIndex, point) => Math.min(...(vertex && vertex.corners ? vertex.corners : [])
-        .filter((corner) => corner.index === tileIndex)
-        .map((corner) => {
-          const location = tileCornerPoint(corner.index, corner.vertex);
-          return location ? Math.hypot(point.x - location.x, point.y - location.y) : Infinity;
-        }));
-      const bridgeTolerance = Math.max(1.5, geometry.radius * 0.14);
-      if (cornerDistance(left.tileIndex, start) <= bridgeTolerance
-        && cornerDistance(right.tileIndex, target) <= bridgeTolerance) {
-        return { crossings: [{ kind: 'vertex', vertex: leftVertex, fromTile: left.tileIndex, toTile: right.tileIndex }] };
-      }
-    }
-    return null;
-  }
-
-  function homologyCordCandidateItinerary(chain, candidates, analysis) {
-    const itinerary = [];
-    for (let index = 1; index < candidates.length; index += 1) {
-      const trace = homologyCordSegmentTrace(candidates[index - 1], candidates[index], analysis);
-      if (!trace) return null;
-      trace.crossings.forEach((crossing) => {
-        if (crossing.kind === 'vertex') return;
-        const partner = gluedBoundaryPartner(crossing.fromTile, crossing.fromDir);
-        if (partner && partner.index === crossing.toTile && partner.dir === crossing.toDir) itinerary.push(crossing);
+        obstacles.forEach(avoid);
+        samples.forEach((line,j)=>{if(j!==k)line.forEach(avoid);});
+        if (gap>best) { best=gap; curve.mark=i; }
       });
+      const i=curve.mark??0,p=points[i],q=points[(i+1)%points.length];
+      const angle=Math.atan2(q.y-p.y,q.x-p.x);
+      obstacles.push(p,{x:p.x+15*view.unit*Math.sin(angle),y:p.y-15*view.unit*Math.cos(angle)});
+    });
+  }
+
+  function drawLoop(ctx, curve, view) {
+    const { unit } = view;
+    ctx.lineWidth = unit * (loopState().drag?.curve === curve || loopState().hover === curve ? 4.5 : 2.8);
+    ctx.strokeStyle = curve.color;
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.beginPath();
+    const at = curve.mark ?? Math.floor(curve.p.length / 2);
+    let mark, best = Infinity;
+    eachLoopSegment(curve, view, (a, b, i) => {
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      const distance = (i - at + curve.p.length) % curve.p.length;
+      if (distance < best && Math.hypot(a.x - b.x, a.y - b.y) > 1e-6) {
+        mark = { a, b };
+        best = distance;
+      }
+    });
+    ctx.stroke();
+    if (!mark || view.radius) return;
+    const { a, b } = mark, angle = Math.atan2(b.y - a.y, b.x - a.x);
+    ctx.save();
+    ctx.translate(a.x, a.y);
+    ctx.rotate(angle);
+    ctx.scale(unit, unit);
+    ctx.fillStyle = curve.color;
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-6, 6);
+    ctx.lineTo(-6, -6);
+    ctx.fill();
+    ctx.restore();
+    if (curve.label) drawLoopLabel(ctx, curve.label, curve.color, a.x + 15 * unit * Math.sin(angle), a.y - 15 * unit * Math.cos(angle));
+  }
+
+  function drawCuspInset() {
+    if (!loopState().cusp || refs.homologyInset.hidden) return;
+    const { surface, cusp } = loopState(), canvas = refs.homologyDisc;
+    const view = loopProjection(true), { center, radius, scale } = view;
+    if (radius <= 0) return;
+    const size = Math.round(2 * center * geometry.devicePixelRatio);
+    if (canvas.width !== size || canvas.height !== size) canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d'), ratio = size / (2 * center);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, 2 * center, 2 * center);
+    ctx.save();
+    ctx.fillStyle = '#f8f5ee';
+    circle(ctx, center, center, radius);
+    ctx.clip();
+    ctx.fillStyle = '#e3ebe7';
+    circle(ctx, center, center, surface.caps[cusp.v].s * scale);
+    ctx.strokeStyle = '#c3cdc6';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const count = surface.list[cusp.v].length;
+    for (let i = 0; i < count; i++) {
+      const theta = i * surface.TAU / count;
+      ctx.moveTo(center, center);
+      ctx.lineTo(center + radius * Math.cos(theta), center + radius * Math.sin(theta));
     }
-    // The lifted closing edge is itself a quotient crossing.  Its paired
-    // side comes from the actual selected-side gluing, including self-gluings.
-    if (Array.isArray(chain.closurePortalItinerary)) itinerary.push(...chain.closurePortalItinerary);
-    return itinerary;
+    ctx.stroke();
+    for (const curve of visibleLoops()) drawLoop(ctx, curve, view);
+    ctx.restore();
   }
 
-  // A local affine chart is labelled by the quotient vertex closest to a
-  // particle.  The label is transient geometry only; it never participates in
-  // the cellular chain or in its H_1 coordinates.
-  function nearestHomologyCordChartVertex(analysis, tileIndex, point) {
-    if (!analysis || !analysis.complex || !Array.isArray(analysis.complex.vertices)) return -1;
-    let best = null;
-    analysis.complex.vertices.forEach((vertex) => {
-      (vertex.corners || []).forEach((corner) => {
-        if (corner.index !== tileIndex) return;
-        const location = tileCornerPoint(corner.index, corner.vertex);
-        if (!location) return;
-        const distance = Math.hypot(point.x - location.x, point.y - location.y);
-        if (!best || distance < best.distance) best = { id: vertex.id, distance };
-      });
-    });
-    return best ? best.id : -1;
-  }
-
-  function homologyCordAffinePortalTransform(source, target, sameOrientation, sourceCenter, targetCenter, inset = 0) {
-    const sourceTangent = { x: source.end.x - source.start.x, y: source.end.y - source.start.y };
-    const targetTangent = { x: target.end.x - target.start.x, y: target.end.y - target.start.y };
-    const sourceLength = Math.hypot(sourceTangent.x, sourceTangent.y) || 1;
-    const targetLength = Math.hypot(targetTangent.x, targetTangent.y) || 1;
-    const sourceUnitTangent = { x: sourceTangent.x / sourceLength, y: sourceTangent.y / sourceLength };
-    const targetUnitTangent = { x: targetTangent.x / targetLength, y: targetTangent.y / targetLength };
-    const targetTangentSign = sameOrientation ? 1 : -1;
-    const sourceMidpoint = { x: (source.start.x + source.end.x) * 0.5, y: (source.start.y + source.end.y) * 0.5 };
-    const targetMidpoint = { x: (target.start.x + target.end.x) * 0.5, y: (target.start.y + target.end.y) * 0.5 };
-    const sourceOutward = homologyCordNormalize({ x: sourceMidpoint.x - sourceCenter.x, y: sourceMidpoint.y - sourceCenter.y });
-    const targetInward = homologyCordNormalize({ x: targetCenter.x - targetMidpoint.x, y: targetCenter.y - targetMidpoint.y });
-    const sourceBasis = { a: sourceUnitTangent.x, b: sourceOutward.x, c: sourceUnitTangent.y, d: sourceOutward.y };
-    const targetBasis = { a: targetUnitTangent.x * targetTangentSign, b: targetInward.x, c: targetUnitTangent.y * targetTangentSign, d: targetInward.y };
-    const sourceInverse = invertHomologyCordAffine({ matrix: sourceBasis, offset: { x: 0, y: 0 } });
-    const linear = sourceInverse
-      ? composeHomologyCordAffine({ matrix: targetBasis, offset: { x: 0, y: 0 } }, sourceInverse).matrix
-      : homologyCordAffineIdentity().matrix;
-    const sourceAnchor = source.start;
-    const targetAnchor = sameOrientation ? target.start : target.end;
-    const affine = {
-      matrix: linear,
-      offset: {
-        x: targetAnchor.x - ((linear.a * sourceAnchor.x) + (linear.b * sourceAnchor.y)),
-        y: targetAnchor.y - ((linear.c * sourceAnchor.x) + (linear.d * sourceAnchor.y))
+  function drawLoopInfo() {
+    syncBackgroundHomologyCard(boardReport);
+    const { surface, cusp, drawn, analysis } = loopState(), curves = visibleLoops();
+    const output = refs.homologyLengths;
+    const rows = drawn?.vanished ? [...curves,drawn] : curves;
+    while (output.childElementCount > rows.length) output.lastElementChild.remove();
+    rows.forEach((curve,i) => {
+      let row = output.children[i];
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'stat-row';
+        for (const name of ['stat-label','stat-value']) {
+          const item = document.createElement('span');
+          item.className = name;
+          row.append(item);
+        }
+        output.append(row);
       }
-    };
-    const mapVector = (vector) => {
-      const tangent = (vector.x * sourceUnitTangent.x) + (vector.y * sourceUnitTangent.y);
-      const outward = (vector.x * sourceOutward.x) + (vector.y * sourceOutward.y);
-      return {
-        x: (targetUnitTangent.x * tangent * targetTangentSign) + (targetInward.x * outward),
-        y: (targetUnitTangent.y * tangent * targetTangentSign) + (targetInward.y * outward)
-      };
-    };
-    const mapPosition = (point) => {
-      const mapped = applyHomologyCordAffine(affine, point);
-      return { x: mapped.x + (targetInward.x * inset), y: mapped.y + (targetInward.y * inset) };
-    };
-    return { mapPosition, mapVector, affine, sourceTangent: sourceUnitTangent, sourceOutward, targetTangent: targetUnitTangent, targetInward };
-  }
-
-  function homologyCordNow() {
-    return typeof performance !== 'undefined' && typeof performance.now === 'function'
-      ? performance.now()
-      : Date.now();
-  }
-
-  function homologyCordSpeed(vector) {
-    return Math.hypot(Number(vector && vector.x) || 0, Number(vector && vector.y) || 0);
-  }
-
-  function clampHomologyCordVelocity(vector) {
-    const velocity = {
-      x: Number(vector && vector.x) || 0,
-      y: Number(vector && vector.y) || 0
-    };
-    const maximum = Math.max(1, (geometry && geometry.radius || 1) * HOMOLOGY_CORD_MAX_DRAG_SPEED_RADIUS_PER_SECOND);
-    const speed = homologyCordSpeed(velocity);
-    if (speed <= maximum) return velocity;
-    const scale = maximum / speed;
-    return { x: velocity.x * scale, y: velocity.y * scale };
-  }
-
-  function mapHomologyCordVelocityAcrossPortals(chain, velocity, crossings) {
-    let mapped = { ...velocity };
-    (crossings || []).forEach((crossing) => {
-      const portal = crossing && chain && chain.atlas && chain.atlas.portals.get(crossing.portalId);
-      if (!portal || !portal.forward || !portal.forward.matrix) return;
-      const matrix = portal.forward.matrix;
-      mapped = {
-        x: (matrix.a * mapped.x) + (matrix.b * mapped.y),
-        y: (matrix.c * mapped.x) + (matrix.d * mapped.y)
-      };
+      const [name,value] = row.children;
+      const label = curve.label || (curve.vanished ? tk(analysis ? 'zero' : 'vanished')
+        : analysis ? tk('classified',{value:curve.classText}) : tk('loop'));
+      const length = curve.vanished ? '' : loopLength(curve).toFixed(3);
+      if (name.textContent !== label) name.textContent = label;
+      if (value.textContent !== length) value.textContent = length;
+      name.style.color = curve.color;
     });
-    return clampHomologyCordVelocity(mapped);
+    refs.homologyInset.hidden = !cusp || !curves.length;
+    if (refs.homologyInset.hidden) return;
+    const caption = tk('cusp',{angle:formatPiMultiple(surface.V[cusp.v]).replace('pi','π')});
+    if (refs.homologyCaption.textContent !== caption) refs.homologyCaption.textContent = caption;
+    drawCuspInset();
   }
 
-  function mapHomologyCordPointAcrossPortals(chain, point, crossings) {
-    let mapped = { ...point };
-    (crossings || []).forEach((crossing) => {
-      const portal = crossing && chain && chain.atlas && chain.atlas.portals.get(crossing.portalId);
-      if (!portal || !portal.forward) return;
-      mapped = applyHomologyCordAffine(portal.forward, mapped);
-    });
-    return mapped;
-  }
-
-  function homologyCordKineticRelaxationWeight(kinetics, now) {
-    if (!kinetics || !Number.isFinite(kinetics.releasedAt)) return 0;
-    const damping = normalizeHomologyCordGlideDamping(state.homologyCordGlideDamping);
-    const elapsed = Math.max(0, (now - kinetics.releasedAt) / 1000);
-    return clamp(1 - Math.exp(-damping * elapsed), 0, 1);
-  }
-
-  function advanceHomologyCordDragKinetics(chain, drag, now) {
-    const kinetics = chain && chain.dragKinetics;
-    if (!kinetics || !chain.points[kinetics.part]) return null;
-    const rawElapsed = Number.isFinite(kinetics.lastAnimationAt)
-      ? clamp((now - kinetics.lastAnimationAt) / 1000, 0, 0.25)
-      : 1 / 60;
-    const elapsed = clamp(rawElapsed, 1 / 240, 1 / 20);
-    kinetics.lastAnimationAt = now;
-    const particle = chain.points[kinetics.part];
-    const damping = normalizeHomologyCordGlideDamping(state.homologyCordGlideDamping);
-    if (drag && kinetics.cursorTarget) {
-      const drive = normalizeHomologyCordDragDrive(state.homologyCordDragDrive);
-      const acceleration = HOMOLOGY_CORD_DRAG_TARGET_SPRING_RATE * drive;
-      kinetics.velocity.x += (kinetics.cursorTarget.x - particle.x) * acceleration * elapsed;
-      kinetics.velocity.y += (kinetics.cursorTarget.y - particle.y) * acceleration * elapsed;
+  function drawBackgroundHomologyCords(ctx) {
+    const { surface, cusp, drawing, drag } = loopState();
+    const curves = visibleLoops();
+    const hidden = !cusp || !curves.length;
+    if (refs.homologyInset.hidden !== hidden) refs.homologyInset.hidden = hidden;
+    if (!curves.length && !drawing) return;
+    const view = loopProjection(false), { project, unit } = view;
+    const dot = (p, color, radius, stroke) => {
+      ctx.fillStyle = color;
+      circle(ctx, p.x, p.y, radius * unit);
+      ctx.lineWidth = (stroke === LOOP_INK ? 2.5 : 1) * unit;
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    };
+    placeLoopMarks(curves,view);
+    for (const curve of curves) drawLoop(ctx, curve, view);
+    if (!refs.homologyInset.hidden) {
+      eachCuspDot(view, (q, p) => dot(p, q === cusp ? '#55605a' : '#fff', q === cusp ? 5 : 4, '#55605a'));
     }
-    const decay = Math.exp(-damping * rawElapsed);
-    kinetics.velocity.x *= decay;
-    kinetics.velocity.y *= decay;
-    kinetics.velocity = clampHomologyCordVelocity(kinetics.velocity);
-    let moved = false;
-    if (homologyCordSpeed(kinetics.velocity) > 0) {
-      const proposed = {
-        x: particle.x + (kinetics.velocity.x * elapsed),
-        y: particle.y + (kinetics.velocity.y * elapsed)
-      };
-      if (chain.solverSpace === 'quotient') {
-        const motion = attemptQuotientElasticBandPointMove(chain, kinetics.part, proposed, { details: true });
-        if (motion) {
-          kinetics.velocity = motion.blocked
-            ? { x: 0, y: 0 }
-            : mapHomologyCordVelocityAcrossPortals(chain, kinetics.velocity, motion.crossings);
-          if (kinetics.cursorTarget) {
-            kinetics.cursorTarget = mapHomologyCordPointAcrossPortals(
-              chain, kinetics.cursorTarget, motion.crossings
-            );
-          }
-          if (motion.blocked && drag) kinetics.cursorTarget = { x: motion.point.x, y: motion.point.y };
-          closeQuotientElasticBand(chain);
-          moved = true;
-        } else {
-          kinetics.velocity = { x: 0, y: 0 };
-        }
-      } else {
-        moved = movePlanarElasticBandPoint(chain, kinetics.part, proposed);
-        if (!moved) kinetics.velocity = { x: 0, y: 0 };
-      }
+    if (drag?.curve && !drag.hold.w) dot(project(drag.curve.p[drag.curve.held]), '#fff', 6, drag.curve.color);
+    const { pen } = surface;
+    if (!drawing || !pen.p.length) return;
+    ctx.strokeStyle = LOOP_INK;
+    ctx.lineWidth = 3.4 * unit;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    let last;
+    for (const point of pen.p) {
+      const p = project(point);
+      if (last && Math.hypot(p.x - last.x, p.y - last.y) < view.scale * 0.3) ctx.lineTo(p.x, p.y);
+      else ctx.moveTo(p.x, p.y);
+      last = p;
     }
-    const released = !drag && Number.isFinite(kinetics.releasedAt);
-    const stopped = released
-      && homologyCordSpeed(kinetics.velocity) <= (geometry.radius * HOMOLOGY_CORD_GLIDE_STOP_SPEED_RADIUS_PER_SECOND);
-    if (stopped) {
-      delete chain.dragKinetics;
-      return { part: kinetics.part, active: false, moved, relaxationWeight: 1 };
+    ctx.stroke();
+    dot(project(pen.p[0]), LOOP_INK, pen.p.length >= 12 && pen.closing() ? 9 : 5, LOOP_INK);
+    dot(last, '#fff', 6, LOOP_INK);
+  }
+
+  function loopPointer(event) {
+    const inset = event.currentTarget === refs.homologyDisc;
+    const view = loopProjection(inset);
+    if (!inset) {
+      const point = clientPointToBoardPoint(event.clientX, event.clientY);
+      const origin = view.project({ t: 0, x: 0, y: 0 });
+      return { view, point, pointer: [(point.x - origin.x) / view.scale, (point.y - origin.y) / view.scale] };
     }
-    return {
-      part: kinetics.part,
-      active: true,
-      moved,
-      relaxationWeight: released ? homologyCordKineticRelaxationWeight(kinetics, now) : 0
-    };
+    const rect = refs.homologyDisc.getBoundingClientRect();
+    const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const x = point.x - view.center, y = point.y - view.center;
+    const factor = Math.min(1, view.radius * 0.98 / Math.hypot(x, y)) / view.scale;
+    return { view, point, w: [x * factor, y * factor] };
   }
 
-  function backgroundHomologyCordAnimationDelay(now = homologyCordNow()) {
-    let minimumDelay = Infinity;
-    let hasUnsettledChain = false;
-    Object.values(state.homologyCordChains || {}).forEach((chain) => {
-      const dragging = state.homologyCordDrag && state.homologyCordDrag.generatorId === chain.generatorId;
-      const kinetic = !!chain.dragKinetics;
-      if (chain.settled && !dragging && !kinetic) return;
-      hasUnsettledChain = true;
-      if (dragging || kinetic || !Number.isFinite(chain.relaxationNotBefore) || chain.relaxationNotBefore <= now) {
-        minimumDelay = 0;
-        return;
-      }
-      minimumDelay = Math.min(minimumDelay, chain.relaxationNotBefore - now);
+  function pickLoop({ point, view }, touch) {
+    if (view.radius && Math.hypot(point.x - view.center, point.y - view.center) > view.radius) return;
+    let best, limit = (touch ? 26 : 14) * view.unit;
+    for (const curve of visibleLoops()) eachLoopSegment(curve, view, (a, b, i, start, step) => {
+      const { distance, t } = projectPointToSegment(point, a, b);
+      if (distance >= limit) return;
+      best = { curve, index: start + step * t < 0.5 ? i : (i + 1) % curve.p.length };
+      limit = distance;
     });
-    return hasUnsettledChain ? minimumDelay : Infinity;
-  }
-
-  function scheduleBackgroundHomologyCordAnimation() {
-    if (!state.homologyCordMode
-      || state.homologyCordAnimation != null
-      || state.homologyCordStartTimer != null
-      || typeof requestAnimationFrame !== 'function') return;
-    const delay = backgroundHomologyCordAnimationDelay();
-    if (!Number.isFinite(delay)) return;
-    if (delay > 1 && typeof setTimeout === 'function') {
-      state.homologyCordStartTimer = setTimeout(() => {
-        state.homologyCordStartTimer = null;
-        scheduleBackgroundHomologyCordAnimation();
-      }, delay);
-      return;
-    }
-    state.homologyCordAnimation = requestAnimationFrame((time) => {
-      state.homologyCordAnimation = null;
-      const moving = advanceBackgroundHomologyCords(time);
-      draw(analyze());
-      if (moving) scheduleBackgroundHomologyCordAnimation();
-    });
-  }
-
-  function advanceBackgroundHomologyCords(time) {
-    return advanceBackgroundHomologyCordChains(time);
-  }
-
-  function advanceBackgroundHomologyCordChains(time) {
-    return advanceBackgroundHomologyPlanarBands({ now: time });
-  }
-
-  function markBackgroundHomologyCordsUnsettled(generatorId = '') {
-    Object.values(state.homologyCordChains || {}).forEach((chain) => {
-      if (generatorId && chain.generatorId !== generatorId) return;
-      chain.settled = false;
-      chain.stableMacroSteps = 0;
-    });
-  }
-
-  function advanceBackgroundHomologyPlanarBands(options = {}) {
-    if (!geometry) return false;
-    const chains = Object.values(state.homologyCordChains || {});
-    if (!chains.length) return false;
-    const speed = normalizeHomologyCordRelaxSpeed(state.homologyCordRelaxSpeed);
-    const distanceContraction = HOMOLOGY_CORD_BASE_DISTANCE_CONTRACTION * speed;
-    const iterations = Math.max(1, Math.floor(
-      state.homologyCordIterationsPerFrame || HOMOLOGY_CORD_DEFAULT_ITERATIONS_PER_FRAME
-    ));
-    const now = Number.isFinite(options.now) ? options.now : homologyCordNow();
-    let moving = false;
-    chains.forEach((chain) => {
-      const drag = state.homologyCordDrag && state.homologyCordDrag.generatorId === chain.generatorId
-        ? state.homologyCordDrag
-        : null;
-      const kinetic = advanceHomologyCordDragKinetics(chain, drag, now);
-      if (chain.settled && !drag && !kinetic) return;
-      if (!drag && !kinetic && Number.isFinite(chain.relaxationNotBefore) && now < chain.relaxationNotBefore) {
-        moving = true;
-        return;
-      }
-      const heldIndex = drag ? drag.part : -1;
-      const relaxationWeights = !drag && kinetic && kinetic.relaxationWeight < 1
-        ? { [kinetic.part]: kinetic.relaxationWeight }
-        : null;
-      let quotientFrameFailed = false;
-      const localChartFailures = [];
-      for (let iteration = 0; iteration < iterations; iteration += 1) {
-        const result = chain.solverSpace === 'quotient'
-          ? stepQuotientElasticBandMacro(chain, {
-            distanceContraction,
-            heldIndex,
-            relaxationWeights,
-            substeps: HOMOLOGY_CORD_MACRO_SUBSTEPS,
-            metrics: options.metrics || null,
-            localPhysics: {
-              enabled: true,
-              mode: state.homologyLocalPhysicsMode,
-              coreRadius: state.homologyLocalPhysicsCoreRadius,
-              outerRadius: state.homologyLocalPhysicsOuterRadius,
-              apexRadius: HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS
-            }
-          })
-          : stepPlanarElasticBandMacro(chain, {
-          distanceContraction,
-          heldIndex,
-          relaxationWeights,
-          substeps: HOMOLOGY_CORD_MACRO_SUBSTEPS,
-          metrics: options.metrics || null
-        });
-        if (chain.solverSpace === 'quotient') {
-          if (Array.isArray(result.failures)) {
-            result.failures.forEach((failure) => localChartFailures.push({
-              index: Number.isInteger(failure.index) ? failure.index : -1,
-              reason: failure.reason || 'local motion rejected'
-            }));
-          }
-          if (Array.isArray(result.localPhysicsFailures)) {
-            result.localPhysicsFailures.forEach((failure) => localChartFailures.push({
-              index: Number.isInteger(failure.index) ? failure.index : -1,
-              reason: `local physics: ${failure.reason || 'fallback'}`
-            }));
-          }
-          if (!result.resolved && !result.failures?.length) {
-            localChartFailures.push({ index: -1, reason: result.reason || 'quotient macro rejected' });
-          }
-        }
-        if (!result.resolved) {
-          chain.stableMacroSteps = 0;
-          chain.settled = false;
-          quotientFrameFailed = chain.solverSpace === 'quotient';
-          break;
-        }
-        if (drag || (kinetic && kinetic.relaxationWeight < 1)) {
-          chain.stableMacroSteps = 0;
-          chain.settled = false;
-          continue;
-        }
-        const stable = !result.discreteChanged
-          && result.relativeLengthChange <= HOMOLOGY_CORD_RELATIVE_LENGTH_TOLERANCE
-          && result.maximumDisplacement <= geometry.radius * HOMOLOGY_CORD_POSITION_TOLERANCE_RATIO;
-        chain.stableMacroSteps = stable ? (chain.stableMacroSteps || 0) + 1 : 0;
-        chain.settled = chain.stableMacroSteps >= HOMOLOGY_CORD_STABLE_MACRO_STEPS;
-        if (chain.settled) break;
-      }
-      if (chain.solverSpace === 'quotient') {
-        const uniqueFailures = new Map();
-        localChartFailures.forEach((failure) => uniqueFailures.set(`${failure.index}:${failure.reason}`, failure));
-        state.homologyLocalChartFailures[chain.generatorId] = Array.from(uniqueFailures.values());
-        chain.quotientFailureCount = quotientFrameFailed ? (chain.quotientFailureCount || 0) + 1 : 0;
-        if (quotientFrameFailed) {
-          // A globally invalid carrier cannot be advanced safely. Keep the
-          // last valid quotient drawing instead of silently changing models.
-          chain.settled = true;
-          chain.stableMacroSteps = HOMOLOGY_CORD_STABLE_MACRO_STEPS;
-        }
-      }
-      if (!chain.fallbackToCellular && (drag || kinetic || !chain.settled)) moving = true;
-    });
-    return moving;
-  }
-
-  function homologyCordAtPoint(clientX, clientY) {
-    if (!state.homologyCordMode || !state.showHomology) return null;
-    const point = clientPointToBoardPoint(clientX, clientY);
-    const threshold = Math.max(10, geometry.radius * 0.22);
-    let match = null;
-    Object.values(state.homologyCordChains || {}).forEach((chain) => {
-      chain.points.forEach((particle, part) => {
-        const projected = displayedHomologyCordChainPoint(particle);
-        const distance = Math.hypot(point.x - projected.x, point.y - projected.y);
-        if (distance <= threshold && (!match || distance < match.distance)) {
-          match = {
-            chain,
-            part: part === chain.points.length - 1 ? 0 : part,
-            distance
-          };
-        }
-      });
-    });
-    return match;
-  }
-
-  function inspectBackgroundHomologyCordOptimization(event) {
-    if (!state.inspectHomologyCordOptimization || !state.homologyCordMode) return false;
-    const hit = homologyCordAtPoint(event.clientX, event.clientY);
-    if (!hit || !hit.chain) return false;
-    state.homologyCordOptimizationSelection = { generatorId: hit.chain.generatorId, part: hit.part };
-    draw(analyze());
-    return true;
+    return best;
   }
 
   function beginBackgroundHomologyCordDrag(event) {
-    const hit = homologyCordAtPoint(event.clientX, event.clientY);
-    if (!hit) return false;
-    const now = homologyCordNow();
-    const pointer = clientPointToBoardPoint(event.clientX, event.clientY);
-    hit.chain.dragKinetics = {
-      part: hit.part,
-      velocity: { x: 0, y: 0 },
-      cursorTarget: { ...pointer },
-      lastAnimationAt: now,
-      releasedAt: null
-    };
-    state.homologyCordDrag = {
-      generatorId: hit.chain.generatorId,
-      part: hit.part,
-      pointerId: event.pointerId,
-      lastPointer: pointer,
-      lastPointerAt: now
-    };
-    markBackgroundHomologyCordsUnsettled(hit.chain.generatorId);
-    scheduleBackgroundHomologyCordAnimation();
-    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    refs.canvas.setPointerCapture(event.pointerId);
-    return true;
-  }
-
-  function attemptQuotientElasticBandPointMove(chain, part, projected, options = {}) {
-    const before = snapshotQuotientElasticBand(chain);
-    const particle = chain.points[part];
-    const localPhysics = normalizeHomologyLocalPhysicsConfig({
-      enabled: true,
-      mode: state.homologyLocalPhysicsMode,
-      coreRadius: state.homologyLocalPhysicsCoreRadius,
-      outerRadius: state.homologyLocalPhysicsOuterRadius,
-      apexRadius: HOMOLOGY_LOCAL_PHYSICS_APEX_RADIUS
-    });
-    const motion = resolveQuotientElasticBandMotion(
-      chain,
-      part,
-      particle,
-      projected,
-      {},
-      localPhysics,
-      traceQuotientMotion
-    );
-    if (!motion.valid
-      || !applyQuotientElasticBandMotion(chain, part, motion, before.points[part])
-      || !rebuildQuotientElasticBandCarrier(chain)) {
-      restoreQuotientElasticBand(chain, before);
-      return options.details ? null : false;
-    }
-    return options.details ? motion : true;
-  }
-
-  function movePlanarElasticBandPoint(chain, part, projected) {
-    if (!chain || !chain.points[part]) return false;
-    if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y)) return false;
-    const lastIndex = chain.points.length - 1;
-    const canonicalPart = part === lastIndex ? 0 : part;
-    if (canonicalPart < 0 || canonicalPart >= lastIndex) return false;
-    if (chain.solverSpace === 'quotient') {
-      const rollback = snapshotQuotientElasticBand(chain);
-      let moved = attemptQuotientElasticBandPointMove(chain, canonicalPart, projected);
-      if (!moved) {
-        restoreQuotientElasticBand(chain, rollback);
-        const start = rollback.points[canonicalPart];
-        const distance = Math.hypot(projected.x - start.x, projected.y - start.y);
-        const stepLength = Math.max(1, geometry.radius * 0.35);
-        const steps = Math.min(24, Math.max(2, Math.ceil(distance / stepLength)));
-        moved = true;
-        for (let step = 1; step <= steps; step += 1) {
-          const ratio = step / steps;
-          const target = {
-            x: start.x + ((projected.x - start.x) * ratio),
-            y: start.y + ((projected.y - start.y) * ratio)
-          };
-          if (!attemptQuotientElasticBandPointMove(chain, canonicalPart, target)) {
-            moved = false;
-            break;
-          }
-        }
+    const { surface, drawing, cusp } = loopState();
+    if (event.currentTarget === refs.canvas && state.backgroundAction !== 'loops') return false;
+    if (!surface || event.button) return false;
+    if (loopState().drag) return true;
+    const hit = loopPointer(event), { point, view, pointer, w } = hit;
+    const touch = event.pointerType === 'touch';
+    let drag;
+    if (drawing) {
+      if (w) return true;
+      const tip = surface.pen.p.at(-1);
+      if (!tip) {
+        const t = hitTest(event.clientX, event.clientY, { radiusScale: 1 });
+        if (t < 0) return true;
+        const [x, y] = surface.origin(t);
+        surface.pen.start({ t, x: pointer[0] - x, y: pointer[1] - y });
+      } else {
+        const end = view.project(tip);
+        if (Math.hypot(end.x - point.x, end.y - point.y) > 28 * view.unit) return true;
       }
-      if (!moved) {
-        restoreQuotientElasticBand(chain, rollback);
-        return false;
+      drag = {};
+    } else {
+      let selected;
+      if (!w && !refs.homologyInset.hidden) eachCuspDot(view, (q, p) => {
+        if (Math.hypot(p.x - point.x, p.y - point.y) < (touch ? 18 : 9) * view.unit) selected = q;
+      });
+      if (selected) {
+        loopState().cusp = selected;
+        redrawLoops();
+        return true;
       }
-      chain.points[canonicalPart].optimizationDirection = {
-        x: chain.points[canonicalPart].x - rollback.points[canonicalPart].x,
-        y: chain.points[canonicalPart].y - rollback.points[canonicalPart].y
-      };
-      closeQuotientElasticBand(chain);
-      chain.settled = false;
-      chain.stableMacroSteps = 0;
-      chain.quotientFailureCount = 0;
-      chain.lastQuotientLocalFailures = [];
-      return true;
+      const picked = pickLoop(hit, touch);
+      if (!picked) return true;
+      const { curve, index } = picked;
+      loopState().relaxed = true;
+      curve.held = index;
+      curve.still = 0;
+      drag = { curve, hold: w ? { v: cusp.v, w } : { F: [1, 0, 0, 1, 0, 0], pointer } };
     }
-    const particle = chain.points[canonicalPart];
-    const constrained = constrainPlanarElasticBandPoint(particle, projected, chain.obstacles);
-    const previousIndex = (canonicalPart + lastIndex - 1) % lastIndex;
-    const nextIndex = (canonicalPart + 1) % lastIndex;
-    if (planarElasticBandSegmentCrossesObstacle(chain.points[previousIndex], constrained, chain.obstacles)
-      || planarElasticBandSegmentCrossesObstacle(constrained, chain.points[nextIndex], chain.obstacles)) return false;
-    particle.x = constrained.x;
-    particle.y = constrained.y;
-    chain.points[lastIndex].x = chain.points[0].x;
-    chain.points[lastIndex].y = chain.points[0].y;
-    chain.settled = false;
-    chain.stableMacroSteps = 0;
+    loopState().hover = null;
+    loopState().drag = { ...drag, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    syncMainCanvasCursor();
+    redrawLoops();
+    animateLoops();
     return true;
   }
 
   function moveBackgroundHomologyCordDrag(event) {
-    const drag = state.homologyCordDrag;
-    if (!drag || drag.pointerId !== event.pointerId) return false;
-    if (drag.generatorId) {
-      const chain = state.homologyCordChains[drag.generatorId];
-      if (!chain || !chain.points[drag.part]) return false;
-      const now = homologyCordNow();
-      const projected = clientPointToBoardPoint(event.clientX, event.clientY);
-      const kinetics = chain.dragKinetics;
-      if (kinetics && drag.lastPointer) {
-        kinetics.cursorTarget = kinetics.cursorTarget || { ...chain.points[drag.part] };
-        kinetics.cursorTarget.x += projected.x - drag.lastPointer.x;
-        kinetics.cursorTarget.y += projected.y - drag.lastPointer.y;
-        kinetics.releasedAt = null;
+    const { surface, drawing, drag } = loopState();
+    if (event.currentTarget === refs.canvas && state.backgroundAction !== 'loops') return false;
+    if (!surface) return false;
+    if (drag && drag.pointerId !== event.pointerId) return true;
+    const hit = loopPointer(event);
+    if (drag) {
+      if (drawing) {
+        surface.pen.stroke(hit.pointer);
+        redrawLoops();
+      } else if (hit.w) drag.hold.w = hit.w;
+      else drag.hold.pointer = hit.pointer;
+    } else if (!drawing) {
+      const hover = pickLoop(hit, event.pointerType === 'touch')?.curve || null;
+      if (loopState().hover !== hover) {
+        loopState().hover = hover;
+        syncMainCanvasCursor();
+        redrawLoops();
       }
-      drag.lastPointer = projected;
-      drag.lastPointerAt = now;
-      state.homologyLocalChartFailures[chain.generatorId] = [];
-      markBackgroundHomologyCordsUnsettled(chain.generatorId);
-      scheduleBackgroundHomologyCordAnimation();
-      draw(analyze());
-      return true;
     }
-    return false;
-  }
-
-  function finishBackgroundHomologyCordDrag(event) {
-    const drag = state.homologyCordDrag;
-    if (!drag || drag.pointerId !== event.pointerId) return false;
-    const chain = state.homologyCordChains[drag.generatorId];
-    if (chain && chain.dragKinetics) {
-      chain.dragKinetics.releasedAt = homologyCordNow();
-    }
-    state.homologyCordDrag = null;
-    markBackgroundHomologyCordsUnsettled(drag.generatorId);
-    scheduleBackgroundHomologyCordAnimation();
-    clearPointerState(event);
     return true;
   }
 
-  function drawBackgroundHomologyChain(ctx, analysis, generator, color) {
-    const entries = homologyChainDisplayEntries(analysis, generator);
-    const editing = state.homologyEditingGeneratorId === generator.id;
-    const lineWidth = Math.max(1.8, geometry.radius * (editing ? 0.062 : 0.047));
-    entries.forEach((entry) => {
-      drawBackgroundHomologySegment(ctx, entry.segment, entry.reverse, color, lineWidth);
-      if (!editing) return;
-      orderedHomologyEdgeSides(entry.edge).forEach((side) => {
-        if (side.index === entry.side.index && side.dir === entry.side.dir) return;
-        const local = analysis.complex.sideToEdge.get(`${side.index}:${side.dir}`);
-        const segment = boundaryEdgeSegment(side, 0.94);
-        if (!local || !segment) return;
-        const reverse = (entry.coefficient * BigInt(local.sign)) < 0n;
-        drawBackgroundHomologySegment(ctx, segment, reverse, color, lineWidth, { dashed: true, alpha: 0.5 });
-      });
-    });
-    const anchor = homologyLabelAnchor(entries);
-    if (!anchor) return;
-    ctx.save();
-    ctx.font = `600 ${Math.max(10, geometry.radius * 0.19)}px ui-monospace, monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = Math.max(2.8, geometry.radius * 0.07);
-    ctx.strokeStyle = '#fffdf8';
-    ctx.strokeText(generator.id, anchor.x, anchor.y);
-    ctx.fillStyle = color;
-    ctx.fillText(generator.id, anchor.x, anchor.y);
-    ctx.restore();
+  function finishBackgroundHomologyCordDrag(event) {
+    const { surface, drag } = loopState();
+    if (!drag || drag.pointerId !== event.pointerId) return false;
+    if (event.type === 'pointerup') moveBackgroundHomologyCordDrag(event);
+    if (drag.curve) {
+      surface.frame(drag.curve, drag.hold);
+      drag.curve.held = -1;
+    } else closePenLoop(surface);
+    loopState().drag = null;
+    syncMainCanvasCursor();
+    redrawLoops();
+    animateLoops();
+    return true;
   }
 
-  function drawBackgroundHomologyCords(ctx, analysis, generator, color) {
-    const entries = homologyChainDisplayEntries(analysis, generator);
-    const lineWidth = Math.max(2.4, geometry.radius * 0.065);
-    const chain = homologyCordChainForGenerator(generator, entries, analysis);
-    // Cellular chains on non-manifold quotients may branch.  They remain
-    // exact, but cannot honestly be shown as one physical cord.
-    if (!chain || chain.fallbackToCellular) {
-      drawBackgroundHomologyChain(ctx, analysis, generator, color);
-      return;
-    }
-    const hasObstacles = !!chain.obstacles
-      && ((chain.obstacles.polygons || []).length > 0 || (chain.obstacles.barriers || []).length > 0);
-    const drawPath = () => {
-      if (chain.solverSpace === 'quotient') {
-        ctx.beginPath();
-        const logicalCount = chain.points.length - 1;
-        for (let index = 0; index < logicalCount; index += 1) {
-          const trace = traceQuotientSegment(
-            chain.points[index],
-            chain.points[(index + 1) % logicalCount],
-            chain.springs[index],
-            chain
-          );
-          if (!trace.valid) continue;
-          trace.segments.forEach((segment) => {
-            ctx.moveTo(segment.start.x, segment.start.y);
-            ctx.lineTo(segment.end.x, segment.end.y);
-          });
-        }
-        ctx.stroke();
-        return;
-      }
-      let run = [];
-      const strokeRun = () => {
-        if (run.length < 2) return;
-        ctx.moveTo(run[0].x, run[0].y);
-        if (run.length === 2 || hasObstacles) {
-          ctx.lineTo(run[1].x, run[1].y);
-          for (let pointIndex = 2; pointIndex < run.length; pointIndex += 1) {
-            ctx.lineTo(run[pointIndex].x, run[pointIndex].y);
-          }
-        } else {
-          // Quadratic midpoint interpolation makes the visual cord smooth
-          // without changing its planar particles.
-          for (let pointIndex = 1; pointIndex < run.length - 1; pointIndex += 1) {
-            const control = run[pointIndex];
-            const next = run[pointIndex + 1];
-            ctx.quadraticCurveTo(control.x, control.y, (control.x + next.x) * 0.5, (control.y + next.y) * 0.5);
-          }
-          const penultimate = run[run.length - 2];
-          const last = run[run.length - 1];
-          ctx.quadraticCurveTo(penultimate.x, penultimate.y, last.x, last.y);
-        }
-      };
-      ctx.beginPath();
-      for (let index = 1; index < chain.points.length; index += 1) {
-        const previous = chain.points[index - 1];
-        const current = chain.points[index];
-        const from = displayedHomologyCordChainPoint(previous);
-        const to = displayedHomologyCordChainPoint(current);
-        if (!run.length) run.push(from);
-        run.push(to);
-      }
-      strokeRun();
-      ctx.stroke();
-    };
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,0.96)';
-    ctx.lineWidth = lineWidth + Math.max(2.6, geometry.radius * 0.07);
-    drawPath();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lineWidth;
-    drawPath();
-    if (state.showHomologyCordParticles) {
-      homologyCordPhysicalIndices(chain).forEach((index) => {
-        const point = displayedHomologyCordChainPoint(chain.points[index]);
-        ctx.fillStyle = 'rgba(255,253,248,0.96)';
-        circle(ctx, point.x, point.y, Math.max(3.2, geometry.radius * 0.066));
-        ctx.fillStyle = color;
-        circle(ctx, point.x, point.y, Math.max(1.6, geometry.radius * 0.032));
-      });
-    }
-    const optimizationSelection = state.homologyCordOptimizationSelection;
-    if (state.inspectHomologyCordOptimization && optimizationSelection && optimizationSelection.generatorId === generator.id && chain.points[optimizationSelection.part]) {
-      const particle = chain.points[optimizationSelection.part];
-      const point = displayedHomologyCordChainPoint(particle);
-      const direction = particle.optimizationDirection || { x: 0, y: 0 };
-      const magnitude = Math.hypot(direction.x, direction.y);
-      const unit = magnitude > 0.0001 ? { x: direction.x / magnitude, y: direction.y / magnitude } : { x: 1, y: 0 };
-      const length = magnitude > 0.0001 ? clamp(magnitude * 0.10, geometry.radius * 0.16, geometry.radius * 0.95) : 0;
-      ctx.fillStyle = '#fffdf8';
-      circle(ctx, point.x, point.y, Math.max(6.2, geometry.radius * 0.135));
-      ctx.fillStyle = '#155ec9';
-      circle(ctx, point.x, point.y, Math.max(3.1, geometry.radius * 0.066));
-      if (length) {
-        const tip = { x: point.x + (unit.x * length), y: point.y + (unit.y * length) };
-        const normal = { x: -unit.y, y: unit.x };
-        const head = Math.max(6, geometry.radius * 0.13);
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = 'rgba(255,253,248,0.98)';
-        ctx.lineWidth = Math.max(5, geometry.radius * 0.11);
-        ctx.beginPath();
-        ctx.moveTo(point.x, point.y);
-        ctx.lineTo(tip.x, tip.y);
-        ctx.stroke();
-        ctx.strokeStyle = '#155ec9';
-        ctx.lineWidth = Math.max(2.6, geometry.radius * 0.05);
-        ctx.beginPath();
-        ctx.moveTo(point.x, point.y);
-        ctx.lineTo(tip.x, tip.y);
-        ctx.stroke();
-        ctx.fillStyle = '#155ec9';
-        ctx.beginPath();
-        ctx.moveTo(tip.x, tip.y);
-        ctx.lineTo(tip.x - (unit.x * head) + (normal.x * head * 0.55), tip.y - (unit.y * head) + (normal.y * head * 0.55));
-        ctx.lineTo(tip.x - (unit.x * head) - (normal.x * head * 0.55), tip.y - (unit.y * head) - (normal.y * head * 0.55));
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (refs.homologyCordOptimizationReadout) {
-        refs.homologyCordOptimizationReadout.textContent = `direction = ${magnitude.toFixed(2)}  (${direction.x.toFixed(2)}, ${direction.y.toFixed(2)})`;
-      }
-    }
-    const drag = state.homologyCordDrag;
-    if (drag && drag.generatorId === generator.id && chain.points[drag.part]) {
-      const point = displayedHomologyCordChainPoint(chain.points[drag.part]);
-      ctx.fillStyle = '#fffdf8';
-      circle(ctx, point.x, point.y, Math.max(6.2, geometry.radius * 0.145));
-      ctx.fillStyle = color;
-      circle(ctx, point.x, point.y, Math.max(3.6, geometry.radius * 0.082));
-    }
-    ctx.restore();
-    const anchor = displayedHomologyCordChainPoint(chain.points[Math.floor(chain.points.length / 2)]);
-    ctx.save();
-    ctx.font = `600 ${Math.max(10, geometry.radius * 0.19)}px ui-monospace, monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = Math.max(2.8, geometry.radius * 0.07);
-    ctx.strokeStyle = '#fffdf8';
-    ctx.strokeText(generator.id, anchor.x, anchor.y);
-    ctx.fillStyle = color;
-    ctx.fillText(generator.id, anchor.x, anchor.y);
-    ctx.restore();
-  }
-
-  function drawHomologyCordSeamMarkers(ctx, edge, color) {
-    const sides = orderedHomologyEdgeSides(edge);
-    if (sides.length < 2) return;
-    ctx.save();
-    sides.forEach((side) => {
-      const segment = boundaryEdgeSegment(side, 0.94);
-      if (!segment) return;
-      const point = {
-        x: (segment.start.x + segment.end.x) * 0.5,
-        y: (segment.start.y + segment.end.y) * 0.5
-      };
-      ctx.font = `700 ${Math.max(10, geometry.radius * 0.18)}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.strokeStyle = '#fffdf8';
-      ctx.lineWidth = Math.max(3, geometry.radius * 0.075);
-      ctx.strokeText('↔', point.x, point.y + 0.5);
-      ctx.fillStyle = color;
-      ctx.fillText('↔', point.x, point.y + 0.5);
-    });
-    ctx.restore();
-  }
-
-  function drawBackgroundHomologySegment(ctx, segment, reverse, color, lineWidth, options = {}) {
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.globalAlpha *= Number.isFinite(options.alpha) ? options.alpha : 1;
-    ctx.lineWidth = lineWidth;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (options.dashed) ctx.setLineDash([Math.max(3, geometry.radius * 0.10), Math.max(3, geometry.radius * 0.075)]);
-    drawBackgroundBoundarySegment(ctx, segment);
-    if (options.dashed) ctx.setLineDash([]);
-    drawSegmentArrow(ctx, segment, reverse, color, lineWidth);
-    ctx.restore();
+  function closePenLoop(surface) {
+    const result = surface.pen.close();
+    if (!result) return;
+    const {curve,sides} = result, loops = loopState();
+    const classText = loops.analysis ? loopClass(surface,loops.analysis,sides) : undefined;
+    for (const c of loops.basis) delete c.mark;
+    // A replacement counts even if the new loop has the same class and shape.
+    loops.strokes = (loops.strokes || 0) + 1;
+    loops.drawn = {...curve, original:curve.p.slice(), sides, classText, color:LOOP_INK, still:0};
+    loops.drawing = false;
   }
 
   function drawInputHoleMarkers(ctx, palette) {
@@ -23085,702 +14068,9 @@
     ctx.restore();
   }
 
-  function drawLianliankanEmptyMarkers(ctx) {
-    if (!(state.lianliankanEmpty instanceof Set) || !state.lianliankanEmpty.size) return;
-    const lattice = getLattice();
-    ctx.save();
-    ctx.setLineDash([Math.max(3, geometry.radius * 0.14), Math.max(2, geometry.radius * 0.08)]);
-    ctx.strokeStyle = 'rgba(31,122,140,0.78)';
-    ctx.lineWidth = Math.max(1.4, geometry.radius * 0.045);
-    state.lianliankanEmpty.forEach((index) => {
-      if (!tileExists(index)) return;
-      const center = tileCenterPoint(index);
-      if (!center) return;
-      drawScaledTilePath(ctx, center, geometry.radius * 0.72, lattice);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(center.x - geometry.radius * 0.22, center.y);
-      ctx.lineTo(center.x + geometry.radius * 0.22, center.y);
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  function drawHexSeedMarkers(ctx) {
-    if (!(state.hexSeeds instanceof Map) || !state.hexSeeds.size) return;
-    const lattice = getLattice();
-    ctx.save();
-    state.hexSeeds.forEach((color, index) => {
-      if (!tileExists(index)) return;
-      const center = tileCenterPoint(index);
-      if (!center) return;
-      drawScaledTilePath(ctx, center, geometry.radius * 0.91, lattice);
-      ctx.fillStyle = color === 'red' ? 'rgba(191,52,61,0.82)' : 'rgba(47,112,187,0.82)';
-      ctx.strokeStyle = color === 'red' ? '#812d38' : '#1d4f8b';
-      ctx.lineWidth = Math.max(1.3, geometry.radius * 0.045);
-      ctx.fill();
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  function drawBilliardsDecorationMarkers(ctx, options = {}) {
-    const nativeState = currentBilliardsEditorState();
-    if (!nativeState || !Billiards || (!billiardsDecorationsPresent() && !state.billiardsHover)) return;
-    Billiards.render(ctx, billiardsEditorGeometry(), billiardsRenderStateForDecoration(nativeState), {
-      assistance: 'expert',
-      setupHover: options.artwork ? null : state.billiardsHover,
-      rackPreview: options.artwork ? null : billiardsRackPreviewForHover(nativeState, state.billiardsHover)
-    });
-  }
-
-  function drawSokobanDecorationMarkers(ctx) {
-    const sokoban = cloneSokobanDecorations();
-    if (!sokobanDecorationCount()) return;
-    ctx.save();
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      const kind = sokobanDecorationKindForField(field);
-      sokoban[field].forEach((index) => {
-        if (!tileExists(index)) return;
-        const center = tileCenterPoint(index);
-        if (!center) return;
-        drawSokobanDecorationShape(ctx, center, geometry.radius, kind, getLattice());
-      });
-    });
-    ctx.restore();
-  }
-
-  function sokobanDecorationKindForField(field) {
-    const entry = Object.entries(SOKOBAN_DECORATION_FIELDS).find((item) => item[1] === field);
-    return entry ? entry[0] : '';
-  }
-
-  function drawSokobanDecorationShape(ctx, point, radius, kind, lattice = getLattice()) {
-    const normalized = normalizeBackgroundDecorationKind(kind);
-    if (normalized === 'sokoban-target') {
-      ctx.save();
-      ctx.strokeStyle = '#c47f17';
-      ctx.fillStyle = 'rgba(196,127,23,0.14)';
-      ctx.lineWidth = Math.max(1.5, radius * 0.08);
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius * 0.42, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(point.x - radius * 0.28, point.y);
-      ctx.lineTo(point.x + radius * 0.28, point.y);
-      ctx.moveTo(point.x, point.y - radius * 0.28);
-      ctx.lineTo(point.x, point.y + radius * 0.28);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    if (normalized === 'sokoban-sea') {
-      drawSokobanSea(ctx, point, radius, lattice);
-      return;
-    }
-    if (normalized === 'sokoban-ice') {
-      const half = radius;
-      ctx.save();
-      ctx.fillStyle = 'rgba(142,202,230,0.36)';
-      ctx.strokeStyle = 'rgba(33,94,122,0.45)';
-      ctx.lineWidth = Math.max(1, radius * 0.045);
-      drawScaledTilePath(ctx, point, half, lattice);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(33,94,122,0.48)';
-      ctx.lineWidth = Math.max(1, radius * 0.035);
-      for (let offset = -0.34; offset <= 0.36; offset += 0.34) {
-        ctx.beginPath();
-        ctx.moveTo(point.x - half * 0.58, point.y + half * offset);
-        ctx.lineTo(point.x + half * 0.58, point.y + half * (offset - 0.24));
-        ctx.stroke();
-      }
-      ctx.restore();
-      return;
-    }
-    if (normalized === 'sokoban-energy-bridge') {
-      drawSokobanCrate(ctx, point, radius, SOKOBAN_OBJECT_SCALE_DEFAULT, { glow: SOKOBAN_ENERGY_GLOW_DEFAULT }, lattice);
-      return;
-    }
-    if (normalized === 'sokoban-wall') {
-      ctx.save();
-      drawScaledTilePath(ctx, point, radius * SOKOBAN_OBJECT_SCALE_DEFAULT, lattice);
-      ctx.fillStyle = '#6c6257';
-      ctx.strokeStyle = '#2f2118';
-      ctx.lineWidth = Math.max(1.3, radius * 0.055);
-      ctx.fill();
-      ctx.stroke();
-      drawSokobanBrickPattern(ctx, point, radius, SOKOBAN_OBJECT_SCALE_DEFAULT, lattice);
-      ctx.restore();
-      return;
-    }
-    if (normalized === 'sokoban-box') {
-      drawSokobanCrate(ctx, point, radius, SOKOBAN_OBJECT_SCALE_DEFAULT, {}, lattice);
-      return;
-    }
-    if (normalized === 'sokoban-player') {
-      drawSokobanMatchstickPlayer(ctx, point, radius);
-    }
-  }
-
-  function drawSokobanCrate(ctx, point, radius, scale, options = {}, lattice = getLattice()) {
-    const side = radius * 2 * scale;
-    const glow = options.glow && typeof options.glow === 'object'
-      ? options.glow
-      : (options.glow ? SOKOBAN_ENERGY_GLOW_DEFAULT : null);
-    const clampUnit = (value) => Math.max(0, Math.min(1, Number(value) || 0));
-    ctx.save();
-    if (glow && glow.outer > 0) {
-      ctx.shadowColor = `rgba(34,197,94,${clampUnit(glow.outer).toFixed(2)})`;
-      ctx.shadowBlur = Math.max(1, radius * clampUnit(glow.blur));
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
-    }
-    drawSokobanCratePath(ctx, point, radius, scale, lattice);
-    ctx.fillStyle = '#b8793f';
-    ctx.strokeStyle = '#5d351e';
-    ctx.lineWidth = Math.max(1.5, radius * 0.055);
-    ctx.fill();
-    ctx.stroke();
-    if (glow && glow.inner > 0) {
-      const innerAlpha = clampUnit(glow.inner);
-      ctx.save();
-      ctx.shadowBlur = 0;
-      drawSokobanCratePath(ctx, point, radius, scale, lattice);
-      ctx.clip();
-      const gradient = ctx.createRadialGradient
-        ? ctx.createRadialGradient(point.x, point.y, side * 0.08, point.x, point.y, side * 0.55)
-        : null;
-      if (gradient && typeof gradient.addColorStop === 'function') {
-        gradient.addColorStop(0, `rgba(34,197,94,${(innerAlpha * 0.52).toFixed(2)})`);
-        gradient.addColorStop(0.62, `rgba(34,197,94,${(innerAlpha * 0.22).toFixed(2)})`);
-        gradient.addColorStop(1, 'rgba(34,197,94,0)');
-        ctx.fillStyle = gradient;
-      } else {
-        ctx.fillStyle = `rgba(34,197,94,${(innerAlpha * 0.24).toFixed(2)})`;
-      }
-      ctx.fillRect(point.x - side / 2, point.y - side / 2, side, side);
-      ctx.restore();
-    }
-    if (glow && glow.outer > 0) {
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = `rgba(34,197,94,${Math.min(0.95, clampUnit(glow.outer) + 0.06).toFixed(2)})`;
-      ctx.lineWidth = Math.max(1.2, radius * 0.045);
-      drawSokobanCratePath(ctx, point, radius, scale, lattice);
-      ctx.stroke();
-    }
-    drawSokobanCrateMark(ctx, point, radius, scale, lattice);
-    ctx.restore();
-  }
-
-  function drawSokobanCratePath(ctx, point, radius, scale, lattice) {
-    if (lattice && lattice.shape === 'hex') {
-      drawScaledTilePath(ctx, point, radius * scale, lattice);
-      return;
-    }
-    const side = radius * 2 * scale;
-    roundedRectPath(ctx, point.x - side / 2, point.y - side / 2, side, side, Math.min(5, radius * 0.12));
-  }
-
-  function drawSokobanCrateMark(ctx, point, radius, scale, lattice) {
-    if (lattice && lattice.shape === 'hex') {
-      drawSokobanSnowflakeMark(ctx, point, radius * scale * 0.64, radius);
-      return;
-    }
-    const side = radius * 2 * scale;
-    ctx.strokeStyle = 'rgba(255,253,248,0.36)';
-    ctx.lineWidth = Math.max(1, radius * 0.04);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(point.x - side * 0.32, point.y - side * 0.32);
-    ctx.lineTo(point.x + side * 0.32, point.y + side * 0.32);
-    ctx.moveTo(point.x + side * 0.32, point.y - side * 0.32);
-    ctx.lineTo(point.x - side * 0.32, point.y + side * 0.32);
-    ctx.stroke();
-  }
-
-  function drawSokobanSnowflakeMark(ctx, point, length, radius) {
-    ctx.strokeStyle = 'rgba(255,253,248,0.46)';
-    ctx.lineWidth = Math.max(1, radius * 0.04);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    [Math.PI / 6, Math.PI / 2, (5 * Math.PI) / 6].forEach((angle) => {
-      const dx = Math.cos(angle) * length;
-      const dy = Math.sin(angle) * length;
-      ctx.moveTo(point.x - dx, point.y - dy);
-      ctx.lineTo(point.x + dx, point.y + dy);
-    });
-    ctx.stroke();
-  }
-
-  function drawSokobanSea(ctx, point, radius, lattice = getLattice()) {
-    const half = radius;
-    ctx.save();
-    ctx.fillStyle = 'rgba(14,116,144,0.42)';
-    ctx.strokeStyle = 'rgba(8,47,73,0.52)';
-    ctx.lineWidth = Math.max(1, radius * 0.045);
-    drawScaledTilePath(ctx, point, half, lattice);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(186,230,253,0.62)';
-    ctx.lineWidth = Math.max(1, radius * 0.035);
-    ctx.lineCap = 'round';
-    for (let offset = -0.36; offset <= 0.37; offset += 0.24) {
-      ctx.beginPath();
-      ctx.moveTo(point.x - half * 0.62, point.y + half * offset);
-      ctx.bezierCurveTo(
-        point.x - half * 0.25,
-        point.y + half * (offset - 0.18),
-        point.x + half * 0.18,
-        point.y + half * (offset + 0.18),
-        point.x + half * 0.62,
-        point.y + half * offset
-      );
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawSokobanBrickPattern(ctx, point, radius, scale, lattice) {
-    const half = radius * scale;
-    ctx.save();
-    drawScaledTilePath(ctx, point, half, lattice);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(255,253,248,0.35)';
-    ctx.lineWidth = Math.max(1, radius * 0.035);
-    const rows = 4;
-    const rowHeight = (half * 2) / rows;
-    for (let row = 1; row < rows; row += 1) {
-      const y = point.y - half + rowHeight * row;
-      ctx.beginPath();
-      ctx.moveTo(point.x - half, y);
-      ctx.lineTo(point.x + half, y);
-      ctx.stroke();
-    }
-    for (let row = 0; row < rows; row += 1) {
-      const y0 = point.y - half + rowHeight * row;
-      const y1 = y0 + rowHeight;
-      const offset = row % 2 === 0 ? 0 : rowHeight * 0.55;
-      for (let x = point.x - half + offset; x < point.x + half; x += rowHeight * 1.1) {
-        ctx.beginPath();
-        ctx.moveTo(x, y0);
-        ctx.lineTo(x, y1);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  }
-
-  function drawSokobanMatchstickPlayer(ctx, point, radius) {
-    const headY = point.y - radius * 0.38;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    const drawBodyPath = () => {
-      ctx.beginPath();
-      ctx.moveTo(point.x, point.y - radius * 0.2);
-      ctx.lineTo(point.x, point.y + radius * 0.28);
-      ctx.moveTo(point.x - radius * 0.36, point.y - radius * 0.02);
-      ctx.lineTo(point.x + radius * 0.36, point.y - radius * 0.02);
-      ctx.moveTo(point.x, point.y + radius * 0.28);
-      ctx.lineTo(point.x - radius * 0.34, point.y + radius * 0.56);
-      ctx.moveTo(point.x, point.y + radius * 0.28);
-      ctx.lineTo(point.x + radius * 0.34, point.y + radius * 0.56);
-    };
-
-    ctx.strokeStyle = 'rgba(255,253,248,0.92)';
-    ctx.lineWidth = Math.max(4, radius * 0.16);
-    drawBodyPath();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(point.x, headY, radius * 0.22, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#111111';
-    ctx.fillStyle = '#fffdf8';
-    ctx.lineWidth = Math.max(2, radius * 0.075);
-    ctx.beginPath();
-    ctx.arc(point.x, headY, radius * 0.18, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    drawBodyPath();
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawScaledTilePath(ctx, point, radius, lattice) {
-    const points = lattice && lattice.shape === 'hex'
-      ? hexPoints(point.x, point.y, radius, lattice)
-      : squarePoints(point.x, point.y, radius);
-    ctx.beginPath();
-    points.forEach((vertex, index) => {
-      if (index === 0) ctx.moveTo(vertex.x, vertex.y);
-      else ctx.lineTo(vertex.x, vertex.y);
-    });
-    ctx.closePath();
-  }
-
-  function drawPresetPieceMarkers(ctx) {
-    const pieces = presetPiecesForExport();
-    if (!pieces.length || !geometry || !Array.isArray(geometry.cells)) return;
-    const targets = pieces.filter((piece) => normalizePresetPieceRole(piece.role || piece.kind) === 'target');
-    const starts = pieces.filter((piece) => normalizePresetPieceRole(piece.role || piece.kind) !== 'target');
-    ctx.save();
-    targets.forEach((piece) => drawPresetPieceMarker(ctx, piece, 'target'));
-    starts.forEach((piece) => drawPresetPieceMarker(ctx, piece, 'start'));
-    ctx.restore();
-  }
-
-  function drawPresetPieceMarker(ctx, piece, role) {
-    const index = importedEndpointIndex(piece, state.rows, state.cols);
-    if (index < 0 || !tileExists(index)) return;
-    const center = tileCenterPoint(index);
-    if (!center) return;
-    const chess = chessPieceDescriptorFromPresetPiece(piece);
-    if (chess) {
-      const squareLattice = getLattice().shape !== 'hex';
-      const chessCenter = squareLattice
-        ? { x: center.x, y: center.y + geometry.radius * 0.09 }
-        : center;
-      drawChessPieceShape(ctx, chessCenter, geometry.radius * (squareLattice ? 0.68 : 0.58), chess.kind, chess.side, { style: chess.style });
-      return;
-    }
-    const colors = presetPieceMarkerColors(piece.color || piece.side);
-    const radius = geometry.radius * (role === 'target' ? 0.48 : 0.32);
-    ctx.save();
-    ctx.lineWidth = Math.max(1.6, geometry.radius * (role === 'target' ? 0.07 : 0.045));
-    ctx.strokeStyle = colors.stroke;
-    ctx.fillStyle = colors.fill;
-    ctx.shadowColor = 'rgba(17,17,17,0.16)';
-    ctx.shadowBlur = Math.max(1, geometry.radius * 0.08);
-    if (role === 'target') {
-      ctx.globalAlpha = 0.88;
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.shadowColor = 'transparent';
-      ctx.globalAlpha = 0.16;
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowColor = 'transparent';
-      ctx.stroke();
-      ctx.fillStyle = colors.glint;
-      ctx.beginPath();
-      ctx.arc(center.x - radius * 0.24, center.y - radius * 0.28, Math.max(1.2, radius * 0.22), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function chessPieceDescriptorFromPresetPiece(piece) {
-    if (!piece || typeof piece !== 'object') return null;
-    const kind = normalizeChessPieceKind(piece.kind || piece.type || piece.value);
-    const side = normalizeChessPieceSide(piece.side || piece.color || piece.player);
-    if (!kind || !side) return null;
-    return { kind, side, style: chessPieceStyleForKind(kind, piece.style || piece.iconStyle || piece.variant) };
-  }
-
-  function normalizeChessPieceKind(value) {
-    const text = String(value || '').trim().toLowerCase();
-    if (!text) return '';
-    if (CHESS_PIECE_KINDS.includes(text)) return text;
-    if (text === 'k') return 'king';
-    if (text === 'q') return 'queen';
-    if (text === 'r') return 'rook';
-    if (text === 'b') return 'bishop';
-    if (text === 'n') return 'knight';
-    if (text === 'p') return 'pawn';
-    return '';
-  }
-
-  function normalizeChessPieceSide(value) {
-    const text = String(value || '').trim().toLowerCase();
-    if (text === 'white' || text === 'w' || text === 'light') return 'white';
-    if (text === 'black' || text === 'b' || text === 'dark') return 'black';
-    return '';
-  }
-
-  function drawChessPieceShape(ctx, point, radius, kind, side, options = {}) {
-    const normalizedKind = normalizeChessPieceKind(kind);
-    const normalizedSide = normalizeChessPieceSide(side);
-    if (!normalizedKind || !normalizedSide) return;
-    const scale = Number.isFinite(options.scale) ? Math.max(0.2, options.scale) : 1;
-    ctx.save();
-    ctx.translate(point.x, point.y);
-    drawVectorChessPiece(
-      ctx,
-      radius * scale,
-      normalizedKind,
-      normalizedSide,
-      chessPieceStyleForKind(normalizedKind, options.style || options.variant)
-    );
-    ctx.restore();
-  }
-
-  function drawVectorChessPiece(ctx, radius, kind, side, style) {
-    const r = Math.max(1, radius);
-    const colors = chessVectorPieceColors(side);
-    ctx.save();
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = Math.max(1.25, r * 0.066);
-    ctx.fillStyle = colors.fill;
-    ctx.strokeStyle = colors.stroke;
-    if (kind === 'pawn') drawStauntonPawn(ctx, r, colors);
-    else if (kind === 'rook') drawStauntonRook(ctx, r, colors);
-    else if (kind === 'bishop') drawStauntonBishop(ctx, r, colors);
-    else if (kind === 'knight') drawStauntonKnight(ctx, r, colors);
-    else if (kind === 'queen') drawStauntonQueen(ctx, r, colors, style);
-    else drawStauntonKing(ctx, r, colors, style);
-    ctx.restore();
-  }
-
-  function chessVectorPieceColors(side) {
-    return side === 'white'
-      ? { fill: '#fffdf8', stroke: '#050505', detail: '#050505' }
-      : { fill: '#050505', stroke: '#050505', detail: '#fffdf8' };
-  }
-
-  function drawChessVectorShape(ctx, colors) {
-    ctx.fillStyle = colors.fill;
-    ctx.strokeStyle = colors.stroke;
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  function drawChessVectorPath(ctx, r, coords, colors) {
-    if (!Array.isArray(coords) || !coords.length) return;
-    ctx.beginPath();
-    coords.forEach((entry) => {
-      if (entry.length === 2) ctx.lineTo(entry[0] * r, entry[1] * r);
-      else if (entry.length === 3 && entry[0] === 'M') ctx.moveTo(entry[1] * r, entry[2] * r);
-      else if (entry.length === 5 && entry[0] === 'Q') ctx.quadraticCurveTo(entry[1] * r, entry[2] * r, entry[3] * r, entry[4] * r);
-      else if (entry.length === 7 && entry[0] === 'C') ctx.bezierCurveTo(entry[1] * r, entry[2] * r, entry[3] * r, entry[4] * r, entry[5] * r, entry[6] * r);
-    });
-    ctx.closePath();
-    drawChessVectorShape(ctx, colors);
-  }
-
-  function drawChessVectorRoundRect(ctx, r, x, y, width, height, radius, colors) {
-    const left = x * r;
-    const top = y * r;
-    const w = width * r;
-    const h = height * r;
-    const corner = Math.min(Math.abs(radius * r), Math.abs(w) / 2, Math.abs(h) / 2);
-    ctx.beginPath();
-    ctx.moveTo(left + corner, top);
-    ctx.lineTo(left + w - corner, top);
-    ctx.quadraticCurveTo(left + w, top, left + w, top + corner);
-    ctx.lineTo(left + w, top + h - corner);
-    ctx.quadraticCurveTo(left + w, top + h, left + w - corner, top + h);
-    ctx.lineTo(left + corner, top + h);
-    ctx.quadraticCurveTo(left, top + h, left, top + h - corner);
-    ctx.lineTo(left, top + corner);
-    ctx.quadraticCurveTo(left, top, left + corner, top);
-    ctx.closePath();
-    drawChessVectorShape(ctx, colors);
-  }
-
-  function drawChessVectorOval(ctx, r, x, y, radiusX, radiusY, colors) {
-    ctx.beginPath();
-    ctx.ellipse(x * r, y * r, radiusX * r, radiusY * r, 0, 0, Math.PI * 2);
-    drawChessVectorShape(ctx, colors);
-  }
-
-  function drawChessVectorCircle(ctx, r, x, y, radius, colors) {
-    drawChessVectorOval(ctx, r, x, y, radius, radius, colors);
-  }
-
-  function drawChessVectorDetail(ctx, r, colors, points, width = 0.035) {
-    if (!Array.isArray(points) || points.length < 2) return;
-    ctx.save();
-    ctx.strokeStyle = colors.detail;
-    ctx.lineWidth = Math.max(1.1, r * width);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    points.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point[0] * r, point[1] * r);
-      else ctx.lineTo(point[0] * r, point[1] * r);
-    });
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawChessVectorStrokePath(ctx, r, colors, coords, width = 0.032) {
-    if (!Array.isArray(coords) || !coords.length) return;
-    ctx.save();
-    ctx.strokeStyle = colors.detail;
-    ctx.lineWidth = Math.max(1.05, r * width);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    coords.forEach((entry) => {
-      if (entry.length === 2) ctx.lineTo(entry[0] * r, entry[1] * r);
-      else if (entry.length === 3 && entry[0] === 'M') ctx.moveTo(entry[1] * r, entry[2] * r);
-      else if (entry.length === 5 && entry[0] === 'Q') ctx.quadraticCurveTo(entry[1] * r, entry[2] * r, entry[3] * r, entry[4] * r);
-      else if (entry.length === 7 && entry[0] === 'C') ctx.bezierCurveTo(entry[1] * r, entry[2] * r, entry[3] * r, entry[4] * r, entry[5] * r, entry[6] * r);
-    });
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawChessVectorDot(ctx, r, colors, x, y, radius) {
-    ctx.save();
-    ctx.fillStyle = colors.detail;
-    ctx.beginPath();
-    ctx.arc(x * r, y * r, Math.max(1, radius * r), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawStauntonBase(ctx, r, colors, width = 0.72) {
-    drawChessVectorRoundRect(ctx, r, -width * 0.5, 0.48, width, 0.12, 0.018, colors);
-    drawChessVectorRoundRect(ctx, r, -width * 0.43, 0.37, width * 0.86, 0.10, 0.018, colors);
-    drawChessVectorRoundRect(ctx, r, -width * 0.34, 0.28, width * 0.68, 0.07, 0.014, colors);
-    drawChessVectorDetail(ctx, r, colors, [[-width * 0.43, 0.545], [width * 0.43, 0.545]], 0.020);
-  }
-
-  function drawStauntonCollar(ctx, r, colors, y, width = 0.48) {
-    drawChessVectorRoundRect(ctx, r, -width * 0.5, y, width, 0.075, 0.016, colors);
-  }
-
-  function drawStauntonStem(ctx, r, colors, topY, bottomY, topWidth, bottomWidth) {
-    drawChessVectorPath(ctx, r, [
-      ['M', -bottomWidth * 0.5, bottomY],
-      ['C', -bottomWidth * 0.42, bottomY - 0.22, -topWidth * 0.56, topY + 0.18, -topWidth * 0.5, topY],
-      [topWidth * 0.5, topY],
-      ['C', topWidth * 0.56, topY + 0.18, bottomWidth * 0.42, bottomY - 0.22, bottomWidth * 0.5, bottomY]
-    ], colors);
-  }
-
-  function drawStauntonPawn(ctx, r, colors) {
-    drawChessVectorCircle(ctx, r, 0, -0.36, 0.17, colors);
-    drawStauntonCollar(ctx, r, colors, -0.13, 0.34);
-    drawStauntonStem(ctx, r, colors, -0.06, 0.30, 0.18, 0.34);
-    drawStauntonBase(ctx, r, colors, 0.58);
-  }
-
-  function drawStauntonRook(ctx, r, colors) {
-    drawChessVectorPath(ctx, r, [
-      ['M', -0.29, -0.56],
-      [-0.18, -0.56],
-      [-0.18, -0.40],
-      [-0.06, -0.40],
-      [-0.06, -0.56],
-      [0.06, -0.56],
-      [0.06, -0.40],
-      [0.18, -0.40],
-      [0.18, -0.56],
-      [0.29, -0.56],
-      [0.29, -0.25],
-      [-0.29, -0.25]
-    ], colors);
-    drawStauntonCollar(ctx, r, colors, -0.22, 0.52);
-    drawStauntonStem(ctx, r, colors, -0.14, 0.30, 0.28, 0.42);
-    drawStauntonBase(ctx, r, colors, 0.66);
-  }
-
-  function drawStauntonBishop(ctx, r, colors) {
-    drawChessVectorCircle(ctx, r, 0, -0.86, 0.055, colors);
-    drawChessVectorOval(ctx, r, 0, -0.62, 0.18, 0.30, colors);
-    drawChessVectorStrokePath(ctx, r, colors, [
-      ['M', -0.07, -0.76],
-      ['C', -0.02, -0.68, 0.06, -0.60, 0.12, -0.49]
-    ], 0.034);
-    drawStauntonCollar(ctx, r, colors, -0.28, 0.45);
-    drawStauntonStem(ctx, r, colors, -0.20, 0.30, 0.20, 0.38);
-    drawStauntonBase(ctx, r, colors, 0.66);
-  }
-
-  function drawStauntonKnight(ctx, r, colors) {
-    drawChessVectorPath(ctx, r, [
-      ['M', -0.36, 0.29],
-      ['C', -0.37, 0.05, -0.32, -0.22, -0.20, -0.48],
-      ['C', -0.12, -0.65, -0.01, -0.79, 0.15, -0.84],
-      ['Q', 0.19, -0.70, 0.27, -0.63],
-      ['C', 0.39, -0.55, 0.44, -0.42, 0.36, -0.31],
-      ['C', 0.30, -0.23, 0.18, -0.23, 0.08, -0.27],
-      ['C', 0.18, -0.16, 0.32, -0.08, 0.30, 0.02],
-      ['C', 0.28, 0.12, 0.15, 0.13, 0.03, 0.06],
-      ['C', 0.04, 0.15, 0.10, 0.23, 0.20, 0.29]
-    ], colors);
-    drawChessVectorDot(ctx, r, colors, 0.15, -0.53, 0.022);
-    drawChessVectorStrokePath(ctx, r, colors, [
-      ['M', -0.02, -0.77],
-      ['C', -0.13, -0.66, -0.23, -0.48, -0.28, -0.25],
-      ['C', -0.31, -0.10, -0.28, 0.07, -0.20, 0.21]
-    ], 0.034);
-    drawChessVectorStrokePath(ctx, r, colors, [
-      ['M', 0.23, -0.35],
-      ['C', 0.30, -0.37, 0.36, -0.40, 0.40, -0.45]
-    ], 0.026);
-    drawStauntonCollar(ctx, r, colors, 0.23, 0.52);
-    drawStauntonBase(ctx, r, colors, 0.72);
-  }
-
-  function drawStauntonQueen(ctx, r, colors) {
-    const top = -1.05;
-    const crownBottom = -0.48;
-    drawStauntonStem(ctx, r, colors, -0.42, 0.30, 0.24, 0.44);
-    drawChessVectorPath(ctx, r, [
-      ['M', -0.23, top + 0.18],
-      [0.23, top + 0.18],
-      [0.13, crownBottom],
-      [-0.13, crownBottom]
-    ], colors);
-    drawChessVectorCircle(ctx, r, 0, top + 0.08, 0.042, colors);
-    drawStauntonCollar(ctx, r, colors, -0.30, 0.52);
-    drawStauntonCollar(ctx, r, colors, 0.18, 0.56);
-    drawStauntonBase(ctx, r, colors, 0.74);
-  }
-
-  function drawStauntonKingCross(ctx, r, colors, y, height, width) {
-    const stem = width * 0.30;
-    const armH = height * 0.13;
-    drawChessVectorPath(ctx, r, [
-      ['M', -stem * 0.5, y + height * 0.5],
-      [-stem * 0.5, y + armH],
-      [-width * 0.5, y + armH],
-      [-width * 0.5, y - armH],
-      [-stem * 0.5, y - armH],
-      [-stem * 0.5, y - height * 0.5],
-      [stem * 0.5, y - height * 0.5],
-      [stem * 0.5, y - armH],
-      [width * 0.5, y - armH],
-      [width * 0.5, y + armH],
-      [stem * 0.5, y + armH],
-      [stem * 0.5, y + height * 0.5]
-    ], colors);
-  }
-
-  function drawStauntonKing(ctx, r, colors) {
-    drawStauntonStem(ctx, r, colors, -0.42, 0.30, 0.24, 0.44);
-    drawChessVectorOval(ctx, r, 0, -0.66, 0.24, 0.20, colors);
-    drawStauntonKingCross(ctx, r, colors, -0.96, 0.34, 0.34);
-    drawStauntonCollar(ctx, r, colors, -0.30, 0.52);
-    drawStauntonCollar(ctx, r, colors, 0.18, 0.56);
-    drawStauntonBase(ctx, r, colors, 0.74);
-  }
-
-  function presetPieceMarkerColors(color) {
-    const normalized = normalizePresetPieceColor(color) || 'black';
-    if (normalized === 'white') return { fill: '#f8f3ea', stroke: '#8d7f70', glint: 'rgba(255,255,255,0.9)' };
-    if (normalized === 'red') return { fill: '#d83a3a', stroke: '#841f24', glint: 'rgba(255,180,168,0.78)' };
-    if (normalized === 'yellow') return { fill: '#f0c84b', stroke: '#9a7117', glint: 'rgba(255,246,177,0.82)' };
-    if (normalized === 'blue') return { fill: '#2f6fd6', stroke: '#174187', glint: 'rgba(166,203,255,0.72)' };
-    if (normalized === 'green') return { fill: '#2f855a', stroke: '#1f573b', glint: 'rgba(163,224,193,0.72)' };
-    return { fill: '#171615', stroke: '#050505', glint: 'rgba(255,255,255,0.18)' };
-  }
-
-  function drawBackgroundBilliardDirectionArrow(ctx, billiard, radius) {
+  function drawBackgroundBilliardDirectionArrow(ctx, billiard, radius, scale = 1) {
     if (!billiard || !billiard.position || !billiard.direction) return;
-    const arrowLength = normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength);
+    const arrowLength = normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength) / scale;
     if (arrowLength <= 0) return;
     const tail = {
       x: billiard.position.x,
@@ -23790,15 +14080,15 @@
       x: tail.x + billiard.direction.x * arrowLength,
       y: tail.y + billiard.direction.y * arrowLength
     };
-    const lineWidth = Math.max(1.6, radius * 0.045);
-    const headLength = Math.min(Math.max(5, radius * 0.14), arrowLength * 0.46);
+    const lineWidth = Math.max(1.6 / scale, radius * 0.045);
+    const headLength = Math.min(Math.max(5 / scale, radius * 0.14), arrowLength * 0.46);
     const headHalfAngle = Math.PI / 7;
     const directionAngle = Math.atan2(billiard.direction.y, billiard.direction.x);
     const leftAngle = directionAngle + Math.PI - headHalfAngle;
     const rightAngle = directionAngle + Math.PI + headHalfAngle;
     ctx.save();
-    ctx.strokeStyle = '#1f7a8c';
-    ctx.fillStyle = '#1f7a8c';
+    ctx.strokeStyle = BALL_COLOR;
+    ctx.fillStyle = BALL_COLOR;
     ctx.lineWidth = lineWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -23842,14 +14132,14 @@
   }
 
   function backgroundBilliardTrailColor(mode) {
-    return mode === 'purple' ? 'rgba(111,66,193,0.82)' : 'rgba(31,122,210,0.78)';
+    return mode === 'purple' ? 'rgba(111,66,193,0.82)' : BALL_COLOR;
   }
 
   function visibleBackgroundBilliardHits(billiard) {
     const mode = normalizeBackgroundBilliardHitMarkers(state.backgroundBilliardHitMarkers);
     if (mode === 'none') return [];
     const hits = Array.isArray(billiard.hitPoints) ? billiard.hitPoints : [];
-    return hits.filter((point) => point.kind === 'boundary' || point.kind === 'glued');
+    return hits.filter(point => point.kind === 'boundary');
   }
 
   function drawBackgroundCuspMarker(ctx, vertex, palette, active, hover, displayPositions = null) {
@@ -23939,1138 +14229,6 @@
       from: normalizeVector(previous.x - current.x, previous.y - current.y, -1, 0),
       to: normalizeVector(next.x - current.x, next.y - current.y, 1, 0)
     };
-  }
-
-  function resizeWanderCanvas() {
-    if (!refs.wanderCanvas) return;
-    const host = refs.wanderCanvas.parentElement || refs.wanderCard || refs.canvasWrap;
-    const hostWidth = host ? (host.clientWidth || host.getBoundingClientRect().width || 420) : 420;
-    const widthAvailable = Math.max(260, Math.floor(hostWidth));
-    const dpr = clamp(window.devicePixelRatio || 1, 1, 2.5);
-    const logicalWidth = Math.ceil(widthAvailable);
-    const logicalHeight = Math.ceil(state.wanderWide
-      ? clamp(widthAvailable * 0.62, 320, 680)
-      : clamp(widthAvailable * 0.78, 260, 420));
-    const radius = clamp(widthAvailable / (state.wanderWide ? 15 : 9), 18, state.wanderWide ? 42 : 34);
-    refs.wanderCanvas.width = Math.max(1, Math.ceil(logicalWidth * dpr));
-    refs.wanderCanvas.height = Math.max(1, Math.ceil(logicalHeight * dpr));
-    refs.wanderCanvas.style.aspectRatio = `${logicalWidth} / ${logicalHeight}`;
-    refs.wanderCanvas.style.width = `${logicalWidth}px`;
-    refs.wanderCanvas.style.height = `${logicalHeight}px`;
-    wanderGeometry = {
-      width: logicalWidth,
-      height: logicalHeight,
-      radius,
-      dpr
-    };
-    updateWanderTileCenters();
-  }
-
-  function updateWanderTileCenters() {
-    if (!wanderGeometry || !Array.isArray(state.wanderTiles)) return;
-    const center = wanderCanvasCenter();
-    const spacing = wanderTileSpacing(wanderGeometry.radius);
-    state.wanderTiles.forEach((tile) => {
-      const point = wanderCoverPoint(tile.coverQ, tile.coverR, spacing);
-      tile.x = center.x + point.x + state.wanderCameraX;
-      tile.y = center.y + point.y + state.wanderCameraY;
-    });
-  }
-
-  function wanderCanvasCenter() {
-    return wanderGeometry
-      ? { x: wanderGeometry.width / 2, y: wanderGeometry.height / 2 }
-      : { x: 0, y: 0 };
-  }
-
-  function visibleWanderTiles() {
-    const visibleByPosition = new Map();
-    state.wanderTiles.forEach((tile) => {
-      visibleByPosition.set(wanderDisplayPositionKey(tile), tile);
-    });
-    return state.wanderTiles.filter((tile) => visibleByPosition.get(wanderDisplayPositionKey(tile)) === tile);
-  }
-
-  function isVisibleWanderTile(tile) {
-    if (!tile) return false;
-    return visibleWanderTiles().includes(tile);
-  }
-
-  function wanderDisplayPositionKey(tile) {
-    return tile ? `${tile.coverQ},${tile.coverR}` : '';
-  }
-
-  function wanderTileSpacing(radius) {
-    const lattice = getLattice();
-    return lattice.shape === 'square'
-      ? { x: radius * 2, y: radius * 2 }
-      : { x: Math.sqrt(3) * radius, y: 1.5 * radius };
-  }
-
-  function wanderCoverPoint(q, r, spacing) {
-    const lattice = getLattice();
-    if (lattice.shape === 'square') return { x: q * spacing.x, y: r * spacing.y };
-    return {
-      x: spacing.x * (q + r / 2),
-      y: spacing.y * r
-    };
-  }
-
-  function renderWanderChart() {
-    if (wanderViewMode === 'complete-interior') { if (wanderDiskView) wanderDiskView.schedule(); return; }
-    if (!refs.wanderCanvas) return;
-    if (!wanderGeometry) resizeWanderCanvas();
-    if (!wanderGeometry) return;
-    updateWanderTileCenters();
-    const ctx = refs.wanderCanvas.getContext('2d');
-    const palette = getPalette();
-    ctx.setTransform(wanderGeometry.dpr, 0, 0, wanderGeometry.dpr, 0, 0);
-    ctx.clearRect(0, 0, wanderGeometry.width, wanderGeometry.height);
-    ctx.fillStyle = '#fffdf8';
-    ctx.fillRect(0, 0, wanderGeometry.width, wanderGeometry.height);
-
-    if (!state.wanderOpen || !isGluedBoundaryMode()) {
-      drawWanderEmptyMessage(ctx, 'available in glued boundary mode', palette);
-      return;
-    }
-    if (!state.wanderTiles.length) {
-      drawWanderEmptyMessage(ctx, state.wanderSelectingStart ? 'select a tile on the main canvas' : 'select a start tile', palette);
-      return;
-    }
-
-    const visibleTiles = visibleWanderTiles();
-    const smokeSources = wanderSmokeSourceTiles(visibleTiles);
-    drawWanderConnectors(ctx, palette, visibleTiles);
-    visibleTiles.forEach((tile) => drawWanderTile(ctx, tile, palette));
-    drawWanderSmokeLayers(ctx, palette, visibleTiles, smokeSources);
-    drawWanderHover(ctx, palette);
-    drawWanderCurrentMarker(ctx, palette);
-  }
-
-  function drawWanderEmptyMessage(ctx, text, palette) {
-    ctx.save();
-    ctx.fillStyle = palette.muted;
-    ctx.font = '13px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, wanderGeometry.width / 2, wanderGeometry.height / 2);
-    ctx.restore();
-  }
-
-  function drawWanderConnectors(ctx, palette, tiles = visibleWanderTiles()) {
-    const visibleIds = new Set(tiles.map((tile) => tile.id));
-    const byId = new Map(state.wanderTiles.map((tile) => [tile.id, tile]));
-    ctx.save();
-    ctx.lineWidth = Math.max(1.2, wanderGeometry.radius * 0.035);
-    ctx.lineCap = 'round';
-    tiles.forEach((tile) => {
-      if (!tile.parentId || !visibleIds.has(tile.parentId)) return;
-      const parent = byId.get(tile.parentId);
-      if (!parent) return;
-      ctx.strokeStyle = tile.via === 'glued' ? 'rgba(31,122,140,0.55)' : 'rgba(122,111,101,0.42)';
-      if (tile.via === 'glued' && ctx.setLineDash) ctx.setLineDash([Math.max(3, wanderGeometry.radius * 0.12), Math.max(3, wanderGeometry.radius * 0.1)]);
-      else if (ctx.setLineDash) ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(parent.x, parent.y);
-      ctx.lineTo(tile.x, tile.y);
-      ctx.stroke();
-    });
-    if (ctx.setLineDash) ctx.setLineDash([]);
-    ctx.restore();
-  }
-
-  function drawWanderTile(ctx, tile, palette) {
-    if (!tile || !Number.isFinite(tile.x) || !Number.isFinite(tile.y)) return;
-    const radius = wanderGeometry.radius;
-    const active = tile.id === state.wanderCurrentId;
-    const empty = isTileEmpty(tile.tile);
-    const points = tilePoints(tile.x, tile.y, radius * 0.96);
-    ctx.save();
-    ctx.beginPath();
-    points.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    });
-    ctx.closePath();
-    ctx.fillStyle = active ? 'rgba(61,107,79,0.08)' : (empty ? '#f8f5ee' : '#fffdf8');
-    ctx.strokeStyle = active ? palette.accent : palette.border;
-    ctx.lineWidth = active ? 2 : 1;
-    ctx.fill();
-    ctx.stroke();
-    if (isDualGraph() && isVertexTileValue(tile.tile)) drawGraphTile(ctx, { x: tile.x, y: tile.y }, tile.tile, palette, radius);
-    else drawPipe(ctx, { x: tile.x, y: tile.y }, tile.tile, palette, radius);
-    drawWanderBlackBoundaries(ctx, tile);
-    drawPlainTextLabel(ctx, tile.x, tile.y + radius * 0.66, formatWanderSourceTile(tile.sourceIndex), palette.muted, Math.max(8, radius * 0.18));
-    ctx.restore();
-  }
-
-  function addWanderSmokeMark(tile) {
-    if (!tile) return;
-    if (!Array.isArray(state.wanderSmokeMarks)) state.wanderSmokeMarks = [];
-    state.wanderSmokeMarks = state.wanderSmokeMarks.filter((mark) => mark.tileId !== tile.id);
-    state.wanderSmokeMarks.push({
-      tileId: tile.id,
-      coverQ: tile.coverQ,
-      coverR: tile.coverR,
-      createdAt: Date.now()
-    });
-  }
-
-  function refreshWanderTileVisibility(tile) {
-    if (!tile || !Array.isArray(state.wanderTiles)) return null;
-    const index = state.wanderTiles.findIndex((entry) => entry.id === tile.id);
-    if (index < 0) return tile;
-    const [freshTile] = state.wanderTiles.splice(index, 1);
-    state.wanderTiles.push(freshTile);
-    return freshTile;
-  }
-
-  function wanderSmokeSourceTiles(visibleTiles) {
-    const sourceIds = new Set();
-    const visibleById = new Map(visibleTiles.map((tile) => [tile.id, tile]));
-    const visibleByPosition = new Map(visibleTiles.map((tile) => [wanderDisplayPositionKey(tile), tile]));
-    (Array.isArray(state.wanderSmokeMarks) ? state.wanderSmokeMarks : []).forEach((mark) => {
-      const markedTile = visibleById.get(mark.tileId)
-        || visibleByPosition.get(`${mark.coverQ},${mark.coverR}`);
-      if (markedTile) sourceIds.add(markedTile.id);
-    });
-    visibleTiles.forEach((tile) => {
-      if (hasHiddenWanderTileAtPosition(tile)) sourceIds.add(tile.id);
-    });
-    return visibleTiles.filter((tile) => sourceIds.has(tile.id));
-  }
-
-  function hasHiddenWanderTileAtPosition(tile) {
-    if (!tile) return false;
-    const key = wanderDisplayPositionKey(tile);
-    return state.wanderTiles.some((other) => other.id !== tile.id && wanderDisplayPositionKey(other) === key);
-  }
-
-  function drawWanderSmokeLayers(ctx, palette, visibleTiles, smokeSources) {
-    if (!smokeSources.length || !wanderGeometry) return;
-    smokeSources.forEach((source) => {
-      drawWanderSmokeLayer(ctx, source);
-      const protectedTiles = smokeProtectedWanderTilesForSource(visibleTiles, source);
-      drawWanderConnectors(ctx, palette, protectedTiles);
-      protectedTiles.forEach((tile) => drawWanderTile(ctx, tile, palette));
-    });
-  }
-
-  function smokeProtectedWanderTilesForSource(visibleTiles, source) {
-    if (!source) return [];
-    const protectedIds = new Set([source.id]);
-    visibleTiles.forEach((tile) => {
-      if (isWanderTileConnectedAcrossSmokeEdge(source, tile)) protectedIds.add(tile.id);
-    });
-    return visibleTiles.filter((tile) => protectedIds.has(tile.id));
-  }
-
-  function isWanderTileConnectedAcrossSmokeEdge(source, target) {
-    if (!source || !target || source.id === target.id) return false;
-    const lattice = getLattice();
-    for (let visibleDir = 0; visibleDir < lattice.sides; visibleDir += 1) {
-      const step = wanderCoverStep(visibleDir);
-      if (source.coverQ + step.q !== target.coverQ || source.coverR + step.r !== target.coverR) continue;
-      if (wanderTransitionMatchesTile(wanderTransition(source, visibleDir), target)) return true;
-    }
-    return false;
-  }
-
-  function wanderTransitionMatchesTile(transition, tile) {
-    if (!transition || transition.kind === 'boundary' || !tile) return false;
-    const transform = tileTransform(transition.transform);
-    return tile.coverQ === transition.coverQ
-      && tile.coverR === transition.coverR
-      && tile.sourceIndex === transition.sourceIndex
-      && normalizeTransformRotation(tile.rotation) === transform.rotation
-      && !!tile.flip === !!transform.flip;
-  }
-
-  function drawWanderSmokeLayer(ctx, tile) {
-    if (!tile || !wanderGeometry) return;
-    const radius = wanderGeometry.radius;
-    const colors = wanderSmokePalette();
-    const shape = normalizeWanderSmokeShape(state.wanderSmokeShape);
-    ctx.save();
-    ctx.globalAlpha *= normalizeWanderSmokeOpacity(state.wanderSmokeOpacity);
-    if (shape === 'puff') drawWanderSmokeCloud(ctx, tile, radius, colors);
-    else drawWanderSmokeTile(ctx, tile, radius, colors);
-    ctx.restore();
-  }
-
-  function drawWanderSmokeTile(ctx, tile, radius, colors) {
-    if (!tile) return;
-    const stops = normalizedWanderSmokeGradientStops();
-    const alphas = normalizedWanderSmokeAlphas();
-    const rgb = wanderSmokeRgbStops();
-    ctx.save();
-    ctx.globalCompositeOperation = 'source-over';
-    const steps = 32;
-    const centerPolygon = wanderSmokeTilePolygon(tile, radius, 0);
-    if (centerPolygon.length >= 3) {
-      drawWanderSmokePath(ctx, centerPolygon);
-      ctx.fillStyle = tileSmokeColorAt(0, stops, rgb, alphas);
-      ctx.fill();
-    }
-    for (let index = 1; index <= steps; index += 1) {
-      const innerAmount = (index - 1) / steps;
-      const outerAmount = index / steps;
-      const innerPolygon = wanderSmokeTilePolygon(tile, radius, innerAmount);
-      const outerPolygon = wanderSmokeTilePolygon(tile, radius, outerAmount);
-      if (innerPolygon.length < 3 || outerPolygon.length < 3) continue;
-      const color = tileSmokeColorAt((innerAmount + outerAmount) * 0.5, stops, rgb, alphas);
-      if (!color) continue;
-      drawWanderSmokeRingPath(ctx, outerPolygon, innerPolygon);
-      ctx.fillStyle = color;
-      ctx.fill('evenodd');
-    }
-    ctx.restore();
-  }
-
-  function tileSmokeColorAt(amount, stops, rgb, alphas) {
-    const t = clamp(amount, 0, 1);
-    if (t <= stops.inner) return smokeRgba(rgb.inner, alphas.inner);
-    if (t <= stops.mid) {
-      const mix = (t - stops.inner) / Math.max(0.001, stops.mid - stops.inner);
-      return smokeRgba(lerpRgb(rgb.inner, rgb.mid, mix), lerpNumber(alphas.inner, alphas.mid, mix));
-    }
-    const mix = (t - stops.mid) / Math.max(0.001, stops.edge - stops.mid);
-    return smokeRgba(lerpRgb(rgb.mid, rgb.outer, mix), lerpNumber(alphas.mid, alphas.edge, mix));
-  }
-
-  function drawWanderSmokeCloud(ctx, tile, radius, colors) {
-    if (!tile) return;
-    const angles = getLattice().angles;
-    const thickness = normalizeWanderSmokeThickness(state.wanderSmokeThickness);
-    ctx.save();
-    ctx.globalCompositeOperation = 'source-over';
-    if (wanderRealBoundaryVisibleDirs(tile).length) {
-      drawWanderSmokePath(ctx, wanderSmokeTilePolygon(tile, radius));
-      ctx.clip();
-    }
-    angles.forEach((angle, index) => {
-      const offset = radius * thickness * (0.56 + (index % 2) * 0.08);
-      const puffRadius = radius * thickness * (0.62 + (index % 3) * 0.08);
-      drawWanderSmokePuff(
-        ctx,
-        tile.x + Math.cos(angle) * offset,
-        tile.y + Math.sin(angle) * offset,
-        puffRadius,
-        colors
-      );
-    });
-    drawWanderSmokePuff(ctx, tile.x, tile.y, radius * thickness * 0.72, colors);
-    ctx.restore();
-  }
-
-  function wanderSmokeTilePolygon(tile, radius, amount = 1) {
-    if (!tile) return [];
-    const thickness = normalizeWanderSmokeThickness(state.wanderSmokeThickness);
-    const baseScale = 0.96;
-    const outerScale = baseScale + (0.32 * thickness);
-    const scale = baseScale + ((outerScale - baseScale) * clamp(amount, 0, 1));
-    let points = tilePoints(tile.x, tile.y, radius * scale);
-    wanderRealBoundaryVisibleDirs(tile).forEach((visibleDir) => {
-      const segment = edgeSegmentPoints(tile.x, tile.y, visibleDir, radius * 0.96);
-      points = clipPolygonToInteriorSide(points, segment, { x: tile.x, y: tile.y });
-    });
-    return points;
-  }
-
-  function wanderRealBoundaryVisibleDirs(tile) {
-    if (!tile || !tileExists(tile.sourceIndex)) return [];
-    const lattice = getLattice();
-    const transform = tileTransform(tile);
-    const dirs = [];
-    for (let sourceDir = 0; sourceDir < lattice.sides; sourceDir += 1) {
-      if (!isBackgroundBoundaryEdge(tile.sourceIndex, sourceDir) || isGluedBoundaryEdge(tile.sourceIndex, sourceDir)) continue;
-      dirs.push(transformDir(sourceDir, transform));
-    }
-    return dirs;
-  }
-
-  function drawWanderSmokePath(ctx, points) {
-    ctx.beginPath();
-    points.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    });
-    ctx.closePath();
-  }
-
-  function drawWanderSmokeRingPath(ctx, outerPoints, innerPoints) {
-    ctx.beginPath();
-    outerPoints.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    });
-    ctx.closePath();
-    innerPoints.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    });
-    ctx.closePath();
-  }
-
-  function clipPolygonToInteriorSide(points, segment, insidePoint) {
-    if (!Array.isArray(points) || points.length < 3 || !segment || !insidePoint) return points || [];
-    const edgeX = segment.end.x - segment.start.x;
-    const edgeY = segment.end.y - segment.start.y;
-    const sideValue = (point) => (
-      (edgeX * (point.y - segment.start.y)) - (edgeY * (point.x - segment.start.x))
-    );
-    const insideSign = sideValue(insidePoint) >= 0 ? 1 : -1;
-    const epsilon = 0.000001;
-    const isInside = (point) => sideValue(point) * insideSign >= -epsilon;
-    const intersection = (from, to) => {
-      const fromSide = sideValue(from);
-      const toSide = sideValue(to);
-      const denominator = fromSide - toSide;
-      const amount = Math.abs(denominator) < epsilon ? 0 : clamp(fromSide / denominator, 0, 1);
-      return {
-        x: from.x + ((to.x - from.x) * amount),
-        y: from.y + ((to.y - from.y) * amount)
-      };
-    };
-    const clipped = [];
-    let previous = points[points.length - 1];
-    let previousInside = isInside(previous);
-    points.forEach((current) => {
-      const currentInside = isInside(current);
-      if (currentInside) {
-        if (!previousInside) clipped.push(intersection(previous, current));
-        clipped.push(current);
-      } else if (previousInside) {
-        clipped.push(intersection(previous, current));
-      }
-      previous = current;
-      previousInside = currentInside;
-    });
-    return clipped;
-  }
-
-  function drawWanderSmokePuff(ctx, x, y, radius, colors) {
-    const gradient = ctx.createRadialGradient(x, y, radius * 0.12, x, y, radius);
-    gradient.addColorStop(0, colors.inner);
-    gradient.addColorStop(0.58, colors.mid);
-    gradient.addColorStop(1, colors.outer);
-    ctx.fillStyle = gradient;
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  function smokeRgba(rgb, alpha) {
-    return `rgba(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])},${clamp(alpha, 0, 1)})`;
-  }
-
-  function scaleSmokeRgb(rgb) {
-    const brightness = normalizeWanderSmokeBrightness(state.wanderSmokeBrightness);
-    return rgb.map((channel) => clamp(channel * brightness, 0, 255));
-  }
-
-  function lerpRgb(from, to, amount) {
-    const t = clamp(amount, 0, 1);
-    return [
-      lerpNumber(from[0], to[0], t),
-      lerpNumber(from[1], to[1], t),
-      lerpNumber(from[2], to[2], t)
-    ];
-  }
-
-  function lerpNumber(from, to, amount) {
-    const t = clamp(amount, 0, 1);
-    return from + ((to - from) * t);
-  }
-
-  function wanderSmokeRgbStops() {
-    let base;
-    switch (normalizeWanderSmokeColor(state.wanderSmokeColor)) {
-      case 'yellow':
-        base = [232, 194, 75];
-        break;
-      case 'gray':
-        base = [158, 158, 158];
-        break;
-      case 'white':
-        base = [235, 231, 223];
-        break;
-      case 'blue':
-      default:
-        base = [126, 190, 235];
-        break;
-    }
-    const scaled = scaleSmokeRgb(base);
-    return { inner: scaled, mid: scaled, outer: scaled };
-  }
-
-  function wanderSmokePalette() {
-    const alpha = normalizedWanderSmokeAlphas();
-    const rgb = wanderSmokeRgbStops();
-    switch (normalizeWanderSmokeColor(state.wanderSmokeColor)) {
-      case 'blue':
-        return {
-          inner: smokeRgba(rgb.inner, alpha.inner),
-          mid: smokeRgba(rgb.mid, alpha.mid),
-          outer: smokeRgba(rgb.outer, alpha.edge),
-          rim: 'rgba(78,142,196,0.38)'
-        };
-      case 'yellow':
-        return {
-          inner: smokeRgba(rgb.inner, alpha.inner),
-          mid: smokeRgba(rgb.mid, alpha.mid),
-          outer: smokeRgba(rgb.outer, alpha.edge),
-          rim: 'rgba(190,144,36,0.36)'
-        };
-      case 'gray':
-        return {
-          inner: smokeRgba(rgb.inner, alpha.inner),
-          mid: smokeRgba(rgb.mid, alpha.mid),
-          outer: smokeRgba(rgb.outer, alpha.edge),
-          rim: 'rgba(112,112,112,0.34)'
-        };
-      case 'white':
-      default:
-        return {
-          inner: smokeRgba(rgb.inner, alpha.inner),
-          mid: smokeRgba(rgb.mid, alpha.mid),
-          outer: smokeRgba(rgb.outer, alpha.edge),
-          rim: 'rgba(190,184,174,0.34)'
-        };
-    }
-  }
-
-  function drawWanderBlackBoundaries(ctx, tile) {
-    if (!tile || !tileExists(tile.sourceIndex)) return;
-    const lattice = getLattice();
-    const radius = wanderGeometry.radius;
-    ctx.save();
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = hoverEdgeLineWidth(radius);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (let dir = 0; dir < lattice.sides; dir += 1) {
-      if (!isBackgroundBoundaryEdge(tile.sourceIndex, dir) || isGluedBoundaryEdge(tile.sourceIndex, dir)) continue;
-      const visibleDir = transformDir(dir, tileTransform(tile));
-      drawBackgroundBoundarySegment(ctx, edgeSegmentPoints(tile.x, tile.y, visibleDir, radius * 0.96));
-    }
-    ctx.restore();
-  }
-
-  function drawWanderHover(ctx, palette) {
-    const hover = state.wanderHoverEdge;
-    if (!hover) return;
-    const tile = wanderTileById(hover.id);
-    if (!tile || !isVisibleWanderTile(tile)) return;
-    const segment = edgeSegmentPoints(tile.x, tile.y, hover.dir, wanderGeometry.radius * 0.96);
-    ctxSaveStrokeHover(palette, segment, hover.kind === 'glued' ? '#1f7a8c' : (hover.kind === 'boundary' ? '#b23a48' : palette.accent));
-  }
-
-  function ctxSaveStrokeHover(palette, segment, color) {
-    const ctx = refs.wanderCanvas.getContext('2d');
-    ctx.save();
-    ctx.strokeStyle = color || palette.accent;
-    ctx.lineWidth = Math.max(2, wanderGeometry.radius * 0.07);
-    ctx.lineCap = 'round';
-    drawHoverEdgeSegment(ctx, segment, ctx.strokeStyle, ctx.lineWidth);
-    ctx.restore();
-  }
-
-  function drawWanderCurrentMarker(ctx, palette) {
-    const current = currentWanderTile();
-    if (!current) return;
-    const marker = wanderAnimatedMarkerPosition('wander', current);
-    ctx.save();
-    drawWanderCylinderMarker(ctx, marker.x, marker.y, wanderGeometry.radius, false, palette);
-    ctx.restore();
-  }
-
-  function drawMainWanderMarker(ctx, palette) {
-    const current = currentWanderTile();
-    if (!current || !state.wanderOpen || !isGluedBoundaryMode()) return;
-    if (!tileExists(current.sourceIndex)) return;
-    const cell = geometry && geometry.cells ? geometry.cells[current.sourceIndex] : null;
-    if (!cell) return;
-    const marker = wanderAnimatedMarkerPosition('main', current, cell);
-    drawWanderCylinderMarker(ctx, marker.x, marker.y, geometry.radius, false, palette);
-  }
-
-  function drawWanderCylinderMarker(ctx, x, y, radius, bounce, palette) {
-    const scale = normalizeWanderMarkerRadius(state.wanderMarkerRadius);
-    const markerRadius = radius * scale;
-    const width = Math.max(8, markerRadius * 0.24);
-    const height = Math.max(6, markerRadius * 0.16);
-    const topHeight = Math.max(3, height * 0.46);
-    const baseColor = '#9fd7ff';
-    const sideColor = '#5aaee8';
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.2)';
-    ctx.shadowBlur = Math.max(1, markerRadius * 0.045);
-    ctx.shadowOffsetY = Math.max(1, markerRadius * 0.025);
-    ctx.fillStyle = sideColor;
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = Math.max(1, markerRadius * 0.028);
-    ctx.beginPath();
-    ctx.moveTo(x - width * 0.5, y - height * 0.12);
-    ctx.lineTo(x - width * 0.5, y + height * 0.52);
-    ctx.ellipse(x, y + height * 0.52, width * 0.5, topHeight * 0.5, 0, Math.PI, 0, true);
-    ctx.lineTo(x + width * 0.5, y - height * 0.12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-    ctx.fillStyle = baseColor;
-    ctx.beginPath();
-    ctx.ellipse(x, y - height * 0.12, width * 0.5, topHeight * 0.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function wanderAnimatedMarkerPosition(kind, current, mainCell = null) {
-    const fallback = kind === 'main'
-      ? { x: mainCell ? mainCell.x : 0, y: mainCell ? mainCell.y : 0 }
-      : { x: current.x, y: current.y };
-    const animation = state.wanderAnimation;
-    if (!animation || animation.targetTileId !== current.id) return fallback;
-    const points = kind === 'main' ? animation.main : animation.wander;
-    if (!points || !points.from || !points.to) return fallback;
-    const progress = clamp((performance.now() - animation.startedAt) / Math.max(1, animation.duration), 0, 1);
-    if (animation.kind === 'bounce') {
-      const leg = progress < 0.5 ? progress * 2 : (1 - progress) * 2;
-      const eased = easeInOutCubic(leg);
-      return lerpPoint(points.from, points.to, eased);
-    }
-    return lerpPoint(points.from, points.to, easeInOutCubic(progress));
-  }
-
-  function startWanderMarkerAnimation(animation) {
-    stopWanderMarkerAnimation(false);
-    if (!animation || !animation.wander || !animation.wander.from || !animation.wander.to) return;
-    state.wanderAnimation = {
-      ...animation,
-      startedAt: performance.now(),
-      frame: null
-    };
-    draw(analyze());
-    const tick = () => {
-      const current = state.wanderAnimation;
-      if (!current) return;
-      const progress = (performance.now() - current.startedAt) / Math.max(1, current.duration);
-      draw(analyze());
-      if (progress >= 1) {
-        const done = state.wanderAnimation;
-        state.wanderAnimation = null;
-        draw(analyze());
-        if (done && done.recenterTileId != null) {
-          maybeRecenterWanderCamera(wanderTileById(done.recenterTileId), true);
-        }
-        return;
-      }
-      current.frame = window.requestAnimationFrame(tick);
-    };
-    state.wanderAnimation.frame = window.requestAnimationFrame(tick);
-  }
-
-  function stopWanderMarkerAnimation(redraw = true) {
-    const animation = state.wanderAnimation;
-    if (animation && animation.frame != null) window.cancelAnimationFrame(animation.frame);
-    state.wanderAnimation = null;
-    if (redraw) draw(analyze());
-  }
-
-  function maybeRecenterWanderCamera(tile, animate = true) {
-    if (!tile || !wanderGeometry) return false;
-    updateWanderTileCenters();
-    const margin = Math.max(wanderGeometry.radius * 1.35, 34);
-    const outOfScope = tile.x < margin
-      || tile.x > wanderGeometry.width - margin
-      || tile.y < margin
-      || tile.y > wanderGeometry.height - margin;
-    if (!outOfScope) return false;
-    const center = wanderCanvasCenter();
-    const dx = center.x - tile.x;
-    const dy = center.y - tile.y;
-    startWanderCameraAnimation(state.wanderCameraX + dx, state.wanderCameraY + dy, animate);
-    return true;
-  }
-
-  function startWanderCameraAnimation(targetX, targetY, animate = true) {
-    stopWanderCameraAnimation(false);
-    if (!animate) {
-      state.wanderCameraX = targetX;
-      state.wanderCameraY = targetY;
-      updateWanderTileCenters();
-      draw(analyze());
-      return;
-    }
-    const fromX = state.wanderCameraX;
-    const fromY = state.wanderCameraY;
-    if (Math.hypot(targetX - fromX, targetY - fromY) < 0.5) return;
-    state.wanderCameraAnimation = {
-      fromX,
-      fromY,
-      targetX,
-      targetY,
-      startedAt: performance.now(),
-      duration: WANDER_CAMERA_ANIMATION_MS,
-      frame: null
-    };
-    const tick = () => {
-      const animation = state.wanderCameraAnimation;
-      if (!animation) return;
-      const progress = clamp((performance.now() - animation.startedAt) / Math.max(1, animation.duration), 0, 1);
-      const eased = easeInOutCubic(progress);
-      state.wanderCameraX = animation.fromX + ((animation.targetX - animation.fromX) * eased);
-      state.wanderCameraY = animation.fromY + ((animation.targetY - animation.fromY) * eased);
-      updateWanderTileCenters();
-      draw(analyze());
-      if (progress >= 1) {
-        state.wanderCameraAnimation = null;
-        state.wanderCameraX = animation.targetX;
-        state.wanderCameraY = animation.targetY;
-        updateWanderTileCenters();
-        draw(analyze());
-        return;
-      }
-      animation.frame = window.requestAnimationFrame(tick);
-    };
-    state.wanderCameraAnimation.frame = window.requestAnimationFrame(tick);
-  }
-
-  function stopWanderCameraAnimation(redraw = true) {
-    const animation = state.wanderCameraAnimation;
-    if (animation && animation.frame != null) window.cancelAnimationFrame(animation.frame);
-    state.wanderCameraAnimation = null;
-    if (redraw) draw(analyze());
-  }
-
-  function buildWanderMoveAnimation(fromTile, toTile) {
-    if (!fromTile || !toTile) return null;
-    return {
-      kind: 'move',
-      targetTileId: toTile.id,
-      recenterTileId: toTile.id,
-      duration: WANDER_MOVE_ANIMATION_MS,
-      wander: {
-        from: { x: fromTile.x, y: fromTile.y },
-        to: { x: toTile.x, y: toTile.y }
-      },
-      main: {
-        from: mainMarkerPointForSource(fromTile.sourceIndex),
-        to: mainMarkerPointForSource(toTile.sourceIndex)
-      }
-    };
-  }
-
-  function buildWanderBounceAnimation(tile, visibleDir) {
-    if (!tile) return null;
-    const wanderBouncePoint = wanderEdgeBouncePoint(tile, visibleDir);
-    const mainBouncePoint = mainEdgeBouncePoint(tile.sourceIndex, inverseTransformDir(visibleDir, tileTransform(tile)));
-    return {
-      kind: 'bounce',
-      targetTileId: tile.id,
-      duration: WANDER_BOUNCE_ANIMATION_MS,
-      wander: {
-        from: { x: tile.x, y: tile.y },
-        to: wanderBouncePoint || { x: tile.x, y: tile.y }
-      },
-      main: {
-        from: mainMarkerPointForSource(tile.sourceIndex),
-        to: mainBouncePoint || mainMarkerPointForSource(tile.sourceIndex)
-      }
-    };
-  }
-
-  function wanderEdgeBouncePoint(tile, visibleDir) {
-    if (!tile || !wanderGeometry) return null;
-    return pointAlongDirection(tile.x, tile.y, visibleDir, wanderGeometry.radius * WANDER_BOUNCE_EDGE_RATIO);
-  }
-
-  function mainEdgeBouncePoint(sourceIndex, sourceDir) {
-    if (!geometry || !geometry.cells || !tileExists(sourceIndex)) return null;
-    const cell = geometry.cells[sourceIndex];
-    if (!cell) return null;
-    return pointAlongDirection(cell.x, cell.y, sourceDir, geometry.radius * WANDER_BOUNCE_EDGE_RATIO);
-  }
-
-  function mainMarkerPointForSource(sourceIndex) {
-    const cell = geometry && geometry.cells ? geometry.cells[sourceIndex] : null;
-    return cell ? { x: cell.x, y: cell.y } : null;
-  }
-
-  function pointAlongDirection(x, y, dir, distance) {
-    const angle = getLattice().angles[normalizeDir(dir, getLattice().sides)] || 0;
-    return {
-      x: x + Math.cos(angle) * distance,
-      y: y + Math.sin(angle) * distance
-    };
-  }
-
-  function lerpPoint(from, to, amount) {
-    if (!from || !to) return from || to || { x: 0, y: 0 };
-    return {
-      x: from.x + ((to.x - from.x) * amount),
-      y: from.y + ((to.y - from.y) * amount)
-    };
-  }
-
-  function easeInOutCubic(value) {
-    const t = clamp(value, 0, 1);
-    return t < 0.5
-      ? 4 * t * t * t
-      : 1 - Math.pow(-2 * t + 2, 3) / 2;
-  }
-
-  function handleWanderPointerDown(event) {
-    if (wanderViewMode === 'complete-interior') return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    event.preventDefault();
-    if (!isGluedBoundaryMode()) return;
-    focusWanderCanvas();
-    if (!state.wanderTiles.length) {
-      return;
-    }
-    const hit = wanderEdgeHitTest(event.clientX, event.clientY);
-    if (!hit) {
-      const tileHit = wanderTileHitTest(event.clientX, event.clientY);
-      if (tileHit) {
-        const refreshed = refreshWanderTileVisibility(tileHit.tile) || tileHit.tile;
-        state.wanderCurrentId = refreshed.id;
-        state.wanderBounce = null;
-        addWanderSmokeMark(refreshed);
-        syncWanderStatus();
-        focusWanderCanvas();
-        draw(analyze());
-      }
-      return;
-    }
-    stepWanderFromEdge(hit);
-  }
-
-  function handleWanderPointerMove(event) {
-    if (wanderViewMode === 'complete-interior') return;
-    if (!state.wanderOpen || !state.wanderTiles.length || !isGluedBoundaryMode()) return;
-    const hit = wanderEdgeHitTest(event.clientX, event.clientY);
-    const next = hit
-      ? {
-        id: hit.id,
-        dir: hit.dir,
-        kind: wanderTransition(hit.tile, hit.dir).kind
-      }
-      : null;
-    if (sameWanderHoverEdge(state.wanderHoverEdge, next)) return;
-    state.wanderHoverEdge = next;
-    renderWanderChart();
-  }
-
-  function handleWanderKeyDown(event) {
-    if (wanderViewMode === 'complete-interior') return;
-    if (!state.wanderOpen || state.wanderSelectingStart || !state.wanderTiles.length || !isGluedBoundaryMode()) return;
-    if (!event || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (isEditableWanderKeyTarget(event.target)) return;
-    const current = currentWanderTile();
-    const dir = wanderDirectionForKey(event.key);
-    if (!current || dir == null) return;
-    event.preventDefault();
-    stepWanderFromEdge({ id: current.id, tile: current, dir });
-  }
-
-  function isEditableWanderKeyTarget(target) {
-    const element = target && target.nodeType === 1 ? target : (target && target.parentElement);
-    if (!element) return false;
-    if (element.isContentEditable) return true;
-    return !!element.closest('input, textarea, select, [contenteditable="true"]');
-  }
-
-  function wanderDirectionForKey(key) {
-    const normalized = String(key || '').toLowerCase();
-    const lattice = getLattice();
-    if (lattice.shape === 'square') {
-      if (normalized === 'd' || normalized === 'arrowright') return 0;
-      if (normalized === 's' || normalized === 'arrowdown') return 1;
-      if (normalized === 'a' || normalized === 'arrowleft') return 2;
-      if (normalized === 'w' || normalized === 'arrowup') return 3;
-      return null;
-    }
-    if (normalized === 'd') return 0;
-    if (normalized === 'x') return 1;
-    if (normalized === 'z') return 2;
-    if (normalized === 'a') return 3;
-    if (normalized === 'w') return 4;
-    if (normalized === 'e') return 5;
-    return null;
-  }
-
-  function stepWanderFromEdge(hit) {
-    if (!hit || !hit.tile) return false;
-    focusWanderCanvas();
-    const transition = wanderTransition(hit.tile, hit.dir);
-    state.wanderCurrentId = hit.tile.id;
-    state.wanderHoverEdge = null;
-    if (!transition || transition.kind === 'boundary') {
-      const animation = buildWanderBounceAnimation(hit.tile, hit.dir);
-      state.wanderBounce = {
-        tileId: hit.tile.id,
-        sourceIndex: hit.tile.sourceIndex,
-        dir: hit.dir,
-        reason: transition && transition.reason ? transition.reason : 'boundary'
-      };
-      syncWanderStatus(`boundary bounce at ${formatWanderSourceTile(hit.tile.sourceIndex)}`);
-      startWanderMarkerAnimation(animation);
-      return false;
-    }
-
-    const existing = findMatchingWanderTile(transition);
-    if (existing) {
-      const animation = buildWanderMoveAnimation(hit.tile, existing);
-      const refreshed = refreshWanderTileVisibility(existing) || existing;
-      state.wanderCurrentId = refreshed.id;
-      state.wanderBounce = null;
-      addWanderSmokeMark(refreshed);
-      syncWanderStatus();
-      startWanderMarkerAnimation(animation);
-      return true;
-    }
-
-    const nextTile = {
-      id: state.wanderNextId++,
-      sourceIndex: transition.sourceIndex,
-      tile: transformTileValue(state.tiles[transition.sourceIndex], transition.transform),
-      rotation: transition.transform.rotation,
-      flip: transition.transform.flip,
-      coverQ: transition.coverQ,
-      coverR: transition.coverR,
-      parentId: hit.tile.id,
-      fromDir: hit.dir,
-      via: transition.kind,
-      glueGroup: transition.glueGroup == null ? null : transition.glueGroup
-    };
-    state.wanderTiles.push(nextTile);
-    refreshWanderTileVisibility(nextTile);
-    addWanderSmokeMark(nextTile);
-    state.wanderCurrentId = nextTile.id;
-    state.wanderBounce = null;
-    updateWanderTileCenters();
-    const animation = buildWanderMoveAnimation(hit.tile, nextTile);
-    syncWanderStatus(transition.kind === 'glued'
-      ? `glued to ${formatWanderSourceTile(nextTile.sourceIndex)}`
-      : `moved to ${formatWanderSourceTile(nextTile.sourceIndex)}`);
-    startWanderMarkerAnimation(animation);
-    return true;
-  }
-
-  function wanderTransition(tile, visibleDir) {
-    if (!tile || !Number.isInteger(visibleDir)) return { kind: 'boundary', reason: 'miss' };
-    const lattice = getLattice();
-    const sourceDir = inverseTransformDir(visibleDir, tileTransform(tile));
-    const direct = backgroundBilliardNeighbor(tile.sourceIndex, sourceDir);
-    const step = wanderCoverStep(visibleDir);
-    const coverQ = tile.coverQ + step.q;
-    const coverR = tile.coverR + step.r;
-    if (direct) {
-      return {
-        kind: 'ordinary',
-        sourceIndex: direct.index,
-        sourceEntryDir: direct.dir,
-        transform: tileTransform(tile),
-        coverQ,
-        coverR
-      };
-    }
-
-    const pair = gluedPairForBoundaryEdge({ index: tile.sourceIndex, dir: sourceDir });
-    if (!pair) return { kind: 'boundary', reason: 'real boundary' };
-    const hitIsFirst = sameBoundaryEdge({ index: tile.sourceIndex, dir: sourceDir }, pair.first);
-    const partner = hitIsFirst ? pair.second : pair.first;
-    if (!partner || !tileExists(partner.index)) {
-      return { kind: 'boundary', reason: 'blocked glued partner' };
-    }
-    const firstReverse = gluePairFirstArrowReversed(pair);
-    const secondReverse = gluePairSecondArrowReversed(pair);
-    const currentReverse = hitIsFirst ? firstReverse : secondReverse;
-    const partnerReverse = hitIsFirst ? secondReverse : firstReverse;
-    const flip = !!tile.flip !== (currentReverse === partnerReverse);
-    const visibleEntryDir = lattice.opposite[visibleDir];
-    const transform = {
-      rotation: transformRotationForVisibleDir(partner.dir, visibleEntryDir, flip),
-      flip
-    };
-    const pairIndex = cloneGluedEdges().findIndex((candidate) => gluedPairKey(candidate) === gluedPairKey(pair));
-    return {
-      kind: 'glued',
-      sourceIndex: partner.index,
-      sourceEntryDir: partner.dir,
-      transform,
-      coverQ,
-      coverR,
-      glueGroup: gluePairGroup(pair, pairIndex)
-    };
-  }
-
-  function tileTransform(tile) {
-    return {
-      rotation: normalizeTransformRotation(tile && tile.rotation),
-      flip: !!(tile && tile.flip)
-    };
-  }
-
-  function transformRotationForVisibleDir(sourceDir, visibleDir, flip) {
-    const sides = getLattice().sides;
-    return normalizeTransformRotation(flip
-      ? visibleDir + sourceDir
-      : visibleDir - sourceDir, sides);
-  }
-
-  function normalizeTransformRotation(rotation, sides = getLattice().sides) {
-    const value = Number(rotation);
-    return modulo(Number.isFinite(value) ? Math.trunc(value) : 0, sides);
-  }
-
-  function transformDir(dir, transform) {
-    const sides = getLattice().sides;
-    const source = normalizeDir(dir, sides);
-    const rotation = normalizeTransformRotation(transform && transform.rotation, sides);
-    return (transform && transform.flip)
-      ? modulo(rotation - source, sides)
-      : modulo(source + rotation, sides);
-  }
-
-  function inverseTransformDir(dir, transform) {
-    const sides = getLattice().sides;
-    const visible = normalizeDir(dir, sides);
-    const rotation = normalizeTransformRotation(transform && transform.rotation, sides);
-    return (transform && transform.flip)
-      ? modulo(rotation - visible, sides)
-      : modulo(visible - rotation, sides);
-  }
-
-  function transformTileValue(tile, transform) {
-    if (tile == null) return null;
-    const normalizedTransform = tileTransform(transform || {});
-    if (isVertexTileValue(tile)) {
-      return vertexTileFromDirs(normalizeVertexTile(tile).map((dir) => transformDir(dir, normalizedTransform)));
-    }
-    return normalizeTile(tile).map((pair) => [
-      transformDir(pair[0], normalizedTransform),
-      transformDir(pair[1], normalizedTransform)
-    ]);
-  }
-
-  function wanderCoverStep(visibleDir) {
-    const lattice = getLattice();
-    if (lattice.shape === 'square') {
-      const offsets = getOffsets(0, lattice);
-      return { q: offsets[visibleDir][1], r: offsets[visibleDir][0] };
-    }
-    const delta = HEX_AXIAL_DELTAS[visibleDir] || [0, 0];
-    return { q: delta[0], r: delta[1] };
-  }
-
-  function wanderEdgeHitTest(clientX, clientY) {
-    const hit = wanderTileHitTest(clientX, clientY);
-    if (!hit) return null;
-    const dx = hit.point.x - hit.tile.x;
-    const dy = hit.point.y - hit.tile.y;
-    if (Math.hypot(dx, dy) < wanderGeometry.radius * 0.34) return null;
-    const dir = nearestDirectionFromVector(dx, dy);
-    if (dir < 0) return null;
-    return {
-      id: hit.tile.id,
-      tile: hit.tile,
-      dir,
-      point: hit.point
-    };
-  }
-
-  function wanderTileHitTest(clientX, clientY) {
-    if (!wanderGeometry || !state.wanderTiles.length) return null;
-    const point = clientPointToWanderPoint(clientX, clientY);
-    const tiles = visibleWanderTiles();
-    for (let index = tiles.length - 1; index >= 0; index -= 1) {
-      const tile = tiles[index];
-      if (!Number.isFinite(tile.x) || !Number.isFinite(tile.y)) continue;
-      const radius = wanderGeometry.radius * 0.96;
-      if (Math.abs(point.x - tile.x) > radius || Math.abs(point.y - tile.y) > radius) continue;
-      if (pointInPolygon(point, tilePoints(tile.x, tile.y, radius))) {
-        return { tile, id: tile.id, point };
-      }
-    }
-    return null;
-  }
-
-  function clientPointToWanderPoint(clientX, clientY) {
-    const rect = refs.wanderCanvas.getBoundingClientRect();
-    const scaleX = wanderGeometry.width / Math.max(1, rect.width);
-    const scaleY = wanderGeometry.height / Math.max(1, rect.height);
-    return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY
-    };
-  }
-
-  function currentWanderTile() {
-    return wanderTileById(state.wanderCurrentId);
-  }
-
-  function focusWanderCanvas() {
-    if (!refs.wanderCanvas || !state.wanderOpen || !isGluedBoundaryMode()) return;
-    if (typeof refs.wanderCanvas.focus === 'function') refs.wanderCanvas.focus({ preventScroll: true });
-  }
-
-  function wanderTileById(id) {
-    return state.wanderTiles.find((tile) => tile.id === id) || null;
-  }
-
-  function findMatchingWanderTile(transition) {
-    if (!transition) return null;
-    const transform = tileTransform(transition.transform);
-    return state.wanderTiles.find((tile) => (
-      tile.coverQ === transition.coverQ
-      && tile.coverR === transition.coverR
-      && tile.sourceIndex === transition.sourceIndex
-      && normalizeTransformRotation(tile.rotation) === transform.rotation
-      && !!tile.flip === !!transform.flip
-    )) || null;
-  }
-
-  function sameWanderHoverEdge(left, right) {
-    if (!left || !right) return left === right;
-    return left.id === right.id && left.dir === right.dir && left.kind === right.kind;
-  }
-
-  function currentWanderBoardKey() {
-    const glued = cloneGluedEdges().map((pair, index) => ({
-      first: boundaryEdgeKey(pair.first),
-      second: boundaryEdgeKey(pair.second),
-      group: gluePairGroup(pair, index),
-      reversed: !!pair.reversed,
-      firstArrowReversed: gluePairFirstArrowReversed(pair),
-      secondArrowReversed: gluePairSecondArrowReversed(pair)
-    }));
-    return JSON.stringify({
-      rows: state.rows,
-      cols: state.cols,
-      lattice: state.lattice,
-      boundaryMode: state.boundaryMode,
-      tiles: state.tiles,
-      removed: Array.from(cloneRemovedTileSet()).sort((a, b) => a - b),
-      cuts: Array.from(cloneCutEdgeSet()).sort(),
-      glued
-    });
-  }
-
-  function validateWanderBoardState() {
-    if (!state.wanderOpen && !state.wanderTiles.length && !state.wanderSelectingStart) return;
-    if (!isGluedBoundaryMode()) {
-      resetWanderPath('', false);
-      return;
-    }
-    if (state.wanderTiles.length && state.wanderBoardKey && state.wanderBoardKey !== currentWanderBoardKey()) {
-      resetWanderPath('wander reset: board changed', true);
-    }
   }
 
   function drawBackgroundCuspAngleFan(ctx, fan, color, radius) {
@@ -25739,8 +14897,7 @@
 
   function drawDragGhost(ctx, palette) {
     if (!state.drag || !state.drag.active || !state.dragPoint) return;
-    const isDecorationDrag = state.drag.type === 'decoration-palette' || state.drag.type === 'background-decoration';
-    if (!isDecorationDrag && isTileEmpty(state.drag.tile)) return;
+    if (isTileEmpty(state.drag.tile)) return;
     const radius = geometry.radius * 0.88;
     const points = tilePoints(state.dragPoint.x, state.dragPoint.y, radius);
 
@@ -25757,11 +14914,7 @@
     ctx.lineWidth = 2;
     ctx.fill();
     ctx.stroke();
-    if (state.drag.type === 'background-decoration') {
-      drawBackgroundDecorationDescriptorPreview(ctx, state.dragPoint, geometry.radius * 0.72, state.drag.decoration, getLattice());
-    } else if (isDecorationDrag) {
-      drawDecorationPreviewContent(ctx, state.dragPoint, geometry.radius * 0.72, state.drag.decorationKind, getLattice());
-    } else if (isDualGraph() && isVertexTileValue(state.drag.tile)) {
+    if (isDualGraph() && isVertexTileValue(state.drag.tile)) {
       drawGraphTile(ctx, state.dragPoint, state.drag.tile, palette);
     } else {
       drawPipe(ctx, state.dragPoint, state.drag.tile, palette);
@@ -25861,11 +15014,9 @@
 
   function drawPickHoverOverlay(ctx, palette, report) {
     if (!isPickDisplayActive()) return;
-    const hasHomologyOrientation = !!(state.homologyKnotPick && state.homologyKnotResult && state.homologyKnotResult.valid);
-    if (state.pickedAnchor && !hasHomologyOrientation) {
+    if (state.pickedAnchor) {
       drawPickHitMarkers(ctx, state.pickedAnchor, palette.accent2, 2.4);
     }
-    drawHomologyKnotDirectionArrow(ctx, palette);
     if (state.inputMode === 'pick' && state.pickHoverHit) {
       drawPickHitMarkers(ctx, state.pickHoverHit, palette.accent, 2);
     }
@@ -25879,116 +15030,6 @@
     ctx.save();
     drawPickEdgeMidpoint(ctx, midpoint.x, midpoint.y, radius, color, width);
     ctx.restore();
-  }
-
-  function drawHomologyKnotDirectionArrow(ctx, palette) {
-    const result = state.homologyKnotResult;
-    if (!state.homologyKnotPick || !result || !result.valid || !Array.isArray(result.arcLoop) || !result.arcLoop.length) return;
-    const anchor = state.pickedAnchor;
-    let arc = result.arcLoop[0];
-    let startsAtAnchor = true;
-    if (anchor) {
-      const outgoing = result.arcLoop.find((candidate) => candidate.index === anchor.index && candidate.fromDir === anchor.dir);
-      const incoming = result.arcLoop.find((candidate) => candidate.index === anchor.index && candidate.toDir === anchor.dir);
-      if (outgoing) {
-        arc = outgoing;
-      } else if (incoming) {
-        arc = incoming;
-        startsAtAnchor = false;
-      }
-    }
-    const cell = geometry.cells[arc.index];
-    if (!cell) return;
-    const offset = anchor && anchor.index === arc.index && anchor.dir === (startsAtAnchor ? arc.fromDir : arc.toDir)
-      ? (anchor.offset || { x: 0, y: 0 })
-      : { x: 0, y: 0 };
-    const path = getArcPath({ x: cell.x + offset.x, y: cell.y + offset.y }, [arc.fromDir, arc.toDir], geometry.radius);
-    const point = startsAtAnchor ? path.start : path.end;
-    const sample = directedArcSample(path, startsAtAnchor ? 0.08 : 0.92);
-    if (!sample) return;
-    // A fixed blue distinguishes orientation from the commonly red knot
-    // component colour and remains legible with the white backing below.
-    const color = '#1671c4';
-    const scale = normalizeHomologyKnotArrowScale(state.homologyKnotArrowScale);
-    // The control intentionally changes reach only.  The line, point and
-    // head stay legible at one consistent visual weight.
-    const length = Math.max(22, geometry.radius * 2.1 * scale);
-    const size = Math.max(11, geometry.radius * 0.3);
-    const tip = { x: point.x + sample.ux * length, y: point.y + sample.uy * length };
-    const normal = { x: -sample.uy, y: sample.ux };
-    const base = { x: tip.x - sample.ux * size, y: tip.y - sample.uy * size };
-    ctx.save();
-    // The dot marks the exact side the user picked; the arrow follows the
-    // deterministic orientation used for the reported homology class.
-    const shaftWidth = Math.max(3.6, geometry.radius * 0.095);
-    // Keep the point -> marker readable on both dark linework and coloured
-    // tiles by drawing an opaque white backing before its accent colour.
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(point.x, point.y);
-    ctx.lineTo(base.x, base.y);
-    ctx.strokeStyle = 'rgba(255,255,255,0.98)';
-    ctx.lineWidth = shaftWidth + Math.max(4, geometry.radius * 0.11);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(point.x, point.y);
-    ctx.lineTo(base.x, base.y);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = shaftWidth;
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,253,248,0.98)';
-    circle(ctx, point.x, point.y, Math.max(8.5, geometry.radius * 0.205));
-    ctx.fillStyle = color;
-    circle(ctx, point.x, point.y, Math.max(3.8, geometry.radius * 0.085));
-    ctx.fillStyle = 'rgba(255,255,255,0.98)';
-    ctx.beginPath();
-    ctx.moveTo(tip.x, tip.y);
-    ctx.lineTo(base.x + normal.x * size * 0.62, base.y + normal.y * size * 0.62);
-    ctx.lineTo(base.x - normal.x * size * 0.62, base.y - normal.y * size * 0.62);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = color;
-    ctx.strokeStyle = '#fffdf8';
-    ctx.lineWidth = Math.max(1.7, geometry.radius * 0.038);
-    ctx.beginPath();
-    ctx.moveTo(tip.x, tip.y);
-    ctx.lineTo(base.x + normal.x * size * 0.48, base.y + normal.y * size * 0.48);
-    ctx.lineTo(base.x - normal.x * size * 0.48, base.y - normal.y * size * 0.48);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function directedArcSample(path, fraction) {
-    if (!path) return null;
-    const t = clamp(Number(fraction), 0.08, 0.92);
-    if (path.type === 'line') {
-      const dx = path.end.x - path.start.x;
-      const dy = path.end.y - path.start.y;
-      const length = Math.hypot(dx, dy);
-      if (length < 0.001) return null;
-      return { x: path.start.x + dx * t, y: path.start.y + dy * t, ux: dx / length, uy: dy / length };
-    }
-    if (path.type === 'arc') {
-      const sign = path.anticlockwise ? -1 : 1;
-      const theta = path.startAngle + (sign * path.sweep * t);
-      const dx = -Math.sin(theta) * sign;
-      const dy = Math.cos(theta) * sign;
-      return {
-        x: path.center.x + Math.cos(theta) * path.arcRadius,
-        y: path.center.y + Math.sin(theta) * path.arcRadius,
-        ux: dx,
-        uy: dy
-      };
-    }
-    const inverse = 1 - t;
-    const x = (inverse * inverse * path.start.x) + (2 * inverse * t * path.control.x) + (t * t * path.end.x);
-    const y = (inverse * inverse * path.start.y) + (2 * inverse * t * path.control.y) + (t * t * path.end.y);
-    const dx = (2 * inverse * (path.control.x - path.start.x)) + (2 * t * (path.end.x - path.control.x));
-    const dy = (2 * inverse * (path.control.y - path.start.y)) + (2 * t * (path.end.y - path.control.y));
-    const length = Math.hypot(dx, dy);
-    return length < 0.001 ? null : { x, y, ux: dx / length, uy: dy / length };
   }
 
   function matchingNeighborEdgeMarker(hit) {
@@ -26338,7 +15379,7 @@
     };
   }
 
-  function drawTile(ctx, index, report, palette, offset = null, pickedLift = null, options = {}) {
+  function drawTile(ctx, index, report, palette, offset = null, pickedLift = null) {
     const cell = geometry.cells[index];
     if (!cell) return;
     const radius = geometry.radius;
@@ -26347,8 +15388,8 @@
     const mask = tileToMask(tile);
     const hasTile = exists && !isTileEmpty(tile);
     const points = tilePoints(cell.x, cell.y, radius * 0.96);
-    const isDragTarget = !options.artwork && !!state.drag && index === state.dragPreviewIndex;
-    const isDragSource = !options.artwork && exists && !!state.drag && state.drag.active && state.drag.type === 'canvas' && state.drag.sourceIndex === index;
+    const isDragTarget = !!state.drag && index === state.dragPreviewIndex;
+    const isDragSource = exists && !!state.drag && state.drag.active && state.drag.type === 'canvas' && state.drag.sourceIndex === index;
     const displayTile = isDragTarget && !isTileEmpty(state.drag.tile) ? state.drag.tile : tile;
     const arcComponents = !isDragTarget && report.arcComponents
       ? report.arcComponents[index]
@@ -26356,10 +15397,10 @@
     const spokeComponents = !isDragTarget && report.spokeComponents
       ? report.spokeComponents[index]
       : null;
-    const isHover = !options.artwork && exists && (isTilingMode() || (state.inputMode === 'draw' && !isDrawGestureAction()))
+    const isHover = exists && (isTilingMode() || (state.inputMode === 'draw' && !isDrawGestureAction()))
       && index === state.hoverIndex;
-    const isDecorationHover = !options.artwork && isDecorationMode() && index === state.hoverIndex;
-    const isBackgroundHover = !options.artwork && isGluedBoundaryMode() && state.inputMode === 'background' && index === state.hoverIndex;
+    const isDecorationHover = isDecorationMode() && index === state.hoverIndex;
+    const isBackgroundHover = isGluedBoundaryMode() && state.inputMode === 'background' && index === state.hoverIndex;
 
     ctx.beginPath();
     points.forEach((point, pointIndex) => {
@@ -27644,228 +16685,6 @@
     else drawPipe(ctx, { x: cx, y: cy }, tile, palette, radius);
   }
 
-  function drawDecorationPreview(canvas, kind) {
-    const ctx = canvas.getContext('2d');
-    const palette = getPalette();
-    const lattice = getLattice();
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2;
-    const radius = 24;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawScaledTilePath(ctx, { x: cx, y: cy }, radius * 0.86, lattice);
-    ctx.fillStyle = '#fffdf8';
-    ctx.strokeStyle = palette.border;
-    ctx.lineWidth = 1;
-    ctx.fill();
-    ctx.stroke();
-    drawDecorationPreviewContent(ctx, { x: cx, y: cy }, radius, kind, lattice);
-  }
-
-  function drawDecorationPreviewContent(ctx, point, radius, kind, lattice = getLattice()) {
-    const normalized = normalizeBackgroundDecorationKind(kind);
-    if (normalized === 'clear') {
-      ctx.save();
-      ctx.strokeStyle = '#b23a48';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(point.x - radius * 0.42, point.y - radius * 0.42);
-      ctx.lineTo(point.x + radius * 0.42, point.y + radius * 0.42);
-      ctx.moveTo(point.x + radius * 0.42, point.y - radius * 0.42);
-      ctx.lineTo(point.x - radius * 0.42, point.y + radius * 0.42);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    if (normalized === 'input-hole') {
-      ctx.save();
-      ctx.fillStyle = '#fffdf8';
-      ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius * 0.34, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(31,122,140,0.72)';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius * 0.43, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    if (normalized === 'lianliankan-empty') {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(31,122,140,0.86)';
-      ctx.lineWidth = Math.max(1.6, radius * 0.07);
-      ctx.setLineDash([4, 3]);
-      drawScaledTilePath(ctx, point, radius * 0.58, lattice);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(point.x - radius * 0.25, point.y);
-      ctx.lineTo(point.x + radius * 0.25, point.y);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    const seedColor = hexSeedColorForDecorationKind(normalized);
-    if (seedColor) {
-      ctx.save();
-      drawScaledTilePath(ctx, point, radius * 0.79, lattice);
-      ctx.fillStyle = seedColor === 'red' ? '#c43b4b' : '#2f70bb';
-      ctx.strokeStyle = seedColor === 'red' ? '#812d38' : '#1d4f8b';
-      ctx.lineWidth = Math.max(1.5, radius * 0.05);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    const billiards = billiardsDecorationDescriptor(normalized);
-    if (billiards) {
-      drawBilliardsDecorationPreview(ctx, point, radius, billiards);
-      return;
-    }
-    if (normalized === 'start' || normalized === 'target') {
-      drawPresetPiecePreview(ctx, point, radius, normalized);
-      return;
-    }
-    const chess = parseChessDecorationKind(normalized);
-    if (chess) {
-      drawChessPiecePreview(ctx, point, radius, chess);
-      const forwardDir = chess.kind === 'pawn' ? selectedBackgroundChessPawnForwardDir(chess) : null;
-      if (Number.isInteger(forwardDir)) drawChessPawnDirectionPreview(ctx, point, radius, forwardDir);
-      return;
-    }
-    drawSokobanDecorationShape(ctx, point, radius, normalized, lattice);
-  }
-
-  function drawBilliardsDecorationPreview(ctx, point, radius, descriptor) {
-    ctx.save();
-    if (descriptor.kind === 'pocket') {
-      ctx.fillStyle = '#0b1013';
-      ctx.strokeStyle = '#6b7a80';
-      ctx.lineWidth = Math.max(1.4, radius * 0.05);
-      ctx.beginPath();
-      ctx.arc(point.x + radius * 0.36, point.y - radius * 0.36, radius * 0.24, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else if (descriptor.kind === 'rack') {
-      const rows = Math.floor((Math.sqrt(1 + (8 * descriptor.count)) - 1) / 2);
-      const ballRadius = radius * 0.09;
-      const spacing = ballRadius * 2 * 1.005;
-      const rowSpacing = spacing * Math.sqrt(3) / 2;
-      for (let row = 0; row < rows; row += 1) {
-        for (let column = 0; column <= row; column += 1) {
-          const ordinal = row * (row + 1) / 2 + column + 1;
-          ctx.fillStyle = Billiards ? Billiards.ballColor('target', ordinal) : '#2f70bb';
-          ctx.beginPath();
-          ctx.arc(point.x + (column - row / 2) * spacing, point.y + (row - (rows - 1) / 2) * rowSpacing, ballRadius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    } else {
-      const cue = descriptor.kind === 'cue';
-      const number = cue ? 0 : descriptor.number;
-      ctx.fillStyle = cue ? '#f7f4e9' : (Billiards ? Billiards.ballColor('target', number) : '#2f70bb');
-      ctx.strokeStyle = '#26343a';
-      ctx.lineWidth = Math.max(1.2, radius * 0.04);
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius * 0.30, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      if (!cue) {
-        ctx.fillStyle = '#fff';
-        ctx.font = `700 ${Math.max(8, radius * 0.24)}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(number), point.x, point.y + 0.5);
-      }
-    }
-    ctx.restore();
-  }
-
-  function drawBackgroundDecorationDescriptorPreview(ctx, point, radius, descriptor, lattice = getLattice()) {
-    if (!descriptor) return;
-    if (descriptor.type === 'stack') {
-      backgroundDecorationDescriptorLayers(descriptor).forEach((layer) => {
-        drawBackgroundDecorationDescriptorPreview(ctx, point, radius, layer, lattice);
-      });
-      return;
-    }
-    if (descriptor.type === 'input-hole') {
-      drawDecorationPreviewContent(ctx, point, radius, 'input-hole', lattice);
-      return;
-    }
-    if (descriptor.type === 'sokoban') {
-      drawSokobanDecorationShape(ctx, point, radius, descriptor.kind, lattice);
-      return;
-    }
-    if (descriptor.type !== 'preset-piece') return;
-    const piece = descriptor.piece || {};
-    const chess = chessPieceDescriptorFromPresetPiece(piece);
-    if (chess) {
-      drawChessPiecePreview(ctx, point, radius, chess);
-      const forwardDir = chess.kind === 'pawn' ? normalizedChessPieceForwardDir(piece) : null;
-      if (Number.isInteger(forwardDir)) drawChessPawnDirectionPreview(ctx, point, radius, forwardDir);
-      return;
-    }
-    drawPresetPiecePreview(ctx, point, radius, normalizePresetPieceRole(piece.role || piece.kind) || 'start', piece.color || piece.side);
-  }
-
-  function drawPresetPiecePreview(ctx, point, radius, role, color = state.backgroundDecorationColor) {
-    const colors = presetPieceMarkerColors(color);
-    ctx.save();
-    ctx.lineWidth = Math.max(1.8, radius * (role === 'target' ? 0.07 : 0.05));
-    ctx.strokeStyle = colors.stroke;
-    ctx.fillStyle = colors.fill;
-    if (role === 'target') {
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius * 0.48, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 0.18;
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius * 0.33, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawChessPiecePreview(ctx, point, radius, chess) {
-    drawChessPieceShape(ctx, point, radius * 0.70, chess.kind, chess.side, {
-      lineWidth: Math.max(1.5, radius * 0.055),
-      style: chess.style
-    });
-  }
-
-  function drawChessPawnDirectionPreview(ctx, point, radius, forwardDir) {
-    const angle = [0, Math.PI / 2, Math.PI, -Math.PI / 2][modulo(forwardDir, 4)];
-    const length = radius * 0.36;
-    const cx = point.x + radius * 0.42;
-    const cy = point.y - radius * 0.42;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.strokeStyle = '#b23a48';
-    ctx.fillStyle = '#b23a48';
-    ctx.lineWidth = Math.max(1.5, radius * 0.05);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-length * 0.45, 0);
-    ctx.lineTo(length * 0.30, 0);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(length * 0.45, 0);
-    ctx.lineTo(length * 0.16, -length * 0.18);
-    ctx.lineTo(length * 0.16, length * 0.18);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
   function isOverCanvas(clientX, clientY) {
     const rect = refs.canvas.getBoundingClientRect();
     return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
@@ -27899,57 +16718,6 @@
     document.body.classList.add('tile-dragging');
     drawTilePreview(canvas, tile);
     moveTileDragGhost(clientX, clientY);
-  }
-
-  function startDecorationDragGhost(clientX, clientY, kind, sourceElement = null) {
-    clearTileDragGhost();
-    const normalized = normalizeBackgroundDecorationKind(kind);
-    tileDragSource = sourceElement;
-    if (tileDragSource) tileDragSource.classList.add('dragging');
-
-    const ghost = document.createElement('div');
-    ghost.className = 'tile-drag-ghost';
-    const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-    ghost.appendChild(canvas);
-    document.body.appendChild(ghost);
-    tileDragGhost = ghost;
-    document.body.classList.add('tile-dragging');
-    drawDecorationPreview(canvas, normalized);
-    moveTileDragGhost(clientX, clientY);
-  }
-
-  function startBackgroundDecorationDragGhost(clientX, clientY, descriptor) {
-    clearTileDragGhost();
-    const ghost = document.createElement('div');
-    ghost.className = 'tile-drag-ghost';
-    const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-    ghost.appendChild(canvas);
-    document.body.appendChild(ghost);
-    tileDragGhost = ghost;
-    document.body.classList.add('tile-dragging');
-    drawBackgroundDecorationGhostPreview(canvas, descriptor);
-    moveTileDragGhost(clientX, clientY);
-  }
-
-  function drawBackgroundDecorationGhostPreview(canvas, descriptor) {
-    const ctx = canvas.getContext('2d');
-    const palette = getPalette();
-    const lattice = getLattice();
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2;
-    const radius = 24;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawScaledTilePath(ctx, { x: cx, y: cy }, radius * 0.86, lattice);
-    ctx.fillStyle = '#fffdf8';
-    ctx.strokeStyle = palette.border;
-    ctx.lineWidth = 1;
-    ctx.fill();
-    ctx.stroke();
-    drawBackgroundDecorationDescriptorPreview(ctx, { x: cx, y: cy }, radius, descriptor, lattice);
   }
 
   function moveTileDragGhost(clientX, clientY) {
@@ -28385,26 +17153,18 @@
   function refreshExport(options = {}) {
     if (!refs.exportOut) return;
     if (!options.manual) return;
-    syncExportControls(options);
-    precomputedExportRefreshActive = true;
-    try {
-      refs.exportOut.value = buildExportText();
-    } finally {
-      precomputedExportRefreshActive = false;
-    }
+    syncExportControls();
+    refs.exportOut.value = buildExportText();
   }
 
   function buildExportText() {
     const type = normalizeExportType(refs.exportType && refs.exportType.value);
     const format = normalizeExportFormat(refs.exportFormat && refs.exportFormat.value);
-    if (type === EXPORT_TYPES.MINIGAME) {
-      if (format === EXPORT_FORMATS.VERBOSE) return JSON.stringify(buildMinigamePresetExport(), null, 2);
-      return buildMinigamePresetJsExport();
-    }
     if (type === EXPORT_TYPES.BACKGROUND) {
       const payload = format === EXPORT_FORMATS.VERBOSE
-        ? buildBackgroundPresetExport()
-        : buildCompactBackgroundExport(false);
+        ? { ...backgroundSpaceForExport(analyze()), rows: state.rows, cols: state.cols, lattice: state.lattice,
+            removedTiles: removedTilesForExport(), cutEdges: cutEdgesForExport(), gluedEdges: gluedEdgesForExport(), inputHoles: inputHolesForExport() }
+        : buildCompactBackgroundExport();
       return JSON.stringify(payload, null, 2);
     }
     return JSON.stringify(buildFullExport(), null, 2);
@@ -28419,10 +17179,7 @@
     }
 
     try {
-      const parsed = prepareExportImportText(text);
-      applyImportedMosaic(parsed.normalizedPayload);
-      syncExportImportMetadata(parsed.payload, parsed.metadata, parsed.sourceKind);
-      refreshExport({ fillPresetDefaults: false });
+      applyImportedMosaic(normalizeExportImportPayload(JSON.parse(text)));
       setExportImportStatus('chart imported', false);
     } catch (error) {
       setExportImportStatus(error && error.message ? error.message : 'could not import chart', true);
@@ -28436,111 +17193,11 @@
     if (!isError) refs.statusLine.classList.remove('mosaic-status-good');
   }
 
-  function parseExportImportText(text) {
-    const source = String(text || '').trim();
-    const metadata = extractExportImportRegistryMetadata(source);
-    try {
-      return {
-        payload: JSON.parse(source),
-        metadata,
-        sourceKind: 'json'
-      };
-    } catch (_) {
-      const objectText = extractReturnedJsonObjectText(source) || extractFirstJsonObjectText(source);
-      if (!objectText) throw new Error('chart data is not valid JSON or preset JS');
-      return {
-        payload: JSON.parse(objectText),
-        metadata,
-        sourceKind: 'js'
-      };
-    }
-  }
-
-  function extractExportImportRegistryMetadata(text) {
-    const markers = [
-      'Add this entry to presets/ramified_minigames/presets.js:',
-      'Add this entry to ramified_minigame_presets/presets.js:'
-    ];
-    const marker = markers.find((candidate) => String(text || '').includes(candidate));
-    if (!marker) return null;
-    const markerIndex = String(text || '').indexOf(marker);
-    if (markerIndex < 0) return null;
-    const commentText = String(text)
-      .slice(markerIndex + marker.length)
-      .split(/\r?\n/)
-      .map((line) => {
-        const match = line.match(/^\s*\/\/\s?(.*)$/);
-        return match ? match[1] : '';
-      })
-      .join('\n');
-    const start = commentText.indexOf('{');
-    if (start < 0) return null;
-    const objectText = extractBalancedObjectText(commentText, start);
-    if (!objectText) return null;
-    try {
-      return JSON.parse(objectText);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function extractFirstJsonObjectText(text) {
-    const start = String(text || '').indexOf('{');
-    return start >= 0 ? extractBalancedObjectText(text, start) : '';
-  }
-
-  function extractReturnedJsonObjectText(text) {
-    const source = String(text || '');
-    const pattern = /\breturn\b/g;
-    let match;
-    while ((match = pattern.exec(source))) {
-      const start = source.indexOf('{', match.index + match[0].length);
-      if (start < 0) continue;
-      const objectText = extractBalancedObjectText(source, start);
-      if (objectText) return objectText;
-    }
-    return '';
-  }
-
-  function extractBalancedObjectText(text, start) {
-    const source = String(text || '');
-    if (source[start] !== '{') return '';
-    let depth = 0;
-    let quote = '';
-    let escaped = false;
-    for (let index = start; index < source.length; index += 1) {
-      const char = source[index];
-      if (quote) {
-        if (escaped) {
-          escaped = false;
-        } else if (char === '\\') {
-          escaped = true;
-        } else if (char === quote) {
-          quote = '';
-        }
-        continue;
-      }
-      if (char === '"' || char === "'" || char === '`') {
-        quote = char;
-        continue;
-      }
-      if (char === '{') {
-        depth += 1;
-      } else if (char === '}') {
-        depth -= 1;
-        if (depth === 0) return source.slice(start, index + 1);
-      }
-    }
-    return '';
-  }
-
   function normalizeExportImportPayload(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new Error('chart data must be an object');
     }
-    payload = normalizeMosaicImportPayload(payload);
-    const source = exportImportPayloadSource(payload);
-    const normalized = { ...source };
+    const normalized = { ...payload };
     if (payload.backgroundSpace && !normalized.backgroundSpace) normalized.backgroundSpace = payload.backgroundSpace;
     const size = parseExportImportSize(normalized.size || payload.size);
     if (size) {
@@ -28558,11 +17215,9 @@
     }
     if (Array.isArray(normalized.holes) && !Array.isArray(normalized.inputHoles)) {
       normalized.inputHoles = normalized.holes;
-      normalized.connectFourHoles = normalized.holes;
     } else if (typeof normalized.holes === 'string' && !Array.isArray(normalized.inputHoles)) {
       const holes = parseCompactTileRefs(normalized.holes, rows, cols, { top: true });
       normalized.inputHoles = holes;
-      normalized.connectFourHoles = holes;
     }
     if (Array.isArray(normalized.cuts) && !Array.isArray(normalized.cutEdges)) {
       normalized.cutEdges = normalized.cuts;
@@ -28579,190 +17234,6 @@
     }
     if (!normalized.inputMode && !Array.isArray(normalized.tiles)) normalized.inputMode = 'background';
     return normalized;
-  }
-
-  function exportImportPayloadSource(payload) {
-    const statusPayload = minigameStatusPayloadForMosaicImport(payload);
-    if (statusPayload) return statusPayload;
-    if (
-      payload
-      && typeof payload === 'object'
-      && payload.preset
-      && typeof payload.preset === 'object'
-      && !Array.isArray(payload.preset)
-      && (payload.schema === 'ramified-minigame-background-preset' || !Number.isFinite(Number(payload.rows)))
-    ) {
-      return { ...payload.preset };
-    }
-    return payload;
-  }
-
-  function normalizeMosaicImportPayload(payload) {
-    return minigameStatusPayloadForMosaicImport(payload) || payload;
-  }
-
-  function prepareExportImportText(text) {
-    const parsed = parseExportImportText(text);
-    return {
-      ...parsed,
-      normalizedPayload: normalizeExportImportPayload(parsed.payload)
-    };
-  }
-
-  function minigameStatusPayloadForMosaicImport(payload) {
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-    const record = String(payload.kind || '').trim().toLowerCase() === 'ramified-minigame-record';
-    const snapshot = record && payload.snapshot && typeof payload.snapshot === 'object' && !Array.isArray(payload.snapshot)
-      ? payload.snapshot
-      : null;
-    const status = snapshot
-      ? {
-        ...snapshot,
-        gameMode: snapshot.gameMode || payload.gameMode || payload.game,
-        preset: snapshot.preset || payload.preset
-      }
-      : payload;
-    const preset = status.preset && typeof status.preset === 'object' && !Array.isArray(status.preset)
-      ? status.preset
-      : (record && payload.preset && typeof payload.preset === 'object' && !Array.isArray(payload.preset) ? payload.preset : null);
-    const mode = normalizeImportedMinigameMode(status.gameMode || status.game || status.mode || (record && payload.gameMode));
-    if (!preset || !mode) return null;
-
-    const size = parseExportImportSize(preset.size || status.size || payload.size);
-    const rows = Number(preset.rows || status.rows || payload.rows || (size && size.rows));
-    const cols = Number(preset.cols || status.cols || payload.cols || (size && size.cols));
-    const adapted = {
-      ...JSON.parse(JSON.stringify(preset)),
-      lattice: preset.lattice || status.lattice || payload.lattice || state.lattice,
-      rows,
-      cols,
-      inputMode: 'background',
-      backgroundAction: 'decoration'
-    };
-    if (!adapted.boundary && !adapted.boundaryMode) adapted.boundary = 'glued';
-    if (Array.isArray(status.removed)) {
-      adapted.removedTiles = status.removed.map((entry) => (
-        entry && typeof entry === 'object' ? { ...entry } : entry
-      ));
-    }
-
-    if (mode === 'hex') {
-      const seedEntries = adapted.hex && Array.isArray(adapted.hex.seeds) ? adapted.hex.seeds : [];
-      adapted.hex = {
-        ...(adapted.hex && typeof adapted.hex === 'object' ? adapted.hex : {}),
-        seeds: dedupeImportedMinigameEntries([
-          ...seedEntries,
-          ...(Array.isArray(status.tiles) ? status.tiles : [])
-        ], rows, cols, true)
-      };
-    } else if (mode === 'lianliankan' && Array.isArray(status.tiles)) {
-      const removed = new Set(importedMinigameEntryIndices(adapted.removedTiles || preset.removedTiles || [], rows, cols));
-      const occupied = new Set(importedMinigameEntryIndices(status.tiles, rows, cols));
-      const initiallyEmpty = [];
-      if (Number.isInteger(rows) && Number.isInteger(cols)) {
-        for (let index = 0; index < rows * cols; index += 1) {
-          if (!removed.has(index) && !occupied.has(index)) initiallyEmpty.push(importedMinigameRefFromIndex(index, cols));
-        }
-      }
-      adapted.lianliankan = {
-        ...(adapted.lianliankan && typeof adapted.lianliankan === 'object' ? adapted.lianliankan : {}),
-        initiallyEmpty
-      };
-    } else if (mode === 'billiards') {
-      const live = status.billiardsState && typeof status.billiardsState === 'object' && !Array.isArray(status.billiardsState)
-        ? status.billiardsState
-        : status;
-      const billiards = {
-        ...(adapted.billiards && typeof adapted.billiards === 'object' ? adapted.billiards : {})
-      };
-      ['rules', 'friction', 'deterministic', 'score', 'scores', 'turn', 'winner', 'ballInHand', 'ballInHandPlayer', 'shots', 'targetTotal'].forEach((key) => {
-        if (Object.prototype.hasOwnProperty.call(live, key)) billiards[key] = JSON.parse(JSON.stringify(live[key]));
-      });
-      if (Array.isArray(live.balls)) billiards.balls = JSON.parse(JSON.stringify(live.balls));
-      if (Array.isArray(live.pockets)) billiards.pockets = JSON.parse(JSON.stringify(live.pockets));
-      adapted.billiards = billiards;
-    } else if (mode === 'sokoban') {
-      const sokoban = {
-        ...(adapted.sokoban && typeof adapted.sokoban === 'object' ? adapted.sokoban : {})
-      };
-      ['players', 'boxes', 'targets', 'walls', 'sea', 'ice', 'energyBridges'].forEach((key) => {
-        if (Array.isArray(status[key])) sokoban[key] = JSON.parse(JSON.stringify(status[key]));
-      });
-      adapted.sokoban = sokoban;
-    } else {
-      const pieces = minigameStatusPiecesForMosaic(status, mode);
-      if (pieces.length) {
-        adapted.pieces = pieces;
-        delete adapted.pieceSets;
-      }
-    }
-    return adapted;
-  }
-
-  function normalizeImportedMinigameMode(value) {
-    const mode = String(value || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
-    if (!mode) return '';
-    if (mode === 'hex' || mode.includes('nash')) return 'hex';
-    if (mode === 'lianliankan' || mode === 'tile-matching' || mode === 'tile-link') return 'lianliankan';
-    if (mode.includes('billiard')) return 'billiards';
-    if (mode === 'fide-chess' || mode === 'fidechess' || mode === 'chess' || mode.includes('fide')) return 'fide-chess';
-    if (mode === 'connect-four' || mode === 'connectfour') return 'connect-four';
-    if (mode === 'chinese-checkers' || mode === 'chinesecheckers') return 'chinese-checkers';
-    if (mode === 'gomoku' || mode === 'go' || mode === 'reversi' || mode === 'sokoban' || mode === '2048' || mode === 'number-2048') return mode;
-    return '';
-  }
-
-  function importedMinigameEntryIndices(entries, rows, cols) {
-    if (!Number.isInteger(rows) || !Number.isInteger(cols)) return [];
-    return (Array.isArray(entries) ? entries : [])
-      .map((entry) => {
-        if (Number.isInteger(Number(entry))) return Number(entry);
-        if (entry && Number.isInteger(Number(entry.index))) return Number(entry.index);
-        const row = Number(entry && entry.row);
-        const col = Number(entry && entry.col);
-        return Number.isInteger(row) && Number.isInteger(col) ? indexOf(row - 1, col - 1, cols) : -1;
-      })
-      .filter((index) => index >= 0 && index < rows * cols);
-  }
-
-  function importedMinigameRefFromIndex(index, cols) {
-    return { row: Math.floor(index / cols) + 1, col: (index % cols) + 1 };
-  }
-
-  function dedupeImportedMinigameEntries(entries, rows, cols, keepColor) {
-    const result = [];
-    const seen = new Set();
-    (Array.isArray(entries) ? entries : []).forEach((entry) => {
-      const index = importedMinigameEntryIndices([entry], rows, cols)[0];
-      if (!Number.isInteger(index) || seen.has(index)) return;
-      const ref = importedMinigameRefFromIndex(index, cols);
-      if (keepColor) {
-        const color = String(entry && entry.color || '').trim().toLowerCase();
-        if (color !== 'red' && color !== 'blue') return;
-        ref.color = color;
-      }
-      seen.add(index);
-      result.push(ref);
-    });
-    return result;
-  }
-
-  function minigameStatusPiecesForMosaic(status, mode) {
-    const field = mode === 'fide-chess'
-      ? 'pieces'
-      : (mode === 'connect-four'
-        ? 'tokens'
-        : (mode === 'reversi'
-          ? 'discs'
-          : (mode === 'chinese-checkers'
-            ? 'marbles'
-            : ((mode === 'gomoku' || mode === 'go') ? 'stones' : (mode === '2048' || mode === 'number-2048' ? 'boxes' : '')))));
-    if (!field || !Array.isArray(status[field])) return [];
-    return status[field].map((entry) => ({
-      ...JSON.parse(JSON.stringify(entry)),
-      role: 'start',
-      color: entry.color || entry.side || 'black'
-    }));
   }
 
   function parseExportImportSize(value) {
@@ -28869,161 +17340,8 @@
 
   function exportImportPayloadLooksLikeBackground(payload) {
     if (!payload || typeof payload !== 'object') return false;
-    return ['removedTiles', 'backgroundRemovedTiles', 'removed', 'cutEdges', 'backgroundCutEdges', 'cuts', 'gluedEdges', 'backgroundGluedEdges', 'glue', 'inputHoles', 'connectFourHoles', 'holes', 'pieceSets', 'pieces', 'sokoban', 'lianliankan', 'hex', 'billiards']
+    return ['removedTiles', 'backgroundRemovedTiles', 'removed', 'cutEdges', 'backgroundCutEdges', 'cuts', 'gluedEdges', 'backgroundGluedEdges', 'glue', 'inputHoles', 'holes']
       .some((key) => Object.prototype.hasOwnProperty.call(payload, key));
-  }
-
-  function syncExportImportMetadata(payload, registryMetadata, sourceKind) {
-    const source = exportImportPayloadSource(payload);
-    const metadata = exportImportMetadataFromPayload(payload, registryMetadata);
-    const type = exportImportTypeForPayload(payload, source, metadata);
-    const format = exportImportFormatForPayload(payload, source, sourceKind, type);
-    const gameTypes = metadata.gameTypes.length ? metadata.gameTypes : ['2048'];
-    state.exportPresetCustomGroups = type === EXPORT_TYPES.MINIGAME ? gameTypes.slice() : [];
-    state.exportFideChessVariant = metadata.fideChessVariant || '';
-
-    if (refs.exportType) refs.exportType.value = type;
-    if (refs.exportFormat) refs.exportFormat.value = format;
-    if (refs.exportPresetAdvanced) {
-      refs.exportPresetAdvanced.checked = type === EXPORT_TYPES.MINIGAME && (!!metadata.key || !!metadata.labelZh || !!metadata.wrappedView || gameTypes.length > 1);
-    }
-    syncExportControls({ fillPresetDefaults: false });
-    if (type !== EXPORT_TYPES.MINIGAME) return;
-
-    if (refs.exportPresetLabel) refs.exportPresetLabel.value = metadata.label;
-    if (refs.exportPresetLabelZh) refs.exportPresetLabelZh.value = metadata.labelZh || '';
-    if (refs.exportPresetId) refs.exportPresetId.value = metadata.key || cleanExportPresetKey(metadata.id || metadata.label);
-    const wrappedAxes = exportWrappedViewAxisValues(metadata.wrappedView);
-    if (refs.exportPresetWrappedViewX) refs.exportPresetWrappedViewX.value = wrappedAxes.x;
-    if (refs.exportPresetWrappedViewY) refs.exportPresetWrappedViewY.value = wrappedAxes.y;
-    syncExportGroupOptions(exportImportGroupChoices(gameTypes));
-    if (refs.exportPresetGroup) refs.exportPresetGroup.value = gameTypes[0];
-    if (Array.isArray(refs.exportPresetGroupChecks)) {
-      refs.exportPresetGroupChecks.forEach((input) => {
-        input.checked = gameTypes.includes(input.value);
-      });
-      if (!refs.exportPresetGroupChecks.some((input) => input.checked)) syncExportPresetGroupChecks({ ensurePrimary: true });
-    }
-    syncExportAdvancedVisibility();
-    updateExportTestLink(type);
-  }
-
-  function exportImportMetadataFromPayload(payload, registryMetadata) {
-    const source = exportImportPayloadSource(payload);
-    const snapshot = payload && payload.snapshot && typeof payload.snapshot === 'object' && !Array.isArray(payload.snapshot)
-      ? payload.snapshot
-      : null;
-    const inferredGameType = exportGameTypeForImportedMinigameMode(
-      (snapshot && (snapshot.gameMode || snapshot.game || snapshot.mode))
-      || (payload && (payload.gameMode || payload.game || payload.mode))
-    );
-    const groups = uniqueStrings([
-      inferredGameType,
-      ...gameTypesFromPresetLike(registryMetadata),
-      ...gameTypesFromPresetLike(source),
-      ...gameTypesFromPresetLike(payload)
-    ]);
-    const label = firstNonEmptyString(
-      registryMetadata && registryMetadata.label,
-      source && source.label,
-      payload && payload.label,
-      source && source.name
-    ) || 'Mosaic background';
-    const labelZh = firstNonEmptyString(
-      registryMetadata && registryMetadata.labelZh,
-      source && source.labelZh,
-      payload && payload.labelZh,
-      source && source.nameZh
-    );
-    const id = firstNonEmptyString(
-      registryMetadata && registryMetadata.id,
-      source && source.id,
-      payload && payload.id
-    ) || cleanExportPresetId(label);
-    const key = firstNonEmptyString(
-      registryMetadata && registryMetadata.key,
-      source && source.key,
-      payload && payload.key
-    );
-    const wrappedView = normalizedExportWrappedView(
-      (registryMetadata && registryMetadata.wrappedView)
-      || (source && source.wrappedView)
-      || (payload && payload.wrappedView)
-    );
-    return {
-      id,
-      key,
-      label,
-      ...(labelZh ? { labelZh } : {}),
-      ...(wrappedView ? { wrappedView } : {}),
-      gameTypes: groups,
-      fideChessVariant: normalizedExportChessVariant(registryMetadata?.fideChessVariant || source?.fideChessVariant || payload?.fideChessVariant)
-    };
-  }
-
-  function exportGameTypeForImportedMinigameMode(value) {
-    const mode = normalizeImportedMinigameMode(value);
-    if (mode === 'hex') return 'Hex';
-    if (mode === 'lianliankan') return 'Tile Matching';
-    if (mode === 'billiards') return 'Billiard';
-    if (mode === 'fide-chess') return 'FIDE Chess';
-    if (mode === 'connect-four') return 'Connect Four';
-    if (mode === 'chinese-checkers') return 'Chinese Checkers';
-    if (mode === 'gomoku') return 'Gomoku';
-    if (mode === 'go') return 'Go';
-    if (mode === 'reversi') return 'Reversi';
-    if (mode === 'sokoban') return 'Sokoban';
-    if (mode === '2048' || mode === 'number-2048') return '2048';
-    return '';
-  }
-
-  function exportImportTypeForPayload(payload, source, metadata) {
-    const schema = String(payload && payload.schema || '').trim();
-    if (schema === 'ramified-minigame-background-preset') return EXPORT_TYPES.BACKGROUND;
-    if (
-      firstNonEmptyString(source && source.id, source && source.label, payload && payload.id, payload && payload.label)
-      || (metadata && metadata.gameTypes && metadata.gameTypes.length)
-    ) {
-      return EXPORT_TYPES.MINIGAME;
-    }
-    if (payload && payload.name === 'Mosaic Calculator' && Array.isArray(payload.tiles)) return EXPORT_TYPES.ALL;
-    if (source.size != null || exportImportPayloadLooksLikeBackground(source)) {
-      return (source.id || source.label || metadata.gameTypes.length) ? EXPORT_TYPES.MINIGAME : EXPORT_TYPES.BACKGROUND;
-    }
-    return EXPORT_TYPES.ALL;
-  }
-
-  function exportImportFormatForPayload(payload, source, sourceKind, type) {
-    if (type === EXPORT_TYPES.ALL) return EXPORT_FORMATS.VERBOSE;
-    if (sourceKind === 'js' || source.size != null) return EXPORT_FORMATS.DSL;
-    if (payload && payload.schema === 'ramified-minigame-background-preset') return EXPORT_FORMATS.VERBOSE;
-    return EXPORT_FORMATS.VERBOSE;
-  }
-
-  function exportImportGroupChoices(gameTypes) {
-    const groups = new Set(exportPresetGroupChoices());
-    (Array.isArray(gameTypes) ? gameTypes : []).forEach((gameType) => {
-      const clean = String(gameType || '').trim();
-      if (clean) groups.add(clean);
-    });
-    return Array.from(groups);
-  }
-
-  function firstNonEmptyString(...values) {
-    for (const value of values) {
-      const text = String(value || '').trim();
-      if (text) return text;
-    }
-    return '';
-  }
-
-  function uniqueStrings(values) {
-    const result = [];
-    (Array.isArray(values) ? values : []).forEach((value) => {
-      const text = String(value || '').trim();
-      if (text && !result.includes(text)) result.push(text);
-    });
-    return result;
   }
 
   function buildFullExport() {
@@ -29032,12 +17350,6 @@
     const backgroundBilliard = backgroundBilliardForExport();
     const seifertSurface = canShowSeifertSurface() ? seifertSurfaceForExport(analyzeSeifertSurface()) : null;
     const inputHoles = inputHolesForExport();
-    const presetPieces = presetPiecesForExport();
-    const pieceSets = pieceSetsForExport();
-    const sokoban = sokobanDecorationsForExport();
-    const lianliankan = lianliankanDecorationsForExport();
-    const hex = hexDecorationsForExport();
-    const billiards = billiardsDecorationsForExport();
     const payload = {
       name: 'Mosaic Calculator',
       lattice: state.lattice,
@@ -29045,11 +17357,7 @@
       boundary: state.boundaryMode,
       wrappedViewMode: state.wrappedViewMode,
       inputMode: state.inputMode,
-      // A homology trace is an inspection aid, not part of the saved mosaic.
-      backgroundAction: backgroundActionForExport(),
-      backgroundDecorationKind: normalizeBackgroundDecorationKind(state.backgroundDecorationKind),
-      backgroundDecorationColor: normalizePresetPieceColor(state.backgroundDecorationColor) || 'black',
-      backgroundChessPawnDirection: normalizeChessPawnDirectionChoice(state.backgroundChessPawnDirection),
+      backgroundAction: state.backgroundAction,
       backgroundMultiEdges: !!state.backgroundMultiEdges,
       backgroundCuspMarkerScale: normalizeBackgroundCuspMarkerScale(state.backgroundCuspMarkerScale),
       backgroundBilliardSpeed: normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed),
@@ -29096,12 +17404,6 @@
       inputHoles,
       cutEdges: cutEdgesForExport(),
       gluedEdges: gluedEdgesForExport(),
-      pieceSets,
-      pieces: presetPieces,
-      sokoban,
-      lianliankan,
-      hex,
-      billiards,
       tiles: state.tiles.map((tile, index) => {
         const mask = tileToMask(tile);
         return {
@@ -29119,12 +17421,6 @@
       seifertSurface
     };
     if (!inputHoles.length) delete payload.inputHoles;
-    if (!pieceSets) delete payload.pieceSets;
-    if (!presetPieces.length) delete payload.pieces;
-    if (!sokoban) delete payload.sokoban;
-    if (!lianliankan) delete payload.lianliankan;
-    if (!hex) delete payload.hex;
-    if (!billiards) delete payload.billiards;
     return payload;
   }
 
@@ -29160,184 +17456,6 @@
       row: Math.floor(index / state.cols) + 1,
       col: (index % state.cols) + 1,
       index
-    }));
-  }
-
-  function minigameRemovedRefsForExport() {
-    return removedTilesForExport().map(({ row, col }) => ({ row, col }));
-  }
-
-  function minigameHoleRefsForExport() {
-    return inputHolesForExport().map(({ row, col }) => ({ row, col }));
-  }
-
-  function lianliankanDecorationsForExport() {
-    pruneLianliankanEmptyCells();
-    const initiallyEmpty = [...state.lianliankanEmpty]
-      .sort((left, right) => left - right)
-      .map((index) => ({ row: Math.floor(index / state.cols) + 1, col: (index % state.cols) + 1 }));
-    return initiallyEmpty.length ? { initiallyEmpty } : null;
-  }
-
-  function hexDecorationsForExport() {
-    pruneHexSeeds();
-    const seeds = [...state.hexSeeds.entries()]
-      .sort((left, right) => left[0] - right[0])
-      .map(([index, color]) => ({ row: Math.floor(index / state.cols) + 1, col: (index % state.cols) + 1, color }));
-    const homology = hexHomologyForExport();
-    if (!seeds.length && !homology) return null;
-    return {
-      ...(seeds.length ? { seeds } : {}),
-      ...(homology ? { homology } : {})
-    };
-  }
-
-  function exportPrecomputedGameDataEnabled() {
-    return !!(refs.exportPrecomputedGameData && refs.exportPrecomputedGameData.checked);
-  }
-
-  function hexHomologyPresetForExport(storedHomology = null) {
-    return {
-      lattice: state.lattice,
-      rows: state.rows,
-      cols: state.cols,
-      removedTiles: minigameRemovedRefsForExport(),
-      cutEdges: minigameCutEdgesForExport(),
-      gluedEdges: minigameGluedEdgesForExport(),
-      ...(storedHomology ? { hex: { homology: storedHomology } } : {})
-    };
-  }
-
-  function hexHomologyForExport() {
-    if (!exportPrecomputedGameDataEnabled() || !TopologicalHex) return null;
-    const removed = cloneRemovedTileSet();
-    if (state.hexHomology && typeof TopologicalHex.topologyFromPresetHomology === 'function') {
-      const restored = TopologicalHex.topologyFromPresetHomology(
-        hexHomologyPresetForExport(state.hexHomology),
-        removed
-      );
-      if (restored) return JSON.parse(JSON.stringify(state.hexHomology));
-    }
-    if (!precomputedExportRefreshActive) return null;
-    const topology = TopologicalHex.buildTopology(hexHomologyPresetForExport(), removed, {
-      analysis: currentBackgroundHomologyAnalysis()
-    });
-    const stored = topology && topology.valid && typeof TopologicalHex.serializeTopology === 'function'
-      ? TopologicalHex.serializeTopology(topology)
-      : null;
-    state.hexHomology = stored;
-    return stored ? JSON.parse(JSON.stringify(stored)) : null;
-  }
-
-  function billiardsDecorationsForExport() {
-    pruneBilliardsDecorations();
-    return billiardsDecorationsPresent() ? billiardsPresetBlockForExport() : null;
-  }
-
-  function presetPiecesForExport() {
-    prunePresetPieces();
-    return clonePresetPieces().map((piece) => ({ ...piece }));
-  }
-
-  function sokobanDecorationsForExport() {
-    pruneSokobanDecorations();
-    const sokoban = {};
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      const entries = tileRefsFromIndexSet(state.sokoban[field]);
-      if (entries.length) sokoban[field] = entries;
-    });
-    return Object.keys(sokoban).length ? sokoban : null;
-  }
-
-  function compactSokobanDecorationsForExport() {
-    const verbose = sokobanDecorationsForExport();
-    if (!verbose) return null;
-    const compact = {};
-    SOKOBAN_DECORATION_ORDER.forEach((field) => {
-      const value = compactTileListForExport(verbose[field], state.rows, state.cols);
-      if (value) compact[field] = value;
-    });
-    return Object.keys(compact).length ? compact : null;
-  }
-
-  function tileRefsFromIndexSet(indices) {
-    if (!(indices instanceof Set) || !indices.size) return [];
-    return Array.from(indices)
-      .filter((index) => Number.isInteger(index) && index >= 0 && index < state.rows * state.cols && !state.removedTiles.has(index))
-      .sort((left, right) => left - right)
-      .map((index) => ({
-        row: Math.floor(index / state.cols) + 1,
-        col: (index % state.cols) + 1
-      }));
-  }
-
-  function pieceSetsForExport() {
-    prunePresetPieces();
-    const pieceSets = { starts: {}, targets: {} };
-    clonePresetPieces().forEach((piece) => {
-      const index = importedEndpointIndex(piece, state.rows, state.cols);
-      if (index < 0 || state.removedTiles.has(index)) return;
-      const role = normalizePresetPieceRole(piece.role || piece.kind) || 'start';
-      const color = normalizePresetPieceColor(piece.color || piece.side || piece.player) || 'black';
-      const section = role === 'target' ? 'targets' : 'starts';
-      if (!pieceSets[section][color]) pieceSets[section][color] = [];
-      pieceSets[section][color].push({
-        row: Math.floor(index / state.cols) + 1,
-        col: (index % state.cols) + 1
-      });
-    });
-    ['starts', 'targets'].forEach((section) => {
-      const sorted = {};
-      Object.keys(pieceSets[section])
-        .sort(comparePresetPieceColors)
-        .forEach((color) => {
-          const entries = dedupeTileRefs(pieceSets[section][color])
-            .sort((left, right) => indexOf(left.row - 1, left.col - 1, state.cols) - indexOf(right.row - 1, right.col - 1, state.cols));
-          if (entries.length) sorted[color] = entries;
-        });
-      pieceSets[section] = sorted;
-    });
-    return Object.keys(pieceSets.starts).length || Object.keys(pieceSets.targets).length ? pieceSets : null;
-  }
-
-  function dedupeTileRefs(entries) {
-    const seen = new Set();
-    const result = [];
-    (Array.isArray(entries) ? entries : []).forEach((entry) => {
-      const row = Number(entry && entry.row);
-      const col = Number(entry && entry.col);
-      if (!Number.isInteger(row) || !Number.isInteger(col)) return;
-      const key = `${row},${col}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      result.push({ row, col });
-    });
-    return result;
-  }
-
-  function comparePresetPieceColors(left, right) {
-    const leftOrder = PRESET_PIECE_COLOR_ORDER.has(left) ? PRESET_PIECE_COLOR_ORDER.get(left) : PRESET_PIECE_COLORS.length;
-    const rightOrder = PRESET_PIECE_COLOR_ORDER.has(right) ? PRESET_PIECE_COLOR_ORDER.get(right) : PRESET_PIECE_COLORS.length;
-    if (leftOrder !== rightOrder) return leftOrder - rightOrder;
-    return String(left).localeCompare(String(right));
-  }
-
-  function minigameCutEdgesForExport() {
-    return cutEdgesForExport().map((edge) => ({
-      left: { row: edge.left.row, col: edge.left.col },
-      right: { row: edge.right.row, col: edge.right.col }
-    }));
-  }
-
-  function minigameGluedEdgesForExport() {
-    return gluedEdgesForExport().map((pair) => ({
-      group: pair.group,
-      orientation: pair.orientation,
-      reversed: pair.reversed,
-      firstArrowReversed: pair.firstArrowReversed,
-      secondArrowReversed: pair.secondArrowReversed,
-      first: { row: pair.first.row, col: pair.first.col, dir: pair.first.dir, edge: pair.first.edge },
-      second: { row: pair.second.row, col: pair.second.col, dir: pair.second.dir, edge: pair.second.edge }
     }));
   }
 
@@ -29469,9 +17587,8 @@
   function backgroundSpaceForExport(report) {
     return {
       ...(report.background || analyzeBackgroundSpace()),
-      action: backgroundActionForExport(),
+      action: state.backgroundAction,
       multiEdges: !!state.backgroundMultiEdges,
-      chessPawnDirection: normalizeChessPawnDirectionChoice(state.backgroundChessPawnDirection),
       chainLength: normalizeBackgroundChainLength(state.backgroundChainLength),
       chainReversed: !!state.backgroundChainReversed,
       cuspMarkerScale: normalizeBackgroundCuspMarkerScale(state.backgroundCuspMarkerScale),
@@ -29481,12 +17598,6 @@
       billiardHitMarkers: normalizeBackgroundBilliardHitMarkers(state.backgroundBilliardHitMarkers),
       metric: normalizeBackgroundMetric(state.backgroundMetric)
     };
-  }
-
-  function backgroundActionForExport() {
-    return isBackgroundHomologyTraceAction() || isBackgroundHomologyRepresentativeAction()
-      ? 'tile'
-      : state.backgroundAction;
   }
 
   function backgroundBilliardForExport() {
@@ -29661,49 +17772,14 @@
   }
 
   function syncBackgroundModeControls() {
-    const occupiedAction = !!state.wanderSelectingStart;
-    const glueAction = !occupiedAction && isBackgroundGlueAction();
-    const billiardAction = !occupiedAction && isBackgroundBilliardAction();
-    const decorationAction = !occupiedAction && isBackgroundDecorationAction();
+    const glueAction = isBackgroundGlueAction();
     const hasGlue = hasGluedBoundaryPairs();
-    if (refs.backgroundOccupiedOption) {
-      refs.backgroundOccupiedOption.hidden = !occupiedAction;
-      refs.backgroundOccupiedOption.disabled = !occupiedAction;
-    }
     if (refs.backgroundReverseGlueOption) {
       refs.backgroundReverseGlueOption.hidden = !hasGlue;
       refs.backgroundReverseGlueOption.disabled = !hasGlue;
     }
     if (!hasGlue && state.backgroundAction === 'reverse-glue') state.backgroundAction = 'tile';
-    if (refs.backgroundAction) {
-      refs.backgroundAction.value = occupiedAction ? 'occupied' : state.backgroundAction;
-      refs.backgroundAction.disabled = occupiedAction;
-    }
-    if (refs.backgroundDecorationRow) refs.backgroundDecorationRow.hidden = !decorationAction;
-    if (refs.backgroundDecorationPaletteRow) refs.backgroundDecorationPaletteRow.hidden = !decorationAction;
-    if (refs.backgroundDecorationKind) {
-      const kind = normalizeBackgroundDecorationKind(state.backgroundDecorationKind);
-      state.backgroundDecorationKind = kind;
-      state.selectedDecorationPaletteId = kind;
-      refs.backgroundDecorationKind.value = kind;
-    }
-    if (refs.backgroundDecorationColor) {
-      const color = normalizePresetPieceColor(state.backgroundDecorationColor) || 'black';
-      state.backgroundDecorationColor = color;
-      if (PRESET_PIECE_COLOR_ORDER.has(color)) refs.backgroundDecorationColor.value = color;
-      refs.backgroundDecorationColor.hidden = !['start', 'target'].includes(state.backgroundDecorationKind);
-      refs.backgroundDecorationColor.disabled = !['start', 'target'].includes(state.backgroundDecorationKind);
-    }
-    if (refs.backgroundChessPawnDirection) {
-      const directionChoice = normalizeChessPawnDirectionChoice(state.backgroundChessPawnDirection);
-      const chess = parseChessDecorationKind(state.backgroundDecorationKind);
-      const pawnDirectionVisible = !!(decorationAction && chess && chess.kind === 'pawn');
-      state.backgroundChessPawnDirection = directionChoice;
-      refs.backgroundChessPawnDirection.value = directionChoice;
-      refs.backgroundChessPawnDirection.disabled = !pawnDirectionVisible;
-      if (refs.backgroundChessPawnDirectionRow) refs.backgroundChessPawnDirectionRow.hidden = !pawnDirectionVisible;
-    }
-    renderDecorationPalette();
+    if (refs.backgroundAction) refs.backgroundAction.value = state.backgroundAction;
     const chains = state.pendingGlueChains;
     const firstCount = chains && Array.isArray(chains.first) ? chains.first.length : 0;
     const secondCount = chains && Array.isArray(chains.second) ? chains.second.length : 0;
@@ -29720,15 +17796,16 @@
     if (refs.backgroundChainSettingsRow) refs.backgroundChainSettingsRow.hidden = !glueAction || !state.backgroundMultiEdges;
     if (refs.backgroundChainLength) {
       refs.backgroundChainLength.max = String(Math.max(1, state.rows * state.cols * getLattice().sides));
-      refs.backgroundChainLength.value = String(normalizeBackgroundChainLength(state.backgroundChainLength));
+      const length = String(normalizeBackgroundChainLength(state.backgroundChainLength));
+      if (window.CalculatorInputSettings) window.CalculatorInputSettings.syncEditableValue(refs.backgroundChainLength, length);
+      else refs.backgroundChainLength.value = length;
     }
     if (refs.backgroundChainReversed) {
       refs.backgroundChainReversed.checked = activePendingGlueChainReversed();
     }
-    if (refs.backgroundBilliardRow) refs.backgroundBilliardRow.hidden = !billiardAction;
     if (refs.backgroundBeginSecondChain) {
       refs.backgroundBeginSecondChain.hidden = !glueAction || !state.backgroundMultiEdges;
-      refs.backgroundBeginSecondChain.textContent = chains && chains.phase === 'second' ? 'finish' : 'begin second';
+      refs.backgroundBeginSecondChain.textContent = chains && chains.phase === 'second' ? 'Finish' : 'Begin second';
       refs.backgroundBeginSecondChain.disabled = !canUseChainButton;
     }
     if (refs.backgroundCuspMarkerRow) refs.backgroundCuspMarkerRow.hidden = !isGluedBoundaryMode();
@@ -29745,337 +17822,7 @@
     const format = normalizeExportFormat(refs.exportFormat && refs.exportFormat.value);
     if (refs.exportType) refs.exportType.value = type;
     if (refs.exportFormat) refs.exportFormat.value = format;
-    if (refs.exportPrecomputedGameData) refs.exportPrecomputedGameData.disabled = !TopologicalHex;
-    syncExportGroupOptions();
     if (refs.exportFormatRow) refs.exportFormatRow.hidden = type === EXPORT_TYPES.ALL;
-    if (refs.exportPresetMetaRow) refs.exportPresetMetaRow.hidden = type !== EXPORT_TYPES.MINIGAME;
-    if (!options || options.fillPresetDefaults !== false) syncExportPresetDefaults();
-    syncExportAdvancedVisibility();
-    updateExportTestLink(type);
-  }
-
-  function syncExportPresetDefaults() {
-    const defaults = defaultExportPresetMetadata();
-    const previous = state.exportPresetDefaults || {};
-    syncExportPresetInput(refs.exportPresetLabel, defaults.label, previous.label);
-    const labelValue = refs.exportPresetLabel && refs.exportPresetLabel.value.trim()
-      ? refs.exportPresetLabel.value.trim()
-      : defaults.label;
-    const generatedKey = cleanExportPresetKey(labelValue);
-    if (exportPresetAdvancedEnabled()) {
-      syncExportPresetInput(refs.exportPresetId, generatedKey, previous.key);
-    } else if (refs.exportPresetId) {
-      refs.exportPresetId.value = generatedKey;
-    }
-    if (refs.exportPresetGroup && !String(refs.exportPresetGroup.value || '').trim()) {
-      refs.exportPresetGroup.value = defaults.gameTypes[0];
-    }
-    syncExportPresetGroupChecks({ ensurePrimary: !exportPresetAdvancedEnabled() });
-    state.exportPresetDefaults = { ...defaults, key: generatedKey };
-  }
-
-  function syncExportPresetInput(input, nextDefault, previousDefault) {
-    if (!input) return;
-    const current = String(input.value || '').trim();
-    if (!current || current === previousDefault) input.value = nextDefault;
-  }
-
-  function defaultExportPresetMetadata() {
-    const surface = currentBackgroundSurface();
-    const label = cleanExportPresetLabel(surface);
-    return {
-      id: cleanExportPresetId(label),
-      key: cleanExportPresetKey(label),
-      label,
-      gameTypes: ['2048']
-    };
-  }
-
-  function cleanExportPresetLabel(value) {
-    const label = String(value || '').trim().replace(/\s*\([^)]*\)\s*$/g, '').trim();
-    return label || 'Mosaic background';
-  }
-
-  function exportPresetAdvancedEnabled() {
-    return !!(refs.exportPresetAdvanced && refs.exportPresetAdvanced.checked);
-  }
-
-  function syncExportAdvancedVisibility() {
-    const advanced = exportPresetAdvancedEnabled();
-    if (refs.exportPresetAdvancedRow) refs.exportPresetAdvancedRow.hidden = !advanced;
-    if (refs.exportPresetKeyRow) refs.exportPresetKeyRow.hidden = !advanced;
-    if (refs.exportPresetGroupRow) refs.exportPresetGroupRow.hidden = advanced;
-  }
-
-  function syncExportGroupOptions(groups = exportPresetGroupChoices()) {
-    if (!refs.exportPresetGroup) return;
-    const previous = canonicalExportGameType(refs.exportPresetGroup.value);
-    if (typeof document !== 'undefined' && document.createElement && refs.exportPresetGroup.appendChild) {
-      refs.exportPresetGroup.textContent = '';
-      groups.forEach((group) => {
-        const option = document.createElement('option');
-        option.value = group;
-        option.textContent = group;
-        refs.exportPresetGroup.appendChild(option);
-      });
-    }
-    refs.exportPresetGroup.value = groups.includes(previous)
-      ? previous
-      : (groups.includes('2048') ? '2048' : groups[0]);
-    syncExportPresetGroupCheckOptions(groups);
-  }
-
-  function exportPresetGroupChoices() {
-    const groups = new Set(EXPORT_GROUP_FALLBACKS);
-    (Array.isArray(state.exportPresetCustomGroups) ? state.exportPresetCustomGroups : []).forEach((group) => {
-      const gameType = canonicalExportGameType(group);
-      if (gameType) groups.add(gameType);
-    });
-    const root = typeof window !== 'undefined'
-      ? window
-      : (typeof globalThis !== 'undefined' ? globalThis : null);
-    if (root && Array.isArray(root.RAMIFIED_MINIGAME_PRESETS)) {
-      root.RAMIFIED_MINIGAME_PRESETS.forEach((entry) => {
-        gameTypesFromPresetLike(entry).forEach((gameType) => groups.add(gameType));
-      });
-    } else if (root && root.RAMIFIED_MINIGAME_PRESETS && Array.isArray(root.RAMIFIED_MINIGAME_PRESETS.presets)) {
-      root.RAMIFIED_MINIGAME_PRESETS.presets.forEach((entry) => {
-        gameTypesFromPresetLike(entry).forEach((gameType) => groups.add(gameType));
-      });
-    }
-    if (typeof require === 'function') {
-      try {
-        const registry = require('../presets/ramified_minigames/presets.js');
-        const entries = Array.isArray(registry) ? registry : (registry && Array.isArray(registry.presets) ? registry.presets : []);
-        entries.forEach((entry) => {
-          gameTypesFromPresetLike(entry).forEach((gameType) => groups.add(gameType));
-        });
-      } catch (_) {}
-    }
-    return Array.from(groups).filter(Boolean);
-  }
-
-  function gameTypesFromPresetLike(entry) {
-    const values = [];
-    const add = (value) => {
-      const gameType = canonicalExportGameType(value);
-      if (gameType && !values.includes(gameType)) values.push(gameType);
-    };
-    if (entry && Array.isArray(entry.gameTypes)) entry.gameTypes.forEach(add);
-    if (!values.length && entry && Array.isArray(entry.groups)) entry.groups.forEach(add);
-    if (!values.length && entry && entry.group) add(entry.group);
-    return values;
-  }
-
-  // Both spellings appeared in early presets. Keep them readable on import,
-  // but use the singular spelling for the one public game-type branch.
-  function canonicalExportGameType(value) {
-    const gameType = String(value || '').trim();
-    return /^(?:billiard|billiards|topological billiards)$/i.test(gameType)
-      ? 'Billiard'
-      : gameType;
-  }
-
-  function syncExportPresetGroupCheckOptions(groups = exportPresetGroupChoices()) {
-    if (refs.exportPresetGroups && typeof document !== 'undefined' && document.createElement && refs.exportPresetGroups.appendChild) {
-      const checked = selectedExportPresetGameTypes();
-      refs.exportPresetGroups.textContent = '';
-      groups.forEach((group) => {
-        const label = document.createElement('label');
-        label.className = 'opt-row';
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.value = group;
-        input.setAttribute('data-export-preset-group', group);
-        input.checked = checked.includes(group) || (!checked.length && refs.exportPresetGroup && refs.exportPresetGroup.value === group);
-        input.addEventListener('change', () => refreshExport());
-        label.appendChild(input);
-        label.appendChild(document.createTextNode(` ${group}`));
-        refs.exportPresetGroups.appendChild(label);
-      });
-      refs.exportPresetGroupChecks = Array.from(refs.exportPresetGroups.querySelectorAll
-        ? refs.exportPresetGroups.querySelectorAll('[data-export-preset-group]')
-        : []);
-    }
-    syncExportPresetGroupChecks();
-  }
-
-  function syncExportPresetGroupChecks(options = {}) {
-    if (!Array.isArray(refs.exportPresetGroupChecks)) return;
-    const primary = refs.exportPresetGroup && refs.exportPresetGroup.value
-      ? canonicalExportGameType(refs.exportPresetGroup.value)
-      : '2048';
-    if (!exportPresetAdvancedEnabled()) {
-      refs.exportPresetGroupChecks.forEach((input) => {
-        input.checked = input.value === primary;
-      });
-      return;
-    }
-    if (options.ensurePrimary) {
-      refs.exportPresetGroupChecks.forEach((input) => {
-        if (input.value === primary) input.checked = true;
-      });
-    }
-    if (!refs.exportPresetGroupChecks.some((input) => input.checked)) {
-      const fallback = refs.exportPresetGroupChecks.find((input) => input.value === primary) || refs.exportPresetGroupChecks[0];
-      if (fallback) fallback.checked = true;
-    }
-  }
-
-  function selectedExportPresetGameTypes() {
-    const primary = refs.exportPresetGroup && refs.exportPresetGroup.value.trim()
-      ? canonicalExportGameType(refs.exportPresetGroup.value)
-      : '2048';
-    if (!exportPresetAdvancedEnabled() || !Array.isArray(refs.exportPresetGroupChecks)) return [primary];
-    const checked = refs.exportPresetGroupChecks
-      .filter((input) => input && input.checked && input.value)
-      .map((input) => canonicalExportGameType(input.value));
-    const unique = [];
-    checked.forEach((group) => {
-      if (group && !unique.includes(group)) unique.push(group);
-    });
-    return unique.length ? unique : [primary];
-  }
-
-  function normalizedExportWrappedView(value) {
-    const profile = value;
-    if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return null;
-    const x = profile.x === 'repeat' || profile.x === 'reflect-y' ? profile.x : '';
-    const y = profile.y === 'repeat' || profile.y === 'reflect-x' ? profile.y : '';
-    return x || y ? { ...(x ? { x } : {}), ...(y ? { y } : {}) } : null;
-  }
-
-  function exportWrappedViewAxisValues(profile) {
-    const normalized = normalizedExportWrappedView(profile);
-    return { x: normalized ? normalized.x || '' : '', y: normalized ? normalized.y || '' : '' };
-  }
-
-  function normalizedExportChessVariant(value) {
-    return value === 'game' || value === 'kingless-puzzle' ? value : '';
-  }
-
-  function exportChessVariant() {
-    const pieces = presetPiecesForExport().filter(piece =>
-      ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'].includes(piece.kind || piece.value));
-    // An empty preset receives the engine's ordinary initial chess position.
-    if (!pieces.length) return state.exportFideChessVariant || 'game';
-    const sides = new Set(pieces.filter(piece => (piece.kind || piece.value) === 'king').map(piece => piece.side || piece.color));
-    return sides.has('white') && sides.has('black') ? state.exportFideChessVariant || 'game' : 'kingless-puzzle';
-  }
-
-  function currentExportPresetMetadata() {
-    const defaults = defaultExportPresetMetadata();
-    const rawLabel = refs.exportPresetLabel && refs.exportPresetLabel.value.trim()
-      ? refs.exportPresetLabel.value.trim()
-      : defaults.label;
-    const rawCustomKey = refs.exportPresetId && refs.exportPresetId.value.trim()
-      ? refs.exportPresetId.value.trim()
-      : '';
-    const gameTypes = selectedExportPresetGameTypes();
-    const advanced = exportPresetAdvancedEnabled();
-    const labelZh = advanced && refs.exportPresetLabelZh && refs.exportPresetLabelZh.value.trim()
-      ? refs.exportPresetLabelZh.value.trim()
-      : '';
-    const wrappedView = advanced && normalizedExportWrappedView({
-      x: refs.exportPresetWrappedViewX && refs.exportPresetWrappedViewX.value,
-      y: refs.exportPresetWrappedViewY && refs.exportPresetWrappedViewY.value
-    });
-    const keySource = advanced && rawCustomKey ? rawCustomKey : rawLabel;
-    const id = cleanExportPresetId(keySource);
-    return {
-      id,
-      key: cleanExportPresetKey(keySource),
-      label: rawLabel,
-      ...(labelZh ? { labelZh } : {}),
-      ...(wrappedView ? { wrappedView } : {}),
-      gameTypes,
-      ...(gameTypes.includes('FIDE Chess') ? { fideChessVariant: exportChessVariant() } : {})
-    };
-  }
-
-  function updateExportTestLink(type = normalizeExportType(refs.exportType && refs.exportType.value)) {
-    const visible = type === EXPORT_TYPES.MINIGAME;
-    if (refs.exportTestLinkRow) refs.exportTestLinkRow.hidden = !visible;
-    if (!refs.exportTestLink) return;
-    refs.exportTestLink.href = visible ? buildMinigameTestHref() : 'ramified_minigames.html';
-  }
-
-  function buildMinigameTestHref() {
-    const metadata = currentExportPresetMetadata();
-    const payload = buildCompactBackgroundExport(true);
-    const encoded = base64UrlEncodeUtf8(JSON.stringify(payload));
-    const mode = minigameModeForExportGameType(metadata.gameTypes[0]);
-    return `ramified_minigames.html?minigamePreset=${encodeURIComponent(encoded)}&mode=${encodeURIComponent(mode)}`;
-  }
-
-  function minigameModeForExportGameType(gameType) {
-    const normalized = String(gameType || '').trim().toLowerCase();
-    if (normalized.includes('hex') || normalized.includes('nash')) return 'hex';
-    if (normalized.includes('lianliankan') || normalized.includes('tile matching') || normalized.includes('tile-link') || normalized.includes('tile link')) return 'lianliankan';
-    if (normalized.includes('billiard')) return 'billiards';
-    if (normalized.includes('fide') || normalized.includes('chess')) return 'fide-chess';
-    if (normalized.includes('gomoku')) return 'gomoku';
-    if (normalized.includes('connect')) return 'connect-four';
-    if (normalized === 'go' || normalized.includes('go')) return 'go';
-    if (normalized.includes('reversi')) return 'reversi';
-    if (normalized.includes('chinese')) return 'chinese-checkers';
-    if (normalized.includes('sokoban')) return 'sokoban';
-    return '2048';
-  }
-
-  function base64UrlEncodeUtf8(text) {
-    const source = String(text || '');
-    if (typeof Buffer !== 'undefined') {
-      return Buffer.from(source, 'utf8')
-        .toString('base64')
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_')
-        .replace(/=+$/g, '');
-    }
-    const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-    const bytes = encoder
-      ? encoder.encode(source)
-      : Array.from(unescape(encodeURIComponent(source)), (char) => char.charCodeAt(0));
-    let binary = '';
-    for (let index = 0; index < bytes.length; index += 0x8000) {
-      binary += String.fromCharCode(...bytes.slice(index, index + 0x8000));
-    }
-    return btoa(binary)
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/g, '');
-  }
-
-  function base64UrlDecodeUtf8(encoded) {
-    const source = String(encoded || '').replace(/-/g, '+').replace(/_/g, '/');
-    const padded = source + '='.repeat((4 - (source.length % 4)) % 4);
-    if (typeof Buffer !== 'undefined') return Buffer.from(padded, 'base64').toString('utf8');
-    if (typeof atob === 'function') {
-      const binary = atob(padded);
-      if (typeof TextDecoder !== 'undefined') {
-        const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-        return new TextDecoder().decode(bytes);
-      }
-      return decodeURIComponent(Array.from(binary, (char) => (
-        `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`
-      )).join(''));
-    }
-    throw new Error('base64url decoding is unavailable');
-  }
-
-  function cleanExportPresetId(value) {
-    const cleaned = String(value || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .replace(/-{2,}/g, '-');
-    return cleaned || 'mosaic-background';
-  }
-
-  function cleanExportPresetKey(value) {
-    const id = cleanExportPresetId(value);
-    return id.replace(/-/g, '_') || 'mosaic_background';
   }
 
   function normalizeExportType(type) {
@@ -30084,405 +17831,6 @@
 
   function normalizeExportFormat(format) {
     return Object.values(EXPORT_FORMATS).includes(format) ? format : EXPORT_FORMATS.DSL;
-  }
-
-  function openWanderChart() {
-    if (!isGluedBoundaryMode()) return;
-    state.wanderOpen = true;
-    if (refs.wanderCard) {
-      if (window.CalculatorCards) window.CalculatorCards.openCard(refs.wanderCard);
-      else refs.wanderCard.classList.remove('collapsed');
-    }
-    syncWanderControls();
-    resizeWanderCanvas();
-    renderWanderChart();
-    syncMainCanvasCursor();
-    focusWanderCanvas();
-  }
-
-  function beginWanderStartSelection() {
-    if (!isGluedBoundaryMode()) return;
-    if (state.wanderSelectingStart) {
-      cancelWanderStartSelection();
-      return;
-    }
-    enterWanderStartSelection();
-  }
-
-  function enterWanderStartSelection() {
-    if (!isGluedBoundaryMode()) return;
-    state.wanderOpen = true;
-    if (!state.wanderSelectingStart) {
-      state.wanderSelectionReturnInputMode = state.inputMode;
-      state.wanderSelectionReturnBackgroundAction = state.backgroundAction;
-    }
-    state.wanderSelectingStart = true;
-    applyWanderSelectionInputMode();
-    syncWanderControls();
-    renderWanderChart();
-    syncMainCanvasCursor();
-    if (refs.statusLine) refs.statusLine.textContent = 'wander: click an existing tile on the main canvas';
-  }
-
-  function cancelWanderStartSelection(message = 'wander start cancelled') {
-    if (!state.wanderSelectingStart) return;
-    state.wanderSelectingStart = false;
-    restoreWanderSelectionInputMode();
-    syncWanderControls(message);
-    renderWanderChart();
-    syncMainCanvasCursor();
-  }
-
-  function restoreWanderSelectionInputMode() {
-    const returnMode = state.wanderSelectionReturnInputMode || state.inputMode;
-    const returnAction = state.wanderSelectionReturnBackgroundAction || state.backgroundAction;
-    state.wanderSelectionReturnInputMode = '';
-    state.wanderSelectionReturnBackgroundAction = '';
-    state.inputMode = normalizeInputMode(returnMode);
-    state.backgroundAction = normalizeBackgroundAction(returnAction);
-    if (refs.inputMode) refs.inputMode.value = state.inputMode;
-    updateInputModePanels();
-    updateInputModeLock();
-    syncBackgroundModeControls();
-  }
-
-  function applyWanderSelectionInputMode() {
-    state.inputMode = 'background';
-    state.hoverIndex = -1;
-    state.backgroundHoverEdge = null;
-    state.backgroundHoverCusp = null;
-    state.decorationHoverHit = null;
-    if (state.backgroundBilliard) state.backgroundBilliard.aimPoint = null;
-    clearDrawPreviewHit(false);
-    if (refs.inputMode) refs.inputMode.value = state.inputMode;
-    updateInputModePanels();
-    updateInputModeLock();
-    syncBackgroundModeControls();
-  }
-
-  function setWanderWide(enabled) {
-    stopWanderMarkerAnimation(false);
-    stopWanderCameraAnimation(false);
-    state.wanderWide = !!enabled;
-    syncWanderPlacement();
-    resizeWanderCanvas();
-    renderWanderChart();
-    focusWanderCanvas();
-  }
-
-  function resetWanderPath(message = '', keepOpen = false) {
-    stopWanderMarkerAnimation(false);
-    stopWanderCameraAnimation(false);
-    const wasSelecting = state.wanderSelectingStart;
-    state.wanderTiles = [];
-    state.wanderCurrentId = null;
-    state.wanderHoverEdge = null;
-    state.wanderBounce = null;
-    state.wanderStartIndex = -1;
-    state.wanderSmokeMarks = [];
-    state.wanderNextId = 1;
-    state.wanderBoardKey = '';
-    state.wanderCameraX = 0;
-    state.wanderCameraY = 0;
-    state.wanderSelectingStart = false;
-    if (wasSelecting) restoreWanderSelectionInputMode();
-    if (!keepOpen) state.wanderOpen = false;
-    syncWanderControls(message);
-    renderWanderChart();
-    syncMainCanvasCursor();
-  }
-
-  function resetWanderForBoardChange(message = 'wander reset: board changed') {
-    if (!state.wanderOpen && !state.wanderTiles.length) return;
-    resetWanderPath(message, state.wanderOpen && isGluedBoundaryMode());
-  }
-
-  function syncWanderControls(message = '') {
-    const available = isGluedBoundaryMode();
-    if (!available) {
-      state.wanderSelectingStart = false;
-      state.wanderOpen = false;
-    }
-    if (refs.wanderOpenRow) refs.wanderOpenRow.hidden = !available;
-    if (refs.openWander) refs.openWander.disabled = !available;
-    if (refs.wanderCard) refs.wanderCard.hidden = !available || !state.wanderOpen;
-    if (refs.wanderChooseStart) {
-      refs.wanderChooseStart.disabled = !available;
-      refs.wanderChooseStart.textContent = state.wanderSelectingStart ? 'cancel' : 'select';
-    }
-    if (refs.wanderReset) refs.wanderReset.disabled = !available || (wanderViewMode === 'tiles' && !state.wanderTiles.length && !state.wanderSelectingStart);
-    syncWanderMarkerRadiusControl();
-    syncWanderSmokeControls();
-    syncWanderPlacement();
-    syncWanderStatus(message);
-  }
-
-  function normalizeWanderMarkerRadius(value) {
-    const parsed = Number(value);
-    return clamp(Number.isFinite(parsed) ? parsed : 2, 0.55, 2.5);
-  }
-
-  function syncWanderMarkerRadiusControl() {
-    const value = normalizeWanderMarkerRadius(state.wanderMarkerRadius);
-    state.wanderMarkerRadius = value;
-    if (refs.wanderMarkerRadius) refs.wanderMarkerRadius.value = value.toFixed(2);
-    if (refs.wanderMarkerRadiusValue) refs.wanderMarkerRadiusValue.textContent = value.toFixed(2);
-  }
-
-  function normalizeWanderSmokeColor(value) {
-    const normalized = String(value || '').toLowerCase();
-    return ['white', 'blue', 'yellow', 'gray'].includes(normalized) ? normalized : 'white';
-  }
-
-  function normalizeWanderSmokeShape(value) {
-    const normalized = String(value || '').toLowerCase();
-    return normalized === 'puff' ? 'puff' : 'tile';
-  }
-
-  function normalizeWanderSmokeBrightness(value) {
-    const parsed = Number(value);
-    return clamp(Number.isFinite(parsed) ? parsed : 1, 0.25, 1.8);
-  }
-
-  function normalizeWanderSmokeThickness(value) {
-    const parsed = Number(value);
-    return clamp(Number.isFinite(parsed) ? parsed : 2, 0.35, 2.5);
-  }
-
-  function normalizeWanderSmokeOpacity(value) {
-    const parsed = Number(value);
-    return clamp(Number.isFinite(parsed) ? parsed : 1, 0.15, 1);
-  }
-
-  function normalizeWanderSmokeGradientStop(value, fallback) {
-    const parsed = Number(value);
-    return clamp(Number.isFinite(parsed) ? parsed : fallback, 0, 1);
-  }
-
-  function normalizedWanderSmokeGradientStops() {
-    const inner = clamp(normalizeWanderSmokeGradientStop(state.wanderSmokeGradientInner, 0), 0, 0.9);
-    const edge = clamp(normalizeWanderSmokeGradientStop(state.wanderSmokeGradientEdge, 1), 0.1, 1);
-    const minMid = Math.min(0.98, inner + 0.01);
-    const maxMid = Math.max(minMid, edge - 0.01);
-    const mid = clamp(normalizeWanderSmokeGradientStop(state.wanderSmokeGradientMid, 0.5), minMid, maxMid);
-    return {
-      inner: Math.min(inner, mid - 0.01),
-      mid,
-      edge: Math.max(edge, mid + 0.01)
-    };
-  }
-
-  function normalizeWanderSmokeAlpha(value, fallback) {
-    const parsed = Number(value);
-    return clamp(Number.isFinite(parsed) ? parsed : fallback, 0, 1);
-  }
-
-  function normalizedWanderSmokeAlphas() {
-    return {
-      inner: normalizeWanderSmokeAlpha(state.wanderSmokeAlphaInner, 1),
-      mid: normalizeWanderSmokeAlpha(state.wanderSmokeAlphaMid, 0.5),
-      edge: normalizeWanderSmokeAlpha(state.wanderSmokeAlphaEdge, 0)
-    };
-  }
-
-  function bindWanderSmokeGradientControl(input, key) {
-    if (!input) return;
-    input.addEventListener('input', () => {
-      state[key] = normalizeWanderSmokeGradientStop(input.value, key === 'wanderSmokeGradientMid' ? 0.5 : (key === 'wanderSmokeGradientEdge' ? 1 : 0));
-      syncWanderSmokeControls();
-      draw(analyze());
-      focusWanderCanvas();
-    });
-  }
-
-  function bindWanderSmokeAlphaControl(input, key) {
-    if (!input) return;
-    input.addEventListener('input', () => {
-      state[key] = normalizeWanderSmokeAlpha(input.value, key === 'wanderSmokeAlphaMid' ? 0.5 : (key === 'wanderSmokeAlphaEdge' ? 0 : 1));
-      syncWanderSmokeControls();
-      draw(analyze());
-      focusWanderCanvas();
-    });
-  }
-
-  function syncWanderSmokeControls() {
-    state.wanderSmokeColor = normalizeWanderSmokeColor(state.wanderSmokeColor);
-    state.wanderSmokeBrightness = normalizeWanderSmokeBrightness(state.wanderSmokeBrightness);
-    state.wanderSmokeShape = normalizeWanderSmokeShape(state.wanderSmokeShape);
-    state.wanderSmokeThickness = normalizeWanderSmokeThickness(state.wanderSmokeThickness);
-    state.wanderSmokeOpacity = normalizeWanderSmokeOpacity(state.wanderSmokeOpacity);
-    const gradientStops = normalizedWanderSmokeGradientStops();
-    state.wanderSmokeGradientInner = gradientStops.inner;
-    state.wanderSmokeGradientMid = gradientStops.mid;
-    state.wanderSmokeGradientEdge = gradientStops.edge;
-    const alphas = normalizedWanderSmokeAlphas();
-    state.wanderSmokeAlphaInner = alphas.inner;
-    state.wanderSmokeAlphaMid = alphas.mid;
-    state.wanderSmokeAlphaEdge = alphas.edge;
-    const available = isGluedBoundaryMode();
-    if (refs.wanderSmokeColor) {
-      refs.wanderSmokeColor.value = state.wanderSmokeColor;
-      refs.wanderSmokeColor.disabled = !available;
-    }
-    if (refs.wanderSmokeBrightness) {
-      refs.wanderSmokeBrightness.value = state.wanderSmokeBrightness.toFixed(2);
-      refs.wanderSmokeBrightness.disabled = !available;
-    }
-    if (refs.wanderSmokeBrightnessValue) refs.wanderSmokeBrightnessValue.textContent = state.wanderSmokeBrightness.toFixed(2);
-    if (refs.wanderSmokeShape) {
-      refs.wanderSmokeShape.value = state.wanderSmokeShape;
-      refs.wanderSmokeShape.disabled = !available;
-    }
-    if (refs.wanderSmokeThickness) {
-      refs.wanderSmokeThickness.value = state.wanderSmokeThickness.toFixed(2);
-      refs.wanderSmokeThickness.disabled = !available;
-    }
-    if (refs.wanderSmokeThicknessValue) refs.wanderSmokeThicknessValue.textContent = state.wanderSmokeThickness.toFixed(2);
-    if (refs.wanderSmokeOpacity) {
-      refs.wanderSmokeOpacity.value = state.wanderSmokeOpacity.toFixed(2);
-      refs.wanderSmokeOpacity.disabled = !available;
-    }
-    if (refs.wanderSmokeOpacityValue) refs.wanderSmokeOpacityValue.textContent = state.wanderSmokeOpacity.toFixed(2);
-    if (refs.wanderSmokeGradientInner) {
-      refs.wanderSmokeGradientInner.value = state.wanderSmokeGradientInner.toFixed(2);
-      refs.wanderSmokeGradientInner.disabled = !available;
-    }
-    if (refs.wanderSmokeGradientInnerValue) refs.wanderSmokeGradientInnerValue.textContent = state.wanderSmokeGradientInner.toFixed(2);
-    if (refs.wanderSmokeGradientMid) {
-      refs.wanderSmokeGradientMid.value = state.wanderSmokeGradientMid.toFixed(2);
-      refs.wanderSmokeGradientMid.disabled = !available;
-    }
-    if (refs.wanderSmokeGradientMidValue) refs.wanderSmokeGradientMidValue.textContent = state.wanderSmokeGradientMid.toFixed(2);
-    if (refs.wanderSmokeGradientEdge) {
-      refs.wanderSmokeGradientEdge.value = state.wanderSmokeGradientEdge.toFixed(2);
-      refs.wanderSmokeGradientEdge.disabled = !available;
-    }
-    if (refs.wanderSmokeGradientEdgeValue) refs.wanderSmokeGradientEdgeValue.textContent = state.wanderSmokeGradientEdge.toFixed(2);
-    if (refs.wanderSmokeAlphaInner) {
-      refs.wanderSmokeAlphaInner.value = state.wanderSmokeAlphaInner.toFixed(2);
-      refs.wanderSmokeAlphaInner.disabled = !available;
-    }
-    if (refs.wanderSmokeAlphaInnerValue) refs.wanderSmokeAlphaInnerValue.textContent = state.wanderSmokeAlphaInner.toFixed(2);
-    if (refs.wanderSmokeAlphaMid) {
-      refs.wanderSmokeAlphaMid.value = state.wanderSmokeAlphaMid.toFixed(2);
-      refs.wanderSmokeAlphaMid.disabled = !available;
-    }
-    if (refs.wanderSmokeAlphaMidValue) refs.wanderSmokeAlphaMidValue.textContent = state.wanderSmokeAlphaMid.toFixed(2);
-    if (refs.wanderSmokeAlphaEdge) {
-      refs.wanderSmokeAlphaEdge.value = state.wanderSmokeAlphaEdge.toFixed(2);
-      refs.wanderSmokeAlphaEdge.disabled = !available;
-    }
-    if (refs.wanderSmokeAlphaEdgeValue) refs.wanderSmokeAlphaEdgeValue.textContent = state.wanderSmokeAlphaEdge.toFixed(2);
-  }
-
-  function syncWanderStatus(message = '') {
-    if (wanderViewMode === 'complete-interior' && !state.wanderSelectingStart) { if (wanderDiskView) wanderDiskView.schedule(); return; }
-    if (!refs.wanderStatus) return;
-    if (message) {
-      refs.wanderStatus.textContent = message;
-      return;
-    }
-    if (!isGluedBoundaryMode()) {
-      refs.wanderStatus.textContent = 'available in glued boundary mode';
-      return;
-    }
-    if (state.wanderSelectingStart) {
-      refs.wanderStatus.textContent = 'click an existing tile on the main canvas';
-      return;
-    }
-    if (!state.wanderTiles.length) {
-      refs.wanderStatus.textContent = 'select a start tile on the main canvas';
-      return;
-    }
-    if (state.wanderBounce) {
-      refs.wanderStatus.textContent = `boundary bounce at ${formatWanderSourceTile(state.wanderBounce.sourceIndex)}`;
-      return;
-    }
-    const current = currentWanderTile();
-    refs.wanderStatus.textContent = current
-      ? `current: ${formatWanderSourceTile(current.sourceIndex)}; click an edge to wander`
-      : 'click an edge to wander';
-  }
-
-  function syncWanderPlacement() {
-    const card = refs.wanderCard;
-    const sideHost = refs.wanderSideHost;
-    const wideHost = refs.wanderWideHost;
-    if (!card || !sideHost || !wideHost) return;
-    const available = isGluedBoundaryMode() && state.wanderOpen;
-    if (!available) state.wanderWide = false;
-    if (window.CalculatorCards) {
-      state.wanderWide = window.CalculatorCards.setWide(card, state.wanderWide, { notify: false });
-    } else {
-      const target = state.wanderWide ? wideHost : sideHost;
-      if (card.parentElement !== target) target.appendChild(card);
-      card.classList.toggle('wide', state.wanderWide);
-      wideHost.hidden = !(available && state.wanderWide);
-    }
-    sideHost.hidden = !(available && !state.wanderWide);
-    if (refs.wanderToggleWide) {
-      const canUseWide = available && window.matchMedia('(min-width: 960px)').matches;
-      refs.wanderToggleWide.textContent = state.wanderWide ? 'side' : 'wide';
-      refs.wanderToggleWide.setAttribute('aria-pressed', state.wanderWide ? 'true' : 'false');
-      refs.wanderToggleWide.disabled = !canUseWide;
-    }
-  }
-
-  function formatWanderSourceTile(index) {
-    if (!Number.isInteger(index) || index < 0) return 'tile -';
-    return `r${Math.floor(index / state.cols) + 1}c${(index % state.cols) + 1}`;
-  }
-
-  function handleWanderStartPointerDown(event) {
-    const hit = tileHitTest(event.clientX, event.clientY, 0.96);
-    const index = hit ? hit.index : -1;
-    if (index < 0 || !tileExists(index)) {
-      syncWanderStatus('wander: choose an existing tile');
-      renderWanderChart();
-      return;
-    }
-    startWanderAtTile(index);
-  }
-
-  function startWanderAtTile(index) {
-    if (wanderViewMode === 'complete-interior') {
-      state.wanderSelectingStart = false; restoreWanderSelectionInputMode();
-      return wanderDiskView ? wanderDiskView.selectTile(index) : false;
-    }
-    if (!tileExists(index)) return false;
-    stopWanderMarkerAnimation(false);
-    stopWanderCameraAnimation(false);
-    const wasSelecting = state.wanderSelectingStart;
-    state.wanderOpen = true;
-    state.wanderSelectingStart = false;
-    state.wanderStartIndex = index;
-    state.wanderNextId = 2;
-    state.wanderCurrentId = 1;
-    state.wanderHoverEdge = null;
-    state.wanderBounce = null;
-    state.wanderSmokeMarks = [];
-    state.wanderCameraX = 0;
-    state.wanderCameraY = 0;
-    state.wanderBoardKey = currentWanderBoardKey();
-    state.wanderTiles = [{
-      id: 1,
-      sourceIndex: index,
-      tile: cloneTile(state.tiles[index]),
-      rotation: 0,
-      coverQ: 0,
-      coverR: 0,
-      parentId: null,
-      fromDir: null,
-      via: 'start'
-    }];
-    addWanderSmokeMark(state.wanderTiles[0]);
-    if (wasSelecting) restoreWanderSelectionInputMode();
-    syncWanderControls(`wander started at ${formatWanderSourceTile(index)}`);
-    resizeWanderCanvas();
-    renderWanderChart();
-    focusWanderCanvas();
-    draw(analyze());
-    return true;
   }
 
   function syncRiemannNodeControls() {
@@ -30618,10 +17966,6 @@
       refs.glueFlapTargetOnHover.disabled = !gluedBoundary || !state.showGlueFlaps;
       refs.glueFlapTargetOnHover.checked = state.glueFlapTargetOnHover !== false;
     }
-    if (refs.homologyKnotArrowSize) {
-      refs.homologyKnotArrowSize.value = normalizeHomologyKnotArrowScale(state.homologyKnotArrowScale).toFixed(1);
-      if (refs.homologyKnotArrowSizeValue) refs.homologyKnotArrowSizeValue.textContent = normalizeHomologyKnotArrowScale(state.homologyKnotArrowScale).toFixed(1);
-    }
     if (refs.wrappedViewRow) {
       refs.wrappedViewRow.hidden = !state.wrapped;
       refs.wrappedViewMode.disabled = !state.wrapped;
@@ -30639,7 +17983,6 @@
     if (refs.dualGraphCard) refs.dualGraphCard.hidden = !isDualGraph();
     if (refs.dualGraphDegenerationsCard) refs.dualGraphDegenerationsCard.hidden = !isDualGraph();
     syncDualGraphDegenerationWidePlacement();
-    syncWanderControls();
   }
 
   function generateTilePreferences(lattice) {
@@ -30976,42 +18319,6 @@
   function normalizeBackgroundAction(action) {
     if (action === 'boundary' || action === 'add-boundary' || action === 'addBoundary') return 'boundary';
     if (
-      action === 'decoration'
-      || action === 'decorations'
-      || action === 'add-decoration'
-      || action === 'addDecorations'
-      || action === 'add-remove-decorations'
-      || action === 'addRemoveDecorations'
-      || action === 'preset-piece'
-      || action === 'presetPieces'
-      || action === 'pieceSets'
-      || action === 'piece-sets'
-      || action === 'piece-set'
-      || action === 'pieceSet'
-      || action === 'goal'
-      || action === 'target'
-      || action === 'input-hole'
-      || action === 'inputHoles'
-      || action === 'holes'
-      || action === 'connectFourHoles'
-      || action === 'connect-four-holes'
-      || action === 'sokoban'
-      || action === 'sokoban-player'
-      || action === 'sokoban-box'
-      || action === 'sokoban-target'
-      || action === 'sokoban-sea'
-      || action === 'sea'
-      || action === 'water'
-      || action === 'ocean'
-      || action === 'sokoban-wall'
-      || action === 'sokoban-ice'
-      || action === 'sokoban-energy-bridge'
-      || action === 'chess'
-      || action === 'fide-chess'
-      || action === 'chess-piece'
-      || action === 'chessPieces'
-    ) return 'decoration';
-    if (
       action === 'glue-boundary'
       || action === 'glueBoundary'
       || action === 'glued-boundary'
@@ -31023,163 +18330,8 @@
       || action === 'reverse-arrows'
       || action === 'reverseArrows'
     ) return hasGluedBoundaryPairs() ? 'reverse-glue' : 'tile';
-    if (action === 'billiard' || action === 'billiards') return 'billiard';
-    if (action === 'homology-circle' || action === 'homology' || action === 'trace-circle' || action === 'trace-homology') return 'homology-circle';
-    if (action === 'homology-representative' || action === 'homology-side' || action === 'choose-homology-side') return 'homology-representative';
+    if (action === 'billiard' || action === 'loops') return action;
     return 'tile';
-  }
-
-  function normalizeBackgroundDecorationKind(kind) {
-    const value = String(kind || '').trim().toLowerCase();
-    if (value === 'input' || value === 'inputhole' || value === 'input-hole' || value === 'hole' || value === 'holes') return 'input-hole';
-    if (value === 'lianliankan-empty' || value === 'tile-matching-empty' || value === 'tile-link-empty' || value === 'empty-cell' || value === 'empty') return 'lianliankan-empty';
-    if (value === 'hex-red' || value === 'hex-red-seed' || value === 'red-seed') return 'hex-red-seed';
-    if (value === 'hex-blue' || value === 'hex-blue-seed' || value === 'blue-seed') return 'hex-blue-seed';
-    if (value === 'billiards-cue' || value === 'billiard-cue' || value === 'cue-ball') return 'billiards-cue';
-    if (value === 'billiards-pocket' || value === 'billiard-pocket' || value === 'pocket') return 'billiards-pocket';
-    const billiardsBall = /^billiards-(?:ball-)?(\d+)$/.exec(value);
-    if (billiardsBall && BILLIARDS_BALL_NUMBERS.includes(Number(billiardsBall[1]))) return `billiards-ball-${Number(billiardsBall[1])}`;
-    const billiardsRack = /^billiards-rack-(\d+)$/.exec(value);
-    if (billiardsRack && BILLIARDS_RACK_COUNTS.includes(Number(billiardsRack[1]))) return `billiards-rack-${Number(billiardsRack[1])}`;
-    if (value === 'goal' || value === 'target' || value === 'arrival' || value === 'finish') return 'target';
-    if (value === 'piece' || value === 'start' || value === 'stone' || value === 'disc' || value === 'marble') return 'start';
-    if (value === 'player' || value === 'sokoban-player' || value === 'sokobanplayer' || value === 'pusher') return 'sokoban-player';
-    if (value === 'box' || value === 'crate' || value === 'sokoban-box' || value === 'sokobanbox') return 'sokoban-box';
-    if (value === 'sokoban-target' || value === 'sokobantarget' || value === 'sokoban-goal' || value === 'sokobangoal') return 'sokoban-target';
-    if (value === 'sea' || value === 'water' || value === 'ocean' || value === 'sokoban-sea' || value === 'sokobansea' || value === 'sokoban-water' || value === 'sokobanwater') return 'sokoban-sea';
-    if (value === 'wall' || value === 'sokoban-wall' || value === 'sokobanwall') return 'sokoban-wall';
-    if (value === 'ice' || value === 'icy' || value === 'icy-ground' || value === 'icyground' || value === 'sokoban-ice' || value === 'sokobanice') return 'sokoban-ice';
-    if (value === 'energy-bridge' || value === 'energybridge' || value === 'bridge' || value === 'sokoban-energy-bridge' || value === 'sokobanenergybridge') return 'sokoban-energy-bridge';
-    const chess = parseChessDecorationKind(value);
-    if (chess) return `chess-${chess.side}-${chess.kind}${chess.style ? `-${chess.style}` : ''}`;
-    if (value === 'clear' || value === 'erase' || value === 'remove') return 'clear';
-    return 'input-hole';
-  }
-
-  function isSokobanDecorationKind(kind) {
-    return Object.prototype.hasOwnProperty.call(SOKOBAN_DECORATION_FIELDS, normalizeBackgroundDecorationKind(kind));
-  }
-
-  function isChessDecorationKind(kind) {
-    return !!parseChessDecorationKind(kind);
-  }
-
-  function isLianliankanEmptyDecorationKind(kind) {
-    return normalizeBackgroundDecorationKind(kind) === 'lianliankan-empty';
-  }
-
-  function hexSeedColorForDecorationKind(kind) {
-    const normalized = normalizeBackgroundDecorationKind(kind);
-    return normalized === 'hex-red-seed' ? 'red' : (normalized === 'hex-blue-seed' ? 'blue' : '');
-  }
-
-  function billiardsDecorationDescriptor(kind) {
-    const normalized = normalizeBackgroundDecorationKind(kind);
-    if (normalized === 'billiards-cue') return { kind: 'cue' };
-    if (normalized === 'billiards-pocket') return { kind: 'pocket' };
-    const ball = /^billiards-ball-(\d+)$/.exec(normalized);
-    if (ball) return { kind: 'target', number: Number(ball[1]) };
-    const rack = /^billiards-rack-(\d+)$/.exec(normalized);
-    if (rack) return { kind: 'rack', count: Number(rack[1]) };
-    return null;
-  }
-
-  function normalizeChessPawnDirectionChoice(value) {
-    const text = String(value || '').trim().toUpperCase();
-    return text === 'AUTO' || !Number.isInteger(normalizeChessPawnForwardDir(text))
-      ? 'auto'
-      : CHESS_PAWN_FORWARD_DIR_NAMES[normalizeChessPawnForwardDir(text)];
-  }
-
-  function selectedBackgroundChessPawnForwardDir(chess = null) {
-    if (chess && Number.isInteger(chess.forwardDir)) return chess.forwardDir;
-    const choice = normalizeChessPawnDirectionChoice(state.backgroundChessPawnDirection);
-    return choice === 'auto' ? null : normalizeChessPawnForwardDir(choice);
-  }
-
-  function normalizedChessPieceForwardDir(piece) {
-    return normalizeChessPawnForwardDir(firstPresentValue(piece, [
-      'forwardDir',
-      'forwardDirection',
-      'pawnDirection',
-      'direction',
-      'forward',
-      'dir'
-    ]));
-  }
-
-  function normalizeChessPawnForwardDir(value) {
-    if (value == null || value === '') return null;
-    if (typeof value === 'string') {
-      const text = value.trim().toLowerCase().replace(/[\s_-]+/g, '');
-      if (!text || text === 'auto') return null;
-      if (text === 'e' || text === 'east' || text === 'right') return 0;
-      if (text === 's' || text === 'south' || text === 'down') return 1;
-      if (text === 'w' || text === 'west' || text === 'left') return 2;
-      if (text === 'n' || text === 'north' || text === 'up') return 3;
-      if (!/^-?\d+$/.test(text)) return null;
-    }
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) return null;
-    return modulo(Math.trunc(parsed), 4);
-  }
-
-  function parseChessDecorationKind(kind) {
-    const value = String(kind || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
-    const aliases = {
-      k: 'king',
-      q: 'queen',
-      r: 'rook',
-      b: 'bishop',
-      n: 'knight',
-      knight: 'knight',
-      p: 'pawn'
-    };
-    const parts = value.split('-').filter(Boolean);
-    const side = parts.find((part) => CHESS_PIECE_SIDES.includes(part));
-    let pieceKind = parts.find((part) => CHESS_PIECE_KINDS.includes(part));
-    if (!pieceKind) {
-      const aliasKey = parts.find((part) => Object.prototype.hasOwnProperty.call(aliases, part));
-      pieceKind = aliasKey ? aliases[aliasKey] : '';
-    }
-    if (!side || !pieceKind) return null;
-    if (!parts.includes('chess') && !parts.includes('fide') && !value.includes('white') && !value.includes('black')) return null;
-    const directionPart = parts.find((part) => Number.isInteger(normalizeChessPawnForwardDir(part)));
-    const result = { side, kind: pieceKind, style: chessPieceStyleForKind(pieceKind, value) };
-    if (pieceKind === 'pawn' && directionPart) result.forwardDir = normalizeChessPawnForwardDir(directionPart);
-    return result;
-  }
-
-  function normalizeChessPieceStyle(value) {
-    const text = String(value || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
-    if (!text) return '';
-    if (CHESS_ROYAL_STYLE_VARIANTS.some((variant) => variant.id === text)) return text;
-    if (
-      text.includes('staunton')
-      || text.includes('classic')
-      || text.includes('compact')
-      || text.includes('sharp')
-      || text.includes('silhouette')
-      || text.includes('vector')
-      || text.includes('cartoon')
-      || text.includes('sketch')
-      || text.includes('option')
-      || /(?:^|-)[abc](?:$|-)/.test(text)
-    ) return CHESS_ROYAL_STYLE_VARIANTS[0].id;
-    return '';
-  }
-
-  function chessPieceStyleForKind(kind, value) {
-    const normalizedKind = normalizeChessPieceKind(kind);
-    if (!CHESS_ROYAL_VARIANT_KINDS.includes(normalizedKind)) return '';
-    return normalizeChessPieceStyle(value) || CHESS_ROYAL_STYLE_VARIANTS[0].id;
-  }
-
-  function normalizePresetPieceColor(color) {
-    const text = String(color || '').trim().toLowerCase();
-    if (!text) return '';
-    const normalized = text.replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
-    return normalized || '';
   }
 
   function normalizeSeifertBandWidth(value) {
@@ -31250,10 +18402,6 @@
     return normalizeBackgroundBilliardTrailLength(value) >= DEFAULT_BACKGROUND_BILLIARD_TRAIL_INFINITY;
   }
 
-  function formatBackgroundBilliardTrailLength(value) {
-    return isInfiniteBackgroundBilliardTrailLength(value) ? '\u221e' : String(Math.round(normalizeBackgroundBilliardTrailLength(value)));
-  }
-
   function normalizeBackgroundBilliardArrowLength(value) {
     const number = Number(value);
     if (!Number.isFinite(number)) return DEFAULT_BACKGROUND_BILLIARD_ARROW_LENGTH;
@@ -31288,21 +18436,6 @@
     return value === 'force' ? 'shell' : value;
   }
 
-  function normalizeHomologyKnotArrowScale(value) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? clamp(parsed, 0.5, 3) : 0.5;
-  }
-
-  function normalizeHomologyCordRelaxSpeed(value) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? clamp(parsed, 0.1, 10) : HOMOLOGY_CORD_DEFAULT_RELAX_SPEED;
-  }
-
-  function normalizeHomologyCordPointSpacing(value) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? clamp(parsed, 0.05, 0.3) : 0.12;
-  }
-
   function setupCalculatorInputSettings() {
     const api = typeof window !== 'undefined' ? window.CalculatorInputSettings : null;
     if (!api || api.getSession('mosaic')) return;
@@ -31317,39 +18450,7 @@
       const button = document.getElementById(id);
       return !!(button && !button.disabled && !button.hidden && !button.closest('[hidden]'));
     };
-    const wanderReady = () => !!(state.wanderOpen && !state.wanderSelectingStart && state.wanderTiles.length && isGluedBoundaryMode() && currentWanderTile());
-    const directionAction = (dir, label, bindings) => ({
-      id: `wander-direction-${dir}`,
-      group: 'Wander',
-      label,
-      description: 'Crosses the selected edge of the current Wander tile.',
-      defaultBindings: bindings,
-      enabled: wanderReady,
-      repeat: true,
-      trigger: () => {
-        if (!wanderReady()) return false;
-        const current = currentWanderTile();
-        stepWanderFromEdge({ id: current.id, tile: current, dir });
-        return true;
-      }
-    });
     const actionProvider = () => {
-      const square = getLattice().shape === 'square';
-      const directions = square
-        ? [
-          directionAction(0, 'Wander east', ['d', 'ArrowRight']),
-          directionAction(1, 'Wander south', ['s', 'ArrowDown']),
-          directionAction(2, 'Wander west', ['a', 'ArrowLeft']),
-          directionAction(3, 'Wander north', ['w', 'ArrowUp'])
-        ]
-        : [
-          directionAction(0, 'Wander east', ['d']),
-          directionAction(1, 'Wander southeast', ['x']),
-          directionAction(2, 'Wander southwest', ['z']),
-          directionAction(3, 'Wander west', ['a']),
-          directionAction(4, 'Wander northwest', ['w']),
-          directionAction(5, 'Wander northeast', ['e'])
-        ];
       return [
         {
           id: 'primary', group: 'Current task', label: 'Compute current panel',
@@ -31357,14 +18458,9 @@
           defaultBindings: ['Mod+Enter'], allowInEditable: true, storageProfile: 'global',
           trigger: () => sessionRef.current?.triggerPrimary('[data-shortcut-primary]') || false
         },
-        { id: 'homology-undo', group: 'Homology', label: 'Undo homology trace', description: 'Removes the last homology trace step.', defaultBindings: ['Mod+z'], storageProfile: 'global', trigger: clickAction('homology-trace-undo'), enabled: enabledButton('homology-trace-undo') },
-        ...directions,
         { id: 'clear-board', group: 'Board', label: 'Clear board', description: 'Clears the board using its existing state rules.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('clear-board'), enabled: enabledButton('clear-board') },
         { id: 'clear-billiard-background', group: 'Board', label: 'Clear billiard background', description: 'Clears the current billiard background.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('background-billiard-clear'), enabled: enabledButton('background-billiard-clear') },
         { id: 'clear-decorations', group: 'Board', label: 'Clear decorations', description: 'Clears the current board decorations.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('clear-decorations'), enabled: enabledButton('clear-decorations') },
-        { id: 'clear-homology-trace', group: 'Homology', label: 'Clear homology trace', description: 'Clears the current homology trace.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('homology-trace-clear'), enabled: enabledButton('homology-trace-clear') },
-        { id: 'reset-homology-cords', group: 'Homology', label: 'Reset homology cords', description: 'Restores the homology cord layout.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('reset-homology-cords'), enabled: enabledButton('reset-homology-cords') },
-        { id: 'reset-wander', group: 'Wander', label: 'Reset Wander', description: 'Resets the current Wander session.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('wander-reset'), enabled: enabledButton('wander-reset') },
         { id: 'reset-layout', group: 'Layout', label: 'Reset layout', description: 'Resets the computed layout.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('reset-layout'), enabled: enabledButton('reset-layout') }
       ];
     };
@@ -31379,16 +18475,6 @@
         { input: 'Wheel / trackpad', description: 'Scrolls the page and settings panels.' }
       ]
     });
-  }
-
-  function normalizeHomologyCordDragDrive(value) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? clamp(parsed, 0.25, 2.5) : HOMOLOGY_CORD_DEFAULT_DRAG_DRIVE;
-  }
-
-  function normalizeHomologyCordGlideDamping(value) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? clamp(parsed, 2, 20) : HOMOLOGY_CORD_DEFAULT_GLIDE_DAMPING;
   }
 
   function normalizeHalfEdgeLabelStyle(style) {
@@ -31846,34 +18932,15 @@
     state.hyperbolicMetricMessage = '';
     state.hyperbolicMetricTopologyKey = '';
     state.backgroundBilliard = resetBackgroundBilliardState();
-    state.backgroundDecorationKind = normalizeBackgroundDecorationKind(options.backgroundDecorationKind || 'input-hole');
-    state.backgroundDecorationColor = normalizePresetPieceColor(options.backgroundDecorationColor || 'black') || 'black';
-    state.backgroundChessPawnDirection = normalizeChessPawnDirectionChoice(options.backgroundChessPawnDirection || options.chessPawnDirection);
     state.showGlueFlaps = !!options.showGlueFlaps;
     state.glueFlapTargetOnHover = options.glueFlapTargetOnHover !== false;
     state.tiles = Array(rows * cols).fill(null);
     state.removedTiles = importedIndexSetForTest(options.removedTiles || options.removed || [], rows, cols);
-    state.inputHoles = importedIndexSetForTest(options.inputHoles || options.connectFourHoles || options.holes || [], rows, cols);
-    state.lianliankanEmpty = importedIndexSetForTest(
-      (options.lianliankan && options.lianliankan.initiallyEmpty) || options.lianliankanEmpty || [], rows, cols
-    );
-    state.hexSeeds = importHexSeeds({ hex: options.hex || { seeds: options.hexSeeds || [] } }, rows, cols);
-    state.hexHomology = importHexHomology({ hex: options.hex || {} });
-    state.billiards = importBilliardsDecorations({ billiards: options.billiards || {} }, rows, cols);
-    state.billiardsRack = null;
-    state.billiardsHover = null;
+    state.inputHoles = importedIndexSetForTest(options.inputHoles || options.holes || [], rows, cols);
     state.cutEdges = importCutEdges({ cutEdges: options.cutEdges || options.cuts || [] }, rows, cols);
     state.gluedEdges = importGluedEdges({ gluedEdges: options.gluedEdges || options.glue || [] }, rows, cols);
     clearGluedBoundaryHover();
-    state.presetPieces = importPresetPieces({ pieceSets: options.pieceSets, pieces: options.pieces || [] }, rows, cols);
-    state.exportFideChessVariant = normalizedExportChessVariant(options.fideChessVariant);
-    state.sokoban = importSokobanDecorations(options, rows, cols);
     pruneInputHoles();
-    pruneLianliankanEmptyCells();
-    pruneHexSeeds();
-    pruneBilliardsDecorations();
-    prunePresetPieces();
-    pruneSokobanDecorations();
   }
 
   function setTestGeometry(options = {}) {
@@ -31900,41 +18967,6 @@
     return indices;
   }
 
-  function setTestExportControls(options = {}) {
-    refs.exportType = { value: normalizeExportType(options.type) };
-    refs.exportFormat = { value: normalizeExportFormat(options.format) };
-    refs.exportFormatRow = { hidden: false };
-    refs.exportPrecomputedGameData = {
-      checked: !!(options.storePrecomputedGameData || options.storeHexHomology),
-      disabled: false
-    };
-    refs.exportPrecomputedGameDataRow = { hidden: false };
-    refs.exportPresetMetaRow = { hidden: false };
-    refs.exportPresetId = { value: options.id || '' };
-    refs.exportPresetLabel = { value: options.label || '' };
-    refs.exportPresetLabelZh = { value: options.labelZh || '' };
-    const wrappedAxes = exportWrappedViewAxisValues(options.wrappedView);
-    refs.exportPresetWrappedViewX = { value: wrappedAxes.x };
-    refs.exportPresetWrappedViewY = { value: wrappedAxes.y };
-    refs.exportPresetAdvanced = { checked: !!options.advanced };
-    refs.exportPresetAdvancedRow = { hidden: false };
-    refs.exportPresetKeyRow = { hidden: false };
-    refs.exportPresetGroupRow = { hidden: false };
-    refs.exportPresetGroup = { value: options.group || '' };
-    const selectedGroups = Array.isArray(options.gameTypes)
-      ? options.gameTypes
-      : (Array.isArray(options.groups) ? options.groups : []);
-    refs.exportPresetGroupChecks = exportPresetGroupChoices().map((group) => ({
-      value: group,
-      checked: selectedGroups.length ? selectedGroups.includes(group) : group === options.group,
-      addEventListener() {}
-    }));
-    refs.exportTestLinkRow = { hidden: false };
-    refs.exportTestLink = { href: '' };
-    refs.exportOut = { value: '' };
-    syncExportControls();
-  }
-
   const api = {
     analyzeBackgroundHomology,
     classifyBackgroundCircle,
@@ -31947,43 +18979,16 @@
       reconnectTile,
       state,
       refs,
-      backgroundSpacePresets: BACKGROUND_SPACE_PRESETS,
-      poincareSnapshot,
-      completeMotion, ensureCompleteSession, projectCompleteMotion, setBackgroundMetric, normalizeBackgroundMetric, requestHyperbolicMetric, cancelHyperbolicMetricWorker,
-      setWanderViewMode, getWanderViewMode: () => wanderViewMode, stepBackgroundBilliardAnimation, toggleBackgroundBilliardPlayback,
-      setPoincareView: (view) => { poincareView = view; poincareLastSample = null; },
+      drawUniversalCover, spaceView, syncLift, publishBall, changeCoverPicture, advanceCover, resumeCover, setBackgroundMetric, normalizeBackgroundMetric, requestHyperbolicMetric, cancelHyperbolicMetricWorker,
+      stepBackgroundBilliardAnimation, toggleBackgroundBilliardPlayback,
+      motionBoard, backgroundBilliardStatusText, importBackgroundBilliardState,
+      toggleBackgroundTile, toggleGlueBoundary, toggleGlueBoundaryMulti, beginSecondGlueBoundaryChain,
+      reverseGluedBoundaryGroupAt, analyzeBackgroundSpace,
       applyBackgroundBilliardBoundaryHit,
       appendBackgroundBilliardTrailPoint,
       clearBackgroundBilliard,
-      buildBackgroundPresetExport,
-      buildCompactBackgroundExport,
-      buildExportText,
-      buildFullExport,
-      buildMinigamePresetExport,
-      hexHomologyForExport,
-      buildMinigamePresetJsExport,
-      buildMinigameTestHref,
-      backgroundDecorationPreferences,
-      compactGlueListForExport,
-      compactSokobanDecorationsForExport,
-      compactTileListForExport,
-      currentExportPresetMetadata,
-      normalizedExportWrappedView,
-      exportWrappedViewAxisValues,
-      exportPresetGroupChoices,
-      currentBilliardsEditorState,
-      billiardsEditorGeometry,
-      billiardsPlacementLocalAtClientPoint,
-      billiardsRackDirectionChoice,
-      billiardsRenderStateForDecoration,
-      eraseBilliardsBallAtClientPoint,
+      buildCompactBackgroundExport, buildExportText, buildFullExport,
       inputHolesForExport,
-      pieceSetsForExport,
-      sokobanDecorationsForExport,
-      minigameModeForExportGameType,
-      minigameGluedEdgesForExport,
-      minigamePresetRegistryEntry,
-      minigamePresetRegistryEntries,
       gluedBoundaryHoverAtClientPoint,
       glueFlapHoverAtBoardPoint,
       updateGluedBoundaryHover,
@@ -31998,133 +19003,16 @@
       importedDisplaySettings,
       importedWrappedViewMode,
       setTestGeometry,
-      materializeMinigamePresetForMosaic,
-      materializeMinigamePresetGenerator,
-      isolateMinigamePresetDecorations,
       clearDecorationsForKnotLinkImport,
-      moveBackgroundDecoration,
-      removeBilliardsDecoration,
       normalizeBackgroundAction,
       backgroundHomologySnapshot,
-      backgroundHomologyTopologyKey,
-      backgroundHomologyGroupLatex,
+      homologyGroupText, get loopView() { return loopState(); }, basisCurves, loopClass, toggleRelax, closePenLoop, loopSnapshot, restoreLoops, localBall, projectBall,
       knotComponentArcLoop,
-      setHomologyKnotPick,
-      clearBackgroundHomologyKnot,
-      clearBackgroundHomologyDisplay,
       computeBackgroundQuotientVertices,
       computeDisplayedBackgroundCuspVertices,
       backgroundCuspDisplayPositions,
       backgroundCuspDisplayLayout,
       backgroundCuspHitAtBoardPoint,
-      homologyLabelEntry,
-      homologyChainDisplayEntries,
-      homologyGeneratorVisible,
-      homologyCordKey,
-      homologyCordTransitions,
-      orderedHomologyCordEntries,
-      homologyCordPortalSameOrientation,
-      homologyCordPortalFrame,
-      homologyCordEntryTransition,
-      homologyCordInitializationCertificate,
-      homologyCordInitializationCertificateValid,
-      makeHomologyCordChain,
-      nearestHomologyCordChartVertex,
-      homologyCordPhysicalIndices,
-      homologyCordAffineIdentity,
-      applyHomologyCordAffine,
-      composeHomologyCordAffine,
-      invertHomologyCordAffine,
-      homologyCordPointLocal,
-      homologyCordClosure,
-      applyHomologyCordClosure,
-      makeHomologyCordQuotientAtlas,
-      homologyLocalChartComponent,
-      homologyLocalChartLiftFrames,
-      homologyLocalChartGlueArrows,
-      mapHomologyLocalChartPolar,
-      mapHomologyLocalChartVector,
-      normalizeHomologyLocalPhysicsMode,
-      normalizeHomologyLocalPhysicsRadii,
-      normalizeHomologyLocalPhysicsConfig,
-      normalizeHomologyLocalCanvasAction,
-      homologyLocalCanvasPointerAction,
-      homologyLocalPhysicsSmootherstep,
-      homologyLocalPhysicsWeight,
-      mapHomologyLocalPhysicsPolar,
-      invertHomologyLocalPhysicsVector,
-      homologyLocalPhysicsSectorPath,
-      homologyLocalCarrierRawPolar,
-      homologyLocalCarrierFrameAtTheta,
-      homologyLocalCarrierPoint,
-      traceHomologyLocalCarrierMotion,
-      homologyLocalPhysicsProposal,
-      clipHomologyLocalChartSegment,
-      buildHomologyLocalChartModel,
-      homologyCordConstructionSectors,
-      homologyCordConstructionHasWordlessVertexPath,
-      homologyCordConstructionRoute,
-      homologyCordConstructionPortalForTransition,
-      homologyCordConstructionPortalSignature,
-      homologyCordConstructionVertexEvent,
-      makeQuotientElasticBandChain,
-      makeHomologyCordRuntimeChain,
-      traceQuotientMotion,
-      traceQuotientSegment,
-      snapshotQuotientElasticBand,
-      restoreQuotientElasticBand,
-      applyQuotientElasticBandMotion,
-      quotientVertexEventPointForParticle,
-      rebaseQuotientElasticBandTopology,
-      straightenSameTileVertexBridges,
-      buildQuotientVertexEventCarrier,
-      migrateAdjacentQuotientVertexEvents,
-      tryRemoveMigratedQuotientVertexEvent,
-      rebuildQuotientElasticBandCarrier,
-      reduceHomologyCordPortalWord,
-      homologyCordPortalWordTransform,
-      homologyCordCyclicPortalWord,
-      canonicalHomologyCordCyclicWord,
-      validateQuotientElasticBand,
-      quotientElasticBandLength,
-      stepQuotientElasticBandMacro,
-      homologyCordApexRouteAllowed,
-      makePlanarElasticBandObstacles,
-      constrainInitialPlanarElasticBandPoint,
-      constrainInitialQuotientElasticBandPoint,
-      constrainPlanarElasticBandPoint,
-      planarElasticBandSegmentCrossesObstacle,
-      makePlanarElasticBandChain,
-      snapshotPlanarElasticBand,
-      computePlanarElasticBandDirections,
-      resolvePlanarElasticBandCandidate,
-      stepPlanarElasticBand,
-      stepPlanarElasticBandMacro,
-      planarElasticBandJacobiKernel,
-      homologyCordRelaxationWeight,
-      homologyCordAffinePortalTransform,
-      homologyCordSegmentTrace,
-      homologyCordCandidateItinerary,
-      advanceBackgroundHomologyPlanarBands,
-      advanceHomologyCordDragKinetics,
-      homologyCordNow,
-      homologyCordSpeed,
-      clampHomologyCordVelocity,
-      mapHomologyCordVelocityAcrossPortals,
-      mapHomologyCordPointAcrossPortals,
-      homologyCordKineticRelaxationWeight,
-      backgroundHomologyCordAnimationDelay,
-      markBackgroundHomologyCordsUnsettled,
-      homologyCordAtPoint,
-      movePlanarElasticBandPoint,
-      normalizeHomologyCordDragDrive,
-      normalizeHomologyCordGlideDamping,
-      hasVisibleHomologyGenerators,
-      prepareBackgroundHomologyCordChains,
-      resetBackgroundHomologyCords,
-      setBackgroundHomologyCordMode,
-      isBackgroundHomologyTraceClosed,
-      selectedHomologyEdgeSide,
       hyperbolicMetricEligibility,
       hyperbolicMetricSurfaceSnapshot,
       hyperbolicMetricTopologyKey,
@@ -32134,18 +19022,9 @@
       restartBackgroundBilliardFromLaunch,
       backgroundBilliardLaunchFromPosition,
       normalizeExportImportPayload,
-      normalizeMosaicImportPayload,
-      exportImportMetadataFromPayload,
-      parseExportImportText,
-      prepareExportImportText,
       refreshExport,
       setTestBoard,
-      setTestExportControls,
-      syncExportPresetDefaults,
-      syncExportControls,
-      toggleBackgroundDecoration,
       hitTest,
-      isBilliardsDecorationInteraction,
       toggleInputHole
     }
   };

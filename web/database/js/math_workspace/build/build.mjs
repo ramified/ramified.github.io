@@ -26,11 +26,11 @@ const editorRoot=path.join(buildRoot,'editors');
 const inputs=new Set();
 const minify=process.env.MATH_WORKSPACE_MINIFY!=='0';
 const check=process.argv.includes('--check');
-const sharedMosaicDatabases=new Map([['js/mosaic_knot_data.js','MosaicKnotData'],['js/mosaic_link_data.js','MosaicLinkData']]);
-const presetDirectories=['presets/category','presets/ramified_minigames'];
+const sharedMosaicDatabases=new Set(['js/mosaic_knot_data.js','js/mosaic_link_data.js']);
+const presetDirectories=['presets/category'];
 const editorResources={
   slice:{workers:['js/toric_cone_worker.js']},
-  mosaic:{workers:['js/background_homology_worker.js','js/mosaic_hyperbolic_metric_worker.js'],presets:presetDirectories[1]},
+  mosaic:{workers:['js/background_homology_worker.js','js/mosaic_hyperbolic_metric_worker.js']},
   category:{presets:presetDirectories[0]}
 };
 const normalizeText=text=>typeof text==='string'?text.replace(/\r\n?/g,'\n'):text;
@@ -211,14 +211,13 @@ async function compileEditor(e){
     const src=attr(n,'src'); if(src&&/^https?:/.test(src))continue;
     const file=src?clean(src):`${e.page}:inline`;
     const source=src?await read(file):serialize(n);
-    const sharedDatabase=e.id==='mosaic'&&sharedMosaicDatabases.get(file);
-    if(sharedDatabase){
+    if(e.id==='mosaic'&&sharedMosaicDatabases.has(file)){
       const external=await fs.readFile(path.join(root,file),'utf8');
       if(!sameText(source,external))throw new Error(`Mosaic database source mismatch: ${file}`);
+      // The editor window forwards unbound globals to the page, including catalogs loaded later.
+      continue;
     }
-    const original=sharedDatabase
-      ? `(function(global){global.${sharedDatabase}=__workspaceMosaicDatabase(${JSON.stringify(sharedDatabase)});})(window);`
-      : instrument(source,file,file===e.script);
+    const original=instrument(source,file,file===e.script);
     const augmented=e.id==='complex'&&file===e.script
       ? original.replace(/\n\}\)\(\);\s*$/,`\n${complexWorkspaceExtension}\n${complexWorkspaceAuthorityExtension}\n${categoryOverviewProjection}\n${overviewArrowPresentation}\n${sheafDiagramPanel}\n${complexStructurePanel}\n${diagramDisplayPanel}\n${sheafInputPanel}\n${classPanels}\n})();\n`)
       : original;
@@ -231,9 +230,7 @@ async function compileEditor(e){
   const handlers=[...new Set(ast.body.filter(n=>n.type==='FunctionDeclaration').map(n=>n.id.name))];
   const remove=n=>{n.childNodes=(n.childNodes||[]).filter(c=>!['script','style','link'].includes(c.tagName));n.childNodes.forEach(remove);};remove(body);
   const template=serialize(body);
-  // Preserve each editor's derived index cache while sharing read-only records.
-  const sharedDatabaseBridge=e.id==='mosaic'?`function __workspaceMosaicDatabase(name){const source=globalThis[name];if(!source)throw new Error('Load '+name+' before opening Mosaic.');const {_jonesIndex,...data}=source;return data;}\n`:'';
-  const source=`import {createEditorContext} from './runtime.mjs';\n${sharedDatabaseBridge}export const metadata=${JSON.stringify(e)};\nexport function mount(host,options){const __editor=createEditorContext(host,${JSON.stringify({page:e.page,html:template,css})},options);const {window,document,location,localStorage,sessionStorage,Worker,ResizeObserver,MutationObserver,requestAnimationFrame,cancelAnimationFrame,setTimeout,clearTimeout,setInterval,clearInterval,fetch}=__editor.environment;const globalThis=window,self=window;\n${own.map(n=>`let ${n};`).join('')}\n__editor.linkGlobals({${own.map(n=>`get ${n}(){return ${n}},set ${n}(v){${n}=v}`).join(',')}});\n${scripts}\n__editor.registerHandlers({${handlers.join(',')}});return __editor.start();}\n`;
+  const source=`import {createEditorContext} from './runtime.mjs';\nexport const metadata=${JSON.stringify(e)};\nexport function mount(host,options){const __editor=createEditorContext(host,${JSON.stringify({page:e.page,html:template,css})},options);const {window,document,location,localStorage,sessionStorage,Worker,ResizeObserver,MutationObserver,requestAnimationFrame,cancelAnimationFrame,setTimeout,clearTimeout,setInterval,clearInterval,fetch}=__editor.environment;const globalThis=window,self=window;\n${own.map(n=>`let ${n};`).join('')}\n__editor.linkGlobals({${own.map(n=>`get ${n}(){return ${n}},set ${n}(v){${n}=v}`).join(',')}});\n${scripts}\n__editor.registerHandlers({${handlers.join(',')}});return __editor.start();}\n`;
   return source.replace('const globalThis=window,self=window;', 'const globalThis=window,self=window,module=undefined,require=undefined;');
 }
 async function expandWorker(file, seen=new Set()){

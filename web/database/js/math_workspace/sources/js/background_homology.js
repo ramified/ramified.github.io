@@ -60,8 +60,9 @@
     const rows = Math.max(0, Math.trunc(Number(input.rows) || 0));
     const cols = Math.max(0, Math.trunc(Number(input.cols) || 0));
     const total = rows * cols;
+    const tile = p => p?.row != null ? (p.row-1)*cols+p.col-1 : Number(p?.index ?? p);
     const removed = new Set((Array.isArray(input.removedTiles) ? input.removedTiles : [])
-      .map((value) => Number(value))
+      .map(tile)
       .filter((value) => Number.isInteger(value) && value >= 0 && value < total));
     const active = Array.isArray(input.activeTiles)
       ? Array.from({ length: total }, (_, index) => !!input.activeTiles[index])
@@ -72,15 +73,15 @@
         cuts.add(entry);
         return;
       }
-      const left = Number(entry && (entry.leftIndex ?? entry.left));
-      const right = Number(entry && (entry.rightIndex ?? entry.right));
+      const left = tile(entry?.leftIndex ?? entry?.left);
+      const right = tile(entry?.rightIndex ?? entry?.right);
       if (Number.isInteger(left) && Number.isInteger(right) && left >= 0 && right >= 0 && left !== right) {
         cuts.add(cutKey(left, right));
       }
     });
     const normalizeBoundaryEdge = (edge) => {
       if (!edge || typeof edge !== 'object') return null;
-      const index = Number(edge.index);
+      const index = tile(edge);
       const dir = Number(edge.dir);
       if (!Number.isInteger(index) || index < 0 || index >= total || !Number.isInteger(dir)) return null;
       return { index, dir: modulo(dir, lattice.sides) };
@@ -321,19 +322,13 @@
       });
     }
 
-    // Integral cellular boundary matrices.  The sparse chains on faces and
-    // the explicit matrices intentionally coexist: the former is convenient
-    // for representatives, while the latter makes the chain complex visible
-    // to callers and tests.
-    const boundary1 = Array.from({ length: vertices.length }, () => Array(edges.length).fill(0n));
-    edges.forEach((edge, edgeIndex) => {
-      boundary1[edge.source][edgeIndex] -= 1n;
-      boundary1[edge.target][edgeIndex] += 1n;
-    });
-    const boundary2 = Array.from({ length: edges.length }, () => Array(faces.length).fill(0n));
-    faces.forEach((face, faceIndex) => {
-      face.chain.forEach(({ edge, coefficient }) => { boundary2[edge][faceIndex] += coefficient; });
-    });
+    // Count boundary circles in the quotient. A reversed gluing can change
+    // the local direction of a boundary walk midway around a circle.
+    const rim = createDisjointSet(vertices.length), ends = [];
+    for (const e of edges) if (e.kind === 'boundary') {
+      rim.union(e.source, e.target);
+      ends.push(e.source);
+    }
     const components = graphComponentCount(vertices.length, edges);
     return {
       lattice: lattice.id,
@@ -342,8 +337,7 @@
       vertices,
       edges,
       faces,
-      boundary1,
-      boundary2,
+      boundaryComponents: new Set(ends.map(rim.find)).size,
       cornerToVertex,
       sideToEdge,
       componentCount: components,
@@ -372,447 +366,311 @@
     return target;
   }
 
-  function edgeKindRank(kind) {
-    if (kind === 'internal') return 0;
-    if (kind === 'boundary') return 1;
-    return 2;
+  // Contract a tree in the one-skeleton. On the remaining edges eliminate
+  // face boundaries from the leaves of a dual tree, rooted outside if there
+  // is a boundary. The last closed face has relation 0 or twice a primitive
+  // vector. Each row below evaluates one integral coordinate on edge chains.
+  function cellularCoordinates(complex) {
+    const { vertices, edges, faces } = complex;
+    const tree = createDisjointSet(vertices.length);
+    const outside = complex.rows * complex.cols;
+    const adj = Array.from({length: outside + 1}, () => []);
+    const chords = edges.filter(e => !tree.union(e.source, e.target));
+    for (const e of chords) {
+      const a = e.sides[0].index, b = e.sides[1]?.index ?? outside;
+      adj[a].push([b,e.id]);
+      adj[b].push([a,e.id]);
+    }
+    const root = complex.boundaryComponents ? outside : faces[0].tileIndex;
+    const order = [root], incoming = new Map([[root,-1]]), used = new Set();
+    for (const t of order) for (const [u,id] of adj[t]) if (!incoming.has(u)) {
+      order.push(u);
+      incoming.set(u,id);
+      used.add(id);
+    }
+    const faceAt = new Map(faces.map(f => [f.tileIndex,f.chain]));
+    const columns = chords.filter(e => !used.has(e.id));
+    const rows = columns.map(e => {
+      const row = zeroVector(edges.length);
+      row[e.id] = 1n;
+      return row;
+    });
+    const sum = (t,row) => faceAt.get(t).reduce((s,e) => s + e.coefficient * row[e.edge], 0n);
+    for (const t of order.reverse()) {
+      if (t === root) continue;
+      const id = incoming.get(t), sign = faceAt.get(t).find(e => e.edge === id).coefficient;
+      for (const row of rows) row[id] = -sign * sum(t,row);
+    }
+    const relation = root === outside ? [] : rows.map(row => sum(root,row));
+    const pivot = relation.findIndex(n => n !== 0n);
+    if (pivot < 0) return {rows, freeRank: rows.length, torsion: []};
+    const [last] = rows.splice(pivot,1), [d] = relation.splice(pivot,1);
+    rows.forEach((row,i) => addScaled(row,last,-relation[i]/d));
+    rows.push(last);
+    return {rows, freeRank: rows.length-1, torsion: [abs(d)]};
   }
 
-  function buildGraphCycleBasis(complex) {
-    const ordered = complex.edges.slice().sort((left, right) => (
-      edgeKindRank(left.kind) - edgeKindRank(right.kind)
-      || left.id - right.id
-    ));
-    const forest = createDisjointSet(complex.vertices.length);
-    const tree = new Set();
-    ordered.forEach((edge) => {
-      if (edge.source !== edge.target && forest.union(edge.source, edge.target)) tree.add(edge.id);
-    });
-    const adjacency = Array.from({ length: complex.vertices.length }, () => []);
-    complex.edges.forEach((edge) => {
-      if (!tree.has(edge.id)) return;
-      adjacency[edge.source].push({ vertex: edge.target, edge: edge.id, coefficient: 1n });
-      adjacency[edge.target].push({ vertex: edge.source, edge: edge.id, coefficient: -1n });
-    });
-    adjacency.forEach((items) => items.sort((left, right) => left.edge - right.edge || left.vertex - right.vertex));
-    const treePath = (from, to) => {
-      if (from === to) return [];
-      const queue = [from];
-      const previous = Array(complex.vertices.length).fill(null);
-      previous[from] = { vertex: from, edge: -1, coefficient: 0n };
-      for (let offset = 0; offset < queue.length; offset += 1) {
-        const current = queue[offset];
-        if (current === to) break;
-        adjacency[current].forEach((step) => {
-          if (previous[step.vertex]) return;
-          previous[step.vertex] = { vertex: current, edge: step.edge, coefficient: step.coefficient };
-          queue.push(step.vertex);
-        });
+  // Push a midpoint to the source of its quotient edge. The prefix of a
+  // face boundary up to that corner connects it to a fixed base corner.
+  function spokes(complex) {
+    const m = LATTICES[complex.lattice].sides, paths = new Map();
+    for (const {tileIndex:t} of complex.faces) {
+      const path = [];
+      for (let s=0; s<m; s++) {
+        const key = edgeKey(t,s), {edge,sign} = complex.sideToEdge.get(key);
+        if (sign > 0) paths.set(key,path.slice());
+        path.push({edge,sign:BigInt(sign)});
+        if (sign < 0) paths.set(key,path.slice());
       }
-      if (!previous[to]) return null;
+    }
+    return paths;
+  }
+
+  function arcChain(complex,paths,arcs) {
+    const chain = zeroVector(complex.edges.length), ends = new Map();
+    for (const {index,fromDir,toDir} of arcs) {
+      if (fromDir === toDir) return null;
+      for (const [dir,k] of [[fromDir,-1n],[toDir,1n]]) {
+        const key = edgeKey(index,dir), path = paths.get(key);
+        if (!path) return null;
+        const {edge} = complex.sideToEdge.get(key);
+        ends.set(edge,(ends.get(edge)||0n)+k);
+        for (const e of path) chain[e.edge] += k*e.sign;
+      }
+    }
+    return [...ends.values()].some(Boolean) ? null : chain;
+  }
+
+  function dualGraph(complex,paths,rows) {
+    const adj = Array.from({length:complex.rows*complex.cols},()=>[]), edges = [];
+    const half = ({index:t,dir:s}) => ({t,s,path:paths.get(edgeKey(t,s))});
+    for (const edge of complex.edges) if (edge.sides.length === 2) {
+      const [a,b] = edge.sides.map(half);
+      const value = (p,row) => p.path.reduce((x,e)=>x+row[e.edge]*e.sign,0n);
+      // A face has at most six sides and tree coefficients are small.
+      a.delta = rows.map(row=>Number(value(a,row)-value(b,row)));
+      b.delta = a.delta.map(x=>-x);
+      a.back=b; b.back=a;
+      adj[a.t].push(a); adj[b.t].push(b);
+      edges.push(a);
+    }
+    for (const list of adj) list.sort((a,b)=>a.s-b.s);
+    return {adj,edges};
+  }
+
+  const reverseWalk = walk => walk.slice().reverse().map(e=>e.back);
+  const arcsOf = walk => walk.map((e,i)=>({index:e.t,fromDir:walk.at(i-1).back.s,toDir:e.s}));
+
+  // One BFS per tile. Carry the crossing cochain so null cycles (including
+  // all the little vertex stars) need no path reconstruction. A cycle with
+  // a common stem will also be seen from its branching vertex.
+  function shortCycles(complex,graph,n,freeRank) {
+    const {adj,edges} = graph, parent = Array(adj.length), branch = Array(adj.length);
+    const values = adj.map(()=>new Int32Array(n)), cycles = [], based = [];
+    const least = new Int32Array(adj.length);
+    const m = LATTICES[complex.lattice].sides;
+    const path = t => {
       const result = [];
-      let current = to;
-      while (current !== from) {
-        const step = previous[current];
-        // `coefficient` describes the tree edge from predecessor to current.
-        result.push({ edge: step.edge, coefficient: step.coefficient });
-        current = step.vertex;
-      }
+      for (let e=parent[t]; e; e=parent[e.t]) result.push(e);
       return result.reverse();
     };
-    const nonTreeEdges = complex.edges.filter((edge) => !tree.has(edge.id)).sort((left, right) => left.id - right.id);
-    const cycles = nonTreeEdges.map((edge) => {
-      const chain = zeroVector(complex.edges.length);
-      chain[edge.id] = 1n;
-      const returnPath = treePath(edge.target, edge.source);
-      if (returnPath === null) throw new Error('spanning forest path is missing');
-      returnPath.forEach((step) => { chain[step.edge] += step.coefficient; });
-      return { edge: edge.id, chain };
-    });
-    return { tree, nonTreeEdges, cycles };
-  }
-
-  function identity(size) {
-    return Array.from({ length: size }, (_, row) => Array.from({ length: size }, (_, col) => (row === col ? 1n : 0n)));
-  }
-
-  function cloneMatrix(matrix) {
-    return matrix.map((row) => row.slice());
-  }
-
-  function swapRows(matrix, left, right) {
-    if (left !== right) [matrix[left], matrix[right]] = [matrix[right], matrix[left]];
-  }
-
-  function swapColumns(matrix, left, right) {
-    if (left === right) return;
-    matrix.forEach((row) => { [row[left], row[right]] = [row[right], row[left]]; });
-  }
-
-  function addRow(matrix, target, source, factor) {
-    if (factor === 0n) return;
-    for (let column = 0; column < matrix[target].length; column += 1) matrix[target][column] += factor * matrix[source][column];
-  }
-
-  function addColumn(matrix, target, source, factor) {
-    if (factor === 0n) return;
-    matrix.forEach((row) => { row[target] += factor * row[source]; });
-  }
-
-  function negateRow(matrix, row) {
-    for (let column = 0; column < matrix[row].length; column += 1) matrix[row][column] = -matrix[row][column];
-  }
-
-  function negateColumn(matrix, column) {
-    matrix.forEach((row) => { row[column] = -row[column]; });
-  }
-
-  // U * original * V = diagonal.  U inverse is maintained alongside U so
-  // representatives can be returned in the original graph-cycle coordinates.
-  function smithNormalForm(input) {
-    const rows = input.length;
-    const cols = rows ? input[0].length : 0;
-    const matrix = cloneMatrix(input);
-    const left = identity(rows);
-    const leftInverse = identity(rows);
-    const right = identity(cols);
-    const rowSwap = (a, b) => {
-      swapRows(matrix, a, b);
-      swapRows(left, a, b);
-      swapColumns(leftInverse, a, b);
-    };
-    const rowAdd = (target, source, factor) => {
-      addRow(matrix, target, source, factor);
-      addRow(left, target, source, factor);
-      // U^{-1} <- U^{-1} (I - factor E_target,source).
-      addColumn(leftInverse, source, target, -factor);
-    };
-    const rowNegate = (row) => {
-      negateRow(matrix, row);
-      negateRow(left, row);
-      negateColumn(leftInverse, row);
-    };
-    let pivotIndex = 0;
-    while (pivotIndex < rows && pivotIndex < cols) {
-      let pivot = null;
-      for (let row = pivotIndex; row < rows; row += 1) {
-        for (let col = pivotIndex; col < cols; col += 1) {
-          if (matrix[row][col] === 0n) continue;
-          if (!pivot || abs(matrix[row][col]) < abs(matrix[pivot.row][pivot.col])) pivot = { row, col };
-        }
+    for (const {tileIndex:root} of complex.faces) {
+      parent.fill(null);
+      values[root].fill(0);
+      branch[root]=null;
+      least[root]=root;
+      const queue = [root];
+      for (const t of queue) for (const e of adj[t]) {
+        const u=e.back.t;
+        if (u===root || parent[u]) continue;
+        parent[u]=e;
+        branch[u]=branch[t] || e;
+        least[u]=Math.min(least[t],u);
+        for (let i=0;i<n;i++) values[u][i]=values[t][i]+e.delta[i];
+        queue.push(u);
       }
-      if (!pivot) break;
-      rowSwap(pivotIndex, pivot.row);
-      swapColumns(matrix, pivotIndex, pivot.col);
-      swapColumns(right, pivotIndex, pivot.col);
-
-      let reduced = false;
-      while (!reduced) {
-        let changed = true;
-        while (changed) {
-          changed = false;
-          for (let row = pivotIndex + 1; row < rows; row += 1) {
-            const value = matrix[row][pivotIndex];
-            if (value === 0n) continue;
-            const divisor = matrix[pivotIndex][pivotIndex];
-            const quotient = value / divisor;
-            rowAdd(row, pivotIndex, -quotient);
-            if (matrix[row][pivotIndex] !== 0n && abs(matrix[row][pivotIndex]) < abs(matrix[pivotIndex][pivotIndex])) {
-              rowSwap(row, pivotIndex);
-            }
-            changed = true;
-          }
-          for (let col = pivotIndex + 1; col < cols; col += 1) {
-            const value = matrix[pivotIndex][col];
-            if (value === 0n) continue;
-            const divisor = matrix[pivotIndex][pivotIndex];
-            const quotient = value / divisor;
-            addColumn(matrix, col, pivotIndex, -quotient);
-            addColumn(right, col, pivotIndex, -quotient);
-            if (matrix[pivotIndex][col] !== 0n && abs(matrix[pivotIndex][col]) < abs(matrix[pivotIndex][pivotIndex])) {
-              swapColumns(matrix, col, pivotIndex);
-              swapColumns(right, col, pivotIndex);
-            }
-            changed = true;
-          }
+      for (const e of edges) {
+        const a=e.t, b=e.back.t;
+        if (parent[b]===e || parent[a]===e.back) continue;
+        const stem=branch[a] && branch[a]===branch[b];
+        // Consider each simple cycle at its lowest numbered tile.
+        if (root!==complex.faces[0].tileIndex && (stem || least[a]<root || least[b]<root)) continue;
+        let nonzero=false;
+        for (let i=0;i<n;i++) {
+          const x=values[a][i]+e.delta[i]-values[b][i];
+          if (i<freeRank ? x : x%2) { nonzero=true; break; }
         }
-        let nonDivisible = null;
-        const divisor = matrix[pivotIndex][pivotIndex];
-        for (let row = pivotIndex + 1; row < rows && !nonDivisible; row += 1) {
-          for (let col = pivotIndex + 1; col < cols; col += 1) {
-            if (matrix[row][col] % divisor !== 0n) {
-              nonDivisible = { row, col };
-              break;
-            }
-          }
+        if (!nonzero) continue;
+        const cls=e.delta.map((x,i)=>BigInt(values[a][i]+x-values[b][i]));
+        let walk=[...path(a),e,...reverseWalk(path(b))];
+        if (root===complex.faces[0].tileIndex) based.push({walk,cls:cls.slice()});
+        if (stem) continue;
+        let x=0,y=0;
+        for (const h of walk) {
+          x+=Math.cos(h.s*2*Math.PI/m)-Math.cos(h.back.s*2*Math.PI/m);
+          y+=Math.sin(h.s*2*Math.PI/m)-Math.sin(h.back.s*2*Math.PI/m);
         }
-        if (!nonDivisible) {
-          reduced = true;
-        } else {
-          // Inject the offending entry into the pivot row; the Euclidean
-          // reduction above then replaces the pivot by the relevant gcd.
-          rowAdd(pivotIndex, nonDivisible.row, 1n);
+        if ((Math.abs(x)>Math.abs(y)?x:y)<0) {
+          walk=reverseWalk(walk);
+          cls.forEach((c,i)=>cls[i]=-c);
         }
+        const turns=arcsOf(walk).filter(a=>Math.abs(a.fromDir-a.toDir)!==m/2).length;
+        cycles.push({walk,cls,horizontal:Math.abs(x)>Math.abs(y),cost:walk.length+.4*turns});
       }
-      if (matrix[pivotIndex][pivotIndex] < 0n) rowNegate(pivotIndex);
-      pivotIndex += 1;
     }
-    const diagonal = [];
-    for (let index = 0; index < Math.min(rows, cols); index += 1) diagonal.push(matrix[index][index]);
-    return { diagonal, left, leftInverse, right, matrix };
+    return {cycles:cycles.sort((a,b)=>a.cost-b.cost),based};
   }
 
-  function multiplyMatrixVector(matrix, vector) {
-    return matrix.map((row) => row.reduce((sum, value, index) => sum + value * vector[index], 0n));
+  const dot = (a,b) => a.reduce((x,c,i)=>x+c*b[i],0n);
+  // Euclidean elimination in the unused coordinates. A pivot of one
+  // certifies that the chosen free classes extend to a Z-basis.
+  function extend(rows,cls,k) {
+    const v=rows.map(row=>dot(row,cls)), next=rows.map(row=>row.slice());
+    for (let j=k+1;j<v.length;j++) while (v[j]) {
+      const q=v[k]/v[j];
+      addScaled(next[k],next[j],-q);
+      [v[k],v[j]]=[v[j],v[k]%v[j]];
+      [next[k],next[j]]=[next[j],next[k]];
+    }
+    if (abs(v[k])!==1n) return null;
+    if (v[k]<0n) next[k]=next[k].map(x=>-x);
+    for (let j=0;j<v.length;j++) if (j!==k) addScaled(next[j],next[k],-v[j]);
+    return next;
+  }
+
+  // All fundamental walks at one root generate H1. In the exceptional
+  // case that greedy selection stalls, take integral combinations there.
+  function basedBasis(based,freeRank,torsion) {
+    // Reduce multiplicities before expanding paths. Concatenating during
+    // elimination can leave long detours even when coefficients cancel.
+    const list=based.map(({cls},i)=>({cls,counts:based.map((_,j)=>BigInt(i===j))}));
+    const cost=c=>c.counts.reduce((s,n,i)=>s+Number(abs(n))*based[i].walk.length,0);
+    for (let k=0;k<freeRank;k++) {
+      const byCost=(a,b)=>cost(a)-cost(b);
+      const pivot=list.slice(k).filter(c=>abs(c.cls[k])===1n).sort(byCost)[0];
+      if (pivot) {
+        const j=list.indexOf(pivot);
+        [list[k],list[j]]=[list[j],list[k]];
+      } else {
+        for (let j=k+1;j<list.length;j++) while (list[j].cls[k]) {
+          const q=list[k].cls[k]/list[j].cls[k];
+          addScaled(list[k].counts,list[j].counts,-q);
+          addScaled(list[k].cls,list[j].cls,-q);
+          [list[k],list[j]]=[list[j],list[k]];
+        }
+      }
+      const c=list[k];
+      if (abs(c.cls[k])!==1n) throw Error('Missing integral generator');
+      if (c.cls[k]<0n) { c.cls=c.cls.map(x=>-x); c.counts=c.counts.map(x=>-x); }
+      for (const other of list) if (other!==c) {
+        const q=other.cls[k];
+        addScaled(other.counts,c.counts,-q);
+        addScaled(other.cls,c.cls,-q);
+      }
+    }
+    const result=list.slice(0,freeRank);
+    if (torsion.length) result.push(list.slice(freeRank).filter(c=>c.cls[freeRank]%2n).sort((a,b)=>cost(a)-cost(b))[0]);
+    for (const c of result) {
+      const walk=[];
+      c.counts.forEach((q,j)=>{
+        if (!q) return;
+        const path=based[j].walk, tail=q<0n ? reverseWalk(path) : path;
+        for (let i=0n;i<abs(q);i++) for (const e of tail) {
+          if (walk.at(-1)===e.back) walk.pop(); else walk.push(e);
+        }
+      });
+      let i=0;
+      while (walk[i]===walk.at(-1-i).back) i++;
+      c.walk=walk.slice(i,walk.length-i);
+    }
+    return result;
+  }
+
+  function chooseBasis(complex,paths,{rows,freeRank,torsion}) {
+    const n=rows.length;
+    if (!n) return {basis:[],rows};
+    const graph=dualGraph(complex,paths,rows);
+    const {cycles,based}=shortCycles(complex,graph,n,freeRank);
+    const usage=graph.adj.map(()=>0), basis=[];
+    const identity=()=>Array.from({length:freeRank},(_,i)=>rows.map((_,j)=>BigInt(i===j)));
+    let change=identity();
+    for (let k=0;k<n;k++) {
+      let best, transform, limit=Infinity;
+      for (const c of cycles) {
+        if (c.cost>=limit) break;
+        const cost=c.walk.reduce((s,e)=>s+.6*usage[e.t],c.cost);
+        if (cost>=limit) continue;
+        const next=k<freeRank ? extend(change,c.cls,k)
+          : c.cls.slice(0,k).every(x=>!x) && c.cls[k]%2n && change;
+        if (!next) continue;
+        best=c; transform=next; limit=cost;
+      }
+      if (!best) {
+        const fallback=basedBasis(based,freeRank,torsion);
+        if (k===freeRank) basis.push(fallback[k]);
+        else {
+          basis.splice(0,basis.length,...fallback);
+          change=identity();
+        }
+        break;
+      }
+      change=transform;
+      basis.push(best);
+      for (const e of best.walk) usage[e.t]++;
+    }
+    // Keep the familiar long horizontal/vertical pair first on the
+    // twice-handled square. Apply the same permutation to the dual rows.
+    const order=change.map((_,i)=>i).sort((i,j)=>basis[j].walk.length-basis[i].walk.length || Number(!!basis[j].horizontal)-Number(!!basis[i].horizontal));
+    const output=order.map(i=>basis[i]);
+    const dual=order.map(i=>change[i].reduce((r,x,j)=>addScaled(r,rows[j],x),zeroVector(complex.edges.length)));
+    if (torsion.length) {
+      const mod=rows[freeRank].slice();
+      output.forEach((c,i)=>addScaled(mod,dual[i],-c.cls[freeRank]));
+      dual.push(mod.map(x=>moduloBigInt(x,2n)));
+      output.push(basis[freeRank]);
+    }
+    return {basis:output,rows:dual};
   }
 
   function analyzeCellComplex(complex) {
-    const graph = buildGraphCycleBasis(complex);
-    const relationMatrix = Array.from({ length: graph.cycles.length }, () => Array(complex.faces.length).fill(0n));
-    complex.faces.forEach((face, faceIndex) => {
-      face.chain.forEach(({ edge, coefficient }) => {
-        const graphIndex = graph.nonTreeEdges.findIndex((entry) => entry.id === edge);
-        if (graphIndex >= 0) relationMatrix[graphIndex][faceIndex] += coefficient;
-      });
+    if (complex.componentCount!==1) throw Error('A connected surface is required');
+    const coordinates=cellularCoordinates(complex), {freeRank,torsion}=coordinates;
+    const paths=spokes(complex);
+    const {basis,rows}=chooseBasis(complex,paths,coordinates);
+    const generators=basis.map(({walk},i)=>{
+      const arcs=arcsOf(walk), free=i<freeRank;
+      const edgeChain=arcChain(complex,paths,arcs);
+      // Check the actual closed walks against the final cochains before
+      // returning them to the panel, including the torsion coordinate.
+      if (!edgeChain || rows.some((row,j)=>{
+        const x=dot(row,edgeChain);
+        return (j<freeRank ? x : moduloBigInt(x,2n))!==BigInt(i===j);
+      })) throw Error('Invalid homology representative');
+      return {id:'a'+(i+1),kind:free?'free':'torsion',order:free?null:2n,arcs,edgeChain};
     });
-    const snf = smithNormalForm(relationMatrix);
-    const rank = snf.diagonal.filter((value) => value !== 0n).length;
-    const generators = [];
-    let freeNumber = 0;
-    let torsionNumber = 0;
-    for (let index = 0; index < graph.cycles.length; index += 1) {
-      const factor = index < rank ? snf.diagonal[index] : 0n;
-      if (index < rank && factor === 1n) continue;
-      const graphCoordinates = snf.leftInverse.map((row) => row[index]);
-      const edgeChain = zeroVector(complex.edges.length);
-      graphCoordinates.forEach((coefficient, graphIndex) => addScaled(edgeChain, graph.cycles[graphIndex].chain, coefficient));
-      const torsion = index < rank;
-      const id = torsion ? `t${++torsionNumber}` : `a${++freeNumber}`;
-      generators.push({
-        id,
-        kind: torsion ? 'torsion' : 'free',
-        order: torsion ? factor : null,
-        snfIndex: index,
-        graphCoordinates,
-        edgeChain
-      });
-    }
-    const freeRank = generators.filter((entry) => entry.kind === 'free').length;
-    const torsion = generators.filter((entry) => entry.kind === 'torsion').map((entry) => entry.order);
-    return {
-      complex,
-      graph,
-      relationMatrix,
-      snf,
-      rank,
-      generators,
-      freeRank,
-      torsion,
-      group: formatGroup(freeRank, torsion)
-    };
+    return {complex,rows,generators,freeRank,torsion,group:formatGroup(freeRank,torsion)};
   }
 
   function analyze(source) {
     return analyzeCellComplex(buildCellComplex(source));
   }
 
-  // The knot line work runs through tile interiors, while the displayed
-  // generators live in the quotient tile-edge complex.  This subdivision
-  // makes both descriptions cellular without changing the background's H_1.
-  function buildBarycentricSubdivision(complex) {
-    if (!complex) throw new Error('a quotient cell complex is required');
-    const vertexCount = complex.vertices.length;
-    const edgeCount = complex.edges.length;
-    const faceCount = complex.faces.length;
-    const vertices = [];
-    for (let index = 0; index < vertexCount; index += 1) vertices.push({ id: vertices.length, kind: 'corner', source: index });
-    for (let index = 0; index < edgeCount; index += 1) vertices.push({ id: vertices.length, kind: 'midpoint', source: index });
-    for (let index = 0; index < faceCount; index += 1) vertices.push({ id: vertices.length, kind: 'center', source: index });
-    const midpoint = (edge) => vertexCount + edge;
-    const center = (face) => vertexCount + edgeCount + face;
-    const edges = [];
-    const halfEdges = [];
-    const radialBySide = new Map();
-    const cornerRadialByFaceCorner = new Map();
-    const addEdge = (source, target, meta) => {
-      const edge = { id: edges.length, source, target, ...meta };
-      edges.push(edge);
-      return edge.id;
-    };
-    complex.edges.forEach((edge) => {
-      halfEdges[edge.id] = {
-        start: addEdge(edge.source, midpoint(edge.id), { kind: 'half', quotientEdge: edge.id, part: 'start' }),
-        end: addEdge(midpoint(edge.id), edge.target, { kind: 'half', quotientEdge: edge.id, part: 'end' })
-      };
-    });
-    const faceByTile = new Map(complex.faces.map((face) => [face.tileIndex, face.id]));
-    complex.faces.forEach((face) => {
-      const faceCenter = center(face.id);
-      const lattice = LATTICES[complex.lattice];
-      for (let dir = 0; dir < lattice.sides; dir += 1) {
-        const side = complex.sideToEdge.get(edgeKey(face.tileIndex, dir));
-        if (!side) continue;
-        const radial = addEdge(midpoint(side.edge), faceCenter, {
-          kind: 'radial', face: face.id, index: face.tileIndex, dir
-        });
-        radialBySide.set(edgeKey(face.tileIndex, dir), radial);
-        const localCorners = orientedCorners(face.tileIndex, dir, lattice);
-        [[localCorners.start, side.localStart], [localCorners.end, side.localEnd]].forEach(([localCorner, corner]) => {
-          // Local corners must not be merged here: in a quotient face several
-          // occurrences can share one quotient vertex but remain distinct
-          // barycentric spokes in the attaching polygon.
-          const key = `${face.id}:${localCorner}`;
-          if (!cornerRadialByFaceCorner.has(key)) {
-            cornerRadialByFaceCorner.set(key, addEdge(faceCenter, corner, {
-              kind: 'corner-radial', face: face.id, corner
-            }));
-          }
-        });
-      }
-    });
-    const faces = [];
-    const addTriangle = (chain) => {
-      const combined = new Map();
-      chain.forEach(({ edge, coefficient }) => {
-        combined.set(edge, (combined.get(edge) || 0n) + coefficient);
-      });
-      faces.push({ id: faces.length, chain: Array.from(combined.entries())
-        .filter((entry) => entry[1] !== 0n)
-        .map(([edge, coefficient]) => ({ edge, coefficient })) });
-    };
-    complex.faces.forEach((face) => {
-      const lattice = LATTICES[complex.lattice];
-      for (let dir = 0; dir < lattice.sides; dir += 1) {
-        const side = complex.sideToEdge.get(edgeKey(face.tileIndex, dir));
-        if (!side) continue;
-        const localCorners = orientedCorners(face.tileIndex, dir, lattice);
-        const radial = radialBySide.get(edgeKey(face.tileIndex, dir));
-        const startCorner = cornerRadialByFaceCorner.get(`${face.id}:${localCorners.start}`);
-        const endCorner = cornerRadialByFaceCorner.get(`${face.id}:${localCorners.end}`);
-        const half = halfEdges[side.edge];
-        const localStartToMid = side.sign > 0 ? { edge: half.start, coefficient: 1n } : { edge: half.end, coefficient: -1n };
-        const midToLocalEnd = side.sign > 0 ? { edge: half.end, coefficient: 1n } : { edge: half.start, coefficient: -1n };
-        addTriangle([
-          { edge: startCorner, coefficient: 1n }, localStartToMid, { edge: radial, coefficient: 1n }
-        ]);
-        addTriangle([
-          { edge: radial, coefficient: -1n }, midToLocalEnd, { edge: endCorner, coefficient: -1n }
-        ]);
-      }
-    });
-    const boundary2 = Array.from({ length: edges.length }, () => Array(faces.length).fill(0n));
-    faces.forEach((face) => face.chain.forEach(({ edge, coefficient }) => { boundary2[edge][face.id] += coefficient; }));
-    const subdivisionMap = Array.from({ length: edges.length }, () => Array(edgeCount).fill(0n));
-    halfEdges.forEach((half, edge) => {
-      subdivisionMap[half.start][edge] = 1n;
-      subdivisionMap[half.end][edge] = 1n;
-    });
-    return {
-      vertices,
-      edges,
-      faces,
-      halfEdges,
-      radialBySide,
-      faceByTile,
-      boundary2,
-      subdivisionMap
-    };
-  }
-
-  function solveIntegerSystem(matrix, vector) {
-    if (!matrix.length) return vector.every((value) => value === 0n) ? [] : null;
-    const columns = matrix[0].length;
-    if (vector.length !== matrix.length || matrix.some((row) => row.length !== columns)) return null;
-    const snf = smithNormalForm(matrix);
-    return solveIntegerSystemFromSmith(snf, vector);
-  }
-
-  // Arc-loop classification asks for several reductions against the same
-  // subdivision boundary matrix.  The Smith form is the expensive part, so
-  // keep the linear solve separate and allow callers to cache that form.
-  function solveIntegerSystemFromSmith(snf, vector) {
-    if (!snf || !Array.isArray(snf.matrix) || !Array.isArray(snf.left) || !Array.isArray(snf.right)) return null;
-    const rows = snf.matrix.length;
-    const columns = snf.right.length;
-    if (vector.length !== rows) return null;
-    const transformed = multiplyMatrixVector(snf.left, vector);
-    const solutionInDiagonalCoordinates = Array(columns).fill(0n);
-    const limit = Math.min(rows, columns);
-    for (let index = 0; index < limit; index += 1) {
-      const divisor = snf.matrix[index][index];
-      if (divisor === 0n) {
-        if (transformed[index] !== 0n) return null;
-      } else {
-        if (transformed[index] % divisor !== 0n) return null;
-        solutionInDiagonalCoordinates[index] = transformed[index] / divisor;
-      }
-    }
-    for (let index = limit; index < transformed.length; index += 1) {
-      if (transformed[index] !== 0n) return null;
-    }
-    return multiplyMatrixVector(snf.right, solutionInDiagonalCoordinates);
-  }
-
   function classifyChain(analysis, sourceChain) {
-    if (!analysis || !analysis.complex) return { valid: false, reason: 'compute homology first' };
-    const chain = Array.from({ length: analysis.complex.edges.length }, (_, index) => BigInt((sourceChain || [])[index] || 0));
-    if (!isCycle(chain, analysis.complex)) return { valid: false, reason: 'the selected chain does not define a cellular cycle' };
-    const graphCoordinates = analysis.graph.nonTreeEdges.map((edge) => chain[edge.id]);
-    const smithCoordinates = multiplyMatrixVector(analysis.snf.left, graphCoordinates);
-    const coordinates = [];
-    analysis.generators.forEach((generator) => {
-      let value = smithCoordinates[generator.snfIndex];
-      if (generator.kind === 'torsion') value = moduloBigInt(value, generator.order);
-      coordinates.push({ id: generator.id, kind: generator.kind, order: generator.order, coefficient: value });
+    if (!analysis?.complex) return { valid: false, reason: 'compute homology first' };
+    const chain=analysis.complex.edges.map((_,i)=>BigInt(sourceChain?.[i]||0));
+    if (!isCycle(chain,analysis.complex)) return { valid: false, reason: 'the selected chain does not define a cellular cycle' };
+    const coordinates=analysis.generators.map(({id,kind,order},i)=>{
+      const x=dot(analysis.rows[i],chain);
+      return {id,kind,order,coefficient:order?moduloBigInt(x,order):x};
     });
-    return { valid: true, chain, graphCoordinates, smithCoordinates, coordinates, expression: formatExpression(coordinates) };
+    return {valid:true,chain,coordinates,expression:formatExpression(coordinates)};
   }
 
-  // arcLoop entries are oriented interior tile arcs: { index, fromDir, toDir }.
-  // They meet at quotient-edge midpoints, including distant glued seams.
-  function classifyArcLoop(analysis, arcLoop) {
-    if (!analysis || !analysis.complex) return { valid: false, reason: 'compute homology first' };
-    const arcs = Array.isArray(arcLoop) ? arcLoop : [];
-    if (!arcs.length) return { valid: false, reason: 'select a closed knot component' };
-    const subdivision = analysis.subdivision || buildBarycentricSubdivision(analysis.complex);
-    analysis.subdivision = subdivision;
-    const chain = zeroVector(subdivision.edges.length);
-    const lattice = LATTICES[analysis.complex.lattice];
-    const normalizedArcs = [];
-    for (const arc of arcs) {
-      const index = Number(arc && arc.index);
-      const fromDir = modulo(Number(arc && arc.fromDir), lattice.sides);
-      const toDir = modulo(Number(arc && arc.toDir), lattice.sides);
-      const from = subdivision.radialBySide.get(edgeKey(index, fromDir));
-      const to = subdivision.radialBySide.get(edgeKey(index, toDir));
-      if (!Number.isInteger(index) || from == null || to == null || fromDir === toDir) {
-        return { valid: false, reason: 'the selected knot contains an invalid tile arc' };
-      }
-      chain[from] += 1n;
-      chain[to] -= 1n;
-      normalizedArcs.push({ index, fromDir, toDir });
-    }
-    const boundary = zeroVector(subdivision.vertices.length);
-    chain.forEach((coefficient, edge) => {
-      if (coefficient === 0n) return;
-      boundary[subdivision.edges[edge].source] -= coefficient;
-      boundary[subdivision.edges[edge].target] += coefficient;
-    });
-    if (boundary.some((value) => value !== 0n)) return { valid: false, reason: 'the selected knot component is not closed in the quotient' };
-    if (!subdivision.arcReductionSmith) {
-      const relationMatrix = subdivision.subdivisionMap.map((row, rowIndex) => row.concat(subdivision.boundary2[rowIndex]));
-      subdivision.arcReductionSmith = smithNormalForm(relationMatrix);
-    }
-    const solution = solveIntegerSystemFromSmith(subdivision.arcReductionSmith, chain);
-    if (!solution) return { valid: false, reason: 'could not reduce the knot to the quotient cell complex' };
-    const quotientChain = solution.slice(0, analysis.complex.edges.length);
-    const classified = classifyChain(analysis, quotientChain);
-    return {
-      ...classified,
-      arcLoop: normalizedArcs,
-      subdivisionChain: chain,
-      quotientChain
-    };
+  function classifyArcLoop(analysis, arcs) {
+    if (!analysis?.complex) return { valid: false, reason: 'compute homology first' };
+    const chain=arcs?.length && arcChain(analysis.complex,spokes(analysis.complex),arcs);
+    if (!chain) return { valid:false,reason:'the selected knot component is not closed in the quotient' };
+    return {...classifyChain(analysis,chain),arcLoop:arcs,quotientChain:chain};
   }
 
   function formatGroup(freeRank, torsion) {
@@ -904,7 +762,6 @@
     buildCellComplex,
     analyzeCellComplex,
     analyze,
-    buildBarycentricSubdivision,
     classifyChain,
     classifyArcLoop,
     classifyPath,

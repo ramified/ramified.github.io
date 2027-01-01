@@ -230,10 +230,10 @@
     {id:'filtration-view',label:'Filtration Display',engine:'complex',assetView:true,readOnly:true,viewRole:'asset',light:true,structure:true,slots:[slot('asset','Filtration','filtration')]},
     {id:'filtration-operations',label:'Filtration Operations',engine:'complex',structure:true,light:true,slots:[slot('asset','Filtration','filtration')]},
     ...[['invariants','Field Invariants'],['decomposition','Place Decomposition'],['selected','Selected Place']].map(([part,label])=>({id:'field-extension-'+part,label,engine:'ramification',structure:true,light:true,slots:[slot('asset','Field extension','field-extension')]})),
-    {id:'mosaic-space-input',label:'Mosaic Space Input',input:'mosaic-space',engine:'mosaic'},
+    {id:'mosaic-space-input',label:'Mosaic Space Input',input:'mosaic-space'},
     {id:'mosaic-diagram-input',label:'Mosaic Diagram Input',input:'mosaic-diagram'},
     {id:'mosaic-view',label:'Mosaic Canvas',engine:'mosaic',assetView:true,viewRole:'asset',light:true,slots:[slot('asset','Mosaic object',null,{kinds:mosaic.kinds})]},
-    ...mosaic.propertyPanels.map(({id,label,marker,owner,canvas})=>({id,label,marker,mosaicOwner:owner,mosaicCanvas:!!canvas,...(id==='mosaic-seifert'?{assetView:true,readOnly:true}:{}),engine:'mosaic',viewRole:'asset',light:true,slots:[slot('asset',owner==='mosaic-space'?'Mosaic space':'Mosaic diagram',owner)]})),
+    ...mosaic.propertyPanels.map(({id,label,marker,owner,canvas,action})=>({id,label,marker,mosaicOwner:owner,mosaicCanvas:!!canvas,mosaicAction:action,...(id==='mosaic-seifert'?{assetView:true,readOnly:true}:{}),engine:'mosaic',viewRole:'asset',light:true,slots:[slot('asset',owner==='mosaic-space'?'Mosaic space':'Mosaic diagram',owner)]})),
     ...topology.kinds.map(kind=>({id:kind+'-input',label:topology.labels[kind]+' Input',input:kind})),
     ...meromorphic.kinds.map(kind=>({id:kind+'-input',label:kindLabels[kind]+' Input',input:kind})),
     {id:'meromorphic-view',label:'Zeros and poles',assetView:true,readOnly:true,viewRole:'asset',light:true,slots:[slot('asset',kindLabels.meromorphic,'meromorphic')]},
@@ -319,9 +319,10 @@
   const byType = new Map(definitions.map(definition => [definition.id, definition]));
   function panelResources(type, asset) {
     const definition=byType.get(type),engine=definition?.engine||(definition?.sheafInput?'complex':null);
-    const resources=engine==='mosaic'?['mosaic','knot','link']:engine?[engine]:[];
+    const resources=engine?[engine]:[];
     if(type==='category-diagram')resources.push('category'); // The overview exports through the category editor.
-    if(type==='knot-info')resources.push('knot','link');
+    if(type==='knot-info'||definition?.mosaicOwner==='mosaic-diagram'||(type==='mosaic-view'&&asset?.kind==='mosaic-diagram'))
+      resources.push('knot','link');
     if(asset?.kind==='matrix'&&asset.data.construction)resources.push('slice');
     if(definition?.assetInput)resources.push(...assetResources(asset));
     return resources;
@@ -522,6 +523,34 @@
     }, true);
     let nextId = 0, snapshot = api.snapshot(), toricFace = null;
     const get = key => snapshot.assets.find(asset => keyOf(asset) === key);
+    const spaces=new Map();
+    function showSpaceBoard(key){
+      const board=find('mosaic-view','',{asset:key});
+      if(board?.location==='main'&&!board.node.hidden)return board;
+      return open('mosaic-view',key,'main',{beside:true,keepPickerOpen:true});
+    }
+    function bindSpace(panel){
+      const {id,mosaicAction}=panel.definition;
+      if(id!=='mosaic-view'&&!mosaicAction)return;
+      const key=panel.computation.refs.asset, asset=get(key);
+      let session;
+      if(asset?.kind==='mosaic-space'){
+        if(!spaces.has(key))spaces.set(key,new mosaic.SpaceSession());
+        session=spaces.get(key);
+        session.update(asset.data);
+      }
+      if(panel.spaceSession!==session){
+        panel.spaceSession?.close(panel.id);
+        panel.propertyRenderer?.editor.objectIO('detach-space');
+        panel.spaceSession=session;
+      }
+      if(!session||!mosaicAction)return;
+      if(panel.closed&&!panel.relocating)session.close(panel.id);
+      else if(!panel.closed&&!session.members.has(panel.id)){
+        session.open(panel.id,mosaicAction);
+        if(!panel.restoring)showSpaceBoard(key);
+      }
+    }
     const toricKey = key => {
       const seen=new Set();
       while(get(key)?.data.constructionMode==='dual'&&!seen.has(key)) { seen.add(key); key=get(key).data.cone; }
@@ -596,6 +625,8 @@
       renderer.editor = window.MathWorkspaceNativeEditors.factories[engine].mount(host, { workspaceObjectPanel:true,
         id: `${panel.id}-${role}`, inspectorHost,
         onChange: change => nativeChange(panel, renderer, change),
+        spaceSession:()=>panel.spaceSession,
+        showSpaceBoard:()=>showSpaceBoard(panel.computation.refs.asset),
         boundaryGraphLabel(matches) {
           const asset = findBoundaryGraph(matches);
           return asset ? 'Open ' + (asset.plainName || asset.name) : 'Add as ' + api.nextAssetName('dual-graph');
@@ -715,7 +746,7 @@
           try{api.update(refOf(asset),{data:{...asset.data,vertices:value.data.vertices,quiver:value.data.quiver}});}catch(error){feedback(panel,error.message,true);return;}
         }
       }
-      if (['mosaic-metric','mosaic-poincare'].includes(panel.definition.id)) {
+      if (panel.definition.id==='mosaic-metric') {
         const asset=get(panel.computation.refs.asset);
         const backgroundMetric=renderer.editor.objectIO('mosaic-payload')?.backgroundMetric;
         if(asset&&backgroundMetric&&backgroundMetric!==asset.data.backgroundMetric)
@@ -772,7 +803,7 @@
       const mosaicCanvas=mosaic.propertyPanels.some(panel=>panel.id===renderer.operation&&panel.canvas);
       const view=['sheaf-input','dual-graph-view','complex-diagrams','complex-operations','filtration-operations','filtration-view'].includes(renderer.operation)||renderer.operation.startsWith('field-extension-')||mosaicCanvas||['complex-view','field-extension-view','mosaic-view','young-view','dynkin-view','lie-view','strands-view','sheaf-view','geometry-view','slice','category-diagram','slicing-scene'].includes(renderer.operation);
       const canvas = !property || view;
-      const inspector = mosaicCanvas || property && !view || renderer.role === 'input' && ['mosaic','matrix', 'category', 'strand','slice'].includes(renderer.engine);
+      const inspector = mosaicCanvas || property && !view || renderer.role === 'input' && ['matrix', 'category', 'strand','slice'].includes(renderer.engine);
       // Slicing inputs edit Assets; the dedicated slicing scene owns the canvas.
       const inputOnly = renderer.role === 'input' && (['category', 'slice','strand','matrix'].includes(renderer.engine) || renderer.constructedMatrix);
       renderer.editor.setCanvasActive(visible && canvas && !inputOnly);
@@ -783,6 +814,9 @@
     }
     function sendPanelWidth(panel) {
       if (panel.definition.id === 'dynkin-starting') panel.propertyRenderer?.editor.objectIO('panel-width', panel.node.getBoundingClientRect().width);
+      if (panel.definition.id === 'mosaic-poincare' || panel.definition.id === 'mosaic-homology') {
+        panel.propertyRenderer?.editor.objectIO('space-resize');
+      }
     }
     function updateDensity(panel) {
       panel.resizePlane?.();
@@ -816,7 +850,7 @@
     function projectInput(panel) {
       const asset = get(panel.assetKey), renderer = panel.activeRenderer;
       if (!renderer || !asset || panel.inputIssues?.length) return;
-      const assets = panel.definition.slicing || panel.definition.engine==='mosaic' ? snapshot.assets : asset.kind === 'matrix' ? slicing.closure([keyOf(asset)],snapshot.assets).assets : [asset, ...snapshot.assets.filter(item => asset.kind === 'functor' && item.kind === 'category' || ['dynkin','strands'].includes(asset.kind) && keyOf(item) === asset.data.lie)];
+      const assets = panel.definition.slicing ? snapshot.assets : asset.kind === 'matrix' ? slicing.closure([keyOf(asset)],snapshot.assets).assets : [asset, ...snapshot.assets.filter(item => asset.kind === 'functor' && item.kind === 'category' || ['dynkin','strands'].includes(asset.kind) && keyOf(item) === asset.data.lie)];
       const signature = JSON.stringify(assets);
       if (renderer.signature === signature) return;
       renderer.applying = true;
@@ -1072,7 +1106,63 @@
         });
         return;
       }
-      if(definition.input==='mosaic-space'){panel.controls.append(element('p','workspace-card-context','Changes to this background affect every diagram that references it. Diagram decorations are preserved.'));return;}
+      if(definition.input==='mosaic-space'){
+        const {tk,spacePresets,spacePreset,spacePresetId}=mosaic;
+        const preset=element('select','workspace-control');
+        preset.dataset.mosaicPreset='';
+        preset.add(new Option(tk('choose'),''));
+        for(const [name,ids] of Object.entries(spacePresets)){
+          const group=element('optgroup');
+          group.label=tk(name);
+          group.append(...ids.map(id=>new Option(tk(id),id)));
+          preset.append(group);
+        }
+        panel.controls.prepend(field(tk('preset'),preset));
+        preset.onchange=()=>{
+          const asset=get(panel.assetKey);
+          if(preset.value)api.update(refOf(asset),{data:spacePreset(preset.value)});
+          else preset.value=spacePresetId(asset.data);
+        };
+        const commit=patch=>{
+          const asset=get(panel.assetKey);
+          if(asset)api.update(refOf(asset),{data:mosaic.reshape(asset.data,patch)});
+        };
+        const choice=(key,label,values)=>{
+          const select=element('select','workspace-control');
+          select.dataset.mosaicField=key;
+          for(const value of values)select.add(new Option(value[0].toUpperCase()+value.slice(1),value));
+          select.addEventListener('change',()=>commit({[key]:select.value}));
+          panel.controls.append(field(label,select));
+          return select;
+        };
+        const lattice=choice('lattice','Lattice',['hexagonal','square']);
+        const boundary=choice('boundary','Boundary',['grid','wrapped','glued']);
+        const size=element('span','workspace-reference-additions');
+        size.style.flexWrap='nowrap';
+        size.style.alignItems='center';
+        const dimension=(key,label)=>{
+          const input=element('input','workspace-control');
+          Object.assign(input,{type:'number',min:'2',max:'20',step:'1'});
+          input.dataset.mosaicField=key;
+          input.setAttribute('aria-label',label);
+          listen(input,()=>{
+            if(input.value&&input.validity.valid)commit({[key]:input.valueAsNumber});
+            else sync(input,get(panel.assetKey)?.data[key]);
+          });
+          return input;
+        };
+        const rows=dimension('rows','Rows'),cols=dimension('cols','Columns');
+        size.append(rows,'×',cols);
+        panel.controls.append(field('Size',size));
+        panel.refreshMosaic=({data})=>{
+          preset.value=spacePresetId(data);
+          lattice.value=data.lattice;
+          boundary.value=data.boundary;
+          sync(rows,data.rows);
+          sync(cols,data.cols);
+        };
+        return;
+      }
       if (definition.input === 'number') {
         referenceControl(panel,slot('field','Coefficient ring','field'),definition,()=>get(panel.assetKey)?.data.field||'',value=>{
           const asset=get(panel.assetKey);if(asset)try{api.update(refOf(asset),{data:{...asset.data,field:value}});feedback(panel);}catch(error){feedback(panel,error.message,true);}
@@ -1909,6 +1999,7 @@
       const data = normalize(asset.kind, type, value.data || {});
       if (asset.kind === 'matrix') ioRenderer({ ...asset, data }).objectIO('validate');
       api.update(refOf(asset), { type, data });
+      if (asset.kind === 'mosaic-diagram') return {importNote:mosaic.importNote([value])};
     }
     function structureInputFields(panel){
       const commit=patch=>{const asset=get(panel.assetKey);if(!asset)return;try{api.update(refOf(asset),{data:{...asset.data,...patch}});feedback(panel);}catch(error){feedback(panel,error.message,true);}};
@@ -2046,7 +2137,9 @@
       if(!candidates.length)panel.diagramChoices.append(element('p','','Create a Complex or Filtration asset, or save a preview from this panel.'));
     }
     function resourcesForPanel(panel) {
-      return panelResources(panel.definition.id,get(panel.assetKey || panel.computation?.refs.matrix));
+      const refs=panel.computation?.refs;
+      const key=panel.definition.id==='mosaic-view' ? refs?.asset : panel.assetKey || refs?.asset || refs?.matrix;
+      return panelResources(panel.definition.id,get(key));
     }
     function loadPanelResources(panel,ids) {
       const loader=root.MathWorkspaceLoader;
@@ -2115,6 +2208,11 @@
       if (panel.definition.id === 'lr' && lrForcesFixedRank(get(panel.computation.refs.lie))) {
         panel.computation.settings.fixedRank = true;
       }
+      if(panel.definition.mosaicOwner==='mosaic-space'&&panel.computation){
+        const asset=get(panel.computation.refs.asset),space=mosaic.propertyAsset(panel.definition.id,asset,snapshot.assets);
+        if(space&&space!==asset)panel.computation.refs.asset=keyOf(space);
+      }
+      bindSpace(panel);
       const resources=resourcesForPanel(panel);
       if (root.MathWorkspaceLoader?.needs(resources)) {
         // Reference choices come from Assets and can be used before the editor mounts.
@@ -2136,10 +2234,6 @@
           }
           setRendererVisible(renderer,!panel.closed&&!panel.collapsed&&!panel.node.hidden,true);
           panel.title.textContent=panel.definition.label;registry.register(panel);api.title(panel.id,panel.title.textContent);return;
-        }
-        if(panel.definition.mosaicOwner==='mosaic-space'&&panel.computation){
-          const asset=get(panel.computation.refs.asset),space=mosaic.propertyAsset(panel.definition.id,asset,snapshot.assets);
-          if(space&&space!==asset)panel.computation.refs.asset=keyOf(space);
         }
         if (panel.definition.id === 'plethysm') {
           const settings=panel.computation.settings, outer=get(panel.computation.refs.lambda);
@@ -2301,6 +2395,7 @@
       for (const other of peers) if (other !== owner) move(other, 'hidden');
     }
     function move(panel, location, options = {}) {
+      if(panel.definition.mosaicAction&&!options.restoring&&panel.location==='hidden'&&location!=='hidden')location='side';
       if (panel.location === 'side' && location === 'side') return;
       if (location === 'hidden' && panel.location !== 'hidden' && sideGroup(panel) === 'input') {
         // Blur the innermost editor control before parking its panel.
@@ -2312,7 +2407,11 @@
         if (panel.assetInput) api.flushAssetInput(panel.assetInput);
       }
       if (panel.location !== 'hidden') panel.lastLocation = panel.location;
-      if (panel.location === 'main') api.removeMain(panel.id);
+      if (panel.location === 'main') {
+        panel.relocating=location!=='hidden';
+        api.removeMain(panel.id);
+        panel.relocating=false;
+      }
       panel.location = location; panel.closed = location === 'hidden'; panel.node.hidden = panel.closed;
       panel.node.dataset.location = location;
       if(location==='main'){panel.collapsed=false;panel.node.classList.remove('collapsed');panel.head.setAttribute('aria-expanded','true');}
@@ -2320,7 +2419,10 @@
       else if (location === 'side') placeSide(panel, options);
       else api.parking.append(panel.node);
       if (location !== 'hidden') api.installChrome(panel);
-      refreshPanel(panel); requestAnimationFrame(() => updateDensity(panel)); api.pickerChanged();
+      panel.restoring=options.restoring;
+      refreshPanel(panel);
+      panel.restoring=false;
+      requestAnimationFrame(() => updateDensity(panel)); api.pickerChanged();
       if (!panel.definition.display) panels.forEach(other => { if (other.definition.display) refreshPanel(other); });
     }
     function open(type, assetKey = '', location = 'side', options = {}) {
@@ -2348,6 +2450,15 @@
           if(definition.structureScene){
             const nodes=[...new Set([...(existing.computation.refs.nodes||[]),...(refs.nodes||[])])];
             if(JSON.stringify(nodes)!==JSON.stringify(existing.computation.refs.nodes)){existing.computation.refs.nodes=nodes;refreshPanel(existing);}
+          }
+          if(definition.mosaicAction&&location!=='hidden'){
+            location='side';
+            const closed=existing.closed;
+            if(existing.location!=='side')move(existing,location);
+            if(!closed&&existing.spaceSession){
+              existing.spaceSession.open(existing.id,definition.mosaicAction);
+              showSpaceBoard(existing.computation.refs.asset);
+            }
           }
           if (options.beside && existing.location !== location) move(existing, location);
           if(!options.keepPickerOpen)api.closePicker();return location==='hidden'?existing:reveal(existing,location,options.owner);
@@ -2616,6 +2727,7 @@
     function refresh(value = api.snapshot()) {
       const previous=snapshot;
       snapshot = value;
+      for(const [key,session] of spaces)if(!get(key)){session.dispose();spaces.delete(key);}
       refreshNumberFieldLookups();
       refreshSUnitSearches();
       loadPlaceEmbeddings();
@@ -2710,6 +2822,7 @@
     }
     function clearPanels() {
       root.MathWorkspaceKnotEditing?.clear();
+      spaces.forEach(session=>session.dispose());
       for (const panel of panels.values()) {
         panel.observer?.disconnect();
         if (panel.definition.assetInput) api.unmountAssetInput(panel);
@@ -2722,6 +2835,7 @@
     }
     function restorePanels(saved) {
       snapshot = api.snapshot();
+      for(const key of spaces.keys())if(!get(key))spaces.delete(key);
       for(const item of saved)if(['dynkin-view','dynkin-starting'].includes(item.type)){
         if(Number.isInteger(item.computation?.options?.vertex))dynkinFocus.set(item.computation.refs.dynkin,item.computation.options.vertex);
         if(typeof item.computation?.options?.multiSelect==='boolean')dynkinSelectionModes.set(item.computation.refs.dynkin,item.computation.options.multiSelect);

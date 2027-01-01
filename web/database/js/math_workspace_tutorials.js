@@ -610,7 +610,8 @@
       if (steps[index].choices) choices.firstElementChild.focus({ preventScroll: true });
     }
     function checkpoint() {
-      return { workspace: state.api.captureWorkspace(), keys: { ...state.keys }, seen: new Set(state.seen), steps };
+      return { workspace: state.api.captureWorkspace(), keys: { ...state.keys }, seen: new Set(state.seen), steps,
+        transient: definition.captureTransient?.(state) };
     }
     async function goBack() {
       // An unfinished edit can make the current task impossible, even on step one.
@@ -635,6 +636,7 @@
         state.keys = { ...saved.keys };
         state.seen = new Set(saved.seen);
         state.revision = undefined;
+        if (saved.transient) definition.restoreTransient(state, saved.transient);
         checkpoints.length = previous + 1;
         moveTo(previous, keepEdits);
       } catch (failure) {
@@ -1041,7 +1043,7 @@
       target = ready && !highlighted ? next : highlighted;
       const doneText = typeof step.doneText === 'function' ? step.doneText(state) : step.doneText;
       const { text, emphasis } = lockedMenu ? step.detour : done && !cue.menu
-        ? { text: doneText || copy.done(primaryLabel), emphasis: step.tip ? undefined : primaryLabel } : cue;
+        ? { text: doneText ?? copy.done(primaryLabel), emphasis: step.tip ? undefined : primaryLabel } : cue;
       const screen = step.clearOnPhone ? phoneScreen() : viewport();
       let scrollText = !cue.scrollArea && !(done && step.showDoneOffscreen)
         && pageScrollInstruction(target, screen, cue.place || step.place);
@@ -1058,7 +1060,7 @@
       if (docked) {
         // Reserve the completion copy as well as the current instruction. Keep the
         // largest instruction height for this step so completion cannot shrink the bar.
-        const alternate = done ? cue.text : doneText || copy.done(primaryLabel);
+        const alternate = done ? cue.text : doneText ?? copy.done(primaryLabel);
         const alternateEmphasis = done ? cue.emphasis : step.tip ? undefined : primaryLabel;
         writeTutorialText(dockSize, alternate || '', alternateEmphasis);
         if (placement) line.style.minHeight = `${Math.max(line.offsetHeight, parseFloat(line.style.minHeight) || 0)}px`;

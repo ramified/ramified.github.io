@@ -610,7 +610,7 @@ assert(source.includes('captureAssetProperties'), 'property-card edits must rema
 assert(source.includes('if (!session || session.applyingAssets) return false;'), 'native projection and Card opening must not be mistaken for a mathematical Card command');
 assert(source.includes('boundInstanceKey') && source.includes('bindingToken'), 'a Property Card callback must be tied to its stable Slot/Instance binding');
 assert(source.includes("This property card could not be displayed."), 'opening a property Card must fail visibly instead of silently doing nothing');
-assert(source.includes("const diagram = kind === 'mosaic-diagram'") && source.includes("objectWorkspace?.open(modify, assetKey(record), 'side', { created: !diagram })"), 'New preserves the current side input except when opening a Mosaic Diagram');
+assert(source.includes("const mosaic = window.MathWorkspaceMosaic.kinds.includes(kind)") && source.includes("objectWorkspace?.open(modify, assetKey(record), 'side', { created: !mosaic })") && source.includes("if (mosaic) objectWorkspace?.open(open, assetKey(record), 'main')"), 'New opens both Mosaic kinds with Modify beside the canvas');
 assert(source.includes('objectWorkspace.find(modifyType, assetKey(asset))'), 'Modify reuses the Input panel bound to the object');
 assert(!api.assetsCardState.slots.has('input'), 'the targetless Input slot has been retired');
 assert(source.includes('function createDefaultAsset'), 'New Assets commands must create a visible default object immediately');

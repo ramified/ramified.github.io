@@ -20,6 +20,11 @@ document.addEventListener('DOMContentLoaded', () => {
       land: 'M377 470C406 417 458 388 541 400S678 401 759 410 928 413 952 472 970 560 962 640 880 715 793 732 641 732 576 740 452 747 416 712 380 620 369 583 358 509 377 470Z',
       terrain: 'M600 542c0-10 21-10 21 0s-21 10-21 0m61-31c-14 9-26 18-26 31s12 22 26 31'
     },
+    topology: {
+      title: 'Topology', x: 1000, y: 396, fill: '#E9EFE9',
+      land: 'M985 440C1000 378 1075 392 1125 384S1235 380 1262 438 1256 545 1268 610 1262 722 1190 736 1060 748 1010 734 974 660 980 590 966 505 985 440Z',
+      terrain: 'M1205 540q18-4 28-20m-20 31q20-6 32-24'
+    },
     isles: { title: 'More topics', fill: '#E9EFE9' }
   };
   const PLACES = {
@@ -34,9 +39,10 @@ document.addEventListener('DOMContentLoaded', () => {
     'sheaf-classes': { region: 'ag', x: 480, y: 605 },
     'stable-curves': { region: 'ag', x: 755, y: 640 },
     toric: { region: 'ag', x: 750, y: 470 },
-    matrix: { region: 'isles', x: 110, y: 490, island: [296, 250, 54, 52] },
-    'zeros-and-poles': { region: 'isles', x: 1030, y: 450, island: [257, 108, 54, 48] },
-    knots: { region: 'isles', x: 1030, y: 600, island: [245, 142, 53, 48] }
+    matrix: { region: 'isles', x: 110, y: 430, island: [296, 250, 54, 42] },
+    'zeros-and-poles': { region: 'isles', x: 110, y: 690, island: [257, 96, 54, 46] },
+    knots: { region: 'topology', x: 1030, y: 472 },
+    'closed-surfaces': { region: 'topology', x: 1030, y: 606 }
   };
   // Bézier handles are offsets from the two circle centres.
   const RELATED = [
@@ -112,6 +118,11 @@ document.addEventListener('DOMContentLoaded', () => {
         <circle cx="15" cy="41" r="3.2"/><circle cx="26" cy="41" r="3.2"/><circle cx="39" cy="22" r="3.2"/><circle cx="39" cy="60" r="3.2"/>
       </g><path d="m53 36 10 10m0-10L53 46" stroke="var(--map-brown)" stroke-width="1.8"/>`,
     // Red crosses over teal, teal crosses over purple, and purple crosses over red.
+    'closed-surfaces': `<g stroke="#37776E" stroke-width="1.5" stroke-linejoin="round">
+      <path fill="var(--map-green)" fill-rule="evenodd" d="M7 39C7 26 19 18 31 24Q38 28 45 24C57 18 69 26 69 39S55 58 44 53Q38 50 32 53C21 58 7 52 7 39Z
+        M16 36Q24 29 32 36Q24 43 16 36ZM44 36Q52 29 60 36Q52 43 44 36Z"/>
+      <path fill="none" d="M13 34Q24 44 35 34M41 34Q52 44 63 34"/>
+    </g>`,
     knots: `<defs>
         <mask id="map-ring-red"><rect width="76" height="76" fill="white"/><circle cx="55.58" cy="29.89" r="4.3"/><circle cx="32.42" cy="43.11" r="4.3"/></mask>
         <mask id="map-ring-teal"><rect width="76" height="76" fill="white"/><circle cx="20.42" cy="29.89" r="4.3"/><circle cx="43.58" cy="43.11" r="4.3"/></mask>

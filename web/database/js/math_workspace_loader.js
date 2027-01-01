@@ -113,7 +113,7 @@
     return entry.promise;
   }
   function ensure(ids) { return Promise.all(ids.map(load)); }
-  function editorResources(id) { return id === 'mosaic' ? [id,'knot','link'] : id ? [id] : []; }
+  function editorResources(id) { return id ? [id] : []; }
   async function mathText(url) {
     const controller = new AbortController();
     let timer;
