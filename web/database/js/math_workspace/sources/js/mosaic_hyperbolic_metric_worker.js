@@ -1,6 +1,6 @@
 'use strict';
 
-importScripts('mosaic_hyperbolic_metric.js?v=20260909-1', 'mosaic_universal_cover.js?v=20270101-motion-1');
+importScripts('mosaic_hyperbolic_metric.js?v=20260909-1', 'mosaic_universal_cover.js?v=20270101-trail-1');
 
 self.addEventListener('message', (event) => {
   const message = event.data || {};

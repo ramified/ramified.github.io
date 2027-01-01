@@ -903,13 +903,13 @@
     }
   }
 
-  function record(b,cut=false) {
+  function record(b,cut=false,colorMode=b.trail?.at(-1)?.colorMode ?? 'blue') {
     if (!b.trail) return;
     b.tile=b.t.tile;
     b.index=b.tile.boardIndex;
     b.local=localAt(b.t,b.p);
     b.position=project(b.p,b.K);
-    const point={index:b.index,local:b.local,position:b.position,at:b.length,cut};
+    const point={index:b.index,local:b.local,position:b.position,at:b.length,cut,colorMode};
     if (b.ray) point.image=pt(b.ray.x,b.ray.y);
     if (b.visit) point.visit=b.visit;
     b.trail.push(point);
@@ -936,9 +936,9 @@
     const v=tangent(p,blend(t.xyz,Metric.__test.barycentric(dest,t)),K);
     Object.assign(b,{t,p,v});
   }
-  function ball(model,index=model.first.boardIndex,local=pt(),direction=pt(1,.373)) {
+  function ball(model,index=model.first.boardIndex,local=pt(),direction=pt(1,.373),colorMode) {
     if (model.source) {
-      const b=ball(model.source,index,local,direction);
+      const b=ball(model.source,index,local,direction,colorMode);
       setPicture(b,'conformal');
       return b;
     }
@@ -946,19 +946,19 @@
     const b={K,length:0,trail:[],model};
     aim(b,tile,local,direction);
     if (K<=0) b.visit={base:tile.base,index:tile.index,id:0,discBase:model.disc?.tiles.get(tile.index).base};
-    record(b);
+    record(b,false,colorMode);
     return b;
   }
 
   // A Billiards step supplies the actual outgoing side (including self
   // gluings) and a sample on each side of the seam. Never infer the sheet
   // from a nearest copy or relaunch at the base tile on a direction change.
-  function flatStep(b,{dir,local,direction}) {
+  function flatStep(b,{dir,local,direction,trailColorMode}) {
     if (b.ray) setPicture(b,'geodesic');
     const side=dir==null ? null : b.tile.sides[dir];
     if (side) enter(b,side);
     aim(b,side ? side.tile : b.tile,local,direction);
-    record(b,!!side);
+    record(b,!!side,trailColorMode);
   }
   function boardDirection(b) {
     const p=localAt(b.t,add(b.p,mul(b.v,1e-7)));

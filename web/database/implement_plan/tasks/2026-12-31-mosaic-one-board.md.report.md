@@ -1,11 +1,20 @@
-Implemented Part F and verified the existing Parts E and G. The lessons now use one editable board, the torus result, and the Universal Cover boundary comparison.
+Implemented **Part L** as scoped by the spec.
 
-**Files changed:** 11 source, test, generated and HTML files, plus the task reports. Removed obsolete panel-moving and view-switching instructions.
+**Files changed**
+- `js/math_workspace_tutorials.js`
+- `js/math_workspace_tutorial_display_controls_ui_test.js` (new)
+- `math_workspace.html`
+- `AGENTS.md`
+- `implement_plan/math_workspace_tutorial_principles.md`
+- [Part L report](implement_plan/tasks/2026-12-31-mosaic-one-board-partL.report.md)
 
-**Tests passed:** All 27 workspace Node suites, input drafts, surface loops, adapter smoke test, build and `--check`. Ten browser scripts passed syntax checks.
+**Tests**
+- Tutorial input test — all 43 groups passed.
+- New UI test for the three specified lessons — blocked by sandboxed Edge startup. Outside-sandbox approval failed.
+- Syntax and whitespace checks passed.
 
-**Open issues:** Browser tests, touch interactions, screenshots and flicker verification remain pending, as specified for this sandbox.
+**Open issues**
+- Browser verification and screenshots remain outstanding.
+- Back can restore saved display choices, including Show basis and Follow ball.
 
-[Full report with file paths, line counts and timings](implement_plan/tasks/2026-12-31-mosaic-one-board.partF.report.md)
-
-No commits or pushes.
+No commits, bundle builds or changes to Part K files.

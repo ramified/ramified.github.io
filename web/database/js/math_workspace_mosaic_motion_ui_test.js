@@ -100,28 +100,26 @@ async function run() {
       return [genus,eulerCharacteristic,cusps];
     }),[2,-2,1]);
 
-    await read(()=>{window.genusTwo=structuredClone(data());openTools('mosaic-billiards');});
-    await press('background-billiard-place');
+    await read(()=>{window.genusTwo=structuredClone(data());openTools('mosaic-poincare');});
+    assert(await read(()=>tool('cover-motion').value==='board' && ['follow','speed','trail'].every(id=>tool('cover-'+id).closest('details'))));
+    await press('cover-place');
     await click(6);await click(8,0,.45);
-    assert.equal(await read(()=>board.state.hoverIndex),-1,'Billiards leaves no tile highlight');
+    assert.equal(await read(()=>board.state.hoverIndex),-1,'Placing the ball leaves no tile highlight');
     await read(()=>{
-      const speed=tool('background-billiard-speed');
+      const speed=tool('cover-speed');
       speed.value='0.16';
       speed.dispatchEvent(new Event('input',{bubbles:true}));
     });
     assert.equal(await read(()=>board.state.backgroundBilliardSpeed),0.16);
-    assert(await read(()=>getComputedStyle(tool('background-billiard-speed')).accentColor===
-      getComputedStyle(tool('background-billiard-trail')).accentColor));
-    await press('background-billiard-play');
+    assert(await read(()=>getComputedStyle(tool('cover-speed')).accentColor===
+      getComputedStyle(tool('cover-trail')).accentColor));
+    await press('cover-play');
     await waitFor(()=>read(()=>board.state.backgroundBilliard.trailPoints.length>2));
-    await press('background-billiard-play');
-    await press('background-billiard-restart');
-    assert(await read(()=>board.localBall().local));
+    await press('cover-play');
+    await press('cover-restart');
+    assert.equal(await read(()=>board.localBall().trail.length),1,'Restart clears the trail');
     await read(()=>api.updateObjectAsset(space,{data:{...data(),gluedEdges:data().gluedEdges.slice(0,-1)}}));
     assert.equal(await read(()=>board.localBall().local),null,'changing the surface resets motion');
-    await click(6);
-    await press('background-billiard-clear');
-    assert.equal(await read(()=>board.localBall().local),null);
     await read(()=>api.updateObjectAsset(space,{data:{...data(),removedTiles:[],gluedEdges:data().gluedEdges.slice(0,10)}}));
     await click(12);
     await read(()=>api.updateObjectAsset(space,{data:window.genusTwo}));
@@ -140,6 +138,11 @@ async function run() {
     assert(await read(()=>tool('cover-picture').checkVisibility()));
     await press('cover-place');
     await click(11);await click(12);
+    await read(()=>{
+      const select=tool('cover-motion');
+      select.value='cover';
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    });
     await press('cover-play');
     await waitFor(()=>read(()=>coverState().playing && board.localBall().local.x>.04));
     assert(await read(()=>{
@@ -168,7 +171,7 @@ async function run() {
     await waitFor(()=>read(()=>board.localBall().local.x>.05));
     await read(()=>{window.savedCover=coverEditor.objectIO('mosaic-checkpoint');});
     await read(()=>{panels.move(coverPanel,'hidden');openTools('mosaic-poincare');});
-    assert(await read(()=>coverState().picture==='conformal' && coverState().playing));
+    assert(await read(()=>coverState().motion==='cover' && coverState().picture==='conformal' && coverState().playing));
     await read(()=>coverEditor.objectIO('mosaic-resume',savedCover));
     await waitFor(()=>read(()=>coverState().playing && board.localBall().local.x>savedCover.ball.local.x));
     assert(await read(()=>coverState().picture==='conformal' && !coverState().reflected));
@@ -264,9 +267,14 @@ async function run() {
       const c=tool('cover-canvas').getBoundingClientRect(),b=tool('cover-play').getBoundingClientRect();
       return b.width>0 && c.width>0 && b.top>=c.bottom-1;
     }),5000,'narrow cover controls');
+    await client.send('Emulation.setDeviceMetricsOverride',{width:1400,height:900,deviceScaleFactor:1,mobile:false});
     await read(()=>api.updateObjectAsset(space,{data:{...torus,gluedEdges:[],
       removedTiles:[2,7,12,17,22].map(index=>({index,row:1+Math.floor(index/5),col:3}))}}));
     await waitFor(()=>read(()=>tool('cover-canvas').hidden && tool('cover-status').textContent==='S is not connected.'));
+    assert(await read(()=>tool('cover-motion').value==='board' && tool('cover-motion').options[1].disabled));
+    await press('cover-place');await click(0);await click(1);
+    await press('cover-play');
+    await waitFor(()=>read(()=>coverState().playing && board.localBall().trail.length>2),3000,'play without a cover');
     console.log('PASS Mosaic motion, Universal Cover, both pictures, restore, wide and narrow layouts',frames);
   } finally {
     if(session){session.client.close();await stopBrowser(session.browser,session.profile);}

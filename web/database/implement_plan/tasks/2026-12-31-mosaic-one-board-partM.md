@@ -1,0 +1,33 @@
+# Spec: Mosaic, Part M only (one panel for the ball)
+
+Scope: implement ONLY "## Part M" below (copied verbatim from implement_plan/tasks/2026-12-31-mosaic-one-board.md, which is the master file). Do not implement anything else from that file; earlier parts are finished and explain the present code. Parts K and L are uncommitted in the working tree, and the working tree is the base. Do not revert unrelated changes.
+
+Rules
+- Read AGENTS.md and implement_plan/math_workspace_tutorial_principles.md first; for number fields also implement_plan/input_editing_principles.md.
+- Sketch (the user approved it): implement_plan/ui_review_screens/closed-surfaces/one-ball-panel-sketch.png. Two screenshots: "Motion: straight on the board" and "Motion: straight in the cover". Layout: Motion row under Follow ball, Display options below the status line.
+- No commit, no push, no stash. Never read or write web/database/archive. Do not touch the standalone mosaic_calculator.html or js/mosaic_calculator.js.
+- Screenshots and previews only in implement_plan/ui_review_screens/ (git-ignored) or the temp folder. Never in the public repo.
+- Keep the code small: one set of buttons and one session; delete what becomes unused; no handling for rare details. No new visual styles: reuse field(), workspace-control and the existing rows.
+- Workspace source: js/math_workspace/sources/js/mosaic_calculator.js and sources/mosaic_calculator.html; adapter js/math_workspace/build/editors/mosaic_panels.mjs. Build: cd js/math_workspace/build && node build.mjs, then node build.mjs --check. Bump the cache queries of changed page scripts.
+- Tutorial copy is English only for now (see memory: English first); still follow the principles file. Browser tests: your sandbox may not be able to start Edge; if so, say the browser tests were not run. The main session runs them.
+- Report: write the final report (files changed with line counts, git diff --stat, tests run with exact results including failed or skipped ones, deviations, open points, and the line balance: lines added and removed per file). Keep it short.
+
+## Part M. One panel for the ball: Billiards goes into Universal Cover (approved by the user on 2027-01-01: "合并，开工 / 按草图合成一个面板，加 Motion，两节附课也跟着改")
+Sketch: implement_plan/ui_review_screens/closed-surfaces/one-ball-panel-sketch.png (both paths are real output of the present code).
+Goal: less code than now. One session, one ball, one set of buttons; delete the second set with its handlers, status line and card. Report the line balance.
+Product
+1. The panel Billiards disappears from the workspace; "Universal Cover" (mosaic-poincare) keeps its name and id. A saved workspace, tab or restored layout that holds mosaic-billiards opens mosaic-poincare instead, once (not two panels of the same space); one small mapping at the place where panel ids are read.
+2. Select **Motion**, in the style of the row Picture: "Straight on the board" (flat metric, the present Billiards motion with its cusp stop, reflection and trail colours; the lift is drawn as now) and "Straight in the cover" (the present motion of Universal Cover, which follows Picture). Default: Straight on the board. Always shown, also where both agree. EN and ZH text ("球的走法"; "在棋盘上走直线"; "在复叠里走直线").
+   - Changing it, playing or paused, keeps point, direction (the charts are conformal), trail and play state. A ball exactly at the boundary or beside a cusp is treated as when Picture changes now.
+   - It belongs to the space session: checkpoint, close and reopen, saved workspace. An old snapshot without it: a ball saved by the Universal Cover panel goes on in the cover, every other on the board.
+   - Picture only changes the picture while the motion is on the board.
+3. Buttons: Play, Place ball, Restart, Recenter. Clear goes (check that Restart clears the trail; removing the ball's tile still removes the ball). Under the status line a Display options menu in the present style with Follow ball, Speed, Trail. Speed and Trail act on both motions.
+4. The board motion does not wait for the cover. Place ball and Play work while the cover is being computed and where there is none (S not connected, error): then the disc area is hidden or empty and the status line gives the reason; Motion offers only the board. With a cover the presently automatic first placement of the ball stays.
+5. Status line: at most one line at a time: the hint of the ball while there is something to do (place, aim, cusp hit), else the present line about χ and the cover.
+Lessons (English only; rules in implement_plan/math_workspace_tutorial_principles.md)
+6. "Billiards on a closed surface" (4 steps) uses this panel with Motion on the board. Same steps and texts where they still fit. If the learner changed Motion, the steps work as well where they can; the step about the reversed side needs the board motion, so its cue leads back: "Set Motion to Straight on the board.". Steps 3 and 4 make S non-orientable: the cover must still work there as now.
+7. "The universal cover" (8 steps now): after Play one new step: "Set Motion to Straight in the cover." Done: "Now the lift is a geodesic of 𝔻, and the path on the board bends.". Done text of the step before: "The lift runs too: one path, two pictures.". The step Drag the disc: done "Dragging turns off Follow ball in Display options.". The steps bounce and Conformal need the motion in the cover and lead back to it first.
+8. Show me the result: Billiards = a straight path on the board and its lift; Universal cover = Motion in the cover as now. Related tutorials, map and texts that name the panel Billiards: adapt.
+9. DISPLAY_CONTROL in js/math_workspace_tutorials.js: follow the ids that remain; nothing in a Display options menu needs its own id there.
+Tests: adapt; remove tests that only served the second panel; add: changing Motion keeps point and direction on the board (< 1e-6) and the play state, on one orientable, one non-orientable surface and one with boundary; flat motion while the cover is pending and on a disconnected surface; migration of a saved mosaic-billiards panel; default motion. Run: node tests of Mosaic, universal cover and input test; build.mjs and --check; in a browser if the sandbox allows it: mosaic_ui, ownership, motion, lazy, surface_loops, display_controls for the four closed-surfaces lessons, closed_surfaces for closed-surfaces-billiards and closed-surfaces-cover at 1400x900 and 390x740. At most 3 browsers at the same time. If browsers cannot start, say so; the main session runs them. Bump the cache queries of changed files.
+Report: implement_plan/tasks/2026-12-31-mosaic-one-board-partM.report.md.

@@ -14,7 +14,6 @@
     {id:'mosaic-statistics',label:'Background Statistics',marker:'statistics-card',owner:'mosaic-space'},
     {id:'mosaic-diagram-statistics',label:'Diagram Statistics',marker:'statistics-card',owner:'mosaic-diagram'},
     {id:'mosaic-homology',label:'Cellular Homology',marker:'homology-card',owner:'mosaic-space',action:'loops'},
-    {id:'mosaic-billiards',label:'Billiards',marker:'billiards-card',owner:'mosaic-space',action:'billiard'},
     {id:'mosaic-poincare',label:'Universal Cover',marker:'cover-card',owner:'mosaic-space',action:'billiard'},
     {id:'mosaic-metric',label:'Hyperbolic Metric (experimental)',marker:'hyperbolic-metric-debug-card',owner:'mosaic-space',canvas:true},
     {id:'mosaic-seifert',label:'Seifert Surface',marker:'seifert-surface-card',owner:'mosaic-diagram',canvas:true}
@@ -58,8 +57,20 @@
     draw:['Draw a loop','画一条闭曲线'], cancel:['Cancel drawing','取消绘制'], relax:['Relax','松弛'], reset:['Reset','重置'],
     compute:['Compute H₁','计算 H₁'], computing:['Computing H₁…','正在计算 H₁…'], failed:['Could not compute H₁.','无法计算 H₁。'],
     connected:['H₁ needs a connected surface.','计算 H₁ 需要连通曲面。'], show:['Show basis','显示基'], display:['Display options','显示选项'],
-    resume:['Go on from the white dot.','从白点继续画。'], loop:['Your loop','你的闭曲线'], classified:['Your loop: {value}','你的闭曲线：{value}'],
+    resume:['Go on from the white dot.','从白点继续画。'], cusps:['Show cusps','显示尖点'], classified:['Your loop: {value}','你的闭曲线：{value}'],
     vanished:['Your loop shrinks to a point.','你的闭曲线收缩为一点。'], zero:['Your loop: 0. It shrinks to a point.','你的闭曲线：0。它收缩为一点。'],
+    motion:['Motion','球的走法'], onBoard:['Straight on the board','在棋盘上走直线'], inCover:['Straight in the cover','在复叠里走直线'],
+    play:['Play','播放'], pause:['Pause','暂停'], place:['Place ball','放球'], restart:['Restart','重新开始'], recenter:['Recenter','重新居中'],
+    follow:['Follow ball','跟随小球'], speed:['Speed','速度'], trail:['Trail','轨迹'], picture:['Picture','图像'],
+    geodesic:['Geodesic boundary','测地边界'], conformal:['Conformal','共形'], panCover:['Universal Cover. Drag to move the view.','万有复叠。拖动可移动视图。'],
+    placeHint:['Click a tile to place the ball.','点击格子放球。'], aimHint:['Click again to choose a direction.','再点击一次选择方向。'],
+    hitCusp:['The ball hit a cusp. A straight line ends there.','小球撞到尖点，直线在此终止。'],
+    pending:['Computing …','计算中…'], disconnected:['S is not connected.','S 不连通。'], coverError:['Could not compute the cover.','无法计算万有复叠。'],
+    cover:['χ = {chi}. The universal cover is {space}.','χ = {chi}。万有复叠是{space}。'],
+    interior:['χ = {chi}. The interior of the universal cover is the disc 𝔻.','χ = {chi}。万有复叠的内部是圆盘 𝔻。'],
+    limit:['The ball tends to the boundary and never reaches it.','小球无限接近边界，但永远不会到达。'],
+    region:['a convex region in 𝔻','𝔻 中的凸区域'], strip:['a strip in ℂ','ℂ 中的带状区域'], hemisphere:['a hemisphere','半球'],
+    disc:['the disc 𝔻','圆盘 𝔻'], plane:['the plane ℂ','平面 ℂ'], coverSphere:['the sphere ℂP¹','球面 ℂP¹'],
     cusp:['Cusp of angle {angle}','角度为 {angle} 的尖点']
   };
   function tk(key,params={}){
@@ -217,9 +228,10 @@
   }
 
   // Page-local, shared by every projection of one space. No DOM or canvas
-  // coordinates in the model. A cover can drive the same ball as Billiards.
+  // coordinates in the model.
   class SpaceSession {
     constructor(){
+      this.motion='board';
       this.members=new Map();
       this.listeners=new Set();
       this.jobs=new Set();
@@ -234,36 +246,32 @@
       this.cover={picture:'geodesic',follow:true,pan:{x:0,y:0},pending:[]};
       this.jobs.clear();
       this.ball=null;
-      this.driver=null;
       this.placing=false;
       this.resetLoops();
-      if(!data.gluedEdges.length)this.history=this.history.filter(entry=>entry.action!=='reverse-glue');
+      if(!data.gluedEdges.length)this.history=this.history.filter(action=>action!=='reverse-glue');
     }
     resetLoops(){
       this.jobs.delete(this.loops.animation);
       this.loops={surface:null,basis:[],drawn:null,drawing:false,drag:null,hover:null,
-        cusp:null,animation:null,analysis:null,show:true,relaxed:false,computing:false,error:false};
+        showCusps:false,selected:null,cusp:null,animation:null,analysis:null,show:true,relaxed:false,computing:false,error:false};
     }
-    get action(){return this.history.at(-1)?.action||'tile';}
+    get action(){return this.history.at(-1)||'tile';}
     has(action){return [...this.members.values()].includes(action);}
-    choose(action,{id,placing=false}={}){
+    choose(action,{placing=false}={}){
       if(!this.has(action)&&!editTools['mosaic-space'].actions.includes(action))return;
-      // Remember the owner too. Billiards and the cover offer the same tool.
-      this.history=this.has(action)
-        ?this.history.filter(entry=>id?entry.id!==id:entry.action!==action)
-        :[];
-      this.history.push({action,id});
+      this.history=this.has(action)?this.history.filter(item=>item!==action):[];
+      this.history.push(action);
       this.placing=placing;
       this.emit('action');
     }
     open(id,action){
       this.members.set(id,action);
-      this.choose(action,{id});
+      this.choose(action);
     }
     close(id){
       const action=this.members.get(id);
       if(!this.members.delete(id))return;
-      this.history=this.history.filter(entry=>entry.id!==id&&(entry.action!==action||this.has(action)));
+      if(!this.has(action))this.history=this.history.filter(item=>item!==action);
       if(this.action!=='billiard')this.placing=false;
       this.emit('action');
     }
@@ -286,13 +294,13 @@
     dispose(){
       if(this.frame!=null)root.cancelAnimationFrame(this.frame);
       this.frame=null;
-      this.driver=null;
+      this.motion='board';
       this.ball=null;
       this.placing=false;
-      if(this.cover){this.cover.ball=null;this.cover.pending=[];}
+      if(this.cover){this.cover.ball=this.cover.saved=null;this.cover.pending=[];}
       this.members.clear();
       // Reopening the properties reconstructs the temporary actions over this tool.
-      this.history=this.history.filter(entry=>editTools['mosaic-space'].actions.includes(entry.action));
+      this.history=this.history.filter(action=>editTools['mosaic-space'].actions.includes(action));
       if(this.loops.drag?.curve)this.loops.drag.curve.held=-1;
       this.loops.animation=this.loops.drag=this.loops.hover=null;
       this.jobs.clear();

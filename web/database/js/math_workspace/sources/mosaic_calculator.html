@@ -1100,6 +1100,7 @@
               <option value="reverse-glue" hidden disabled>Reverse arrows</option>
             </select>
           </div>
+          <label class="opt-row" id="show-cusps-row" hidden><input type="checkbox" id="show-cusps"> <span data-i18n="cusps">Show cusps</span></label>
           <div class="mosaic-inline-row" id="background-multi-edge-row">
             <label for="background-multi-edges" class="input-label">Multi-edges</label>
             <span class="boundary-chain-controls">
@@ -1112,13 +1113,6 @@
             <span class="boundary-chain-controls">
               <label class="opt-row">length <input class="boundary-chain-length" type="number" id="background-chain-length" min="1" max="96" value="1"></label>
               <label class="opt-row"><input type="checkbox" id="background-chain-reversed"> reversed</label>
-            </span>
-          </div>
-          <div class="mosaic-inline-row" id="background-cusp-marker-row">
-            <span class="input-label">Cusp dot</span>
-            <span class="background-slider-controls">
-              <input type="range" id="background-cusp-marker-scale" min="0.35" max="1.4" step="0.05" value="0.7">
-              <output id="background-cusp-marker-scale-value">0.70</output>
             </span>
           </div>
         </div>
@@ -1200,7 +1194,7 @@
           <span id="homology-group" role="status"></span>
         </div>
         <div class="homology-status" id="homology-status" role="status"></div>
-        <div class="homology-status" id="homology-lengths"></div>
+        <div class="homology-status" id="homology-class"></div>
         <figure id="homology-inset" hidden>
           <canvas id="homology-disc" width="300" height="300" aria-labelledby="homology-caption"></canvas>
           <figcaption class="homology-status" id="homology-caption"></figcaption>
@@ -1209,49 +1203,43 @@
       </div>
     </section>
 
-    <section class="card" id="billiards-card">
-      <div class="card-head"><span class="card-head-label">Billiards</span></div>
-      <div class="card-body">
-        <div class="billiard-controls">
-          <button class="btn" id="background-billiard-play" type="button" disabled>Play</button>
-          <button class="btn btn-ghost" id="background-billiard-place" type="button">Place ball</button>
-          <button class="btn btn-ghost" id="background-billiard-restart" type="button" disabled>Restart</button>
-          <button class="btn btn-ghost" id="background-billiard-clear" type="button" disabled>Clear</button>
-        </div>
-        <div class="mosaic-inline-row">
-          <label for="background-billiard-speed">Speed</label>
-          <span class="background-slider-controls">
-            <input type="range" id="background-billiard-speed" min="0.02" max="0.38" step="0.02" value="0.20">
-            <output id="background-billiard-speed-value">0.20</output>
-          </span>
-        </div>
-        <div class="mosaic-inline-row">
-          <label for="background-billiard-trail">Trail</label>
-          <span class="background-slider-controls"><input type="range" id="background-billiard-trail" min="0" max="400" value="200"></span>
-        </div>
-        <output id="billiard-status" aria-live="polite"></output>
-      </div>
-    </section>
-
     <section class="card" id="cover-card">
       <div class="card-head"><span class="card-head-label">Universal Cover</span></div>
       <div class="card-body">
-        <canvas id="cover-canvas" width="300" height="300" aria-label="Universal Cover. Drag to move the view."></canvas>
+        <canvas id="cover-canvas" width="300" height="300" data-i18n-aria-label="panCover" aria-label="Universal Cover. Drag to move the view."></canvas>
         <div class="billiard-controls">
-          <button class="btn" id="cover-play" type="button" disabled>Play</button>
-          <button class="btn btn-ghost" id="cover-place" type="button">Place ball</button>
-          <button class="btn btn-ghost" id="cover-restart" type="button" disabled>Restart</button>
-          <button class="btn btn-ghost" id="cover-recenter" type="button" disabled>Recenter</button>
-          <label class="mosaic-wrap-toggle"><input id="cover-follow" type="checkbox" checked> Follow ball</label>
+          <button class="btn" id="cover-play" type="button" data-i18n="play" disabled>Play</button>
+          <button class="btn btn-ghost" id="cover-place" type="button" data-i18n="place">Place ball</button>
+          <button class="btn btn-ghost" id="cover-restart" type="button" disabled data-i18n="restart">Restart</button>
+          <button class="btn btn-ghost" id="cover-recenter" type="button" disabled data-i18n="recenter">Recenter</button>
         </div>
-        <div class="mosaic-inline-row" hidden>
-          <label class="input-label" for="cover-picture">Picture</label>
-          <select class="workspace-control" id="cover-picture">
-            <option value="geodesic">Geodesic boundary</option>
-            <option value="conformal">Conformal</option>
+        <div class="mosaic-inline-row">
+          <label class="input-label" for="cover-motion" data-i18n="motion">Motion</label>
+          <select class="workspace-control" id="cover-motion">
+            <option value="board" data-i18n="onBoard">Straight on the board</option>
+            <option value="cover" data-i18n="inCover">Straight in the cover</option>
           </select>
         </div>
-        <output id="cover-status" aria-live="polite">Computing …</output>
+        <div class="mosaic-inline-row" hidden>
+          <label class="input-label" for="cover-picture" data-i18n="picture">Picture</label>
+          <select class="workspace-control" id="cover-picture">
+            <option value="geodesic" data-i18n="geodesic">Geodesic boundary</option>
+            <option value="conformal" data-i18n="conformal">Conformal</option>
+          </select>
+        </div>
+        <output id="cover-status" aria-live="polite"></output>
+        <label class="opt-row"><input id="cover-follow" type="checkbox" checked> <span data-i18n="follow">Follow ball</span></label>
+        <div class="mosaic-inline-row">
+          <label for="cover-speed" data-i18n="speed">Speed</label>
+          <span class="background-slider-controls">
+            <input type="range" id="cover-speed" min="0.02" max="0.38" step="0.02" value="0.20">
+            <output id="cover-speed-value">0.20</output>
+          </span>
+        </div>
+        <div class="mosaic-inline-row">
+          <label for="cover-trail" data-i18n="trail">Trail</label>
+          <span class="background-slider-controls"><input type="range" id="cover-trail" min="0" max="400" value="200"></span>
+        </div>
       </div>
     </section>
 
@@ -1444,7 +1432,6 @@
         <div class="mosaic-opt-pair">
           <label class="opt-row"><input type="checkbox" id="color-components" checked> Color components</label>
           <label class="opt-row"><input type="checkbox" id="display-pick"> Pick</label>
-          <label class="opt-row" id="show-cusps-row" hidden><input type="checkbox" id="show-cusps"> cusps</label>
         </div>
         <div class="mosaic-inline-row" id="show-seifert-surface-row" hidden>
           <span class="input-label">Seifert</span>
@@ -1520,8 +1507,8 @@
 <script src="js/background_homology.js?v=20270101-basis-1"></script>
 <script src="js/surface_loops.js?v=20270101-basis-1"></script>
 <script src="js/mosaic_hyperbolic_metric.js?v=20260909-1"></script>
-<script src="js/mosaic_universal_cover.js?v=20270101-basis-1"></script>
-<script src="js/mosaic_calculator.js?v=20270101-basis-1"></script>
+<script src="js/mosaic_universal_cover.js?v=20270101-trail-1"></script>
+<script src="js/mosaic_calculator.js?v=20270101-trail-1"></script>
 <script src="js/import_export_panel.js?v=20260821-7"></script>
 <script src="js/import_export_page_adapters.js?v=20261231-surfaces-1"></script>
 <script>

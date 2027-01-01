@@ -91,7 +91,6 @@ function __mosaicInputCard(){
   refs.inputModeRow.hidden=!__mosaicDiagramView();
   [...refs.inputMode.options].forEach(option=>{if(!tools.modes.includes(option.value))option.remove();});
   refs.backgroundMetricToggle.remove();
-  refs.backgroundCuspMarkerRow?.remove();
   return refs.inputMode.closest('.card').querySelector('.card-body');
 }
 function __syncMosaicGenerate(){
@@ -151,11 +150,12 @@ function __mountSpaceControls(){
   const controls=refs.backgroundAction.closest('[data-input-panel]');
   if(controls.parentElement===shell)return;
   refs.backgroundMetricToggle.remove();
-  refs.backgroundCuspMarkerRow.remove();
+  refs.showCuspsRow.querySelector('span').textContent=tk('cusps');
   shell.append(controls);
   const style=document.createElement('style');
   style.textContent='.workspace-native-content #canvas-wrap{padding:0}'+
     '.workspace-native-surface>[data-input-panel="background"]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:6px 16px;flex:none;margin:0;padding:6px 0}'+
+    '#show-cusps-row{align-self:center;justify-self:start;margin:0}'+
     '[data-input-panel="background"]>.mosaic-inline-row{min-width:0;margin:0;grid-template-columns:auto minmax(0,1fr)}';
   document.head.append(style);
 }
@@ -170,9 +170,8 @@ function __detachSpace(){
     session.emit('loops');
   }
   session.jobs.delete(stepBackgroundBilliardAnimation);
-  if(session.driver===stepBackgroundBilliardAnimation){
-    session.driver=null;
-    if(session.ball)session.ball.playing=false;
+  if(spaceView.cover && session.ball?.playing){
+    session.ball.playing=false;
     session.emit('ball');
   }
   spaceView.session=null;
@@ -252,12 +251,12 @@ __editor.setAssetAdapter({
         spaceView.role=config.operation;
         spaceView.showBoard=options.showSpaceBoard;
         refs.canvasWrap.remove();
+        const body=__mosaicCard.querySelector('.card-body');
+        body.querySelectorAll('[data-i18n]').forEach(n=>n.textContent=tk(n.dataset.i18n));
         if(config.operation==='mosaic-poincare')spaceView.cover=bindUniversalCover();
-        if(config.operation==='mosaic-homology'){
-          const body=__mosaicCard.querySelector('.card-body');
-          body.querySelectorAll('[data-i18n]').forEach(n=>n.textContent=tk(n.dataset.i18n));
-          __mountDisplayOptions(body,[refs.showHomology.closest('label')],null,tk('display'));
-        }
+        __mountDisplayOptions(body,spaceView.cover
+          ?[body.querySelector('.opt-row'),...body.querySelectorAll('.mosaic-inline-row:has(input[type=range])')]
+          :[refs.showHomology.closest('label')],null,tk('display'));
       }
       __editor.mountObjectSurfaces({modify:[__mosaicCard.querySelector('.card-body')]});
     }
@@ -352,21 +351,19 @@ __editor.setAssetAdapter({
     __mosaicBackgroundBaseline=JSON.stringify(window.MathWorkspaceMosaic.fromPayload('mosaic-space',payload));
     return {type:__mosaicAsset.type,data};
   },
-  afterRestore(){
+  afterRestore(saved){
     // Old view snapshots could omit the straight edges of a dual graph.
     if(__mosaicDiagramView()&&isDualGraph())state.tiles=importTiles(__mosaicAsset.data.tiles,state.rows,state.cols);
     if(__mosaicDiagramView())setInputMode(refs.inputMode.value);
     const session=spaceView.session;
     if(session){
-      const ball=backgroundBilliardState(), playing=ball.playing;
-      const motion=__mosaicProperty()?.action==='billiard';
-      ball.frame=null;
-      if(motion)state.backgroundMetric='flat';
-      // The native snapshot restores the select without firing a change.
-      if(spaceView.cover)changeCoverPicture(document.getElementById('cover-picture').value);
-      if(motion&&!session.ball?.local&&(ball.position||!session.ball)){
-        ball.playing=false;
-        publishBall();
+      if(spaceView.cover){
+        state.backgroundMetric='flat';
+        const ball=backgroundBilliardState(), {cover}=session;
+        const motion=saved.ui?.controls?.find(c=>c.id==='cover-motion')?.value || (ball.position?'cover':'board');
+        cover.follow=document.getElementById('cover-follow').checked;
+        changeCoverPicture(document.getElementById('cover-picture').value);
+        resumeCover({motion,playing:ball.playing,ball:localBall(),view:C.checkpoint(cover)});
       }
       if(__mosaicSpaceView()){
         state.inputMode='background';
@@ -383,10 +380,6 @@ __editor.setAssetAdapter({
       // Drop obsolete fields merged from older native snapshots.
       for(const key of Object.keys(state))if(/^homology|^showHomology$/.test(key))delete state[key];
       syncSpaceView();
-      if(motion&&playing&&ball.position&&!session.driver){
-        if(spaceView.cover)__editor.objectIO('mosaic-resume',{playing:true});
-        else toggleBackgroundBilliardPlayback();
-      }
     }
     // A new panel already computes its metric. That result must not replace the restored one and stop the ball.
     if(state.hyperbolicMetricStatus==='ready')cancelHyperbolicMetricWorker();
@@ -414,13 +407,13 @@ __editor.setAssetAdapter({
         relaxed,settled:curves.every(c=>c.still>=30),drawing,resume:drawing&&!!surface.pen.p.length,
         drawn:!!drawn,strokes,
         classText:drawn?.classText,still:drawn?.still>=30,vanished:!!drawn?.vanished,
-        held:drag?.hold?.w?curves.indexOf(drag.curve):-1,lengths:value?.measure?curves.map(loopLength):undefined};
+        cusp:!!loopState().cusp,held:drag?.curve?curves.indexOf(drag.curve):-1,lengths:value?.measure?curves.map(loopLength):undefined};
     }
     if(action==='mosaic-ball'){
       const {position,direction,playing,hitCusp,lastReversedGroup}=backgroundBilliardState();
       const cover=spaceView.cover && spaceView.session?.cover;
       return {placed:!!position,aimed:!!direction,playing,hitCusp,lastReversedGroup,
-        ready:!!cover?.model,follow:cover?.follow,picture:cover?.picture,
+        motion:spaceView.session?.motion,ready:!!cover?.model,follow:cover?.follow,picture:cover?.picture,
         placing:!!spaceView.session?.placing,reflected:!!cover?.ball?.reflected,
         waitSeconds:cover?.ball?.waitSeconds || 0,
         space:cover?.picture==='conformal'?'disc':cover?.model?.space,pan:cover && {...cover.pan}};
@@ -428,10 +421,8 @@ __editor.setAssetAdapter({
     if(action==='mosaic-checkpoint'){
       const session=spaceView.session;
       if(__mosaicSpaceView())return {action:session.action,loops:loopSnapshot()};
-      const playing=backgroundBilliardState().playing && session?.driver===stepBackgroundBilliardAnimation;
-      if(spaceView.cover && session)return {playing,ball:structuredClone(session.ball),view:C.checkpoint(session.cover)};
-      if(spaceView.role==='mosaic-homology')return {loops:loopSnapshot()};
-      return {playing};
+      if(spaceView.cover)return {motion:session.motion,playing:!!session.ball?.playing,ball:structuredClone(session.ball),view:C.checkpoint(session.cover)};
+      return {loops:loopSnapshot()};
     }
     if(action==='mosaic-resume'){
       const session=spaceView.session;
@@ -440,18 +431,30 @@ __editor.setAssetAdapter({
         if(session.action!==value.action)session.choose(value.action);
         return;
       }
-      if(spaceView.cover && value.view)return resumeCover(value);
-      if(value.playing){
-        const ball=backgroundBilliardState();
-        ball.playing=false;
-        ball.frame=null;
-        if(spaceView.cover && !spaceView.session.cover.model){
-          session.cover.saved={playing:true,ball:structuredClone(session.ball),view:C.checkpoint(session.cover)};
-        }else toggleBackgroundBilliardPlayback();
-      }
-      return;
+      if(spaceView.cover)return resumeCover(value);
     }
     // Skip and the result pages use the same pen and motion as the controls.
+    if(action==='mosaic-cusp'){
+      const dot=boardDots().find(d=>d.cone);
+      if(value && !loopState().cusp)selectBackgroundCusp(dot);
+      return [dot.point.x/geometry.width,dot.point.y/geometry.height];
+    }
+    if(action==='mosaic-example-drag'){
+      const {surface,cusp}=loopState(),curves=visibleLoops();
+      for(const curve of curves.toReversed()){
+        const index=value?curve.p.findIndex(p=>surface.chart(p).v===cusp.v):0;
+        if(index<0)continue;
+        const p=curve.p[index],before=loopLength(curve);
+        curve.held=index;
+        const [x,y]=surface.origin(p.t);
+        surface.frame(curve,value?{v:cusp.v,w:surface.chart(p).w.map(q=>-q)}
+          :{F:[1,0,0,1,0,0],pointer:[x+p.x+.2,y+p.y]});
+        curve.held=-1;
+        curve.still=0;
+        animateLoops();
+        return {held:curves.indexOf(curve),before};
+      }
+    }
     if(action==='mosaic-example-loop'){
       startLoopDrawing();
       const surface=loopSurface(),pen=surface.pen;
@@ -473,24 +476,23 @@ __editor.setAssetAdapter({
     }
     if(action==='mosaic-example-ball'){
       stopBackgroundBilliard(false);
-      const trail=value==='trail',direction=value?{x:1,y:trail ? .373 : 0}:null;
-      importBackgroundBilliardState({backgroundBilliard:{tile:0,local:{x:0,y:0},direction}});
+      const trail=value==='board'||value==='cover',direction=value?{x:1,y:trail ? .373 : 0}:null;
+      const origin=value==='board'?{tile:10,local:{x:.72,y:.44}}:{tile:0,local:{x:0,y:0}};
+      importBackgroundBilliardState({backgroundBilliard:{...origin,direction}});
       publishBall(true);
-      if(trail){
-        // Advance the actual trajectory once, leaving Play and Restart usable.
-        const {session,cover}=spaceView, start=session.ball;
-        if(cover)cover.whenReady(()=>{
-          if(session.ball!==start)return;
-          // Steps of the length of a few frames, for a smooth trail.
-          for(let i=0;i<200;i++)advanceCover(40);
-          stopBackgroundBilliard();
-        });
-        else{
-          advanceBackgroundBilliard(geometry.radius*12.5);
-          stopBackgroundBilliard();
-        }
+      const {session,cover}=spaceView, start=session.ball;
+      if(value==='cover')cover.whenReady(()=>{
+        if(session.ball!==start)return;
+        changeMotion('cover');
+        for(let i=0;i<200;i++)advanceCover(40);
+        stopBackgroundBilliard();
+      });
+      else if(value==='board'){
+        changeMotion('board');
+        // Sample the lift along a straight segment just below the hole.
+        for(let i=0;i<100;i++)advanceBackgroundBilliard(geometry.radius*.069);
+        stopBackgroundBilliard();
       }else if(value)toggleBackgroundBilliardPlayback();
-      else draw(analyze());
       return;
     }
     if(action==='boundary-action')return state.syncBoundaryAction();

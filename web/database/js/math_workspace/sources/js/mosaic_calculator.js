@@ -55,7 +55,7 @@
     // Each size class batches ordinary lines and seams separately. Only the
     // front of the sphere enters these paths.
     function layers() {
-      return {base:new Path2D(), dots:new Path2D(), tint:new Path2D(), horizon:new Path2D(),
+      return {base:new Path2D(), dots:[], tint:new Path2D(), horizon:new Path2D(),
         rim:new Path2D(),groups:Array.from({length:6},()=>[new Path2D(),new Path2D()])};
     }
     function paint(g,L,inside=false) {
@@ -67,13 +67,10 @@
         stroke(g,seams,ink,2.8*strength,.94*strength);
       });
       if (view.space==='hemisphere') stroke(g,L.horizon,ink,1.4);
-      g.fillStyle=paper; g.fill(L.dots); stroke(g,L.dots,ink,1.6);
+      for (const [x,y,size] of L.dots) drawVertexDot(g,x,y,Math.min(1,size/72));
     }
     function layer(L,size) {
       return L.groups[size<3 ? 0 : size<6 ? 1 : size<12 ? 2 : size<22 ? 3 : size<40 ? 4 : 5];
-    }
-    function cusp(L,x,y) {
-      L.dots.moveTo(x+3.6,y); L.dots.arc(x,y,3.6,0,TAU);
     }
     // For a disc geodesic, the perpendicular displacement of its midpoint
     // follows from orthogonality to the rim. Avoid large circle centres.
@@ -120,9 +117,9 @@
           }
         }
         if (region) region.closePath();
-        if (size>26) for (const q of tile.cusps) {
+        if (loopState().showCusps && size>26) for (const q of tile.cusps) {
           const p=corners[q.corner];
-          if (!K || r*(1-p.x*p.x-p.y*p.y)>13) cusp(L,p.x*r,p.y*r);
+          if (!K || r*(1-p.x*p.x-p.y*p.y)>13) L.dots.push([p.x*r,p.y*r,size]);
         }
       }
     }
@@ -181,18 +178,32 @@
           });
           L.base.closePath();
         }
-        if (size>26) for (const q of tile.cusps) {
+        if (loopState().showCusps && size>26) for (const q of tile.cusps) {
           const p=view.get(q.id);
-          if (p[2]>.015) cusp(L,p[0]*r,p[1]*r);
+          if (p[2]>.015) L.dots.push([p[0]*r,p[1]*r,size]);
         }
       }
     }
 
     function drawLift(g,inside=false) {
-      const r=V.scale, front=new Path2D(), back=new Path2D();
-      let a, active;
-      for (const q of ball.trail) {
+      const r=V.scale, runs=[];
+      let a, active, run;
+      const {trail}=ball;
+      let first=trail.length-1, remaining=V.trail ?? Infinity;
+      while (first>0 && remaining>0) {
+        const {local,cut}=trail[first], prev=trail[--first].local;
+        if (!cut) remaining-=Math.hypot(local.x-prev.x,local.y-prev.y);
+      }
+      for (let i=first;i<trail.length;i++) {
+        const q=trail[i];
         const b=C.screenPoint(cam,ball,q);
+        const color=backgroundBilliardTrailColor(q.colorMode);
+        if (run?.color!==color) {
+          run={color,front:new Path2D(),back:new Path2D()};
+          runs.push(run);
+          if (a && view.K<=0) run.front.moveTo(a.x*r,a.y*r);
+        }
+        const {front,back}=run;
         if (view.K>0) {
           if (a) {
             const piece=(p,u,v)=>{
@@ -216,15 +227,15 @@
         else circle(g,position.x,position.y,6,blue,paper);
       }
       if (inside) {
-        stroke(g,back,blue,2.8,.85);
+        for (const {back,color} of runs) stroke(g,back,color,2.8,.85);
         if (hidden) marker();
         return;
       }
       g.setLineDash([4,4]);
-      stroke(g,back,blue,1.4,.7);
+      for (const {back,color} of runs) stroke(g,back,color,1.4,.7);
       if (hidden) marker(true);
       g.setLineDash([]);
-      stroke(g,front,blue,2.8,.85);
+      for (const {front,color} of runs) stroke(g,front,color,2.8,.85);
       if (!hidden) marker();
     }
     const copies=C.visibleCopies(view,cam,V,ball), L=layers(), r=V.scale;
@@ -274,7 +285,9 @@
   function bindUniversalCover() {
     const get=name=>document.getElementById('cover-'+name);
     const canvas=get('canvas'), picture=get('picture'), follow=get('follow'), status=get('status');
-    const play=get('play'), restart=get('restart'), recenter=get('recenter');
+    const play=get('play'), restart=get('restart'), recenter=get('recenter'), motion=get('motion');
+    const speed=get('speed'), trail=get('trail'), output=get('speed-value');
+    canvas.setAttribute('aria-label',tk('panCover'));
     let worker, current, drag, onReady, pending=false;
 
     function home() {
@@ -298,7 +311,9 @@
       const dpr=window.devicePixelRatio || 1, pixels=Math.round(width*dpr);
       if (canvas.width!==pixels) canvas.width=canvas.height=pixels;
       drawUniversalCover({width,height,dpr,x:width/2,y:height/2,ctx:canvas.getContext('2d'),
-        aimed:!!spaceView.session.ball?.direction,scale:C.viewScale(view,width,height)},model,view,cam,ball);
+        aimed:!!spaceView.session.ball?.direction,scale:C.viewScale(view,width,height),
+        trail:isInfiniteBackgroundBilliardTrailLength(state.backgroundBilliardTrailLength) ? Infinity
+          : state.backgroundBilliardTrailLength/geometry.radius},model,view,cam,ball);
     }
     function schedule() {
       if (!pending) { pending=true; requestAnimationFrame(render); }
@@ -306,26 +321,28 @@
     function sync() {
       if (!current || current!==spaceView.session?.cover) return;
       const {model,error}=current, b=backgroundBilliardState();
-      const running=b.playing && spaceView.session.driver===stepBackgroundBilliardAnimation;
-      const label=running ? 'Pause' : 'Play';
+      const label=tk(b.playing ? 'pause' : 'play');
       if (play.textContent!==label) play.textContent=label;
-      play.disabled=!model;
-      restart.disabled=!model || !b.launch;
+      play.disabled=b.hitCusp || !model && !b.direction;
+      restart.disabled=!b.launch;
       recenter.disabled=follow.disabled=!model;
       picture.parentElement.hidden=!model?.boundary;
       picture.value=current.picture;
+      motion.options[1].disabled=motion.options[1].hidden=!model;
+      const mode=model ? spaceView.session.motion : 'board';
+      if (motion.value!==mode) motion.value=mode;
       follow.checked=current.follow;
+      speed.value=state.backgroundBilliardSpeed;
+      const value=state.backgroundBilliardSpeed.toFixed(2);
+      if (output.value!==value) output.value=value;
+      trail.value=state.backgroundBilliardTrailLength;
       canvas.hidden=!!error;
-      let text=error || 'Computing …';
+      let text=backgroundBilliardStatusText();
       if (model) {
-        const name={region:'a convex region in 𝔻',strip:'a strip in ℂ',hemisphere:'a hemisphere',
-          disc:'the disc 𝔻',plane:'the plane ℂ',sphere:'the sphere ℂP¹'}[model.space];
-        text='χ = '+String(model.chi).replace('-','−')+'. '+(current.picture==='conformal'
-          ? 'The interior of the universal cover is the disc 𝔻.'
-          : 'The universal cover is '+name+'.');
-        if (current.ball?.atLimit) text='The ball tends to the boundary and never reaches it.';
+        const chi=String(model.chi).replace('-','−'), space=tk(model.space==='sphere'?'coverSphere':model.space);
+        text ||= current.ball?.atLimit ? tk('limit') : tk(current.picture==='conformal'?'interior':'cover',{chi,space});
         schedule();
-      }
+      } else if (!text || (!b.position && !spaceView.session.placing)) text=error || tk('pending');
       if (status.textContent!==text) status.textContent=text;
     }
     function detach() {
@@ -339,32 +356,53 @@
       current=cover;
       sync();
       if (cover.model || cover.error) return;
+      canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
       const accept=({result,error})=>{
         if (cover!==current || session.cover!==cover) return;
-        worker.terminate();
+        worker?.terminate();
         worker=null;
         if (result) {
           cover.model=C.unpack(result);
           home();
-          if (cover.saved) resumeCover(cover.saved);
-          else syncLift(session);
+          if (cover.saved) {
+            C.resume(cover,cover.saved.view);
+            if (cover.saved.playing) toggleBackgroundBilliardPlayback();
+            cover.saved=null;
+          }
+          syncLift(session);
           onReady?.();
           onReady=null;
         } else {
-          cover.error=error==='Disconnected surface' ? 'S is not connected.' : 'Could not compute the cover.';
+          cover.error=tk(error==='Disconnected surface'?'disconnected':'coverError');
+          session.motion='board';
+          cover.saved=null;
+          cover.pending.length=0;
           if (error!=='Disconnected surface') console.warn('Universal Cover',error);
         }
         sync();
       };
-      worker=new Worker('js/mosaic_hyperbolic_metric_worker.js?v=20270101-motion-1');
-      worker.onmessage=e=>accept(e.data);
-      worker.onerror=e=>accept({error:e.message});
-      worker.postMessage({type:'cover',surface:hyperbolicMetricSurfaceSnapshot()});
+      try {
+        worker=new Worker('js/mosaic_hyperbolic_metric_worker.js?v=20270101-trail-1');
+        worker.onmessage=e=>accept(e.data);
+        worker.onerror=e=>accept({error:e.message});
+        worker.postMessage({type:'cover',surface:hyperbolicMetricSurfaceSnapshot()});
+      } catch (error) { accept({error:error.message}); }
     }
     picture.onchange=()=>{
       changeCoverPicture(picture.value);
       drag=null;
       sync();
+    };
+    motion.onchange=()=>changeMotion(motion.value);
+    get('place').onclick=()=>{
+      spaceView.showBoard();
+      spaceView.session.choose('billiard',{placing:true});
+    };
+    speed.oninput=()=>{ state.backgroundBilliardSpeed=Number(speed.value); publishBall(); };
+    trail.oninput=()=>{
+      state.backgroundBilliardTrailLength=Number(trail.value);
+      trimBackgroundBilliardTrail();
+      publishBall();
     };
     play.onclick=toggleBackgroundBilliardPlayback;
     restart.onclick=()=>restartBackgroundBilliardFromLaunch(true);
@@ -407,17 +445,22 @@
     const {session}=spaceView, cover=session.cover;
     if (picture===cover.picture) return;
     cover.picture=picture;
-    const {model,cam,ball}=cover;
-    if (!model) return;
-    cover.cam=C.switchCamera(cam,picture==='conformal' ? model.disc : model);
-    if (ball && (!session.driver || session.driver===stepBackgroundBilliardAnimation)) {
+    if (!cover.model) return;
+    cover.cam=C.switchCamera(cover.cam,picture==='conformal' ? cover.model.disc : cover.model);
+    if (session.motion==='cover') changeMotion('cover');
+  }
+
+  function changeMotion(motion) {
+    const {session}=spaceView, {model,ball,picture}=session.cover;
+    session.motion=model ? motion : 'board';
+    if (ball) {
+      // Only the complete chart can move an impact slightly inside the tile.
       const local=ball.local;
-      C.setPicture(ball,picture);
-      if (local!==ball.local) {
-        projectBall({...session.ball,local:ball.local});
-        publishBall();
-      }
+      C.setPicture(ball,session.motion==='cover' ? picture : 'geodesic');
+      if (local!==ball.local) projectBall({...session.ball,local:ball.local});
+      if (session.motion==='cover') backgroundBilliardState().hitCusp=false;
     }
+    publishBall();
   }
 
   function syncLift(session) {
@@ -425,19 +468,19 @@
     if (!cover.model || !ball?.local) return;
     if (!cover.ball) {
       const start=cover.pending[0] || ball;
-      cover.ball=C.ball(cover.model,start.tileIndex,start.local,start.direction || undefined);
+      cover.ball=C.ball(cover.model,start.tileIndex,start.local,start.direction || undefined,start.trailColorMode);
     }
     for (const step of cover.pending) C.flatStep(cover.ball,step);
     cover.pending.length=0;
   }
 
-  // Capture crossings independently of the visible Billiards trail slider.
+  // Capture crossings independently of the visible trail.
   // Samples can arrive before the first worker result or while the tab is closed.
   function flatSample(dir) {
     const cover=spaceView.session?.cover;
-    if (!cover) return;
-    const {position,tileIndex,direction}=backgroundBilliardState();
-    const step={tileIndex,local:tileLocalPoint(tileIndex,position),direction,dir};
+    if (!cover || cover.error) return;
+    const {position,tileIndex,direction,trailColorMode}=backgroundBilliardState();
+    const step={tileIndex,local:tileLocalPoint(tileIndex,position),direction,dir,trailColorMode};
     if (cover.ball) C.flatStep(cover.ball,step);
     else {
       cover.pending.push(step);
@@ -448,6 +491,11 @@
     }
   }
 
+  function flipTrail(ball,group) {
+    ball.lastReversedGroup=group;
+    ball.trailColorMode=ball.trailColorMode==='purple' ? 'blue' : 'purple';
+  }
+
   function advanceCover(elapsed) {
     const {session}=spaceView, {model,ball,picture}=session.cover;
     C.setPicture(ball,picture);
@@ -455,30 +503,38 @@
     // One fixed conversion per surface, matching speeds away from the walls.
     const speed=(model.K===0 ? 1.65 : .55)*state.backgroundBilliardSpeed/.2;
     const factor=ball.ray ? model.disc.speed : 1;
-    C.advance(ball,speed*factor*elapsed/1000,null,session.boardRadius || geometry.radius);
-    const point=({index,local,cut})=>{
+    const last=ball.trail.at(-1), b=backgroundBilliardState();
+    C.advance(ball,speed*factor*elapsed/1000,({link})=>{
+      if (!link?.sameDirection) return;
+      flipTrail(b,link.groupId);
+      // The crossing has just recorded the first point on the new side.
+      ball.trail.at(-1).colorMode=b.trailColorMode;
+    },session.boardRadius || geometry.radius);
+    const point=({index,local,cut,colorMode=b.trailColorMode})=>{
       const cell=geometry.cells[index];
       return {tileIndex:index,x:cell.x+local.x*geometry.radius,y:cell.y+local.y*geometry.radius,
-        breakBefore:!!cut,colorMode:'blue'};
+        breakBefore:!!cut,colorMode};
     };
-    Object.assign(backgroundBilliardState(),{tileIndex:ball.index,position:point(ball),
-      direction:C.boardDirection(ball),hitCusp:false,trailPoints:ball.trail.map(point),hitPoints:[]});
+    // Append only the new segment. Earlier board segments retain their seam colours.
+    b.trailPoints.push(...ball.trail.slice(ball.trail.lastIndexOf(last)+1).map(point));
+    Object.assign(b,{tileIndex:ball.index,position:point(ball),direction:C.boardDirection(ball),hitCusp:false});
+    trimBackgroundBilliardTrail();
     if (ball.atLimit) stopBackgroundBilliard(false);
   }
 
   function resumeCover(saved) {
     const {session}=spaceView, {cover}=session;
-    if (!cover.model) { cover.saved=saved; return; }
-    cover.saved=null;
+    session.motion=cover.error ? 'board' : saved.motion || (saved.view?.motion ? 'cover' : 'board');
     cover.pending.length=0;
-    // If Billiards was restored first, it already owns the session clock.
-    const flat=saved.ball?.playing && !saved.playing && session.driver && session.driver!==stepBackgroundBilliardAnimation;
-    if (!flat) session.driver=null;
-    session.ball=structuredClone(saved.ball);
-    if (session.ball) session.ball.playing=!!flat;
-    projectBall(session.ball);
-    C.resume(cover,saved.view);
-    syncLift(session);
+    cover.saved=null;
+    projectBall(saved.ball);
+    backgroundBilliardState().playing=false;
+    if (cover.model) C.resume(cover,saved.view);
+    else if (!cover.error) {
+      // A board checkpoint resumes now. Replay any subsequent crossings once the model arrives.
+      cover.saved={view:saved.view,playing:session.motion==='cover' && saved.playing};
+      if (session.motion==='cover') return publishBall();
+    }
     if (saved.playing) toggleBackgroundBilliardPlayback();
     else publishBall();
   }
@@ -536,16 +592,15 @@
   const GRAPH_COLOR = '#2f7d70';
   const GRAPH_FONT = '"Cambria Math","STIX Two Math","Times New Roman",serif';
   const COMPONENT_COLOR_PALETTE = ['#b23a48', '#1f7a8c', '#6a4c93', '#c47f17'];
-  const GLUED_BOUNDARY_COLORS = ['#1f7a8c', '#b23a48', '#6a4c93', '#4f73c6', '#2f855a', '#8a4f7d'];
+  const GLUED_BOUNDARY_COLORS = ['#b89373', '#8aa3da', '#a08bc2', '#cb8c9c', '#a8b26c', '#93a1a8', '#c3a6d6', '#7389b5', '#cdb988', '#82b9ab', '#b07f88'];
   const GLUE_FLAP_DEPTH_RATIO = 0.22;
   const MIN_GLUE_FLAP_LABEL_CSS_PX = 10;
-  const HOMOLOGY_COLORS = ['#18748a', '#b23a48', '#6a4c93', '#4f73c6', '#278050', '#8a4f7d'];
+  const HOMOLOGY_COLORS = ['#1f6b5f', '#3557ad', '#8f3d54', '#6b4527', '#54367d', '#5f6b22'];
   const DEFAULT_SEIFERT_BAND_WIDTH = 0.42;
   const MIN_SEIFERT_BAND_WIDTH = 0.24;
   const MAX_SEIFERT_BAND_WIDTH = 0.78;
   const DEFAULT_SEIFERT_SURFACE_COLOR = '#d8b071';
   const SEIFERT_BOUNDARY_COLOR_PALETTE = ['#8b5a2b', '#2f7d5c', '#2f6f9f', '#8a5aa6', '#b65f5f', '#7c8b32', '#b17234', '#26807b'];
-  const DEFAULT_BACKGROUND_CUSP_MARKER_SCALE = 0.7;
   const DEFAULT_BACKGROUND_BILLIARD_SPEED = 0.2;
   const DEFAULT_BACKGROUND_BILLIARD_TRAIL_LENGTH = 200;
   const DEFAULT_BACKGROUND_BILLIARD_TRAIL_INFINITY = 400;
@@ -779,7 +834,6 @@
     backgroundGlueWarning: '',
     backgroundGlueFlicker: null,
     backgroundOrientability: null,
-    backgroundCuspMarkerScale: DEFAULT_BACKGROUND_CUSP_MARKER_SCALE,
     backgroundBilliardSpeed: DEFAULT_BACKGROUND_BILLIARD_SPEED,
     backgroundBilliardTrailLength: DEFAULT_BACKGROUND_BILLIARD_TRAIL_LENGTH,
     backgroundBilliardArrowLength: DEFAULT_BACKGROUND_BILLIARD_ARROW_LENGTH,
@@ -802,20 +856,7 @@
         return loopSnapshot();
     },
     set savedLoops(value) { spaceView.restoredLoops = value; },
-    backgroundBilliard: {
-      tileIndex: -1,
-      position: null,
-      direction: null,
-      aimPoint: null,
-      hitPoints: [],
-      trailPoints: [],
-      trailColorMode: 'blue',
-      playing: false,
-      frame: null,
-      lastTime: 0,
-      launch: null
-    },
-    selectedBackgroundCusp: null,
+    backgroundBilliard: resetBackgroundBilliardState(),
     edits: 0,
     showErrors: true,
     showCoords: false,
@@ -948,12 +989,7 @@
     refs.backgroundChainLength = document.getElementById('background-chain-length');
     refs.backgroundChainReversed = document.getElementById('background-chain-reversed');
     refs.backgroundMetricToggle = document.getElementById('background-metric-toggle');
-    refs.billiardStatus = document.getElementById('billiard-status');
-    refs.backgroundBilliardRestart = document.getElementById('background-billiard-restart');
-    refs.backgroundBilliardPlay = document.getElementById('background-billiard-play');
-    refs.backgroundBilliardClear = document.getElementById('background-billiard-clear');
-    refs.backgroundBilliardSpeed = document.getElementById('background-billiard-speed');
-    refs.backgroundBilliardSpeedValue = document.getElementById('background-billiard-speed-value');
+
     refs.hyperbolicMetricDebugCard = document.getElementById('hyperbolic-metric-debug-card');
     refs.hyperbolicMetricSolver = document.getElementById('hyperbolic-metric-solver');
     refs.hyperbolicMetricRefinement = document.getElementById('hyperbolic-metric-refinement');
@@ -966,14 +1002,11 @@
     refs.showHomology = document.getElementById('show-homology');
     refs.relaxHomologyCords = document.getElementById('relax-homology-cords');
     refs.drawHomologyLoop = document.getElementById('draw-homology-loop');
-    refs.homologyLengths = document.getElementById('homology-lengths');
+    refs.homologyClass = document.getElementById('homology-class');
     refs.homologyInset = document.getElementById('homology-inset');
     refs.homologyDisc = document.getElementById('homology-disc');
     refs.homologyCaption = document.getElementById('homology-caption');
     refs.homologyStatus = document.getElementById('homology-status');
-    refs.backgroundCuspMarkerRow = document.getElementById('background-cusp-marker-row');
-    refs.backgroundCuspMarkerScale = document.getElementById('background-cusp-marker-scale');
-    refs.backgroundCuspMarkerScaleValue = document.getElementById('background-cusp-marker-scale-value');
     refs.editMode = document.getElementById('edit-mode');
     refs.drawAction = document.getElementById('draw-action');
     refs.dualDrawOptions = [...refs.drawAction.querySelectorAll('option[value="edge"],option[value="vertex"]')];
@@ -1184,13 +1217,6 @@
     if (refs.backgroundBeginSecondChain) {
       refs.backgroundBeginSecondChain.addEventListener('click', beginSecondGlueBoundaryChain);
     }
-    for (const id of ['background-billiard-place', 'cover-place']) {
-      document.getElementById(id).addEventListener('click', () => {
-        spaceView.showBoard();
-        spaceView.session.choose('billiard', { placing: true });
-      });
-    }
-    refs.backgroundBilliardRestart.addEventListener('click', () => restartBackgroundBilliardFromLaunch(true));
     if (refs.backgroundMetricToggle) {
       refs.backgroundMetricToggle.addEventListener('change', event => setBackgroundMetric(event.target.value));
     }
@@ -1220,26 +1246,6 @@
         draw(analyze());
       });
     }
-    if (refs.backgroundBilliardPlay) {
-      refs.backgroundBilliardPlay.addEventListener('click', toggleBackgroundBilliardPlayback);
-    }
-    if (refs.backgroundBilliardClear) {
-      refs.backgroundBilliardClear.addEventListener('click', () => clearBackgroundBilliard(true));
-    }
-    if (refs.backgroundBilliardSpeed) {
-      refs.backgroundBilliardSpeed.addEventListener('input', () => {
-        state.backgroundBilliardSpeed = normalizeBackgroundBilliardSpeed(refs.backgroundBilliardSpeed.value);
-        syncBackgroundBilliardControls();
-        publishBall();
-        refreshExport();
-      });
-    }
-    refs.billiardTrail = document.getElementById('background-billiard-trail');
-    refs.billiardTrail.addEventListener('input', () => {
-      state.backgroundBilliardTrailLength = normalizeBackgroundBilliardTrailLength(refs.billiardTrail.value);
-      trimBackgroundBilliardTrail();
-      publishBall();
-    });
     refs.computeHomology.addEventListener('click', requestBackgroundHomology);
     refs.showHomology.addEventListener('change', () => {
       loopState().show = refs.showHomology.checked;
@@ -1259,13 +1265,6 @@
       }
       startLoopDrawing(!loopState().drawing);
     });
-    if (refs.backgroundCuspMarkerScale) {
-      refs.backgroundCuspMarkerScale.addEventListener('input', () => {
-        state.backgroundCuspMarkerScale = normalizeBackgroundCuspMarkerScale(refs.backgroundCuspMarkerScale.value);
-        syncBackgroundModeControls();
-        updateReport(false);
-      });
-    }
     if (refs.halfEdgeLabelStyle) {
       refs.halfEdgeLabelStyle.addEventListener('change', () => {
         state.halfEdgeLabelStyle = normalizeHalfEdgeLabelStyle(refs.halfEdgeLabelStyle.value);
@@ -1357,17 +1356,12 @@
       }
       refreshExport();
     });
-    if (refs.showCusps) {
-      refs.showCusps.addEventListener('change', () => {
-        state.showCusps = refs.showCusps.checked;
-        if (!shouldShowBackgroundCusps()) {
-          state.backgroundHoverCusp = null;
-          state.selectedBackgroundCusp = null;
-        }
-        updateReport(false);
-        refreshExport();
-      });
-    }
+    refs.showCusps.addEventListener('change', () => {
+      const loops = loopState();
+      loops.showCusps = refs.showCusps.checked;
+      if (!loops.showCusps) loops.selected = loops.cusp = null;
+      spaceView.session.emit('cusps');
+    });
     if (refs.showSeifertSurface) {
       refs.showSeifertSurface.addEventListener('click', () => {
         state.showSeifertSurface = !state.showSeifertSurface;
@@ -2093,7 +2087,7 @@
       draw(analyze());
     });
     refs.canvas.addEventListener('mousemove', (event) => {
-      if (pointerState || state.backgroundAction === 'loops') return;
+      if (pointerState || loopState().drag) return;
       const gluedHoverChanged = updateGluedBoundaryHover(event.clientX, event.clientY);
       if (state.inputMode === 'import') {
         if (state.hoverIndex !== -1 || gluedHoverChanged) {
@@ -2107,11 +2101,11 @@
       if (state.inputMode === 'background') {
         const previewChanged = clearDrawPreviewHit(false);
         const isBilliard = isBackgroundBilliardAction();
-        const cusp = isBilliard ? null : backgroundCuspHitTest(event.clientX, event.clientY);
+        const cusp = backgroundCuspHitTest(event.clientX, event.clientY);
         const edge = !isBilliard && isBackgroundBoundaryAction()
           ? backgroundEdgeHitTest(event.clientX, event.clientY)
           : null;
-        const hit = isBilliard || isBackgroundBoundaryAction()
+        const hit = cusp || isBilliard || state.backgroundAction === 'loops' || isBackgroundBoundaryAction()
           ? -1
           : backgroundTileHitIndex(event.clientX, event.clientY);
         const aimChanged = isBilliard ? updateBackgroundBilliardAim(event.clientX, event.clientY, false) : false;
@@ -2276,8 +2270,7 @@
     state.hoverIndex = -1;
     state.backgroundHoverEdge = null;
     state.backgroundHoverCusp = null;
-    clearBackgroundBilliard(false);
-    state.selectedBackgroundCusp = null;
+    clearBackgroundBilliard();
     state.drawPreviewHit = null;
     state.pickHoverHit = null;
     state.pickedComponent = null;
@@ -2340,8 +2333,7 @@
     state.decorationHoverHit = null;
     state.backgroundHoverEdge = null;
     state.backgroundHoverCusp = null;
-    clearBackgroundBilliard(false);
-    state.selectedBackgroundCusp = null;
+    clearBackgroundBilliard();
     clearPendingGlueEdge();
     state.backgroundGlueWarning = '';
     state.backgroundOrientability = null;
@@ -2744,7 +2736,7 @@
     state.decorationHoverHit = null;
     state.backgroundHoverEdge = null;
     clearPendingGlueEdge();
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     syncMainCanvasCursor();
     state.pickedComponent = null;
     state.pickedAnchor = null;
@@ -3361,11 +3353,6 @@
       payload.backgroundChainReversed
       || (payload.backgroundSpace && payload.backgroundSpace.chainReversed)
     );
-    state.backgroundCuspMarkerScale = normalizeBackgroundCuspMarkerScale(
-      payload.backgroundCuspMarkerScale != null
-        ? payload.backgroundCuspMarkerScale
-        : (payload.backgroundSpace && payload.backgroundSpace.cuspMarkerScale)
-    );
     state.backgroundBilliardSpeed = normalizeBackgroundBilliardSpeed(
       payload.backgroundBilliardSpeed != null
         ? payload.backgroundBilliardSpeed
@@ -3414,7 +3401,7 @@
     state.decorationHoverHit = null;
     state.backgroundHoverEdge = null;
     clearPendingGlueEdge();
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     syncMainCanvasCursor();
     state.pickedComponent = null;
     state.pickedAnchor = null;
@@ -3454,7 +3441,6 @@
     refs.knotCodeKind.value = state.knotCodeKind;
     if (refs.backgroundAction) refs.backgroundAction.value = state.backgroundAction;
     if (refs.backgroundMultiEdges) refs.backgroundMultiEdges.checked = !!state.backgroundMultiEdges;
-    syncBackgroundBilliardControls();
     if (refs.halfEdgeLabelStyle) refs.halfEdgeLabelStyle.value = state.halfEdgeLabelStyle;
     if (refs.clearVertexDecorations) refs.clearVertexDecorations.checked = !!state.clearVertexDecorations;
     if (refs.clearHalfEdgeDecorations) refs.clearHalfEdgeDecorations.checked = !!state.clearHalfEdgeDecorations;
@@ -3936,7 +3922,6 @@
       trailColorMode: 'blue',
       launch: backgroundBilliardLaunchFromPosition(index, position, direction)
     };
-    syncBackgroundBilliardControls();
   }
 
   function importBackgroundBilliardDirection(source) {
@@ -3995,7 +3980,7 @@
     state.displayPickInputLocked = false;
     state.displayPickReturnMode = 'draw';
     state.backgroundOrientability = null;
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     if (refs.displayPick) refs.displayPick.checked = false;
     if (refs.showCusps) refs.showCusps.checked = false;
     if (shouldRestoreInputMode) {
@@ -4066,7 +4051,7 @@
     if (!refs.canvas) return;
     if (loopState().surface && (state.backgroundAction === 'loops' || spaceView.role === 'mosaic-homology')) {
       const cursor = loopState().drawing ? 'crosshair' : loopState().drag ? 'grabbing' : loopState().hover ? 'grab' : 'default';
-      refs.canvas.style.cursor = cursor;
+      refs.canvas.style.cursor = state.backgroundHoverCusp && !loopState().drawing ? 'pointer' : cursor;
       refs.homologyDisc.style.cursor = loopState().drawing ? 'default' : cursor;
       return;
     }
@@ -4844,7 +4829,7 @@
   function toggleInputHole(index, options = {}) {
     if (!isGluedBoundaryMode() || index < 0 || index >= state.rows * state.cols) return false;
     if (state.removedTiles.has(index)) return false;
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     clearStandardDualGraphInput();
     if (!(state.inputHoles instanceof Set)) state.inputHoles = new Set();
     if (state.inputHoles.has(index)) state.inputHoles.delete(index);
@@ -4856,7 +4841,7 @@
 
   function toggleBackgroundTile(index) {
     if (!isGluedBoundaryMode() || index < 0 || index >= state.rows * state.cols) return false;
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     clearStandardDualGraphInput();
     const removing = !state.removedTiles.has(index);
     if (removing) {
@@ -4877,7 +4862,7 @@
     const key = cutEdgeKey(edge.index, edge.nextIndex);
     if (!key) return false;
     if (!tileExists(edge.index) || !tileExists(edge.nextIndex)) return false;
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     clearStandardDualGraphInput();
     if (state.cutEdges.has(key)) {
       state.cutEdges.delete(key);
@@ -4900,7 +4885,7 @@
       dir: edge.dir
     };
     if (!isValidBoundaryEdge(boundaryEdge)) return false;
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     clearStandardDualGraphInput();
 
     const existingPair = gluedPairForBoundaryEdge(boundaryEdge);
@@ -4970,7 +4955,7 @@
     if (!isGluedBoundaryMode() || !edge) return false;
     const boundaryEdge = cloneBoundaryEdge({ index: edge.index, dir: edge.dir });
     if (!boundaryEdge || !isValidBoundaryEdge(boundaryEdge)) return false;
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     clearStandardDualGraphInput();
 
     const existingPair = gluedPairForBoundaryEdge(boundaryEdge);
@@ -5018,7 +5003,7 @@
       entry.pair.secondArrowReversed = secondArrowReversed;
       entry.pair.reversed = nextReversed;
     });
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     clearStandardDualGraphInput();
     state.gluedEdges = pairs;
     pruneGluedEdges();
@@ -5046,12 +5031,16 @@
     updateReport(false);
   }
 
-  function selectBackgroundCusp(hit) {
-    if (!hit || !hit.id) return false;
-    state.selectedBackgroundCusp = state.selectedBackgroundCusp === hit.id ? null : hit.id;
-    state.backgroundHoverCusp = hit;
-    updateReport(false);
-    return true;
+  function selectBackgroundCusp(dot) {
+    const loops = loopState();
+    loops.selected = loops.selected?.id === dot.id ? null : {id:dot.id, key:dot.key};
+    loops.cusp = null;
+    if (loops.selected && dot.cone) {
+      // The loop chart numbers corners by the side starting there.
+      const s = loopSurface(), v = s.at.get(s.key(dot.index, dot.dir)).v;
+      loops.cusp = s.cusps.find(c => c.v === v);
+    }
+    spaceView.session.emit('loops');
   }
 
   function ensurePendingGlueChains() {
@@ -5260,33 +5249,6 @@
     return '';
   }
 
-  function selectedBackgroundCuspStatusText(background = null) {
-    if (!state.selectedBackgroundCusp) return '';
-    const vertex = selectedBackgroundCusp(background);
-    if (!vertex) return '';
-    const angle = formatCuspAngle(vertex);
-    const corners = (vertex.corners || []).map(formatCuspCorner).join(', ');
-    const vertexCount = vertex.corners.length;
-    const vertexText = `${vertexCount} identified vert${vertexCount === 1 ? 'ex' : 'ices'}`;
-    if (isBackgroundConeCusp(vertex)) {
-      return `${vertex.label || 'cusp'}: ${vertexText}, cone angle ${angle}; ${corners}`;
-    }
-    return `${vertex.label || 'vertex'}: ${vertexText}, not a cusp, total angle ${angle}; ${corners}`;
-  }
-
-  function selectedBackgroundCusp(background = null) {
-    const key = state.selectedBackgroundCusp;
-    if (!key) return null;
-    if (!shouldShowBackgroundCusps()) {
-      state.selectedBackgroundCusp = null;
-      return null;
-    }
-    const vertices = computeDisplayedBackgroundCuspVertices();
-    const vertex = vertices.find((entry) => entry.id === key) || null;
-    if (!vertex) state.selectedBackgroundCusp = null;
-    return vertex;
-  }
-
   function normalizeBackgroundMetric(value) {
     const mode = String(value || '').toLowerCase();
     return mode === 'hyperbolic' ? mode : 'flat';
@@ -5337,7 +5299,7 @@
         const first = sameBoundaryEdge(pair.first, { index, dir });
         const partner = first ? pair.second : pair.first;
         if (partner && tileExists(partner.index)) {
-          links[dir] = { index: partner.index, dir: partner.dir, sameDirection: !!pair.reversed, group: true };
+          links[dir] = { index: partner.index, dir: partner.dir, sameDirection: !!pair.reversed, group: true, groupId: pair.group };
         }
       }
       tiles.push({ index, links });
@@ -5373,7 +5335,7 @@
     ball.trailPoints = ball.position ? [{ ...ball.position, colorMode: 'blue' }] : []; ball.hitPoints = [];
     if (mode === 'flat') { state.hyperbolicMetricStatus = 'idle'; state.hyperbolicMetricMessage = 'Flat metric selected.'; }
     else requestHyperbolicMetric(false);
-    syncBackgroundBilliardControls(); refreshExport(); draw(analyze());
+    syncHyperbolicMetricControls(); refreshExport(); draw(analyze());
   }
 
   function requestHyperbolicMetric(force = false) {
@@ -5446,7 +5408,7 @@
     };
     if (typeof Worker !== 'undefined') {
       try {
-        const worker = new Worker('js/mosaic_hyperbolic_metric_worker.js?v=20270101-motion-1');
+        const worker = new Worker('js/mosaic_hyperbolic_metric_worker.js?v=20270101-trail-1');
         state.hyperbolicMetricWorker = worker;
         worker.addEventListener('message', (event) => {
           const message = event.data || {};
@@ -5536,8 +5498,8 @@
       trailPoints: [],
       trailColorMode: 'blue',
       hitCusp: false,
+      lastReversedGroup: null,
       playing: false,
-      frame: null,
       lastTime: 0,
       launch: null
     };
@@ -5566,10 +5528,8 @@
   function restartBackgroundBilliardFromLaunch(redraw = false) {
     const current = backgroundBilliardState();
     const launch = current.launch || backgroundBilliardLaunchFromPosition(current.tileIndex, current.position, current.direction);
-    if (current.frame != null && typeof window !== 'undefined') window.cancelAnimationFrame(current.frame);
     if (!launch || !geometry || !geometry.cells || !tileExists(launch.tileIndex)) {
       state.backgroundBilliard = resetBackgroundBilliardState();
-      syncBackgroundBilliardControls();
       if (redraw) draw(analyze());
       return;
     }
@@ -5596,31 +5556,20 @@
       } : null,
       trailPoints: [{ tileIndex: launch.tileIndex, x: position.x, y: position.y, colorMode: 'blue' }]
     };
-    syncBackgroundBilliardControls();
     if (redraw) { publishBall(true); draw(analyze()); }
   }
 
   function stopBackgroundBilliard(redraw = true) {
     const billiard = backgroundBilliardState();
-    if (billiard.frame != null) {
-      window.cancelAnimationFrame(billiard.frame);
-      billiard.frame = null;
-    }
     billiard.playing = false;
     billiard.lastTime = 0;
-    syncBackgroundBilliardControls();
-    syncBackgroundBilliardStatusLine();
     syncMainCanvasCursor();
     if (redraw) { publishBall(); draw(analyze()); }
   }
 
-  function clearBackgroundBilliard(redraw = true) {
-    const current = backgroundBilliardState();
-    if (current.frame != null) window.cancelAnimationFrame(current.frame);
+  function clearBackgroundBilliard() {
     state.backgroundBilliard = resetBackgroundBilliardState();
-    syncBackgroundBilliardControls();
     syncMainCanvasCursor();
-    if (redraw) { publishBall(); updateReport(false); }
   }
 
   function remapBackgroundBilliardAfterResize(oldGeometry) {
@@ -5630,7 +5579,7 @@
     const oldCell = oldGeometry.cells && oldGeometry.cells[billiard.tileIndex];
     const nextCell = geometry.cells && geometry.cells[billiard.tileIndex];
     if (!oldCell || !nextCell || !Number.isFinite(oldGeometry.radius) || oldGeometry.radius <= 0) {
-      clearBackgroundBilliard(false);
+      clearBackgroundBilliard();
       return;
     }
     const scale = geometry.radius / oldGeometry.radius;
@@ -5650,87 +5599,42 @@
     trimBackgroundBilliardTrail();
   }
 
-  function syncBackgroundBilliardControls() {
-    const billiard = backgroundBilliardState();
-    if (refs.backgroundBilliardPlay) {
-      refs.backgroundBilliardPlay.textContent = billiard.playing && (!spaceView.session || spaceView.session.driver===stepBackgroundBilliardAnimation) ? 'Pause' : 'Play';
-      refs.backgroundBilliardPlay.disabled = !billiard.direction || billiard.hitCusp;
-    }
-    if (refs.backgroundBilliardRestart) refs.backgroundBilliardRestart.disabled = !billiard.launch;
-    if (refs.backgroundBilliardClear) refs.backgroundBilliardClear.disabled = !billiard.position;
-    if (refs.billiardStatus) refs.billiardStatus.textContent = backgroundBilliardStatusText();
-    if (refs.billiardTrail) refs.billiardTrail.value = state.backgroundBilliardTrailLength;
-    if (refs.backgroundBilliardSpeed) {
-      const speed = normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed);
-      refs.backgroundBilliardSpeed.value = speed.toFixed(2);
-      if (refs.backgroundBilliardSpeedValue) refs.backgroundBilliardSpeedValue.textContent = speed.toFixed(2);
-    }
-    syncHyperbolicMetricControls();
-  }
-
   function toggleBackgroundBilliardPlayback() {
-    const {session,cover}=spaceView;
-    if (cover && !session.cover.model) return;
-    let billiard = backgroundBilliardState();
-    if (billiard.playing && (!session || session.driver===stepBackgroundBilliardAnimation)) {
-      stopBackgroundBilliard(true);
-      return;
+    const {session}=spaceView, {model}=session.cover;
+    let b=backgroundBilliardState();
+    if (b.playing) return stopBackgroundBilliard();
+    if (!model) {
+      session.motion='board';
+      if (session.cover.saved) session.cover.saved.playing=false;
     }
-    if (cover && !billiard.position) {
-      const tile=session.cover.model.first.boardIndex;
-      importBackgroundBilliardState({backgroundBilliard:{tile,local:{x:0,y:0},direction:{x:1,y:.373}}});
+    if (!b.position && model) {
+      importBackgroundBilliardState({backgroundBilliard:{tile:model.first.boardIndex,local:{x:0,y:0},direction:{x:1,y:.373}}});
       publishBall(true);
-      billiard=backgroundBilliardState();
+      b=backgroundBilliardState();
     }
-    if (cover && !billiard.direction) {
-      billiard.direction=normalizeVector(1,.373,1,0);
-      billiard.launch.direction=billiard.direction;
+    if (!b.position || b.hitCusp || !tileExists(b.tileIndex)) return;
+    if (!b.direction) {
+      if (!model) return;
+      b.launch.direction=b.direction=normalizeVector(1,.373,1,0);
     }
-    if ((!cover && billiard.hitCusp) || !billiard.position || !billiard.direction || billiard.tileIndex < 0 || !tileExists(billiard.tileIndex)) return;
-    if (cover) billiard.hitCusp=false;
-    if (!Array.isArray(billiard.trailPoints) || !billiard.trailPoints.length) {
-      billiard.trailPoints = [{ tileIndex: billiard.tileIndex, x: billiard.position.x, y: billiard.position.y, colorMode: billiard.trailColorMode === 'purple' ? 'purple' : 'blue' }];
-    }
-    if (spaceView.session) spaceView.session.driver = stepBackgroundBilliardAnimation;
-    billiard.playing = true;
-    billiard.lastTime = 0;
-    syncBackgroundBilliardControls();
-    syncBackgroundBilliardStatusLine();
-    syncMainCanvasCursor();
+    b.playing=true;
+    b.lastTime=0;
     scheduleBall();
   }
 
   function scheduleBall() {
-    if (spaceView.session) {
-      publishBall();
-      if (spaceView.session.ball.playing) spaceView.session.schedule(stepBackgroundBilliardAnimation);
-    } else if (backgroundBilliardState().playing) {
-      backgroundBilliardState().frame = window.requestAnimationFrame(stepBackgroundBilliardAnimation);
-    }
+    publishBall();
+    if (spaceView.session.ball.playing) spaceView.session.schedule(stepBackgroundBilliardAnimation);
   }
 
   function stepBackgroundBilliardAnimation(timestamp) {
-    if (spaceView.session && spaceView.session.driver !== stepBackgroundBilliardAnimation) return;
-    const billiard = backgroundBilliardState();
-    if (!billiard.playing) {
-      billiard.frame = null;
-      syncBackgroundBilliardControls();
-      return;
-    }
-    if (!billiard.lastTime) billiard.lastTime = timestamp;
-    const elapsed = clamp(timestamp - billiard.lastTime, 0, 48);
-    billiard.lastTime = timestamp;
-    if (elapsed && spaceView.cover) advanceCover(elapsed);
-    else if (elapsed) {
-      advanceBackgroundBilliard(normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed) * elapsed);
-    }
-    syncBackgroundBilliardStatusLine();
-    if (!spaceView.session) draw(analyze());
+    const {session}=spaceView, b=backgroundBilliardState();
+    if (!session || !b.playing) return;
+    const elapsed=clamp(timestamp-(b.lastTime || timestamp),0,48);
+    b.lastTime=timestamp;
+    if (elapsed && session.motion==='cover' && session.cover.model) advanceCover(elapsed);
+    else if (elapsed) advanceBackgroundBilliard(state.backgroundBilliardSpeed*elapsed);
     scheduleBall();
-    if (!billiard.playing) {
-      syncBackgroundBilliardControls();
-      syncBackgroundBilliardStatusLine();
-    }
   }
 
   function handleBackgroundBilliardClick(clientX, clientY) {
@@ -5751,7 +5655,6 @@
         aimPoint: null,
         launch: backgroundBilliardLaunchFromPosition(hit.index, point, null)
       };
-      syncBackgroundBilliardControls();
       publishBall(true);
       updateReport(false);
       return true;
@@ -5764,7 +5667,6 @@
     billiard.aimPoint = { x: point.x, y: point.y };
     billiard.launch = backgroundBilliardLaunchFromPosition(billiard.tileIndex, billiard.position, billiard.direction);
     flatSample();
-    syncBackgroundBilliardControls();
     publishBall();
     updateReport(false);
     return true;
@@ -5794,22 +5696,11 @@
   }
 
   function backgroundBilliardStatusText() {
-    if (!isBackgroundBilliardAction()) return '';
-    const billiard = backgroundBilliardState();
-    if (spaceView.session && spaceView.session.action !== 'billiard' && !billiard.direction) return '';
-    if (spaceView.session?.placing || !billiard.position) return 'Click a tile to place the ball.';
-    if (billiard.hitCusp) return 'The ball hit a cusp. A straight line ends there.';
-    if (!billiard.direction) return 'Click again to choose a direction.';
-    return billiard.playing ? 'Playing.' : 'Ready.';
-  }
-
-  function syncBackgroundBilliardStatusLine() {
-    if (!refs.statusLine) return;
-    if (!isGluedBoundaryMode() || state.inputMode !== 'background') return;
-    const statusText = pendingGlueStatusText() || backgroundBilliardStatusText();
-    if (!statusText) return;
-    refs.statusLine.textContent = statusText;
-    refs.statusLine.classList.remove('mosaic-status-good', 'mosaic-status-bad');
+    const b=backgroundBilliardState(), session=spaceView.session;
+    if (session?.placing) return tk('placeHint');
+    if (b.hitCusp) return tk('hitCusp');
+    if (session ? session.action!=='billiard' : !isBackgroundBilliardAction()) return '';
+    return !b.position ? tk('placeHint') : !b.direction ? tk('aimHint') : '';
   }
 
   function advanceBackgroundBilliard(distance) {
@@ -6072,11 +5963,8 @@
       );
       if (!transfer) return false;
       billiard.tileIndex = partner.index;
+      if (pair.reversed) flipTrail(billiard,pair.group);
       appendBackgroundBilliardTrailPoint(transfer.point, true);
-      if (firstReverse === secondReverse) {
-        billiard.lastReversedGroup = pair.group;
-        billiard.trailColorMode = billiard.trailColorMode === 'purple' ? 'blue' : 'purple';
-      }
       billiard.position = {
         x: transfer.point.x + transfer.direction.x * epsilon,
         y: transfer.point.y + transfer.direction.y * epsilon
@@ -6243,16 +6131,6 @@
     }
   }
 
-  function formatCuspAngle(cusp) {
-    const degrees = Number(cusp && cusp.angleDegrees);
-    if (!Number.isFinite(degrees)) return '-';
-    const rounded = Math.abs(degrees - Math.round(degrees)) < 1e-6
-      ? Math.round(degrees)
-      : Number(degrees.toFixed(2));
-    const piText = formatPiMultiple(cusp.angleRadians);
-    return piText ? `${rounded}deg (${piText})` : `${rounded}deg`;
-  }
-
   function formatPiMultiple(radians) {
     const ratio = Number(radians) / Math.PI;
     if (!Number.isFinite(ratio)) return '';
@@ -6263,13 +6141,7 @@
     const top = numerator / divisor;
     const bottom = denominator / divisor;
     if (top === 0) return '0';
-    if (bottom === 1) return top === 1 ? 'pi' : `${top}pi`;
-    return top === 1 ? `pi/${bottom}` : `${top}pi/${bottom}`;
-  }
-
-  function formatCuspCorner(corner) {
-    if (!corner) return '';
-    return `r${corner.row + 1}c${corner.col + 1}:v${corner.vertex + 1}`;
+    return (top === 1 ? '' : top) + 'π' + (bottom === 1 ? '' : '/' + bottom);
   }
 
   function showBackgroundGlueHint(message) {
@@ -6339,7 +6211,7 @@
   function commitPendingGlueChains(chains) {
     if (!chains || chains.first.length !== chains.second.length || chains.first.length === 0) return false;
     if (chains.first.length !== normalizeBackgroundChainLength(state.backgroundChainLength)) return false;
-    clearBackgroundBilliard(false);
+    clearBackgroundBilliard();
     const group = nextGlueGroup();
     const firstChain = commitReadyGlueChain(chains.first);
     const secondChain = commitReadyGlueChain(chains.second);
@@ -7448,17 +7320,8 @@
     return state.backgroundAction === 'billiard';
   }
 
-  function isClosedBackgroundSurface(report = null) {
-    if (!isGluedBoundaryMode()) return false;
-    const background = report && report.background ? report.background : analyzeBackgroundSpace();
-    return !!(background && background.closedSurface);
-  }
-
-  function shouldShowBackgroundCusps(report = null) {
-    if (!state.showCusps || !isGluedBoundaryMode()) return false;
-    const background = report && report.background ? report.background : analyzeBackgroundSpace();
-    if (!background || background.existing <= 0) return false;
-    return hasRealBlackBackgroundBoundaryEdges() || !!background.closedSurface;
+  function shouldShowBackgroundCusps() {
+    return state.showCusps && state.gluedEdges.length && spaceView.role === 'mosaic-view';
   }
 
   function backgroundEdgeHitTest(clientX, clientY) {
@@ -7479,12 +7342,19 @@
 
   function sameBackgroundCuspHit(left, right) {
     if (!left || !right) return left === right;
-    return left.id === right.id;
+    return left.id === right.id && left.key === right.key;
   }
 
   function handlePointerDown(event) {
     const reverseClick = event.button === 2 && state.inputMode === 'draw' && !isDualGraph();
     if (event.pointerType === 'mouse' && event.button !== 0 && !reverseClick) return;
+    const dot = !isBackgroundBilliardAction() && !loopState().drawing && !loopState().drag &&
+      backgroundCuspHitTest(event.clientX, event.clientY, event.pointerType === 'touch');
+    if (dot) {
+      selectBackgroundCusp(dot);
+      event.preventDefault();
+      return;
+    }
     if (beginBackgroundHomologyCordDrag(event) || state.backgroundAction === 'loops') {
       event.preventDefault();
       return;
@@ -7702,7 +7572,6 @@
 
   function beginBackgroundGesture(event) {
     const isBilliard = isBackgroundBilliardAction();
-    const cusp = isBilliard ? null : backgroundCuspHitTest(event.clientX, event.clientY);
     const edge = !isBilliard && isBackgroundBoundaryAction() ? backgroundEdgeHitTest(event.clientX, event.clientY) : null;
     const hit = isBilliard || isBackgroundBoundaryAction() ? -1
       : hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: 0.96 });
@@ -7710,7 +7579,6 @@
       id: event.pointerId,
       index: hit,
       backgroundEdge: edge,
-      backgroundCusp: cusp,
       x: event.clientX,
       y: event.clientY,
       lastX: event.clientX,
@@ -7721,11 +7589,9 @@
     clearDrawPreviewHit(false);
     if (isBilliard) updateBackgroundBilliardAim(event.clientX, event.clientY, false);
     const edgeChanged = !sameBackgroundEdgeHit(edge, state.backgroundHoverEdge);
-    const cuspChanged = !sameBackgroundCuspHit(cusp, state.backgroundHoverCusp);
-    if (hit !== state.hoverIndex || edgeChanged || cuspChanged) {
+    if (hit !== state.hoverIndex || edgeChanged) {
       state.hoverIndex = hit;
       state.backgroundHoverEdge = edge;
-      state.backgroundHoverCusp = cusp;
       syncMainCanvasCursor();
       draw(analyze());
     }
@@ -7738,17 +7604,14 @@
     const dy = event.clientY - pointerState.y;
     if (Math.hypot(dx, dy) > 10) pointerState.moved = true;
     const isBilliard = isBackgroundBilliardAction();
-    const cusp = isBilliard ? null : backgroundCuspHitTest(event.clientX, event.clientY);
     const edge = !isBilliard && isBackgroundBoundaryAction() ? backgroundEdgeHitTest(event.clientX, event.clientY) : null;
     const hit = isBilliard || isBackgroundBoundaryAction() ? -1
       : hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: 0.96 });
     const aimChanged = isBilliard ? updateBackgroundBilliardAim(event.clientX, event.clientY, false) : false;
     const edgeChanged = !sameBackgroundEdgeHit(edge, state.backgroundHoverEdge);
-    const cuspChanged = !sameBackgroundCuspHit(cusp, state.backgroundHoverCusp);
-    if (hit !== state.hoverIndex || edgeChanged || cuspChanged || aimChanged) {
+    if (hit !== state.hoverIndex || edgeChanged || aimChanged) {
       state.hoverIndex = hit;
       state.backgroundHoverEdge = edge;
-      state.backgroundHoverCusp = cusp;
       syncMainCanvasCursor();
       draw(analyze());
     }
@@ -7762,18 +7625,13 @@
       }
       return;
     }
-    const cusp = isOverCanvas(event.clientX, event.clientY)
-      ? backgroundCuspHitTest(event.clientX, event.clientY)
-      : null;
     const edge = isOverCanvas(event.clientX, event.clientY) && isBackgroundBoundaryAction()
       ? backgroundEdgeHitTest(event.clientX, event.clientY)
       : null;
     const hit = isOverCanvas(event.clientX, event.clientY) && !isBackgroundBoundaryAction()
       ? hitTest(event.clientX, event.clientY, { includeRemoved: true, radiusScale: 0.96 })
       : -1;
-    if (!pointerState.moved && cusp && sameBackgroundCuspHit(cusp, pointerState.backgroundCusp)) {
-      selectBackgroundCusp(cusp);
-    } else if (!pointerState.moved && isBackgroundBoundaryAction() && sameBackgroundEdgeHit(edge, pointerState.backgroundEdge)) {
+    if (!pointerState.moved && isBackgroundBoundaryAction() && sameBackgroundEdgeHit(edge, pointerState.backgroundEdge)) {
       if (isBackgroundReverseGlueAction()) {
         reverseGluedBoundaryGroupAt(edge);
       } else if (isBackgroundGlueAction()) {
@@ -8437,13 +8295,8 @@
     return internalEdges + gluedEdges + boundaryEdges;
   }
 
-  function computeBackgroundSurfaceCuspVertices(vertices = null) {
-    if (!hasRealBlackBackgroundBoundaryEdges()) {
-      return backgroundCuspVerticesFromQuotient(vertices || computeBackgroundQuotientVertices().vertices);
-    }
-    return computeDisplayedBackgroundCuspVertices()
-      .filter(isBackgroundConeCusp)
-      .sort(compareBackgroundCusps);
+  function computeBackgroundSurfaceCuspVertices(vertices) {
+    return computeDisplayedBackgroundCuspVertices(vertices).filter(isBackgroundConeCusp);
   }
 
   function backgroundOrientabilityForClassification() {
@@ -8565,10 +8418,8 @@
         };
         entry.id = backgroundCuspKey(entry);
         entry.representative = corners[0] || null;
-        entry.angleDegrees = entry.angleRadians * 180 / Math.PI;
         return entry;
       }).sort(compareBackgroundCusps);
-      vertices.forEach((entry, index) => { entry.label = `V${index + 1}`; });
       return { vertices };
     }
     const lattice = getLattice();
@@ -8645,77 +8496,16 @@
       return {
         ...entry,
         id: key,
-        representative: entry.corners[0] || null,
-        angleDegrees: entry.angleRadians * 180 / Math.PI
+        representative: entry.corners[0] || null
       };
     }).sort(compareBackgroundCusps);
-    vertices.forEach((entry, index) => {
-      entry.label = `V${index + 1}`;
-    });
     return { vertices };
   }
 
-  function computeBackgroundCuspVertices() {
-    return backgroundCuspVerticesFromQuotient(computeBackgroundQuotientVertices().vertices);
-  }
-
-  function computeBackgroundMarkedBoundaryVertices() {
-    const gluedKeys = gluedBoundaryLocalCornerKeySet();
-    if (!gluedKeys.size) return computeBackgroundCuspVertices();
-    const vertices = computeBackgroundQuotientVertices().vertices
-      .filter((entry) => (
-        isBackgroundConeCusp(entry)
-        || (entry.corners || []).some((corner) => gluedKeys.has(tileLocalCornerKey(corner.index, corner.vertex)))
-      ))
-      .sort(compareBackgroundCusps);
-    let cuspIndex = 0;
-    let vertexIndex = 0;
-    vertices.forEach((entry) => {
-      if (isBackgroundConeCusp(entry)) {
-        cuspIndex += 1;
-        entry.label = `C${cuspIndex}`;
-      } else {
-        vertexIndex += 1;
-        entry.label = `B${vertexIndex}`;
-      }
-    });
-    return vertices;
-  }
-
-  function computeDisplayedBackgroundCuspVertices() {
-    if (!hasRealBlackBackgroundBoundaryEdges()) return computeBackgroundMarkedBoundaryVertices();
-    const blackBoundaryKeys = realBlackBoundaryLocalCornerKeySet();
-    const displayed = computeBackgroundMarkedBoundaryVertices()
-      .filter((entry) => !(entry.corners || []).some((corner) => (
-        blackBoundaryKeys.has(tileLocalCornerKey(corner.index, corner.vertex))
-      )))
-      .sort(compareBackgroundCusps);
-    labelBackgroundDisplayedVertices(displayed);
-    return displayed;
-  }
-
-  function labelBackgroundDisplayedVertices(vertices) {
-    let cuspIndex = 0;
-    let vertexIndex = 0;
-    vertices.forEach((entry) => {
-      if (isBackgroundConeCusp(entry)) {
-        cuspIndex += 1;
-        entry.label = `C${cuspIndex}`;
-      } else {
-        vertexIndex += 1;
-        entry.label = `B${vertexIndex}`;
-      }
-    });
-  }
-
-  function backgroundCuspVerticesFromQuotient(vertices) {
-    const cusps = (vertices || [])
-      .filter(isBackgroundConeCusp)
-      .sort(compareBackgroundCusps);
-    cusps.forEach((entry, index) => {
-      entry.label = `C${index + 1}`;
-    });
-    return cusps;
+  function computeDisplayedBackgroundCuspVertices(vertices = computeBackgroundQuotientVertices().vertices) {
+    const glued = gluedBoundaryLocalCornerKeySet(), boundary = realBlackBoundaryLocalCornerKeySet();
+    const touches = (v, keys) => v.corners.some(c => keys.has(tileLocalCornerKey(c.index, c.vertex)));
+    return vertices.filter(v => !touches(v, boundary) && (isBackgroundConeCusp(v) || touches(v, glued)));
   }
 
   function gluedBoundaryLocalCornerKeySet() {
@@ -8728,17 +8518,6 @@
       });
     });
     return keys;
-  }
-
-  function hasRealBlackBackgroundBoundaryEdges() {
-    const lattice = getLattice();
-    for (let index = 0; index < state.rows * state.cols; index += 1) {
-      if (!tileExists(index)) continue;
-      for (let dir = 0; dir < lattice.sides; dir += 1) {
-        if (isRealBlackBackgroundBoundaryEdge({ index, dir })) return true;
-      }
-    }
-    return false;
   }
 
   function realBlackBoundaryLocalCornerKeySet() {
@@ -9062,10 +8841,6 @@
     syncBackgroundModeControls();
     if (isGluedBoundaryMode() && state.inputMode === 'background') {
       const background = report.background || analyzeBackgroundSpace();
-      if (!shouldShowBackgroundCusps(report)) {
-        state.selectedBackgroundCusp = null;
-        state.backgroundHoverCusp = null;
-      }
       refs.statusBadge.textContent = 'background';
       refs.statusBadge.classList.remove('mosaic-status-good', 'mosaic-status-bad');
       const glueText = background.gluedEdges > 0
@@ -9079,7 +8854,7 @@
         ? `, ${background.surfaceType}, χ=${formatTopologyNumber(background.eulerCharacteristic)}, ${background.cusps} cusp${background.cusps === 1 ? '' : 's'}`
         : '';
     const pendingGlueText = pendingGlueStatusText();
-      refs.statusLine.textContent = pendingGlueText || backgroundBilliardStatusText() || selectedBackgroundCuspStatusText(background) || `${background.existing} existing tile${background.existing === 1 ? '' : 's'}, ${background.components} component${background.components === 1 ? '' : 's'}, ${background.unmatchedBoundaries} unmatched boundar${background.unmatchedBoundaries === 1 ? 'y' : 'ies'}${glueText}${holesText}${surfaceText}`;
+      refs.statusLine.textContent = pendingGlueText || backgroundBilliardStatusText() || `${background.existing} existing tile${background.existing === 1 ? '' : 's'}, ${background.components} component${background.components === 1 ? '' : 's'}, ${background.unmatchedBoundaries} unmatched boundar${background.unmatchedBoundaries === 1 ? 'y' : 'ies'}${glueText}${holesText}${surfaceText}`;
       refs.statusLine.classList.remove('mosaic-status-good', 'mosaic-status-bad');
     }
 
@@ -13249,7 +13024,7 @@
     boardReport = report;
     if (!geometry) resizeCanvas();
     if (spaceView.role === 'mosaic-homology') return drawLoopInfo();
-    if (spaceView.role === 'mosaic-billiards' || spaceView.role === 'mosaic-poincare') return;
+    if (spaceView.role === 'mosaic-poincare') return;
     const canvas = refs.canvas;
     const ctx = canvas.getContext('2d');
     const palette = getPalette();
@@ -13283,9 +13058,9 @@
     if (shouldDrawSeifertBackground() && graphData && graphData.isValid) drawHalfEdgeDecorationLabels(ctx, graphData, palette);
     drawPreviewOverlay(ctx, palette, report);
     drawBackgroundHoverOverlay(ctx, palette);
-    drawBackgroundCuspOverlay(ctx, palette, report);
     drawBackgroundBilliardOverlay(ctx, palette);
     drawBackgroundHomologyOverlay(ctx);
+    drawBackgroundCuspOverlay(ctx);
     drawPickHoverOverlay(ctx, palette, report);
     drawDragGhost(ctx, palette);
   }
@@ -13354,7 +13129,7 @@
         ctx.restore();
       }
     }
-    if (!state.backgroundHoverEdge) return;
+    if (!state.backgroundHoverEdge || state.gluedHover || state.backgroundHoverCusp) return;
     const hit = state.backgroundHoverEdge;
     const radius = geometry.radius;
     const lineWidth = hoverEdgeLineWidth(radius);
@@ -13375,20 +13150,58 @@
     ctx.restore();
   }
 
-  function drawBackgroundCuspOverlay(ctx, palette, report) {
-    if (!shouldShowBackgroundCusps(report)) return;
-    const vertices = computeDisplayedBackgroundCuspVertices();
-    if (!vertices.length) return;
-    const displayLayout = backgroundCuspDisplayLayout(vertices);
-    const selectedKey = state.selectedBackgroundCusp;
-    const hoverKey = state.backgroundHoverCusp && state.backgroundHoverCusp.id;
+  // Geometry changes on resize, the space session replaces loops on a surface edit.
+  // Cache only the projected corners, never the active selection.
+  function boardDots() {
+    const loops = loopState();
+    if (spaceView.dotSource !== loops || spaceView.dotGeometry !== geometry) {
+      const vertices = computeDisplayedBackgroundCuspVertices();
+      const layout = backgroundCuspDisplayLayout(vertices);
+      spaceView.dotSource = loops;
+      spaceView.dotGeometry = geometry;
+      spaceView.dots = vertices.flatMap(v => layout.get(v.id).map(entry => {
+        const {index, vertex} = entry.corners[0];
+        const dir = modulo(vertex + (state.lattice === 'square' ? -1 : 1), getLattice().sides);
+        return {id:v.id, key:entry.displayKey, index, dir, point:entry.markerPoint || entry.point,
+          cone:isBackgroundConeCusp(v), angle:formatPiMultiple(v.angleRadians)};
+      }));
+    }
+    return spaceView.dots;
+  }
+
+  function drawVertexDot(ctx, x, y, unit, cone = true, active = false) {
+    const r = (cone ? 7 : 4.5) * unit;
+    ctx.fillStyle = '#fffdf8';
+    circle(ctx, x, y, r + 3 * unit);
+    ctx.fillStyle = active ? GRAPH_COLOR : cone ? '#d3e5df' : '#fffdf8';
+    circle(ctx, x, y, r);
+    ctx.strokeStyle = active || cone ? GRAPH_COLOR : '#2f7d7099';
+    ctx.lineWidth = (cone ? 1.6 : 1.4) * unit;
+    ctx.stroke();
+  }
+
+  function drawBackgroundCuspOverlay(ctx) {
+    if (!shouldShowBackgroundCusps()) return;
+    const {cssScale, radius, width, height} = geometry;
+    const unit = Math.min(1 / cssScale, radius / 36);
+    const hover = state.backgroundHoverCusp, selected = loopState().selected;
     ctx.save();
-    vertices.forEach((vertex) => {
-      const active = vertex.id === selectedKey;
-      const hover = vertex.id === hoverKey;
-      drawBackgroundCuspMarker(ctx, vertex, palette, active, hover, displayLayout.get(vertex.id));
-      if (active) drawBackgroundCuspCornerHighlights(ctx, vertex, palette);
-    });
+    for (const dot of boardDots()) {
+      const {id, point:{x,y}, cone, angle} = dot;
+      const active = id === hover?.id || id === selected?.id;
+      drawVertexDot(ctx, x, y, unit, cone, active);
+      if (!sameBackgroundCuspHit(dot, id === hover?.id ? hover : selected)) continue;
+      // Use the free sector outside the incident tiles, falling back inside at the canvas edge.
+      const size = 16 / cssScale, gap = 11 * unit;
+      ctx.font = 'italic ' + size + 'px ' + GRAPH_FONT;
+      const w = ctx.measureText(angle).width / 2, h = size * .6;
+      const {x:cx,y:cy} = geometry.cells[dot.index];
+      const dx = Math.sign(x-cx) || 1, dy = Math.sign(y-cy) || 1;
+      const offsets = [[dx,dy],[-dx,-dy],[dx,-dy],[-dx,dy],[dx,0],[-dx,0]];
+      const [a,b] = offsets.map(([i,j]) => [x+i*(gap+w), y+j*(gap+h)])
+        .find(([a,b]) => a>w && a<width-w && b>h && b<height-h) || [cx,cy];
+      drawPlainTextLabel(ctx,a,b,angle,GRAPH_COLOR,size,'center',GRAPH_FONT);
+    }
     ctx.restore();
   }
 
@@ -13492,23 +13305,13 @@
       trailPoints: trail.map(point), hitPoints: hits.map(point) });
   }
 
-  // The native snapshot enumerates state. Save a moving ball only with
-  // its driver, never with the canvas that merely draws its trail.
-  function syncBallSnapshot() {
-    const { session, role } = spaceView;
-    const enumerable = role !== 'mosaic-view' && (!session.driver || session.driver === stepBackgroundBilliardAnimation);
-    if (state.propertyIsEnumerable('backgroundBilliard') !== enumerable) {
-      Object.defineProperty(state, 'backgroundBilliard', { enumerable });
-    }
-  }
-
   function publishBall(reset=false) {
     const { session } = spaceView;
     if (!session) return;
     session.ball = localBall();
     if (reset || !session.ball.local) {
       const {cover,ball}=session;
-      cover.ball=null;
+      cover.ball=cover.saved=null;
       cover.pending.length=0;
       if (cover.model && ball.local) {
         const view=cover.picture==='conformal' ? cover.model.disc : cover.model;
@@ -13518,8 +13321,6 @@
     }
     syncLift(session);
     spaceView.cover?.sync();
-    if (!session.ball.playing) session.driver = null;
-    syncBallSnapshot();
     session.emit('ball', syncSpaceView);
   }
 
@@ -13529,15 +13330,18 @@
     const board = role === 'mosaic-view', homology = role === 'mosaic-homology';
     if (board && change!=='ball') session.boardRadius=geometry.radius*geometry.cssScale;
     if (homology && change === 'ball' || !homology && !board && change === 'loops') return;
-    if (!homology && change !== 'loops' && change !== 'action') {
-      syncBallSnapshot();
+    if (!homology && change !== 'loops' && change !== 'action' && change !== 'cusps') {
+      if (!change) Object.defineProperty(state, 'backgroundBilliard', { enumerable: !board });
       projectBall(session.ball);
-      if (!board) syncBackgroundBilliardControls();
     }
     if ((homology || board) && change !== 'ball') {
       const loops = session.loops;
       if (loops.relaxed) animateLoops();
-      if (board && change !== 'loops') {
+      if (board) {
+        refs.showCusps.checked = state.showCusps = !!loops.showCusps;
+        if (!state.showCusps) state.backgroundHoverCusp = null;
+      }
+      if (board && change !== 'loops' && change !== 'cusps') {
         for (const [value, label] of [['loops', 'Draw or drag loops'], ['billiard', 'Place the ball']]) {
           const option = refs.backgroundAction.querySelector('option[value="' + value + '"]');
           if (session.has(value) && !option) refs.backgroundAction.add(new Option(label, value));
@@ -13554,7 +13358,6 @@
       }
     }
     spaceView.cover?.sync();
-    if (!board && !homology && change === 'action') syncBackgroundBilliardControls();
     syncMainCanvasCursor();
     draw(boardReport);
   }
@@ -13598,29 +13401,29 @@
   function loopSurface(loops = loopState(), complex) {
     if (!loops.surface) {
       loops.surface = SurfaceLoops.make(SurfaceLoops.fromComplex(complex || currentBackgroundCellComplex()));
-      loops.cusp = loops.surface.cusps[0];
     }
     return loops.surface;
   }
 
   function loopSnapshot() {
-    const {surface,analysis,show,relaxed,basis,drawn,cusp,drawing} = loopState();
-    if (!surface) return null;
+    const {surface,analysis,show,relaxed,basis,drawn,showCusps,selected,cusp,drawing} = loopState();
+    if (!surface) return showCusps ? {showCusps} : null;
     const {p,hand} = surface.pen;
     const input = analysis ? null : {lattice:surface.lattice,rows:surface.rows,cols:surface.cols,tiles:surface.tiles,glue:surface.glue};
-    return structuredClone({input,analysis,show,relaxed,basis,drawn,cusp:cusp?.v,drawing,pen:drawing && {p,hand}});
+    return structuredClone({input,analysis,show,relaxed,basis,drawn,showCusps,selected,cusp:cusp?.v,drawing,pen:drawing && {p,hand}});
   }
 
   function restoreLoops(saved) {
     const session = spaceView.session;
     session.resetLoops();
-    if (saved) {
-      const {input,analysis,show,relaxed,basis,drawn,cusp,drawing,pen} = structuredClone(saved);
+    session.loops.showCusps = !!saved?.showCusps;
+    if (saved?.basis) {
+      const {input,analysis,show,relaxed,basis,drawn,selected,cusp,drawing,pen} = structuredClone(saved);
       const surface = SurfaceLoops.make(input || SurfaceLoops.fromComplex(analysis.complex));
       if (pen) Object.assign(surface.pen,pen);
       for (const curve of [...basis,drawn]) if (curve) curve.held = -1;
       Object.assign(session.loops,{surface,analysis,show,relaxed,basis,drawn,drawing,
-        cusp:surface.cusps.find(c=>c.v===cusp)});
+        selected,cusp:selected && surface.cusps.find(c=>c.v===cusp)});
     }
     session.emit('loops');
   }
@@ -13669,6 +13472,7 @@
         if (curve.still >= 30) continue;
         const motion = surface.frame(curve, drag?.hold);
         curve.still = curve.held < 0 && motion < 1e-5 ? curve.still + 1 : 0;
+        if (curve.still === 30 && !curve.label) delete curve.mark;
         if (curve === loopState().drawn && curve.held < 0 && loopLength(curve) < .2) {
           curve.vanished = true;
           if (loopState().hover === curve) loopState().hover = null;
@@ -13699,14 +13503,6 @@
     return { scale, project, unit: 1 / geometry.cssScale };
   }
 
-  function eachCuspDot(view, visit) {
-    const { surface } = loopState();
-    for (const cusp of surface.cusps) for (const { t, c } of surface.list[cusp.v]) {
-      const [x, y] = surface.C[c];
-      visit(cusp, view.project({ t, x, y }));
-    }
-  }
-
   function eachLoopSegment(curve, view, visit) {
     const { surface: s, cusp } = loopState();
     curve.p.forEach((q, i, points) => {
@@ -13733,7 +13529,7 @@
 
   function drawLoopLabel(ctx, label, color, x, y) {
     ctx.save();
-    ctx.font = '600 ' + 15 / geometry.cssScale + 'px serif';
+    ctx.font = '600 ' + 15 / geometry.cssScale + 'px ' + GRAPH_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.strokeStyle = '#fffdf8';
@@ -13747,18 +13543,19 @@
   // Score once, then carry the chosen sample through resampling. Re-ranking
   // on every frame would flip the label between nearly equal clearances.
   function placeLoopMarks(curves,view) {
-    if (curves.every(c=>!c.label || c.mark!=null)) return;
-    const obstacles = [];
-    eachCuspDot(view,(_,p)=>obstacles.push(p));
+    // The arrow of the drawn loop finds its place once the loop has settled.
+    const waits = c => c.mark==null && !c.label && (c.still<30 || c.vanished);
+    if (curves.every(c=>c.mark!=null || waits(c))) return;
+    const obstacles = boardDots().map(dot => dot.point);
     for (const {first,second} of state.gluedEdges) for (const side of [first,second]) {
       const segment = boundaryEdgeSegment(side);
       if (!segment) continue;
       const {start,end} = segment;
-      obstacles.push({x:.4*start.x+.6*end.x,y:.4*start.y+.6*end.y});
+      obstacles.push({x:.35*start.x+.65*end.x,y:.35*start.y+.65*end.y});
     }
     const samples = curves.map(c=>c.p.map(view.project));
     curves.forEach((curve,k)=>{
-      if (!curve.label) return;
+      if (waits(curve)) return;
       const points=samples[k];
       let best=-1;
       if (curve.mark==null) points.forEach((p,i)=>{
@@ -13780,10 +13577,18 @@
     });
   }
 
+  function strokeLoop(ctx, color, width) {
+    ctx.strokeStyle = '#fffdf8';
+    ctx.lineWidth = 2.3 * width;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+
   function drawLoop(ctx, curve, view) {
     const { unit } = view;
-    ctx.lineWidth = unit * (loopState().drag?.curve === curve || loopState().hover === curve ? 4.5 : 2.8);
-    ctx.strokeStyle = curve.color;
+    const width = unit * (loopState().drag?.curve === curve || loopState().hover === curve ? 4.5 : 2.8);
     ctx.lineJoin = ctx.lineCap = 'round';
     ctx.beginPath();
     const at = curve.mark ?? Math.floor(curve.p.length / 2);
@@ -13797,7 +13602,7 @@
         best = distance;
       }
     });
-    ctx.stroke();
+    strokeLoop(ctx, curve.color, width);
     if (!mark || view.radius) return;
     const { a, b } = mark, angle = Math.atan2(b.y - a.y, b.x - a.x);
     ctx.save();
@@ -13825,12 +13630,12 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, 2 * center, 2 * center);
     ctx.save();
-    ctx.fillStyle = '#f8f5ee';
+    ctx.fillStyle = '#fffdf8';
     circle(ctx, center, center, radius);
     ctx.clip();
-    ctx.fillStyle = '#e3ebe7';
+    ctx.fillStyle = '#d3e5df';
     circle(ctx, center, center, surface.caps[cusp.v].s * scale);
-    ctx.strokeStyle = '#c3cdc6';
+    ctx.strokeStyle = '#2f7d706b';
     ctx.lineWidth = 1;
     ctx.beginPath();
     const count = surface.list[cusp.v].length;
@@ -13842,46 +13647,29 @@
     ctx.stroke();
     for (const curve of visibleLoops()) drawLoop(ctx, curve, view);
     ctx.restore();
+    ctx.beginPath();
+    ctx.arc(center, center, radius, 0, surface.TAU);
+    ctx.strokeStyle = GRAPH_COLOR;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
   }
 
   function drawLoopInfo() {
     syncBackgroundHomologyCard(boardReport);
     const { surface, cusp, drawn, analysis } = loopState(), curves = visibleLoops();
-    const output = refs.homologyLengths;
-    const rows = drawn?.vanished ? [...curves,drawn] : curves;
-    while (output.childElementCount > rows.length) output.lastElementChild.remove();
-    rows.forEach((curve,i) => {
-      let row = output.children[i];
-      if (!row) {
-        row = document.createElement('div');
-        row.className = 'stat-row';
-        for (const name of ['stat-label','stat-value']) {
-          const item = document.createElement('span');
-          item.className = name;
-          row.append(item);
-        }
-        output.append(row);
-      }
-      const [name,value] = row.children;
-      const label = curve.label || (curve.vanished ? tk(analysis ? 'zero' : 'vanished')
-        : analysis ? tk('classified',{value:curve.classText}) : tk('loop'));
-      const length = curve.vanished ? '' : loopLength(curve).toFixed(3);
-      if (name.textContent !== label) name.textContent = label;
-      if (value.textContent !== length) value.textContent = length;
-      name.style.color = curve.color;
-    });
+    const label = drawn?.vanished ? tk(analysis ? 'zero' : 'vanished')
+      : drawn && analysis ? tk('classified',{value:drawn.classText}) : '';
+    if (refs.homologyClass.textContent !== label) refs.homologyClass.textContent = label;
     refs.homologyInset.hidden = !cusp || !curves.length;
     if (refs.homologyInset.hidden) return;
-    const caption = tk('cusp',{angle:formatPiMultiple(surface.V[cusp.v]).replace('pi','π')});
+    const caption = tk('cusp',{angle:formatPiMultiple(surface.V[cusp.v])});
     if (refs.homologyCaption.textContent !== caption) refs.homologyCaption.textContent = caption;
     drawCuspInset();
   }
 
   function drawBackgroundHomologyCords(ctx) {
-    const { surface, cusp, drawing, drag } = loopState();
+    const { surface, drawing, drag } = loopState();
     const curves = visibleLoops();
-    const hidden = !cusp || !curves.length;
-    if (refs.homologyInset.hidden !== hidden) refs.homologyInset.hidden = hidden;
     if (!curves.length && !drawing) return;
     const view = loopProjection(false), { project, unit } = view;
     const dot = (p, color, radius, stroke) => {
@@ -13893,14 +13681,9 @@
     };
     placeLoopMarks(curves,view);
     for (const curve of curves) drawLoop(ctx, curve, view);
-    if (!refs.homologyInset.hidden) {
-      eachCuspDot(view, (q, p) => dot(p, q === cusp ? '#55605a' : '#fff', q === cusp ? 5 : 4, '#55605a'));
-    }
     if (drag?.curve && !drag.hold.w) dot(project(drag.curve.p[drag.curve.held]), '#fff', 6, drag.curve.color);
     const { pen } = surface;
     if (!drawing || !pen.p.length) return;
-    ctx.strokeStyle = LOOP_INK;
-    ctx.lineWidth = 3.4 * unit;
     ctx.lineCap = ctx.lineJoin = 'round';
     ctx.beginPath();
     let last;
@@ -13910,7 +13693,7 @@
       else ctx.moveTo(p.x, p.y);
       last = p;
     }
-    ctx.stroke();
+    strokeLoop(ctx, LOOP_INK, 2.8 * unit);
     dot(project(pen.p[0]), LOOP_INK, pen.p.length >= 12 && pen.closing() ? 9 : 5, LOOP_INK);
     dot(last, '#fff', 6, LOOP_INK);
   }
@@ -13964,15 +13747,6 @@
       }
       drag = {};
     } else {
-      let selected;
-      if (!w && !refs.homologyInset.hidden) eachCuspDot(view, (q, p) => {
-        if (Math.hypot(p.x - point.x, p.y - point.y) < (touch ? 18 : 9) * view.unit) selected = q;
-      });
-      if (selected) {
-        loopState().cusp = selected;
-        redrawLoops();
-        return true;
-      }
       const picked = pickLoop(hit, touch);
       if (!picked) return true;
       const { curve, index } = picked;
@@ -14140,140 +13914,6 @@
     if (mode === 'none') return [];
     const hits = Array.isArray(billiard.hitPoints) ? billiard.hitPoints : [];
     return hits.filter(point => point.kind === 'boundary');
-  }
-
-  function drawBackgroundCuspMarker(ctx, vertex, palette, active, hover, displayPositions = null) {
-    if (!vertex || !Array.isArray(vertex.corners)) return;
-    const radius = geometry.radius;
-    const markerScale = normalizeBackgroundCuspMarkerScale(state.backgroundCuspMarkerScale);
-    const markerRadius = Math.max(0.8, radius * 0.11 * markerScale);
-    const markerStroke = Math.max(0.55, Math.min(radius * 0.025, markerRadius * 0.38));
-    const cusp = isBackgroundConeCusp(vertex);
-    const positions = Array.isArray(displayPositions) ? displayPositions : backgroundCuspDisplayPositions(vertex);
-    ctx.save();
-    positions.forEach((entry) => {
-      const point = entry.markerPoint || entry.point;
-      if (!point) return;
-      if (entry.markerPoint && entry.point) {
-        ctx.beginPath();
-        ctx.moveTo(entry.point.x, entry.point.y);
-        ctx.lineTo(point.x, point.y);
-        ctx.strokeStyle = cusp ? 'rgba(47,52,55,0.42)' : 'rgba(92,92,92,0.48)';
-        ctx.lineWidth = Math.max(0.5, markerStroke * 0.75);
-        ctx.stroke();
-      }
-      ctx.fillStyle = cusp ? 'rgba(255,253,248,0.94)' : 'rgba(128,128,128,0.30)';
-      circle(ctx, point.x, point.y, markerRadius * 1.28);
-      ctx.strokeStyle = cusp
-        ? (active || hover ? 'rgba(47,52,55,0.62)' : 'rgba(47,52,55,0.45)')
-        : (active || hover ? 'rgba(92,92,92,0.86)' : 'rgba(92,92,92,0.58)');
-      ctx.lineWidth = markerStroke;
-      ctx.stroke();
-      ctx.fillStyle = cusp ? '#fffdf8' : 'rgba(132,132,132,0.68)';
-      circle(ctx, point.x, point.y, markerRadius);
-      ctx.strokeStyle = cusp ? '#fffdf8' : 'rgba(255,253,248,0.80)';
-      ctx.lineWidth = Math.max(0.45, markerStroke * 0.75);
-      ctx.stroke();
-      if (active || hover) {
-        drawPlainTextLabel(
-          ctx,
-          point.x,
-          point.y - markerRadius * 2.2,
-          vertex.label || '',
-          cusp ? (active ? '#b23a48' : palette.accent) : '#666666',
-          Math.max(8, radius * 0.18)
-        );
-      }
-    });
-    ctx.restore();
-  }
-
-  function drawBackgroundCuspCornerHighlights(ctx, cusp, palette) {
-    const radius = geometry.radius;
-    const positions = backgroundCuspDisplayPositions(cusp);
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    positions.forEach((entry) => {
-      backgroundCuspAngleFans(entry).forEach((fan, index) => {
-        drawBackgroundCuspAngleFan(
-          ctx,
-          fan,
-          index % 2 === 0 ? '#b23a48' : '#1f7a8c',
-          radius
-        );
-      });
-    });
-    ctx.restore();
-  }
-
-  function backgroundCuspAngleFans(entry) {
-    if (!entry || !entry.point || !Array.isArray(entry.corners)) return [];
-    return entry.corners
-      .map((corner) => backgroundCuspCornerFan(entry.point, corner))
-      .filter(Boolean);
-  }
-
-  function backgroundCuspCornerFan(origin, corner) {
-    const center = tileCenterPoint(corner && corner.index);
-    if (!origin || !center || !corner) return null;
-    const lattice = getLattice();
-    const vertex = modulo(corner.vertex, lattice.sides);
-    const points = tilePoints(center.x, center.y, geometry.radius * 0.96);
-    const current = points[vertex];
-    const previous = points[modulo(vertex - 1, lattice.sides)];
-    const next = points[modulo(vertex + 1, lattice.sides)];
-    if (!current || !previous || !next) return null;
-    return {
-      origin,
-      from: normalizeVector(previous.x - current.x, previous.y - current.y, -1, 0),
-      to: normalizeVector(next.x - current.x, next.y - current.y, 1, 0)
-    };
-  }
-
-  function drawBackgroundCuspAngleFan(ctx, fan, color, radius) {
-    if (!fan || !fan.origin || !fan.from || !fan.to) return;
-    const startAngle = Math.atan2(fan.from.y, fan.from.x);
-    const sweep = signedAngleBetween(fan.from, fan.to);
-    const fanRadius = Math.max(8, radius * 0.31);
-    const innerRadius = Math.max(3.5, radius * 0.08);
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(
-      fan.origin.x + (fan.from.x * innerRadius),
-      fan.origin.y + (fan.from.y * innerRadius)
-    );
-    ctx.lineTo(
-      fan.origin.x + (fan.from.x * fanRadius),
-      fan.origin.y + (fan.from.y * fanRadius)
-    );
-    ctx.arc(
-      fan.origin.x,
-      fan.origin.y,
-      fanRadius,
-      startAngle,
-      startAngle + sweep,
-      sweep < 0
-    );
-    ctx.lineTo(
-      fan.origin.x + (fan.to.x * innerRadius),
-      fan.origin.y + (fan.to.y * innerRadius)
-    );
-    ctx.arc(
-      fan.origin.x,
-      fan.origin.y,
-      innerRadius,
-      startAngle + sweep,
-      startAngle,
-      sweep >= 0
-    );
-    ctx.closePath();
-    ctx.fillStyle = color === '#1f7a8c' ? 'rgba(31,122,140,0.24)' : 'rgba(178,58,72,0.24)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1.1, radius * 0.03);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
   }
 
   function backgroundCuspDisplayPositions(cusp) {
@@ -14516,15 +14156,10 @@
       return;
     }
     pairs.forEach((pair, pairIndex) => {
-      const color = gluedBoundaryColor(gluePairGroup(pair, pairIndex));
-      drawCompletedGluedBoundaryPair(ctx, pair, pairIndex, color, labels[pairIndex]);
-    });
-    if (!hover) return;
-    pairs.forEach((pair, pairIndex) => {
-      if (gluePairGroup(pair, pairIndex) !== hover.group) return;
-      const color = gluedBoundaryColor(gluePairGroup(pair, pairIndex));
-      const reduced = pairIndex !== hover.pairIndex;
-      drawCompletedGluedBoundaryPair(ctx, pair, pairIndex, color, labels[pairIndex], { highlighted: true, reduced });
+      const group = gluePairGroup(pair, pairIndex), highlighted = group === hover?.group;
+      const color = gluedBoundaryColor(group);
+      drawCompletedGluedBoundaryPair(ctx, pair, pairIndex, highlighted ? darkenHexColor(color, .66) : color,
+        labels[pairIndex], { highlighted });
     });
   }
 
@@ -14795,12 +14430,9 @@
     if (!segment) return;
     const lineWidth = hoverEdgeLineWidth(geometry.radius) * 1.15;
     ctx.save();
-    if (options.highlighted) {
-      drawHoverEdgeSegment(ctx, segment, 'rgba(255,255,255,0.95)', lineWidth * (options.reduced ? 2.65 : 4.2));
-    }
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = lineWidth;
+    ctx.lineWidth = options.highlighted ? lineWidth : .75 * lineWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     drawBackgroundBoundarySegment(ctx, segment);
@@ -14819,8 +14451,8 @@
     const uy = dy / length;
     const size = Math.max(5.5, geometry.radius * 0.15);
     const tip = {
-      x: start.x + dx * 0.62,
-      y: start.y + dy * 0.62
+      x: start.x + dx * 0.72,
+      y: start.y + dy * 0.72
     };
     const base = {
       x: tip.x - ux * size,
@@ -16792,9 +16424,9 @@
     return boundaryEdgeHitAtBoardPoint(clientPointToBoardPoint(clientX, clientY));
   }
 
-  function backgroundCuspHitTest(clientX, clientY) {
+  function backgroundCuspHitTest(clientX, clientY, touch) {
     if (!geometry || !shouldShowBackgroundCusps()) return null;
-    return backgroundCuspHitAtBoardPoint(clientPointToBoardPoint(clientX, clientY));
+    return backgroundCuspHitAtBoardPoint(clientPointToBoardPoint(clientX, clientY), touch);
   }
 
   function updateDrawPreviewFromPoint(clientX, clientY, redraw = true) {
@@ -16964,26 +16596,12 @@
     return best;
   }
 
-  function backgroundCuspHitAtBoardPoint(point) {
-    const vertices = computeDisplayedBackgroundCuspVertices();
-    const displayLayout = backgroundCuspDisplayLayout(vertices);
-    const maxDistance = Math.max(7, geometry.radius * 0.2);
-    let best = null;
-    vertices.forEach((vertex) => {
-      (displayLayout.get(vertex.id) || []).forEach((entry) => {
-        const displayPoint = entry.markerPoint || entry.point;
-        if (!displayPoint) return;
-        const distance = Math.hypot(point.x - displayPoint.x, point.y - displayPoint.y);
-        if (distance > maxDistance) return;
-        if (!best || distance < best.distance) {
-          best = {
-            id: vertex.id,
-            label: vertex.label,
-            distance
-          };
-        }
-      });
-    });
+  function backgroundCuspHitAtBoardPoint(point, touch) {
+    let best = null, limit = (touch ? 18 : 9) / geometry.cssScale;
+    for (const dot of boardDots()) {
+      const distance = Math.hypot(point.x - dot.point.x, point.y - dot.point.y);
+      if (distance < limit) { best = dot; limit = distance; }
+    }
     return best;
   }
 
@@ -17359,7 +16977,6 @@
       inputMode: state.inputMode,
       backgroundAction: state.backgroundAction,
       backgroundMultiEdges: !!state.backgroundMultiEdges,
-      backgroundCuspMarkerScale: normalizeBackgroundCuspMarkerScale(state.backgroundCuspMarkerScale),
       backgroundBilliardSpeed: normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed),
       backgroundBilliardTrailLength: normalizeBackgroundBilliardTrailLength(state.backgroundBilliardTrailLength),
       backgroundBilliardArrowLength: normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength),
@@ -17591,7 +17208,6 @@
       multiEdges: !!state.backgroundMultiEdges,
       chainLength: normalizeBackgroundChainLength(state.backgroundChainLength),
       chainReversed: !!state.backgroundChainReversed,
-      cuspMarkerScale: normalizeBackgroundCuspMarkerScale(state.backgroundCuspMarkerScale),
       billiardSpeed: normalizeBackgroundBilliardSpeed(state.backgroundBilliardSpeed),
       billiardTrailLength: normalizeBackgroundBilliardTrailLength(state.backgroundBilliardTrailLength),
       billiardArrowLength: normalizeBackgroundBilliardArrowLength(state.backgroundBilliardArrowLength),
@@ -17772,8 +17388,10 @@
   }
 
   function syncBackgroundModeControls() {
+    syncHyperbolicMetricControls();
     const glueAction = isBackgroundGlueAction();
     const hasGlue = hasGluedBoundaryPairs();
+    if (refs.showCuspsRow) refs.showCuspsRow.hidden = !hasGlue;
     if (refs.backgroundReverseGlueOption) {
       refs.backgroundReverseGlueOption.hidden = !hasGlue;
       refs.backgroundReverseGlueOption.disabled = !hasGlue;
@@ -17808,13 +17426,6 @@
       refs.backgroundBeginSecondChain.textContent = chains && chains.phase === 'second' ? 'Finish' : 'Begin second';
       refs.backgroundBeginSecondChain.disabled = !canUseChainButton;
     }
-    if (refs.backgroundCuspMarkerRow) refs.backgroundCuspMarkerRow.hidden = !isGluedBoundaryMode();
-    if (refs.backgroundCuspMarkerScale) {
-      const scale = normalizeBackgroundCuspMarkerScale(state.backgroundCuspMarkerScale);
-      refs.backgroundCuspMarkerScale.value = scale.toFixed(2);
-      if (refs.backgroundCuspMarkerScaleValue) refs.backgroundCuspMarkerScaleValue.textContent = scale.toFixed(2);
-    }
-    syncBackgroundBilliardControls();
   }
 
   function syncExportControls(options = {}) {
@@ -17969,15 +17580,6 @@
     if (refs.wrappedViewRow) {
       refs.wrappedViewRow.hidden = !state.wrapped;
       refs.wrappedViewMode.disabled = !state.wrapped;
-    }
-    if (refs.showCuspsRow) refs.showCuspsRow.hidden = !isGluedBoundaryMode();
-    if (refs.showCusps) refs.showCusps.disabled = !isGluedBoundaryMode();
-    if (!isGluedBoundaryMode()) {
-      state.backgroundHoverCusp = null;
-      state.selectedBackgroundCusp = null;
-    } else if (!shouldShowBackgroundCusps()) {
-      state.backgroundHoverCusp = null;
-      state.selectedBackgroundCusp = null;
     }
     if (refs.knotCard) refs.knotCard.hidden = isDualGraph();
     if (refs.dualGraphCard) refs.dualGraphCard.hidden = !isDualGraph();
@@ -18380,12 +17982,6 @@
     return `#${[r, g, b].map((channel) => Math.round(clamp(channel, 0, 255)).toString(16).padStart(2, '0')).join('')}`;
   }
 
-  function normalizeBackgroundCuspMarkerScale(value) {
-    const number = Number(value);
-    if (!Number.isFinite(number)) return DEFAULT_BACKGROUND_CUSP_MARKER_SCALE;
-    return clamp(number, 0.35, 1.4);
-  }
-
   function normalizeBackgroundBilliardSpeed(value) {
     const number = Number(value);
     if (!Number.isFinite(number)) return DEFAULT_BACKGROUND_BILLIARD_SPEED;
@@ -18459,7 +18055,6 @@
           trigger: () => sessionRef.current?.triggerPrimary('[data-shortcut-primary]') || false
         },
         { id: 'clear-board', group: 'Board', label: 'Clear board', description: 'Clears the board using its existing state rules.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('clear-board'), enabled: enabledButton('clear-board') },
-        { id: 'clear-billiard-background', group: 'Board', label: 'Clear billiard background', description: 'Clears the current billiard background.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('background-billiard-clear'), enabled: enabledButton('background-billiard-clear') },
         { id: 'clear-decorations', group: 'Board', label: 'Clear decorations', description: 'Clears the current board decorations.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('clear-decorations'), enabled: enabledButton('clear-decorations') },
         { id: 'reset-layout', group: 'Layout', label: 'Reset layout', description: 'Resets the computed layout.', defaultBindings: [], storageProfile: 'global', trigger: clickAction('reset-layout'), enabled: enabledButton('reset-layout') }
       ];
@@ -18874,14 +18469,6 @@
     return modulo(angle, Math.PI * 2);
   }
 
-  function signedAngleBetween(from, to) {
-    const angle = Math.atan2((from.x * to.y) - (from.y * to.x), (from.x * to.x) + (from.y * to.y));
-    if (!Number.isFinite(angle)) return 0;
-    if (angle > Math.PI) return angle - (Math.PI * 2);
-    if (angle < -Math.PI) return angle + (Math.PI * 2);
-    return angle;
-  }
-
   function modulo(value, size) {
     return ((value % size) + size) % size;
   }
@@ -18979,7 +18566,7 @@
       reconnectTile,
       state,
       refs,
-      drawUniversalCover, spaceView, syncLift, publishBall, changeCoverPicture, advanceCover, resumeCover, setBackgroundMetric, normalizeBackgroundMetric, requestHyperbolicMetric, cancelHyperbolicMetricWorker,
+      drawUniversalCover, spaceView, syncLift, publishBall, changeCoverPicture, changeMotion, advanceCover, resumeCover, setBackgroundMetric, normalizeBackgroundMetric, requestHyperbolicMetric, cancelHyperbolicMetricWorker,
       stepBackgroundBilliardAnimation, toggleBackgroundBilliardPlayback,
       motionBoard, backgroundBilliardStatusText, importBackgroundBilliardState,
       toggleBackgroundTile, toggleGlueBoundary, toggleGlueBoundaryMulti, beginSecondGlueBoundaryChain,
@@ -19012,7 +18599,7 @@
       computeDisplayedBackgroundCuspVertices,
       backgroundCuspDisplayPositions,
       backgroundCuspDisplayLayout,
-      backgroundCuspHitAtBoardPoint,
+      backgroundCuspHitAtBoardPoint, boardDots, drawBackgroundCuspOverlay,
       hyperbolicMetricEligibility,
       hyperbolicMetricSurfaceSnapshot,
       hyperbolicMetricTopologyKey,

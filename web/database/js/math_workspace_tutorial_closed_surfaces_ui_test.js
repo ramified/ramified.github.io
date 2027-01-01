@@ -13,13 +13,13 @@ const lessons = option('lesson'), sizes = option('viewport');
 for (const id of lessons) assert(ids.includes(id), 'Unknown lesson '+id);
 for (const size of sizes) assert(/^\d+x\d+$/.test(size), 'Invalid viewport '+size);
 const action = '#background-action', second = '#background-begin-second-chain';
-const draw = '#draw-homology-loop', inset = '#homology-disc', disk = '#cover-canvas';
+const draw = '#draw-homology-loop', inset = '#homology-disc', disk = '#cover-canvas', dots = 'view/#show-cusps';
 const relax = '#relax-homology-cords', compute = '#compute-homology';
-const play = '#background-billiard-play', lift = '#cover-play', picture = '#cover-picture';
+const play = '#cover-play', motion = '#cover-motion', picture = '#cover-picture';
 const create = '[data-create-group] [data-create-kind="mosaic-space"]';
 const preferenceKey = 'math-workspace-create-preferences-v1';
 const preferences = JSON.stringify({favorites:['mosaic-space'],recent:['young'],hiddenRows:[]});
-const loops = 'homology', ball = 'billiards', disc = 'poincare';
+const loops = 'homology', disc = 'poincare';
 const board = 'view/#mosaic-canvas', multi = '#background-multi-edges', length = '#background-chain-length';
 // The outline has a 3 px margin around its target, which may touch the bar.
 const overlaps = (a,b) => a.left < b.right-4 && a.right > b.left+4 && a.top < b.bottom-4 && a.bottom > b.top+4;
@@ -64,7 +64,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
               const [type,selector] = sel.split('/');
               return p.editor(type)?.environment.document.querySelector(selector);
             }
-            return document.querySelector(sel) || ['view','homology','billiards','poincare','statistics']
+            return document.querySelector(sel) || ['view','homology','poincare','statistics']
               .map(type => p.editor(type)?.environment.document.querySelector(sel)).find(el => el?.checkVisibility());
           };
           p.at = (x,y) => {
@@ -200,7 +200,29 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
         await delay(160);
       }
       async function pull(step) {
+        assert(!await visible(inset));
+        await reveal(dots);
+        await waitFor(async () => (await frame()).text === 'Tick Show cusps.');
+        await click(dots);
+        await reveal(board);
+        await waitFor(async () => /^(Click|Tap) the cusp/.test((await frame()).text));
+        if (width === 1400) {
+          await tap(0,0);
+          await waitFor(async () => (await frame()).hint.includes('a corner of the hole'));
+          await tap(2,2);
+          await reveal(inset);
+          await click(back);
+          await check(4,true);
+          assert(!await visible(inset) && !await read(s => sceneProbe.find(s).checked,dots));
+          await click(next);
+          await check(step,false);
+          await click(dots);
+        }
+        await tap(2,2);
         await reveal(inset);
+        await waitFor(async () => (await frame()).text.includes('past the centre'));
+        await shot('cusp');
+
         const [from,to] = await read(() => {
           // Locate a real sample on the inset, independently of the lesson's progress check.
           const e = sceneProbe.editor('homology'), v = e.environment.window.MosaicCalculator.__test.loopView;
@@ -208,11 +230,30 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
           const scale = (r.width/2-6)/(.6**(1/v.surface.caps[v.cusp.v].b));
           const local = [v.drawn,...v.basis].flatMap(c => c.p.flatMap(p =>
             v.surface.list[v.cusp.v].filter(a => a.t === p.t).map(a => v.surface.toW(p,a.c))));
-          const w = local.find(w => Math.hypot(...w)*scale > r.width*.15 && Math.hypot(...w)*scale < r.width*.46);
+          const w = local.find(w => Math.hypot(...w)*scale > r.width*.25 && Math.hypot(...w)*scale < r.width*.46);
           return [1,-1].map(f => ({x:r.left+r.width/2+f*scale*w[0],y:r.top+r.height/2+f*scale*w[1]}));
         });
         const before = await check(step,false);
-        await drag(from,to);
+        const middle = {x:(from.x+to.x)/2,y:(from.y+to.y)/2};
+        const d = Math.hypot(from.x-middle.x,from.y-middle.y);
+        const offset = width === 1400 ? 60 : width === 390 ? 25 : touch ? 12 : 40;
+        const beside = p => ({x:p.x+offset*(from.y-middle.y)/d,y:p.y-offset*(from.x-middle.x)/d});
+        await drag(from,{x:.8*from.x+.2*middle.x,y:.8*from.y+.2*middle.y});
+        await waitFor(async () => {
+          const f = await frame();
+          return !f.done && [f.hint,f.text].includes('Not across yet. Drag past the centre.');
+        },2000,'early release hint');
+        await shot('short');
+        const send = (phase,p) => touch
+          ? client.send('Input.dispatchTouchEvent',{type:'touch'+['Start','Move','End'][phase],touchPoints:phase===2?[]:[{...p,id:1}]})
+          : client.send('Input.dispatchMouseEvent',{type:'mouse'+['Pressed','Moved','Released'][phase],...p,button:'left',buttons:phase===2?0:1,clickCount:1});
+        await waitFor(async () => (await curves()).settled);
+        await send(0,from);
+        await send(1,beside(from));
+        await send(1,beside(to));
+        await waitFor(async () => (await frame()).text === 'Now let go.',2000,'held past the centre');
+        await shot('passed');
+        await send(2,beside(to));
         const after = await check(step,true);
         assert.deepEqual(after.rings,before.rings,'the inset stays outlined');
         assert.deepEqual([after.bar.left,after.bar.top],[before.bar.left,before.bar.top],'still guide at release');
@@ -310,7 +351,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
             assert.equal(f.text,'H₁(S) = ℤ⁴, and your loop has the class '+l.classText+'.');
             assert.equal(l.count,4);
             assert(!await visible(compute));
-            await detail('classes','#homology-lengths');
+            await detail('classes','#homology-class');
           },
           async () => {
             if (small) {
@@ -325,16 +366,20 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
           () => pull(5)
         ],
         [game]: [
-          async () => { await open(ball); await tap(.5,1.5); },
+          async () => { await open(disc); await tap(.5,1.5); },
           async () => { await tap(4.5,1.5); await use(play); },
           async () => { await select(action,'reverse-glue'); await tile(10,-.48); },
           async () => {
+            if (width===1400) {
+              await waitFor(async () => (await lifted()).ready,30000,'non-orientable cover');
+              await select(motion,'cover');
+            }
             await select(action,'billiard');
-            await tap(.5,1.5);
-            await tap(4.5,1.5);
+            await tap(1.5,2.5);
+            await tap(.5,2.5);
             await use(play);
-            await waitFor(() => read(() => sceneProbe.editor('billiards').objectIO('mosaic-ball').lastReversedGroup != null),
-              12000,'ball crossed reversed edge');
+            await waitFor(async () => (await lifted()).lastReversedGroup != null,12000,'ball crossed reversed edge');
+            assert.equal((await lifted()).motion,width===1400 ? 'cover' : 'board');
           }
         ],
         [cover]: [
@@ -346,12 +391,19 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
             await tile(6);
             assert(await read(() => sceneProbe.editor('poincare').objectIO('mosaic-ball').placed));
           },
-          () => use(lift),
+          () => use(play),
+          async () => {
+            await waitFor(async () => (await lifted()).ready,30000,'motion choices');
+            await reveal(motion);
+            await detail('motion',motion);
+            await select(motion,'cover');
+            assert((await lifted()).playing);
+          },
           async () => {
             await waitFor(() => read(() => sceneProbe.editor('poincare').objectIO('mosaic-ball').playing),30000,'restored motion');
             await reveal(disk);
             await drag(await point(disk,.48,.5),await point(disk,.55,.53));
-            assert(!await read(() => sceneProbe.find('#cover-follow').checked),'the native pan releases Follow ball');
+            assert(!await read(() => sceneProbe.find('poincare/#cover-follow').checked),'the native pan releases Follow ball');
           },
           async replay => {
             await select(action,'tile');
@@ -360,13 +412,16 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
           },
           async replay => {
             await waitFor(async () => (await lifted()).ready,30000,'boundary metric');
-            assert(!(await lifted()).placed,'step 6 starts without a ball, including after Back');
+            assert(!(await lifted()).placed,'step 7 starts without a ball, including after Back');
             if (!replay && width===1400) {
+              await select(motion,'board');
+              await waitFor(async () => (await frame()).text.includes('Straight in the cover'));
+              await select(motion,'cover');
               await select(picture,'conformal');
               await waitFor(async () => (await frame()).text.includes('Geodesic boundary'));
               await select(picture,'geodesic');
             }
-            await use(lift);
+            await use(play);
             await waitFor(async () => (await lifted()).playing);
             if (width===1400) {
               await waitFor(async () => (await frame()).text.includes('Place ball'),20000,'long launch retry');
@@ -374,7 +429,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
               await tile(3);
               await tile(4);
               assert((await lifted()).aimed);
-              await use(lift);
+              await use(play);
             }
             await waitFor(async () => (await lifted()).reflected,10000,'first reflection');
             assert((await lifted()).playing);
@@ -382,7 +437,12 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
           async () => {
             await waitFor(() => visible(picture),30000,'the two pictures');
             assert.equal(await value(picture),'geodesic');
-            if (width===1140) await use(lift);
+            if (width===1140) await use(play);
+            if (width===1400) {
+              await select(motion,'board');
+              await waitFor(async () => (await frame()).text.includes('Straight in the cover'));
+              await select(motion,'cover');
+            }
             await reveal(picture);
             await detail('picture',picture);
             await select(picture,'conformal');
@@ -394,7 +454,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
       const buttons = '#workspace-tutorial-note .workspace-tutorial-actions button';
       async function postscriptResult() {
         await start(true);
-        const type = id === geo ? loops : id === game ? ball : disc;
+        const type = id === geo ? loops : disc;
         const f = await state();
         assert.deepEqual([f.genus,f.cusps,f.removed],[2,1,[12]]);
         assert.deepEqual(await read(() => MathWorkspaceTutorialAPI.panels().filter(p => !p.closed)
@@ -413,9 +473,10 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
             const l = await curves();
             return l.relaxed && l.settled && l.still && l.classText === '0' && l.count === 4 && l.group === 'H₁ = ℤ⁴';
           },20000,'five settled curves');
-          assert.equal(await read(() => sceneProbe.find('#homology-lengths').childElementCount),5);
+          assert.equal(await read(() => sceneProbe.find('#homology-class').textContent),'Your loop: 0');
+          assert(!await visible(inset) && !await read(s => sceneProbe.find(s).checked,dots));
         } else {
-          if (id === cover) await waitFor(async () => (await lifted()).ready,30000,'lifted trail');
+          await waitFor(async () => (await lifted()).ready,30000,'lifted trail');
           const trajectory = await read(t => {
             const e = sceneProbe.editor(t), motion = e.objectIO('mosaic-ball');
             const {ball,cover} = e.environment.window.MosaicCalculator.__test.spaceView.session;
@@ -423,17 +484,20 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
           },type);
           const {motion,points,tile,lift:copy,trail} = trajectory;
           assert(motion.placed && motion.aimed && !motion.playing && points > 2);
-          if (id === cover) {
-            assert.equal(motion.space,'disc');
-            assert.equal(copy,tile);
-            assert.equal(trail,points);
-          }
+          assert.equal(motion.motion,id === cover ? 'cover' : 'board');
+          assert.equal(motion.space,'disc');
+          assert.equal(copy,tile);
+          assert(trail>2);
         }
         await shot('result');
         await use(buttons+':first-child');
         await check(1,false,'how');
-        if (id === geo) await pull(1);
-        else await use(id === game ? play : lift);
+        if (id === geo) {
+          const [a,b] = await boardPoints([[.5,1.4],[.9,1.4]]);
+          await drag(a,b);
+          assert(!await visible(inset) && !await read(s => sceneProbe.find(s).checked,dots));
+        }
+        else await use(play);
         await check(1,true,'how-done');
         await click(next);
         if (id === geo) await waitFor(async () => !(await frame()));
@@ -446,6 +510,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
           }
           await waitFor(async () => !(await frame()),20000,'Skip through Geodesics');
           assert.equal((await curves()).classText,'0');
+          assert(await visible(inset) && await read(s => sceneProbe.find(s).checked,dots));
         }
       }
       async function resultPage() {
@@ -494,7 +559,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
         await shot('cover-from-result');
         if (width === 1400) {
           await click(next);
-          for (let step=2;step<=7;++step) {
+          for (let step=2;step<=8;++step) {
             await expect(step,false);
             await key('ArrowRight','ArrowRight',39,9);
           }
@@ -521,7 +586,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
           await click(back);
           const editStep = id === geo && (n === 1 || n === 4);
           const restored = await check(n,editStep,'back');
-          if (id === cover && n === 5) await waitFor(() => read(() => {
+          if (id === cover && n === 6) await waitFor(() => read(() => {
             const state = sceneProbe.editor('poincare').objectIO('mosaic-ball');
             return state.ready && !state.follow && state.pan.x !== 0 && state.playing && state.space === 'disc';
           }),15000,'Back restores the dragged camera and moving ball');
@@ -542,10 +607,7 @@ sceneBrowser('mosaic-space',review,async ({client,viewport,navigate,read,frame,e
         if (id === root) await resultPage();
         if (id === game) {
           await use(buttons+':last-child');
-          await check(1,false,'cover-nonorientable');
-          assert(!(await state()).orientable);
-          await open(disc);
-          await check(1,true);
+          await check(1,true,'cover-nonorientable');
           assert(!(await state()).orientable,'the cover keeps the learner’s reversed seam');
         }
         if (id !== root) await postscriptResult();

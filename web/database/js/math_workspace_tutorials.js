@@ -34,6 +34,15 @@
 
   const url = new URL(location.href);
   const { copy, tutorials, findTutorial, element, writeTutorialText } = window.MathWorkspaceTutorialCatalog;
+  // Drawing tools share the disclosure markup. Scene membership and visibility
+  // can remove a required layer, so only a step's own work area can grant those.
+  const DISPLAY_CONTROL = [
+    '.workspace-young-display-options:not(:has(#input-mode)) > summary',
+    '.workspace-young-display-options-controls:not(:has(#input-mode)) :is(input, select, button, textarea):not([data-scene-action], [data-scene-asset])',
+    '.canvas-panel details:has(#showhooks)', '#class-card details:has([data-class-family-toggle])',
+    '#cover-motion', '#cover-picture', '#cover-recenter',
+    '#show-cusps', '#screen-zoom', '#zoom', '#reset-screen'
+  ].join(', ');
   let stopWalkthrough, guardInput, skipStep, pendingRestore, launchNumber = 0;
 
   const noteElement = () => document.getElementById('workspace-tutorial-note');
@@ -805,17 +814,23 @@
       const targetAllowed = targets.some(target => path.includes(target)
         || tabId && target.dataset?.canvasTab === tabId
         || closeId && target.dataset?.canvasTabClose === closeId);
-      // Original targets and read-only areas keep their rules. Only newly lit space grants input.
+      // Start inside the shadow root, including clicks on a control's label.
+      const control = path[0].closest?.('input, select, button, textarea, summary, label');
+      const display = !targetAllowed && (control?.control || control)?.closest?.(DISPLAY_CONTROL);
       const pointer = Number.isFinite(event.clientX) && (event.type !== 'click' || event.detail !== 0);
+      const box = !pointer && path[0].getBoundingClientRect?.();
+      const x = box ? (box.left + box.right) / 2 : event.clientX;
+      const y = box ? (box.top + box.bottom) / 2 : event.clientY;
       const inside = highlightedAreas.find(({ node, rect, joined }) => {
-        if (!pointer && !joined) return path.includes(node);
+        if (!pointer && !joined && !display) return path.includes(node);
         if (joined && !path.includes(rect.panel.node)) return false;
-        const box = !pointer && path[0].getBoundingClientRect?.();
-        const x = box ? (box.left + box.right) / 2 : event.clientX;
-        const y = box ? (box.top + box.bottom) / 2 : event.clientY;
         return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
       });
-      const allowed = !assetShortcut && (targetAllowed || inside?.joined || picking && !event.button || drag || context || scroll || paneBackground);
+      const areaHint = !targetAllowed && typeof cue?.areaHint === 'function' ? cue.areaHint(path) : undefined;
+      // A cue can explicitly withhold its target. Its fallback text for a
+      // different target (e.g. a canvas) does not govern the rest of the panel.
+      const areaAllowed = display ? inside && !path.includes(cue?.element) && !areaHint : inside?.joined;
+      const allowed = !assetShortcut && (targetAllowed || areaAllowed || picking && !event.button || drag || context || scroll || paneBackground);
       if (event.type === 'click' && (!allowed || path.includes(cue?.element))) spotlight.flash();
       if (event.type === 'pointerdown' && event.isPrimary) {
         clearPress();
@@ -842,7 +857,6 @@
       }
 
       block(event);
-      const areaHint = typeof cue?.areaHint === 'function' ? cue.areaHint(path) : undefined;
       if (areaHint && (event.type === 'pointerdown' || event.type === 'click')) {
         areaPress = event.type === 'pointerdown';
         showHint(areaHint);
@@ -858,8 +872,9 @@
         return;
       }
       if (event.type === 'click' || event.type === 'pointerdown' && path.includes(cue?.menu)) {
-        const action = completed && (steps[index].tip || !steps[index].workArea)
-          ? copy.done(next.textContent) : inside?.extra ? 'Not used in this step.' : (typeof cue?.areaHint === 'string' && cue.areaHint) || instruction || cue?.text;
+        const doneHint = completed && (steps[index].tip || !steps[index].workArea) && !(inside?.extra && control);
+        const action = doneHint ? copy.done(next.textContent) : inside?.extra ? 'Not used in this step.'
+          : (typeof cue?.areaHint === 'string' && cue.areaHint) || instruction || cue?.text;
         showHint(inside ? action : copy.blocked);
       }
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches && pulse?.playState !== 'running') {

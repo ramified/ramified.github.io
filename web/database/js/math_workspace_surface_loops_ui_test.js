@@ -65,16 +65,17 @@ async function run() {
     await read(async data => {
       await MathWorkspaceLoader.ensure(['mosaic']);
       const asset = MathWorkspaceAssetsTest.createObjectAsset('mosaic-space', { data });
-      const key = 'mosaic-space:' + asset.id;
+      window.hexPreset = () => MathWorkspaceAssetsTest.updateObjectAsset(asset,{data:MathWorkspaceMosaic.spacePreset('hex')});
+      const key = window.boardKey = 'mosaic-space:' + asset.id;
       const panel = MathWorkspaceObjectPanels.open('mosaic-homology', key, 'main');
       const view = MathWorkspaceObjectPanels.find('mosaic-view', '', {asset:key});
       if (panel.location !== 'side' || view?.location !== 'main') throw Error('Expected the board beside Homology');
       window.editor = view.propertyRenderer.editor;
-      window.control = id => (id === 'mosaic-canvas' ? editor : panel.propertyRenderer.editor).environment.document.getElementById(id);
+      window.control = id => (['mosaic-canvas','show-cusps','background-action'].includes(id) ? editor : panel.propertyRenderer.editor).environment.document.getElementById(id);
       window.board = editor.environment.window.MosaicCalculator.__test;
       Object.defineProperty(window,'loops',{get:()=>board.loopView});
       window.resultText = () => control('homology-status').textContent ||
-        (loops.drawn ? control('homology-lengths').lastElementChild.firstElementChild.textContent : '');
+        control('homology-class').textContent;
       window.loopPanel = panel.propertyRenderer.editor;
       window.screenPoint = ([x, y]) => {
         const rect = control('mosaic-canvas').getBoundingClientRect();
@@ -125,7 +126,7 @@ async function run() {
     await draw();
     await stroke([[.2,1.5],[1.5,1.8],[3.6,1.2],[5.2,1.5]]);
     const raw=await read(()=>loops.drawn.p);
-    assert.equal(await read(()=>resultText()),'Your loop');
+    assert.equal(await read(()=>resultText()),'');
     assert(await read(()=>!loops.relaxed && !control('compute-homology').classList.contains('btn-ghost')));
     await press('relax-homology-cords');
     await waitFor(()=>read(()=>loops.drawn?.still>=30),20000,'relax before computing');
@@ -140,11 +141,18 @@ async function run() {
     assert(await read(() => control('show-homology').closest('details').querySelector('summary').textContent==='Display options'));
     assert.equal(await read(()=>resultText()),'Your loop: a₁');
     await settle();
-    assert.equal(await read(()=>control('homology-lengths').children.length),5);
+    assert(await read(()=>!control('show-cusps').checked && control('homology-inset').hidden));
+    assert.equal(await read(()=>control('homology-class').textContent),'Your loop: a₁');
     await read(()=>{window.afterCompute=loopPanel.objectIO('mosaic-checkpoint');loopPanel.objectIO('mosaic-resume',beforeCompute);});
     assert.deepEqual(await read(()=>loops.drawn.p),raw);
-    assert.equal(await read(()=>resultText()),'Your loop');
+    assert.equal(await read(()=>resultText()),'');
     await read(()=>loopPanel.objectIO('mosaic-resume',afterCompute));
+    await press('show-cusps');
+    assert(await read(()=>control('show-cusps').checked && control('homology-inset').hidden));
+    const [corner] = await screen([[2,2]]);
+    await down(corner);
+    await up(corner);
+    assert(await read(()=>!control('homology-inset').hidden && !loops.drag));
     const saved = await read(() => JSON.stringify([editor.objectIO('mosaic-payload'), board.buildFullExport()]));
     await press('relax-homology-cords');
     assert.deepEqual(await read(()=>loops.drawn.p),raw);
@@ -229,12 +237,63 @@ async function run() {
     assert(await read(() => !loops.drawn.vanished && !loops.relaxed && loops.basis.length===4));
     await read(()=>{control('show-homology').closest('details').open=true;});
     await press('show-homology');
-    assert.equal(await read(()=>control('homology-lengths').children.length),1);
+    assert.equal(await read(()=>control('homology-class').childElementCount),0);
     await draw();
     await stroke([[.2, 1.5], [5.2, 1.5]]);
     assert.equal(await read(()=>resultText()),'Your loop: a₁');
     await press('show-homology');
-    assert.equal(await read(()=>control('homology-lengths').children.length),5);
+    assert.equal(await read(()=>control('homology-class').childElementCount),0);
+    await press('show-cusps');
+    assert(await read(()=>!loops.selected && !loops.cusp && control('homology-inset').hidden));
+    // The hexagon preset has six different cusps, five with the same angle.
+    await read(()=>{hexPreset();});
+    await waitFor(()=>read(()=>editor.objectIO('mosaic-surface').cusps===6));
+    await press('compute-homology');
+    await waitFor(()=>read(()=>loops.basis.length===4));
+    assert(await read(()=>!loops.cusp && !loops.selected && control('homology-inset').hidden));
+    await press('show-cusps');
+    const dots = await read(()=>{
+      const canvas = control('mosaic-canvas');
+      canvas.scrollIntoView({block:'center',behavior:'instant'});
+      const r=canvas.getBoundingClientRect(),ctx=canvas.getContext('2d');
+      const scale=ctx.getTransform().a*r.width/canvas.width;
+      const text=ctx.fillText;
+      window.angles=[];
+      ctx.fillText=function(label,...args){
+        if(label.includes('π'))angles.push(label);
+        return text.call(this,label,...args);
+      };
+      return [...new Map(board.boardDots().map(d=>[d.id,d])).values()].map(({point,index,dir,angle,cone})=>{
+        const s=loops.surface;
+        return {xy:[r.left+point.x*scale,r.top+point.y*scale],v:s.at.get(s.key(index,dir)).v,angle,cone};
+      });
+    });
+    const cusps=dots.filter(d=>d.cone);
+    assert.equal(new Set(cusps.map(c=>c.v)).size,6);
+    for(const {xy,v,angle} of cusps){
+      await down(xy);
+      await up(xy);
+      await mouse(client,'mouseMoved',5,5,0);
+      assert.deepEqual(await read(()=>[loops.cusp?.v,angles.at(-1),control('homology-caption').textContent,
+        control('homology-inset').hidden]),[v,angle,'Cusp of angle '+angle,false]);
+    }
+    const last=cusps.at(-1).xy;
+    await down(last);
+    await up(last);
+    assert(await read(()=>!loops.selected && control('homology-inset').hidden));
+    const flat=dots.find(d=>!d.cone).xy;
+    await down(flat);
+    await up(flat);
+    assert(await read(()=>loops.selected && !loops.cusp && control('homology-inset').hidden));
+    await read(()=>{MathWorkspaceObjectPanels.open('mosaic-poincare',boardKey,'side');});
+    await waitFor(()=>read(()=>control('background-action').value==='billiard'));
+    const target=cusps[0].xy;
+    await down(target);
+    await up(target);
+    assert(await read(()=>editor.objectIO('mosaic-ball').placed && !loops.cusp),'dots do not intercept placement');
+    await down(last);
+    await up(last);
+    assert(await read(()=>editor.objectIO('mosaic-ball').aimed && !loops.cusp),'dots do not intercept aim');
     console.log('PASS genus 2 basis, board and inset drags, row, resumed column, separating loop and small circle');
   } finally {
     if (session) { session.client.close(); await stopBrowser(session.browser, session.profile); }

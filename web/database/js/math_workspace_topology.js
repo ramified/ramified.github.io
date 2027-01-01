@@ -202,6 +202,20 @@
     value.assets=value.assets.filter(a=>!removed.has(a.kind));
     if(value.assetCards?.instances)value.assetCards.instances=value.assetCards.instances.filter(card=>!removed.has(card.targetRef?.kind));
     const retired=new Set((value.panels||[]).filter(p=>['mosaic-wander','mosaic-local-geometry','mosaic-homology-cords'].includes(p.type)||/^(tropical-curve|divisor)-/.test(p.type)).map(p=>p.id));
+    const space=p=>p.computation?.refs?.asset||p.assetKey;
+    const snapshot=p=>p.renderers?.find(r=>r.role==='property')?.snapshot;
+    for(const panel of value.panels||[])if(panel.type==='mosaic-billiards'){
+      const other=value.panels.find(p=>p.type==='mosaic-poincare'&&space(p)===space(panel));
+      panel.type='mosaic-poincare';
+      snapshot(panel)?.ui?.controls?.push({id:'cover-motion',value:'board'});
+      if(other){
+        // Only the old panel driving playback saved the moving ball.
+        const state=snapshot(other)?.model?.entries?.find(([key])=>key==='state')?.[1];
+        const keep=other.location==='hidden'&&panel.location!=='hidden'?panel:other;
+        if(state)keep.renderers=state.entries.some(([key])=>key==='backgroundBilliard')?other.renderers:panel.renderers;
+        retired.add(keep===panel?other.id:panel.id);
+      }
+    }
     if(retired.size){
       value.panels=value.panels.filter(p=>!retired.has(p.id));
       if(value.workspace)(root.MathWorkspaceIO||require('./math_workspace_io.js')).retirePanels(value,retired);

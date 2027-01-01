@@ -790,17 +790,19 @@ function compute(surface) {
   return C.unpack(reply.result);
 }
 const noop=()=>{};
-global.Path2D=class {moveTo(){}lineTo(){}closePath(){}arc(){}quadraticCurveTo(){}};
+global.Path2D=class {moveTo(){}lineTo(){this.drawn=true;}closePath(){}arc(){}quadraticCurveTo(){this.drawn=true;}};
 function drawing(model,view,cam,ball,aimed=true) {
   let fills=0,strokes=0,arrows=0;
+  const colors=new Set();
   const ctx={setTransform:noop,translate:noop,beginPath:noop,arc:noop,save:noop,restore:noop,clip:noop,
     moveTo:noop,lineTo:noop,closePath(){arrows++;},
     fillRect:noop,setLineDash:noop,createRadialGradient:()=>({addColorStop:noop}),
-    stroke(){strokes++;},fill(){fills++;}};
+    stroke(path){strokes++;if(path?.drawn)colors.add(this.strokeStyle);},fill(){fills++;}};
   board.drawUniversalCover({ctx,aimed,width:300,height:300,x:150,y:150,dpr:1,scale:C.viewScale(view,300,300)},
     model,view,cam,ball);
   assert(fills && strokes);
   assert.equal(arrows>0,aimed);
+  return colors;
 }
 // Compare the arrow before Play with actual displacement in a fixed camera.
 for(const model of models.values())for(const view of [model,model.disc].filter(Boolean)){
@@ -865,8 +867,9 @@ geometry(cap);
 const sleeve={lattice:'hexagonal',tiles:[{index:3,links:[null,null,...[3,2,5,4].map(dir=>({index:3,dir,sameDirection:true}))]}]};
 roundTrip(compute(sleeve));
 
-// Use the panel's clock and projection with the same launch under both drivers.
-const session=new (require('./math_workspace_mosaic').SpaceSession)();
+// Use the panel's clock and projection with the same launch under both motions.
+const {SpaceSession,spacePreset}=require('./math_workspace_mosaic');
+const session=new SpaceSession();
 const grid={...board.motionBoard({rows:5,cols:5,lattice:'square',boundary:'wrapped'}),removedTiles:[12]};
 board.setTestBoard(grid);
 board.setTestGeometry({radius:10,cells:Array.from({length:25},(_,i)=>pt(10+20*(i%5),10+20*Math.floor(i/5)))});
@@ -877,6 +880,7 @@ Object.assign(session.cover,{model,cam:C.camera(model)});
 Object.assign(board.spaceView,{session,role:'mosaic-poincare',cover:{sync(){}}});
 board.importBackgroundBilliardState({backgroundBilliard:{tile:11,local:pt(0,0),direction:pt(1,0)}});
 board.publishBall(true);
+board.changeMotion('cover');
 board.state.backgroundBilliard.playing=true;
 board.advanceCover(200);
 board.publishBall();
@@ -892,9 +896,77 @@ board.restartBackgroundBilliardFromLaunch();
 board.publishBall(true);
 board.advanceCover(100);
 assert(session.cover.ball.ray && session.cover.ball.local.x<.2);
+board.publishBall();
+board.changeMotion('board');
 board.advanceBackgroundBilliard(12);
-assert(board.localBall().direction.x<0,'flat Billiards still reflects');
+assert(board.localBall().direction.x<0,'board motion still reflects');
 near(diff(board.localBall().local,session.cover.ball.local),1e-8,'flat lift');
+
+// Shoot left along the middle row. Twist the outer seam of the lesson's
+// genus-two example. Leaving the hole open gives a reflection between crossings.
+const colors=trail=>trail.map(p=>p.colorMode);
+for(const [id,K] of [['genus2',-1],['klein',0],['projective',1],['hole',-1]]){
+  const data=spacePreset(id);
+  board.setTestBoard(data);
+  if(K<0)assert(board.reverseGluedBoundaryGroupAt({index:10,dir:2}));
+  session.update({...data,gluedEdges:board.state.gluedEdges});
+  const model=compute(board.hyperbolicMetricSurfaceSnapshot()),cover=session.cover;
+  assert.equal(model.K,K);
+  for(const motion of ['board','cover']){
+    // Let the first board crossing happen before the worker reply.
+    cover.model=motion==='board' ? null : model;
+    board.importBackgroundBilliardState({backgroundBilliard:{tile:10,local:pt(0,0),direction:pt(-1,0)}});
+    board.publishBall(true);
+    board.changeMotion(motion);
+    function advance(ms,distance){
+      if(session.motion==='cover')board.advanceCover(ms);
+      else board.advanceBackgroundBilliard(distance);
+      board.publishBall();
+    }
+    advance(900,15);
+    cover.model=model;
+    cover.cam=C.camera(model);
+    board.syncLift(session);
+    assert.equal(session.ball.lastReversedGroup,0);
+    assert.equal(session.ball.trailColorMode,'purple');
+    const first=['blue','blue','purple','purple'];
+    assert.deepEqual(colors(session.ball.trail),first);
+    assert.deepEqual(colors(cover.ball.trail),first);
+    const ink=drawing(model,model,cover.cam,cover.ball);
+    assert(ink.has('#4f73c6') && ink.has('rgba(111,66,193,0.82)'),id+' '+motion);
+    const saved={motion,ball:structuredClone(session.ball),view:C.checkpoint(cover)};
+    board.changeMotion(motion==='cover'?'board':'cover');
+    if(model.boundary)board.changeCoverPicture('conformal');
+    assert.deepEqual(session.ball,saved.ball);
+    assert.deepEqual(colors(cover.ball.trail),first);
+    board.restartBackgroundBilliardFromLaunch(true);
+    assert.equal(session.ball.trailColorMode,'blue');
+    assert.equal(session.ball.lastReversedGroup,null);
+    if(model.boundary && session.motion==='cover'){
+      advance(900,15);
+      assert(cover.ball.ray);
+      assert.deepEqual(colors(cover.ball.trail),first);
+      assert.deepEqual(colors(session.ball.trail),first);
+    }
+    board.resumeCover(saved);
+    assert.equal(session.motion,motion);
+    assert.deepEqual(session.ball,saved.ball);
+    assert.deepEqual(colors(cover.ball.trail),first);
+    advance(2000,40);
+    if(model.boundary)assert(motion==='board' ? session.ball.hits.length : cover.ball.reflected);
+    assert.equal(session.ball.trailColorMode,'purple');
+    advance(4000,60);
+    assert.equal(session.ball.trailColorMode,'blue');
+    assert.equal(session.ball.lastReversedGroup,0);
+    for(const trail of [session.ball.trail,cover.ball.trail]){
+      const changes=trail.filter((p,i)=>!i || p.colorMode!==trail[i-1].colorMode);
+      assert.deepEqual(colors(changes),['blue','purple','blue']);
+      assert.deepEqual(changes.map(p=>p.index??p.tileIndex),[10,14,model.boundary?10:14]);
+    }
+    if(motion==='cover')assert.deepEqual(colors(session.ball.trail),colors(cover.ball.trail));
+  }
+}
+console.log('PASS reversed crossings on board and lift for K = -1, 0, 1, reflection, Motion, Picture and resume');
 board.spaceView.session=null;
 
 // The dark copy of S is the one that holds the ball, also after the view was left behind.

@@ -68,6 +68,7 @@ The user's eye must stay on what they are changing. **When a step becomes done, 
   `cue.allow` say what may be clicked. A wide spotlight (the whole canvas) must not open everything inside it.
   Pass `allow: []` when the work area already covers the action.
   Every lit control must work. A lit control that ignores a click looks broken.
+  Lit display controls stay usable before and after completion without changing progress or the cue, unless the step has its own rule for them.
   A step that uses Display options lights one block, from the picture to the end of the menu, with no grey gap.
   The outline marks the one control to use. Clearing the picture must have a cue back.
   Pictures and results may be lit without accepting clicks. A field that is lit only to be read answers a click with a hint.

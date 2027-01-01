@@ -310,7 +310,7 @@ function closedSurfaceProgress() {
   const { findTutorial } = window.MathWorkspaceTutorialCatalog;
   const main = findTutorial('closed-surfaces');
   assert.equal(main.steps.length,9);
-  for (const [suffix,n] of [['geodesics',5],['billiards',4],['cover',7]]) {
+  for (const [suffix,n] of [['geodesics',5],['billiards',4],['cover',8]]) {
     const lesson = findTutorial(main.id+'-'+suffix);
     assert.equal(lesson.parent,main.id);
     assert.equal(lesson.example,main);
@@ -508,19 +508,19 @@ function closedSurfaceProgress() {
     }
   }
   const [first,relax,compute,around,drag] = post.steps;
-  const inset = new Element(), restart = new Element(), play = new Element(), follow = new Element();
+  const inset = new Element(), restart = new Element(), play = new Element(), follow = new Element(), dots = new Element();
   const drawButton = new Element(), relaxButton = new Element(), computeButton = new Element(), groupText = new Element();
-  root.append(inset,restart,play,follow,drawButton,relaxButton,computeButton,groupText);
-  Object.assign(fields,{'homology-disc':inset,'background-billiard-restart':restart,
+  root.append(inset,restart,play,follow,drawButton,relaxButton,computeButton,groupText,dots);
+  Object.assign(fields,{'show-cusps':dots,'homology-disc':inset,'cover-restart':restart,
     'draw-homology-loop':drawButton,'relax-homology-cords':relaxButton,'compute-homology':computeButton,'homology-group':groupText,
-    'background-billiard-play':play,'cover-canvas':canvas,'cover-follow':follow,'cover-picture':new Element(),
+    'cover-motion':new Element(),'cover-canvas':canvas,'cover-follow':follow,'cover-picture':new Element(),
     'cover-play':play,'cover-place':new Element()});
   const examples = [];
   const view = { ...editor, objectIO(name,value) {
     if (name === 'mosaic-example-loop') return examples.push(value);
-    return name === 'mosaic-loops' ? s.loops : s.disc;
+    return name === 'mosaic-loops' ? s.loops : s.ball;
   } };
-  for (const id of ['mosaic-billiards','mosaic-homology','mosaic-poincare'])
+  for (const id of ['mosaic-homology','mosaic-poincare'])
     s.api.openPanel(id,s.keys.S,'side').propertyRenderer={editor:view};
   action.value = 'loops';
   s.loops = {drawn:false,strokes:0,relaxed:false,settled:true};
@@ -593,114 +593,143 @@ function closedSurfaceProgress() {
   assert(around.done(s));
   assert.match(around.doneText,/π₁.*class is 0/);
   Object.assign(s.loops,{held:-1,lengths:[5,5.3],settled:true});
+  inset.getBoundingClientRect = () => ({left:0,top:0,width:300,height:300});
+  assert.equal(drag.target(s).text,'Tick Show cusps.');
+  dots.checked = true;
+  assert.equal(drag.target(s).text,'Click the cusp.');
+  s.loops.cusp = true;
+  const gesture = (type,x,y) => inset.dispatchEvent(Object.assign(new Event(type),{pointerId:1,clientX:x,clientY:y}));
   const leave = drag.enter(s);
-  const sweep = y => {
-    for (const [type,x] of [['pointerdown',60],['pointermove',120],['pointerup',120]])
-      inset.dispatchEvent(Object.assign(new Event(type),{pointerId:1,clientX:x,clientY:y}));
-  };
-  sweep(60);
+  gesture('pointerdown',30,150);
+  gesture('pointerup',270,150);
   assert(!drag.done(s),'dragging empty space does not count');
   assert.match(drag.target(s).clickHint(null,[inset]),/Start on a curve/);
   s.loops.held = 1;
-  sweep(45);
-  assert(!drag.done(s),'a drag missing the cusp does not count');
-  sweep(60);
-  assert(drag.done(s));
+  gesture('pointerdown',30,150);
+  gesture('pointerup',120,150);
+  assert(!drag.done(s));
+  assert.equal(drag.target(s).clickHint(null,[inset]),'Not across yet. Drag past the centre.');
+  for (const offset of [12,25,40,60]) {
+    s.crossing = null;
+    gesture('pointerdown',30,150+offset);
+    gesture('pointermove',270,150+offset);
+    assert(!drag.done(s),'release is required');
+    gesture('pointerup',270,150+offset);
+    assert(drag.done(s),'pass '+offset+' px beside the centre');
+  }
   assert.match(drag.doneText(s),/shrinks back/);
   s.loops.lengths[1] = 4;
   assert.match(drag.doneText(s),/another geodesic/);
   leave();
+  assert.equal(post.walkthroughSteps[0].target({...s,crossing:null}).text,'Drag a loop on the board.');
   const game = findTutorial('closed-surfaces-billiards').steps;
-  const cross = game[3], stop = cross.enter(s);
-  s.ball = {playing:true,placed:true,aimed:true};
+  const cross = game[3];
   s.surface.pairs[0].reversed = true;
   const group = s.surface.pairs[0].group;
-  s.started = performance.now()-10001;
-  assert.equal(cross.target(s).text,'Set Click action to Place the ball.');
-  action.value = 'billiard';
-  assert.equal(cross.target(s).element,restart);
-  s.ball.playing = false;
-  s.ball.hitCusp = true;
-  assert.equal(cross.target(s).text,'The ball hit a cusp. Choose another direction.');
-  s.ball.lastReversedGroup = group+1;
-  assert(!cross.done(s));
-  s.ball.lastReversedGroup = group;
-  assert(cross.done(s));
-  stop();
+  for (const motion of ['board','cover']) {
+    const stop = cross.enter(s);
+    s.ball = {playing:true,placed:true,aimed:true,ready:true,motion};
+    action.value = 'reverse-glue';
+    assert.equal(cross.target(s).text,'Set Click action to Place the ball.');
+    action.value = 'billiard';
+    assert.equal(cross.target(s).text,'Watch the ball cross the reversed side.');
+    s.started = performance.now()-10001;
+    assert.equal(cross.target(s).element,restart);
+    s.ball.playing = false;
+    s.ball.hitCusp = true;
+    assert.equal(cross.target(s).text,'The ball hit a cusp. Choose another direction.');
+    s.ball.lastReversedGroup = group+1;
+    assert(!cross.done(s));
+    s.ball.lastReversedGroup = group;
+    assert(cross.done(s));
+    s.ball.motion = motion === 'board' ? 'cover' : 'board';
+    assert(cross.done(s),'changing Motion keeps the completed crossing');
+    stop();
+  }
   const cover = findTutorial('closed-surfaces-cover').steps;
   s.surface.orientable = false;
   action.value = 'reverse-glue';
-  s.disc = {ready:true,space:'disc',follow:true};
+  s.ball = {ready:true,space:'disc',follow:true};
   assert(cover[0].done(s),'a non-orientable surface also has a cover');
   assert.equal(cover[1].target(s).element,action);
   action.value='billiard';
   assert.equal(cover[1].target(s).element,canvas);
   assert(!cover[1].done(s));
-  s.disc.placed = true;
+  s.ball.placed = true;
   assert(cover[1].done(s));
-  const end = cover[3].enter(s);
-  s.disc = {pan:{x:0,y:0}};
+  assert.equal(cover[3].target(s).text,'Set Motion to Straight in the cover.');
+  assert(!cover[3].done(s));
+  s.ball.motion='cover';
+  assert(cover[3].done(s));
+  const end = cover[4].enter(s);
+  s.ball = {pan:{x:0,y:0}};
   canvas.dispatchEvent(new Event('pointerdown'));
   canvas.dispatchEvent(new Event('pointermove'));
-  assert(!cover[3].done(s));
-  s.disc.pan = {x:.2,y:.1};
+  assert(!cover[4].done(s));
+  s.ball.pan = {x:.2,y:.1};
   canvas.dispatchEvent(new Event('pointermove'));
-  assert(cover[3].done(s));
-  end();
-  assert.equal(cover[4].target(s).text,'Set Click action to Add / remove tiles.');
-  action.value='tile';
-  assert.equal(cover[4].target(s).text,'Click a tile to remove it.');
-  board.toggleBackgroundTile(6);
-  s.disc = {ready:true,picture:'geodesic',space:'region'};
-  main.refresh(s);
-  s.disc.ready = false;
-  assert(!cover[4].done(s),'wait for the new metric before playing');
-  s.disc.ready = true;
   assert(cover[4].done(s));
-  assert.match(cover[4].doneText,/metric in which it is a geodesic/);
-  const [bounce,compare] = cover.slice(5);
+  end();
+  assert.equal(cover[5].target(s).text,'Set Click action to Add / remove tiles.');
+  action.value='tile';
+  assert.equal(cover[5].target(s).text,'Click a tile to remove it.');
+  board.toggleBackgroundTile(6);
+  s.ball = {ready:true,picture:'geodesic',space:'region'};
+  main.refresh(s);
+  s.ball.ready = false;
+  assert(!cover[5].done(s),'wait for the new metric before playing');
+  s.ball.ready = true;
+  assert(cover[5].done(s));
+  assert.match(cover[5].doneText,/metric in which it is a geodesic/);
+  const [bounce,compare] = cover.slice(6);
   bounce.enter(s);
+  s.ball.motion='board';
+  for(const step of [bounce,compare]){
+    assert.equal(step.target(s).text,'Set Motion to Straight in the cover.');
+    assert(!step.done(s));
+  }
+  s.ball.motion='cover';
   assert.equal(bounce.target(s).text,'Press Play.');
   assert(!bounce.done(s));
-  s.disc.picture='conformal';
+  s.ball.picture='conformal';
   assert.equal(bounce.target(s).text,'Set Picture to Geodesic boundary.');
-  Object.assign(s.disc,{picture:'geodesic',playing:true,placed:true,aimed:true,waitSeconds:7.99});
+  Object.assign(s.ball,{picture:'geodesic',playing:true,placed:true,aimed:true,waitSeconds:7.99});
   assert.equal(bounce.target(s).text,'Wait until the ball reaches the boundary.');
   assert(!bounce.workArea(s).includes(canvas),'the board still removes tiles');
-  s.disc.waitSeconds=8;
+  s.ball.waitSeconds=8;
   assert.equal(bounce.target(s).element,fields['cover-place']);
   action.value='billiard';
-  s.disc.placing=true;
+  s.ball.placing=true;
   assert.equal(bounce.target(s).element,canvas);
-  Object.assign(s.disc,{placing:false,playing:false,aimed:false,waitSeconds:0});
+  Object.assign(s.ball,{placing:false,playing:false,aimed:false,waitSeconds:0});
   assert.match(bounce.target(s).text,/towards the hole/);
-  s.disc.aimed=true;
+  s.ball.aimed=true;
   assert.equal(bounce.target(s).element,play);
-  s.disc.playing=true;
+  s.ball.playing=true;
   assert(!bounce.done(s));
-  s.disc.reflected=true;
+  s.ball.reflected=true;
   assert(bounce.done(s));
   assert.equal(compare.target(s).text,'Set Picture to Conformal.');
   assert(!compare.done(s));
-  s.disc.picture='conformal';
+  s.ball.picture='conformal';
   assert(compare.done(s));
   assert(!bounce.done(s));
-  s.disc.playing=false;
+  s.ball.playing=false;
   assert(compare.done(s),'a paused comparison also counts');
   assert.match(compare.doneText,/curvature −1.*same angles.*infinitely far/);
-  fields['cover-picture'].addEventListener('change',e=>s.disc.picture=e.target.value);
-  play.click=()=>{s.disc.playing=true;};
-  s.disc.reflected=false;
+  fields['cover-picture'].addEventListener('change',e=>s.ball.picture=e.target.value);
+  play.click=()=>{s.ball.playing=true;};
+  s.ball.reflected=false;
   bounce.perform(s);
-  assert(bounce.done(s) && s.disc.playing);
+  assert(bounce.done(s) && s.ball.playing);
   compare.perform(s);
-  assert(compare.done(s) && s.disc.playing);
+  assert(compare.done(s) && s.ball.playing);
   bounce.enter(s);
-  s.disc.picture='geodesic';
+  s.ball.picture='geodesic';
   assert(!bounce.done(s),'Back clears Skip');
   const open = s.api.openPanel;
   for (const [suffix,type,instruction] of [['geodesics','mosaic-homology','Drag a loop.'],
-    ['billiards','mosaic-billiards','Press Play.'],['cover','mosaic-poincare','Press Play.']]) {
+    ['billiards','mosaic-poincare','Press Play.'],['cover','mosaic-poincare','Press Play.']]) {
     const lesson = findTutorial(main.id+'-'+suffix);
     layout.length = panels.length = 0;
     s.assets.clear();
@@ -725,7 +754,7 @@ function closedSurfaceProgress() {
     lesson.result(s);
     lesson.showResult(s);
     assert.deepEqual(layout,['Assets','mosaic-view',type,'Import / Export']);
-    assert.deepEqual(calls,suffix === 'geodesics' ? ['Loop','Relax','Compute'] : ['trail']);
+    assert.deepEqual(calls,suffix === 'geodesics' ? ['Loop','Relax','Compute'] : [suffix === 'cover' ? 'cover' : 'board']);
     assert.equal(lesson.prepareWalkthrough(s),undefined);
     assert.equal(lesson.readResult(s).output,canvas);
     assert.equal(lesson.resultInstruction,instruction);

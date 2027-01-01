@@ -47,6 +47,7 @@ When creating or changing a workspace tutorial (`js/math_workspace_tutorial_cata
 1. Read `implement_plan/math_workspace_tutorial_principles.md` first. In short:
    - When a step completes, nothing moves except Next.
    - Keep the work area usable after a step completes.
+   - Let highlighted display controls work before and after completion unless the step governs them.
    - Next is `aria-disabled` and gives feedback before the step is done.
    - Hide user-specific UI such as Recent.
    - One-line copy.

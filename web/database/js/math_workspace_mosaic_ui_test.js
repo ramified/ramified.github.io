@@ -365,7 +365,7 @@ async function checkSpace(client,read){
   await button('h','draw-homology-loop');
   assert(await read(()=>!canvasPanel.closed&&clickAction().value==='loops'));
   await stroke(await point(.2,1.5),await point(5.2,1.5));
-  assert(await read(()=>!loopInfo().classText && tool(h,'homology-lengths').textContent.includes('Your loop')));
+  assert(await read(()=>!loopInfo().classText && !tool(h,'homology-class').textContent));
   const drawn=await read(()=>canvasPanel.spaceSession.loops.drawn.p);
   await button('h','compute-homology');
   await waitFor(()=>read(()=>loopInfo().count===1 && loopInfo().classText==='a₁'),15000,'annulus homology');
@@ -375,7 +375,7 @@ async function checkSpace(client,read){
   const classText=await read(()=>loopInfo().classText);
   await read(()=>{
     api.openCanvas('assets');
-    window.b=panels.open('mosaic-billiards','', 'main',{refs:{asset:key(s)}});
+    window.b=panels.open('mosaic-poincare','', 'main',{refs:{asset:key(s)}});
   });
   assert.deepEqual(await read(()=>[b.location,!!tool(b,'mosaic-canvas'),canvasPanel.node.hidden,h.closed,clickAction().value]),
     ['side',false,false,false,'billiard']);
@@ -383,7 +383,7 @@ async function checkSpace(client,read){
   await stroke(await point(2.5,2));
   assert.equal(await read(()=>loopInfo().classText),classText);
   assert(await read(()=>spaceEditor.objectIO('mosaic-ball').aimed&&!canvasPanel.spaceSession.loops.drag));
-  await button('b','background-billiard-play');
+  await button('b','cover-play');
   await waitFor(()=>read(()=>canvasPanel.spaceSession.ball.playing&&canvasPanel.spaceSession.ball.trail.length>2));
     await read(()=>{
       panels.move(b,'main');
@@ -393,27 +393,32 @@ async function checkSpace(client,read){
     await waitFor(()=>read(()=>canvasPanel.spaceSession.ball.playing&&
       canvasPanel.spaceSession.ball.local.x!==beforeMove.x),3000,'play continues across columns');
     await read(async()=>{
-      const backup=panels.exportText('workspace');
+      const backup=JSON.parse(panels.exportText('workspace'));
+      const legacy=backup.panels.find(p=>p.id===b.id);
+      legacy.type='mosaic-billiards';
+      const ui=legacy.renderers.find(r=>r.role==='property').snapshot.ui;
+      ui.controls=ui.controls.filter(c=>c.id!=='cover-motion');
       canvasPanel.spaceSession.resetLoops();
-      await panels.importText('workspace',backup);
+      await panels.importText('workspace',JSON.stringify(backup));
       window.canvasPanel=bound('mosaic-view',s);
       window.spaceEditor=canvasPanel.propertyRenderer.editor;
       window.h=bound('mosaic-homology',s);
-      window.b=bound('mosaic-billiards',s);
+      window.b=bound('mosaic-poincare',s);
     });
-    await waitFor(()=>read(()=>canvasPanel.spaceSession.ball?.playing&&tool(b,'background-billiard-play').textContent==='Pause'),
+    await waitFor(()=>read(()=>canvasPanel.spaceSession.ball?.playing&&tool(b,'cover-play').textContent==='Pause'),
       5000,'one playing ball after restore');
+    assert.equal(await read(()=>canvasPanel.spaceSession.motion),'board','a legacy Billiards ball stays on the board');
     assert.equal(await read(()=>loopInfo().classText),classText,'backup restores a drawn loop');
     assert(await read(()=>loopInfo().relaxed && loopInfo().count===1));
     await button('h','relax-homology-cords');
     assert.deepEqual(await read(()=>canvasPanel.spaceSession.loops.drawn.p),drawn);
-  await button('b','background-billiard-play');
+  await button('b','cover-play');
   await read(()=>change(clickAction(),'loops'));
   const ball=await read(()=>canvasPanel.spaceSession.ball);
   await stroke(await point(3,3));
   assert.deepEqual(await read(()=>canvasPanel.spaceSession.ball),ball,'loop action cannot aim the ball');
   await read(()=>panels.move(canvasPanel,'hidden'));
-  await button('b','background-billiard-place');
+  await button('b','cover-place');
   assert(await read(()=>!canvasPanel.closed&&clickAction().value==='billiard'));
   await read(()=>panels.move(b,'hidden'));
   assert.equal(await read(()=>clickAction().value),'loops');

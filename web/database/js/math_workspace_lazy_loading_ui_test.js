@@ -100,11 +100,11 @@ async function run() {
       const canvas=panels.find('mosaic-view','',{asset:key});
       if(form?.location!=='side'||form.activeRenderer||canvas?.location!=='main'||!canvas.propertyRenderer)
         throw Error('New Space requires a plain Modify form and a canvas');
-      for(const type of ['mosaic-view','mosaic-statistics','mosaic-billiards','mosaic-poincare']){
+      for(const type of ['mosaic-view','mosaic-statistics','mosaic-poincare']){
         const panel=MathWorkspaceObjectPanels.open(type,'mosaic-space:'+space.id,'side');
         if(!panel.propertyRenderer)throw Error('Missing renderer for '+type);
-        if(type==='mosaic-billiards'||type==='mosaic-poincare'){
-          if(type==='mosaic-poincare' && !panel.propertyRenderer.editor.environment.document.getElementById('cover-canvas'))throw Error('Missing Universal Cover');
+        if(type==='mosaic-poincare'){
+          if(!panel.propertyRenderer.editor.environment.document.getElementById('cover-canvas'))throw Error('Missing Universal Cover');
           if(panel.location!=='side'||canvas.closed||canvas.node.hidden)throw Error('Missing companion canvas');
           if(panel.propertyRenderer.editor.environment.document.getElementById('mosaic-canvas'))throw Error('Duplicate board');
         }
